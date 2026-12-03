@@ -1,0 +1,335 @@
+/* Potion Sort's DOM HUD over the standalone 3D canvas (#190, #191). */
+
+.ps-status {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(11, 15, 20, 0.62);
+  border: 1px solid rgba(232, 236, 241, 0.18);
+  backdrop-filter: blur(6px);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: #e8ecf1;
+}
+
+.ps-level {
+  font-weight: 600;
+}
+
+.ps-diff {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+}
+
+.ps-diff[data-difficulty='easy'] {
+  background: rgba(53, 214, 164, 0.2);
+  border-color: rgba(53, 214, 164, 0.55);
+  color: #8bf3d2;
+}
+
+.ps-diff[data-difficulty='medium'] {
+  background: rgba(255, 209, 102, 0.2);
+  border-color: rgba(255, 209, 102, 0.55);
+  color: #ffe399;
+}
+
+.ps-diff[data-difficulty='hard'] {
+  background: rgba(244, 114, 132, 0.24);
+  border-color: rgba(244, 114, 132, 0.6);
+  color: #ffb3be;
+}
+
+.ps-moves {
+  color: #9fb0c4;
+  font-weight: 500;
+}
+
+.ps-help-btn {
+  position: absolute;
+  top: 52px;
+  left: 12px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 236, 241, 0.24);
+  background: rgba(11, 15, 20, 0.62);
+  color: #e8ecf1;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+
+.ps-help-btn:hover,
+.ps-help-btn:focus-visible {
+  background: rgba(53, 214, 164, 0.22);
+  border-color: rgba(53, 214, 164, 0.6);
+}
+
+.ps-mode-toggle {
+  position: absolute;
+  top: 90px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(11, 15, 20, 0.68);
+  border: 1px solid rgba(232, 236, 241, 0.18);
+  backdrop-filter: blur(6px);
+}
+
+@media (min-width: 640px) {
+  .ps-mode-toggle {
+    top: 12px;
+  }
+}
+
+.ps-mode-btn {
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ps-mode-btn:hover,
+.ps-mode-btn:focus-visible {
+  color: #fff;
+}
+
+.ps-mode-btn[aria-pressed='true'] {
+  background: #35d6a4;
+  color: #06231a;
+}
+
+.ps-actions {
+  position: absolute;
+  top: 52px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ps-btn {
+  padding: 9px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 236, 241, 0.25);
+  background: rgba(11, 15, 20, 0.66);
+  color: #e8ecf1;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+
+.ps-btn-sm {
+  padding: 5px 11px;
+  font-size: 0.78rem;
+}
+
+.ps-btn:hover:not(:disabled),
+.ps-btn:focus-visible:not(:disabled) {
+  background: rgba(232, 236, 241, 0.18);
+  border-color: rgba(232, 236, 241, 0.45);
+}
+
+.ps-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.ps-btn-primary {
+  background: #35d6a4;
+  border-color: #35d6a4;
+  color: #06231a;
+}
+
+.ps-btn-primary:hover:not(:disabled),
+.ps-btn-primary:focus-visible:not(:disabled) {
+  background: #4eeab9;
+  border-color: #4eeab9;
+}
+
+.ps-sound-btn[aria-pressed='true'] {
+  color: #f2a4a4;
+  border-color: rgba(242, 164, 164, 0.45);
+}
+
+.ps-stuck,
+.ps-notice {
+  position: absolute;
+  left: 50%;
+  bottom: 98px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: min(94vw, 520px);
+  padding: 7px 14px;
+  border-radius: 18px;
+  background: rgba(28, 16, 20, 0.88);
+  border: 1px solid rgba(242, 164, 164, 0.4);
+  backdrop-filter: blur(6px);
+  color: #f8d0d0;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.ps-notice {
+  background: rgba(18, 22, 34, 0.9);
+  border-color: rgba(255, 209, 102, 0.45);
+  color: #ffe8ad;
+}
+
+.ps-assist-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 58px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ps-hint-btn {
+  border-color: rgba(255, 209, 102, 0.45);
+  color: #ffe8ad;
+}
+
+.ps-add-flask-btn {
+  border-color: rgba(53, 214, 164, 0.45);
+  color: #b7f7e2;
+}
+
+.ps-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  margin: 0;
+  width: max-content;
+  max-width: min(94vw, 560px);
+  text-align: center;
+  color: #b7c8da;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: rgba(11, 15, 20, 0.72);
+}
+
+.ps-panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(8, 11, 16, 0.68);
+  backdrop-filter: blur(3px);
+}
+
+.ps-panel-card {
+  width: min(90vw, 360px);
+  padding: 22px 24px;
+  border-radius: 18px;
+  background: rgba(14, 20, 28, 0.94);
+  border: 1px solid rgba(232, 236, 241, 0.2);
+  text-align: center;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.ps-panel-title {
+  margin: 0 0 8px;
+  font-size: clamp(1.4rem, 5vw, 1.9rem);
+  font-weight: 700;
+}
+
+.ps-panel-body {
+  margin: 0 0 16px;
+  color: #9fb0c4;
+  line-height: 1.45;
+}
+
+.ps-panel-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ps-help {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow-y: auto;
+  padding: 16px;
+  background: rgba(8, 11, 16, 0.74);
+  backdrop-filter: blur(3px);
+}
+
+.ps-help-card {
+  margin: auto;
+  width: min(100%, 440px);
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: rgba(14, 20, 28, 0.95);
+  border: 1px solid rgba(232, 236, 241, 0.18);
+  line-height: 1.45;
+  font-size: clamp(0.82rem, 3.6vw, 0.9rem);
+}
+
+.ps-help-title {
+  margin: 0 0 6px;
+  font-size: 1.35rem;
+}
+
+.ps-help-heading {
+  margin: 12px 0 3px;
+  font-size: 0.9rem;
+  color: #35d6a4;
+}
+
+.ps-help-line {
+  margin: 0 0 4px;
+  color: #cbd5e1;
+}
+
+.ps-help-close {
+  display: block;
+  margin: 14px auto 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-status,
+  .ps-help-btn,
+  .ps-mode-toggle,
+  .ps-btn,
+  .ps-stuck,
+  .ps-notice,
+  .ps-panel,
+  .ps-help {
+    backdrop-filter: none;
+  }
+}

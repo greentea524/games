@@ -44,6 +44,9 @@ export default defineConfig({
         'minigolf': fileURLToPath(
           new URL('./minigolf/index.html', import.meta.url),
         ),
+        'potion-sort': fileURLToPath(
+          new URL('./potion-sort/index.html', import.meta.url),
+        ),
       },
       output: {
         // Rollup names a shared chunk after one of the modules inside it. The

@@ -292,6 +292,36 @@ const GAMES = [
       ]
     },
   },
+  {
+    game: 'potion-sort',
+    what: 'a selected flask gently bobs',
+    async measure({ page }) {
+      await page.waitForSelector('#stage canvas')
+      await page.waitForTimeout(1200)
+      await page.evaluate(() => window.__game.selectOrPour(0))
+      const peak = await page.evaluate(async () => {
+        let most = 0
+        for (let i = 0; i < 30; i++) {
+          await new Promise((r) => requestAnimationFrame(r))
+          most = Math.max(most, Math.abs(window.__game.decorativeOffset()))
+        }
+        return most
+      })
+      await page.evaluate(async () => {
+        window.__game.selectOrPour(3)
+        const deadline = performance.now() + 4000
+        while (window.__game.isAnimating() && performance.now() < deadline) {
+          await new Promise((r) => requestAnimationFrame(r))
+        }
+      })
+      const moves = await page.evaluate(() => window.__game.state().moves)
+      return {
+        value: peak,
+        note: `peak bob ${peak.toFixed(4)} across ${moves} pour(s)`,
+        busy: moves,
+      }
+    },
+  },
 ]
 
 const server = await startDevServer({ port: process.env.QA_PORT ?? '5178' })

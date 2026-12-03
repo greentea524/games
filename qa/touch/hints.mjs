@@ -75,6 +75,7 @@ const GAMES = [
     after: (page) => page.evaluate(() => window.__game.turn(Math.PI, 0)),
   },
   { name: 'voxel-digger', hint: '.vd-hint' },
+  { name: 'potion-sort', hint: '.ps-hint' },
 ]
 
 /**

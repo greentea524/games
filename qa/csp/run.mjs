@@ -30,6 +30,7 @@ const PAGES = [
   'minigolf/index.html',
   'anomaly-room/index.html',
   'voxel-digger/index.html',
+  'potion-sort/index.html',
 ]
 
 let ok = true

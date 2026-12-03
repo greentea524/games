@@ -7,6 +7,7 @@
 // Kept out of App.tsx because the interesting part is not the rendering, it is
 // deciding what "progress" means per game, and that is worth testing.
 import { COURSE_KEY } from '../minigolf/holes'
+import { LEVELS, LEVELS_KEY } from '../potion-sort/levels'
 import { SCORE_UNIT } from '../voxel-digger/dig'
 import { loadSave } from './storage'
 
@@ -204,6 +205,21 @@ function voxelDiggerStatus(): GameStatus {
   return { completed: true, progress: `Best ${best}` }
 }
 
+/** Potion Sort: level progress out of the 15-level campaign, guarded by `LEVELS_KEY`. */
+function potionSortStatus(): GameStatus {
+  const d = readPayload('potion_sort_save')
+  if (!d || d.levelsKey !== LEVELS_KEY) return NONE
+  const completed = d.completed === true
+  const reached = typeof d.reached === 'number' ? d.reached : 0
+  if (!completed && reached <= 0) return NONE
+  return {
+    completed,
+    progress: completed
+      ? 'Finished'
+      : `Level ${Math.min(reached + 1, LEVELS.length)}/${LEVELS.length}`,
+  }
+}
+
 /**
  * Status for each local game, keyed by the id used on the hub. Games hosted
  * elsewhere are absent — the hub cannot read another origin's storage, and
@@ -222,5 +238,6 @@ export function readStatuses(): Record<string, GameStatus> {
     minigolf: minigolfStatus(),
     'anomaly-room': anomalyRoomStatus(),
     'voxel-digger': voxelDiggerStatus(),
+    'potion-sort': potionSortStatus(),
   }
 }

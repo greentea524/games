@@ -16,6 +16,7 @@ import thumbTiltMaze from './assets/images/tilt-maze.webp'
 import thumbMinigolf from './assets/images/minigolf.webp'
 import thumbAnomalyRoom from './assets/images/anomaly-room.webp'
 import thumbVoxelDigger from './assets/images/voxel-digger.webp'
+import thumbPotionSort from './assets/images/potion-sort.webp'
 import thumbInvasion from './assets/images/invasion.webp'
 import thumbPlatformer from './assets/images/platformer.webp'
 import thumbBig2 from './assets/images/big2.webp'
@@ -161,6 +162,14 @@ const GAME_SECTIONS: GameSection[] = [
         href: `${import.meta.env.BASE_URL}tube-runner/`,
         description:
           "An endless runner down the inside of a tube. Hold left or right to turn, and line yourself up with the gap in each oncoming ring.",
+      },
+      {
+        title: "Potion Sort",
+        id: 'potion-sort',
+        image: thumbPotionSort,
+        href: `${import.meta.env.BASE_URL}potion-sort/`,
+        description:
+          "Sort layered colored potions across glass flasks until every vial holds one pure color. Fifteen levels, touch or keyboard.",
       },
     ],
   },

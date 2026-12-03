@@ -1,0 +1,826 @@
+/**
+ * Potion Sort's 3D stage, pour animation loop, raycast picking, and keyboard
+ * focus navigation (#190).
+ */
+import * as THREE from 'three'
+import { prefersReducedMotion } from '../shared/motion'
+import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
+import {
+  generateDailyPuzzle,
+  localDateKey,
+  type DailyPuzzle,
+} from './daily'
+import {
+  FLASK_HEIGHT,
+  FLASK_LIFT,
+  FLASK_RIM_RADIUS,
+  FOV,
+  VIEW_DIR,
+  fitDistance,
+  layoutFlasks,
+  lookAtTarget,
+  type FlaskSlot,
+} from './framing'
+import {
+  LIQUID_BASE_Y,
+  LAYER_HEIGHT,
+  POTION_PALETTE,
+  createFlaskAssets,
+  createFlaskRig,
+  syncFlaskRig,
+  updatePourStream,
+  type FlaskRig,
+} from './flasks'
+import { LEVELS } from './levels'
+import {
+  addExtraFlask as addExtraFlaskPuzzle,
+  applyPour,
+  canAddExtraFlask as canAddExtraFlaskPuzzle,
+  canPour,
+  createPuzzle,
+  getHint,
+  isFlaskComplete,
+  isSolved,
+  isStuck,
+  restart as restartPuzzle,
+  undo as undoPuzzle,
+  type Difficulty,
+  type Flask,
+  type PourMove,
+  type PuzzleState,
+} from './puzzle'
+import { WORKBENCH_BG_COLOR, createPotionScenery } from './scenery'
+import {
+  playAddFlask,
+  playClear,
+  playCork,
+  playHint,
+  playInvalid,
+  playPour,
+  playSelect,
+  playUndo,
+} from './sound'
+
+interface PourAnim {
+  readonly move: PourMove
+  readonly beforeSrc: Flask
+  readonly beforeDst: Flask
+  readonly nextState: PuzzleState
+  readonly approachPos: THREE.Vector3
+  readonly tiltAngle: number
+  elapsed: number
+  readonly approachDur: number
+  readonly pourDur: number
+  readonly returnDur: number
+}
+
+export type GameMode = 'campaign' | 'daily'
+
+export interface PotionSortGame {
+  readonly stage: Stage3D
+  mode(): GameMode
+  dailyDate(): string
+  dailyLabel(): string
+  level(): number
+  levelName(): string
+  levelDifficulty(): Difficulty
+  state(): PuzzleState
+  selected(): number | null
+  focused(): number | null
+  isAnimating(): boolean
+  isSolved(): boolean
+  isStuck(): boolean
+  extraFlasksUsed(): number
+  canAddExtraFlask(): boolean
+  usedAssist(): boolean
+  activeHint(): PourMove | null
+  hintNotice(): string | null
+  decorativeOffset(): number
+  selectOrPour(index: number): boolean
+  deselect(): void
+  moveFocus(dx: number, dy: number): void
+  activateFocused(): boolean
+  requestHint(): boolean
+  addExtraFlask(): boolean
+  undo(): boolean
+  restart(): void
+  goTo(index: number): void
+  nextLevel(): void
+  restartCampaign(): void
+  enterDaily(dateKey?: string): void
+  enterCampaign(): void
+  pickAtClientPoint(clientX: number, clientY: number): number | null
+  flaskScreenPos(index: number): { x: number; y: number } | null
+  flaskBoundsOnScreen(): boolean
+  onChange(listener: () => void): () => void
+  dispose(): void
+}
+
+const APPROACH_DUR = 0.16
+const RETURN_DUR = 0.16
+const SHAKE_DUR = 0.24
+
+function smoothstep(t: number): number {
+  const c = Math.max(0, Math.min(1, t))
+  return c * c * (3 - 2 * c)
+}
+
+export function createGame(parent: HTMLElement): PotionSortGame {
+  let ready = false
+  const stage = createStage3D({
+    parent,
+    background: WORKBENCH_BG_COLOR,
+    onResize: () => {
+      if (ready) reframe()
+    },
+  })
+  stage.renderer.shadowMap.enabled = true
+  stage.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 250)
+
+  // Every Three.js light on the standalone stage takes its intensity from
+  // `lambertIntensity(...)` so `shared/stage3d_test.ts` stays enforced (#133).
+  scene.add(new THREE.AmbientLight(0xdce6f5, lambertIntensity(0.65)))
+  const keyLight = new THREE.DirectionalLight(0xfff5e4, lambertIntensity(0.95))
+  keyLight.position.set(5, 9, 8)
+  keyLight.castShadow = true
+  keyLight.shadow.mapSize.set(1024, 1024)
+  keyLight.shadow.camera.left = -9
+  keyLight.shadow.camera.right = 9
+  keyLight.shadow.camera.top = 8
+  keyLight.shadow.camera.bottom = -8
+  keyLight.shadow.camera.near = 1
+  keyLight.shadow.camera.far = 28
+  keyLight.shadow.bias = -0.0008
+  scene.add(keyLight)
+  const fillLight = new THREE.DirectionalLight(0x7aa8e8, lambertIntensity(0.35))
+  fillLight.position.set(-6, 4, -5)
+  scene.add(fillLight)
+
+  const scenery = createPotionScenery(scene, stage.renderer)
+  const assets = createFlaskAssets()
+  const rackGroup = new THREE.Group()
+  scene.add(rackGroup)
+
+  const streamGeo = new THREE.CylinderGeometry(0.045, 0.032, 1, 10)
+  const pourStream = new THREE.Mesh(streamGeo, assets.meniscusMats.crimson)
+  pourStream.visible = false
+  scene.add(pourStream)
+
+  let currentMode: GameMode = 'campaign'
+  let levelIdx = 0
+  let scenerySig = ''
+  let puzzleState = createPuzzle(LEVELS[0].flasks)
+  let savedCampaignState: PuzzleState | null = null
+  let savedDailyState: PuzzleState | null = null
+  let savedCampaignAssist = false
+  let savedDailyAssist = false
+  let usedAssistFlag = false
+  let activeDaily: DailyPuzzle | null = null
+  let selectedIdx: number | null = null
+  let focusedIdx: number | null = null
+  let hintMove: PourMove | null = null
+  let noticeText: string | null = null
+  let slots: FlaskSlot[] = []
+  let rigs: FlaskRig[] = []
+  let anim: PourAnim | null = null
+  let shakeIdx: number | null = null
+  let shakeTimer = 0
+  let clockElapsed = 0
+  let currentBob = 0
+  let rafId = 0
+  let lastTime = performance.now()
+  let disposed = false
+
+  const listeners = new Set<() => void>()
+  const raycaster = new THREE.Raycaster()
+  const pointerNdc = new THREE.Vector2()
+
+  function emit() {
+    for (const fn of listeners) fn()
+  }
+
+  function rebuildRigs() {
+    for (const rig of rigs) {
+      rackGroup.remove(rig.group)
+    }
+    rigs = []
+    for (let i = 0; i < puzzleState.flasks.length; i++) {
+      const rig = createFlaskRig(i, assets)
+      rackGroup.add(rig.group)
+      rigs.push(rig)
+    }
+    reframe()
+    syncAllVisuals()
+  }
+
+  function reframe() {
+    const { width, height } = stage.size()
+    if (width <= 0 || height <= 0) return
+    const aspect = width / height
+    const count = puzzleState.flasks.length
+    slots = layoutFlasks(count, aspect)
+
+    for (let i = 0; i < rigs.length && i < slots.length; i++) {
+      const slot = slots[i]
+      rigs[i].group.position.set(slot.x, slot.y, slot.z)
+    }
+
+    const dailyTag = currentMode === 'daily' ? activeDaily?.date ?? '' : ''
+    const sig = `${currentMode}:${dailyTag}:${levelIdx}:${slots.length}:${slots[0]?.rowCount ?? 0}:${slots[0]?.y ?? 0}`
+    if (sig !== scenerySig) {
+      scenerySig = sig
+      if (currentMode === 'daily') {
+        scenery.rebuild(slots, 7, activeDaily?.date ?? 'daily')
+      } else {
+        scenery.rebuild(slots, levelIdx, LEVELS[levelIdx].name)
+      }
+    }
+
+    const dist = fitDistance(count, width, height)
+    const target = lookAtTarget(count, aspect)
+    const dir = new THREE.Vector3(VIEW_DIR.x, VIEW_DIR.y, VIEW_DIR.z).normalize()
+    camera.position.set(
+      target.x + dir.x * dist,
+      target.y + dir.y * dist,
+      target.z + dir.z * dist,
+    )
+    camera.lookAt(target.x, target.y, target.z)
+    camera.updateMatrixWorld()
+  }
+
+  function syncAllVisuals() {
+    const cap = puzzleState.capacity
+    for (let i = 0; i < rigs.length; i++) {
+      const rig = rigs[i]
+      const flask = puzzleState.flasks[i]
+      syncFlaskRig(rig, flask, assets, {
+        complete: isFlaskComplete(flask, cap),
+      })
+      rig.selectRing.visible = selectedIdx === i
+      rig.focusRing.visible = focusedIdx === i
+      rig.hintFromRing.visible = hintMove !== null && hintMove.from === i
+      rig.hintToRing.visible = hintMove !== null && hintMove.to === i
+      if (!anim || anim.move.from !== i) {
+        rig.bodyGroup.position.set(0, selectedIdx === i ? 0.32 : 0, 0)
+        rig.bodyGroup.rotation.set(0, 0, 0)
+      }
+    }
+  }
+
+  ready = true
+  stage.track(camera)
+  rebuildRigs()
+
+  function startPour(from: number, to: number): boolean {
+    const res = applyPour(puzzleState, from, to)
+    if (!res) return false
+
+    selectedIdx = null
+    hintMove = null
+    noticeText = null
+    shakeIdx = null
+    shakeTimer = 0
+    playPour(res.state.flasks[to].length, res.move.count)
+
+    if (prefersReducedMotion()) {
+      puzzleState = res.state
+      pourStream.visible = false
+      syncAllVisuals()
+      if (isSolved(puzzleState)) {
+        playClear()
+        scenery.burstWin(0, 1.5, 0)
+      } else if (isFlaskComplete(puzzleState.flasks[to], puzzleState.capacity)) {
+        playCork()
+        const slot = slots[to]
+        if (slot) {
+          scenery.burstCork(
+            slot.x,
+            slot.y,
+            slot.z,
+            POTION_PALETTE[res.move.color].hex,
+          )
+        }
+      }
+      emit()
+      return true
+    }
+
+    const srcSlot = slots[from]
+    const dstSlot = slots[to]
+    const side = srcSlot.x >= dstSlot.x ? 1 : -1
+    const worldDst = new THREE.Vector3(
+      dstSlot.x + side * 0.94,
+      dstSlot.y + FLASK_HEIGHT + 0.28,
+      dstSlot.z,
+    )
+    const approachLocal = new THREE.Vector3(
+      worldDst.x - srcSlot.x,
+      worldDst.y - srcSlot.y,
+      worldDst.z - srcSlot.z,
+    )
+
+    anim = {
+      move: res.move,
+      beforeSrc: puzzleState.flasks[from],
+      beforeDst: puzzleState.flasks[to],
+      nextState: res.state,
+      approachPos: approachLocal,
+      tiltAngle: side * 1.15,
+      elapsed: 0,
+      approachDur: APPROACH_DUR,
+      pourDur: 0.22 + 0.05 * res.move.count,
+      returnDur: RETURN_DUR,
+    }
+    syncAllVisuals()
+    emit()
+    return true
+  }
+
+  function triggerShake(index: number) {
+    playInvalid()
+    if (prefersReducedMotion()) return
+    shakeIdx = index
+    shakeTimer = SHAKE_DUR
+  }
+
+  function update(dt: number) {
+    clockElapsed += dt
+    const reduced = prefersReducedMotion()
+    scenery.update(dt)
+
+    if (anim !== null) {
+      currentBob = 0
+      anim.elapsed += dt
+      const { move, beforeSrc, beforeDst, nextState, approachPos, tiltAngle } =
+        anim
+      const srcRig = rigs[move.from]
+      const dstRig = rigs[move.to]
+      const srcSlot = slots[move.from]
+      const dstSlot = slots[move.to]
+      const tApproach = anim.approachDur
+      const tPourEnd = tApproach + anim.pourDur
+      const tTotal = tPourEnd + anim.returnDur
+
+      if (anim.elapsed < tApproach) {
+        const u = smoothstep(anim.elapsed / tApproach)
+        srcRig.bodyGroup.position.set(
+          approachPos.x * u,
+          0.32 + (approachPos.y - 0.32) * u,
+          approachPos.z * u,
+        )
+        srcRig.bodyGroup.rotation.z = tiltAngle * 0.2 * u
+        pourStream.visible = false
+      } else if (anim.elapsed < tPourEnd) {
+        const p = Math.min(1, (anim.elapsed - tApproach) / anim.pourDur)
+        srcRig.bodyGroup.position.copy(approachPos)
+        srcRig.bodyGroup.rotation.z = tiltAngle * (0.2 + 0.8 * Math.min(1, p * 2.5))
+
+        const srcTotal = beforeSrc.length - p * move.count
+        const srcVisible =
+          srcTotal <= 1e-4 ? 0 : Math.max(0, Math.ceil(srcTotal - 1e-4))
+        const srcTopScale = srcVisible === 0 ? 0 : srcTotal - (srcVisible - 1)
+        syncFlaskRig(srcRig, beforeSrc, assets, {
+          complete: false,
+          visibleCount: srcVisible,
+          topFillScale: srcTopScale,
+        })
+
+        const afterDst = nextState.flasks[move.to]
+        const dstTotal = beforeDst.length + p * move.count
+        const dstVisible =
+          dstTotal <= 1e-4 ? 0 : Math.ceil(dstTotal - 1e-4)
+        const dstTopScale = dstVisible === 0 ? 0 : dstTotal - (dstVisible - 1)
+        syncFlaskRig(dstRig, afterDst, assets, {
+          complete: false,
+          visibleCount: dstVisible,
+          topFillScale: dstTopScale,
+        })
+
+        const lipWorld = new THREE.Vector3(0, FLASK_HEIGHT, 0)
+        srcRig.bodyGroup.localToWorld(lipWorld)
+        const dstSurface = new THREE.Vector3(
+          dstSlot.x,
+          dstSlot.y + LIQUID_BASE_Y + dstTotal * LAYER_HEIGHT,
+          dstSlot.z,
+        )
+        // Guard against zero-length vectors when lip overlaps surface.
+        if (srcSlot) {
+          updatePourStream(pourStream, lipWorld, dstSurface, move.color, assets)
+        }
+      } else if (anim.elapsed < tTotal) {
+        pourStream.visible = false
+        const u = smoothstep((anim.elapsed - tPourEnd) / anim.returnDur)
+        srcRig.bodyGroup.position.set(
+          approachPos.x * (1 - u),
+          approachPos.y * (1 - u),
+          approachPos.z * (1 - u),
+        )
+        srcRig.bodyGroup.rotation.z = tiltAngle * (1 - u)
+        syncFlaskRig(srcRig, nextState.flasks[move.from], assets, {
+          complete: isFlaskComplete(nextState.flasks[move.from], nextState.capacity),
+        })
+        syncFlaskRig(dstRig, nextState.flasks[move.to], assets, {
+          complete: isFlaskComplete(nextState.flasks[move.to], nextState.capacity),
+        })
+      } else {
+        pourStream.visible = false
+        puzzleState = nextState
+        anim = null
+        syncAllVisuals()
+        if (isSolved(puzzleState)) {
+          playClear()
+          scenery.burstWin(0, 1.5, 0)
+        } else if (
+          isFlaskComplete(
+            puzzleState.flasks[move.to],
+            puzzleState.capacity,
+          )
+        ) {
+          playCork()
+          const slot = slots[move.to]
+          if (slot) {
+            scenery.burstCork(
+              slot.x,
+              slot.y,
+              slot.z,
+              POTION_PALETTE[move.color].hex,
+            )
+          }
+        }
+        emit()
+      }
+    } else {
+      pourStream.visible = false
+      if (selectedIdx !== null && rigs[selectedIdx]) {
+        currentBob = reduced ? 0 : Math.sin(clockElapsed * 3.5) * 0.05
+        rigs[selectedIdx].bodyGroup.position.y = 0.32 + currentBob
+      } else {
+        currentBob = 0
+      }
+
+      if (shakeIdx !== null && rigs[shakeIdx]) {
+        shakeTimer = Math.max(0, shakeTimer - dt)
+        if (shakeTimer === 0 || reduced) {
+          rigs[shakeIdx].bodyGroup.position.x = 0
+          shakeIdx = null
+        } else {
+          const decay = shakeTimer / SHAKE_DUR
+          rigs[shakeIdx].bodyGroup.position.x =
+            Math.sin(shakeTimer * 52) * 0.1 * decay
+        }
+      }
+
+      if (hintMove !== null) {
+        const hintScale = reduced
+          ? 1.22
+          : 1.22 + Math.sin(clockElapsed * 4.5) * 0.08
+        const fromRig = rigs[hintMove.from]
+        const toRig = rigs[hintMove.to]
+        if (fromRig) fromRig.hintFromRing.scale.setScalar(hintScale)
+        if (toRig) toRig.hintToRing.scale.setScalar(hintScale)
+      }
+    }
+  }
+
+  function loop(now: number) {
+    if (disposed) return
+    const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000))
+    lastTime = now
+    update(dt)
+    stage.render(scene, camera)
+    rafId = requestAnimationFrame(loop)
+  }
+  rafId = requestAnimationFrame(loop)
+
+  function selectOrPour(index: number): boolean {
+    if (anim !== null) return false
+    if (index < 0 || index >= puzzleState.flasks.length) return false
+
+    if (selectedIdx === null) {
+      if (puzzleState.flasks[index].length === 0) {
+        triggerShake(index)
+        return false
+      }
+      selectedIdx = index
+      focusedIdx = index
+      playSelect()
+      syncAllVisuals()
+      emit()
+      return true
+    }
+
+    if (selectedIdx === index) {
+      selectedIdx = null
+      syncAllVisuals()
+      emit()
+      return true
+    }
+
+    if (canPour(puzzleState, selectedIdx, index)) {
+      return startPour(selectedIdx, index)
+    }
+
+    triggerShake(index)
+    selectedIdx = null
+    syncAllVisuals()
+    emit()
+    return false
+  }
+
+  function moveFocus(dx: number, dy: number): void {
+    const count = puzzleState.flasks.length
+    if (count === 0 || slots.length === 0) return
+
+    if (focusedIdx === null) {
+      focusedIdx = 0
+      syncAllVisuals()
+      emit()
+      return
+    }
+
+    const cur = slots[focusedIdx]
+    if (!cur) {
+      focusedIdx = 0
+      syncAllVisuals()
+      emit()
+      return
+    }
+
+    if (dy !== 0) {
+      const otherRow = slots.filter((s) => s.row !== cur.row)
+      if (otherRow.length > 0) {
+        let best = otherRow[0]
+        let bestDist = Math.abs(best.x - cur.x)
+        for (const s of otherRow) {
+          const d = Math.abs(s.x - cur.x)
+          if (d < bestDist) {
+            best = s
+            bestDist = d
+          }
+        }
+        focusedIdx = best.index
+        syncAllVisuals()
+        emit()
+        return
+      }
+    }
+
+    if (dx !== 0) {
+      focusedIdx = (focusedIdx + dx + count) % count
+      syncAllVisuals()
+      emit()
+    }
+  }
+
+  function clearMotionState(): void {
+    anim = null
+    pourStream.visible = false
+    shakeIdx = null
+    shakeTimer = 0
+    selectedIdx = null
+    focusedIdx = null
+    hintMove = null
+    noticeText = null
+    scenerySig = ''
+    scenery.clearBursts()
+  }
+
+  function goTo(index: number): void {
+    const clamped = Math.max(0, Math.min(LEVELS.length - 1, index))
+    clearMotionState()
+    currentMode = 'campaign'
+    savedCampaignState = null
+    savedCampaignAssist = false
+    usedAssistFlag = false
+    levelIdx = clamped
+    puzzleState = createPuzzle(LEVELS[clamped].flasks)
+    rebuildRigs()
+    emit()
+  }
+
+  function enterDaily(dateKey?: string): void {
+    const targetDate = dateKey ?? localDateKey()
+    if (currentMode === 'daily' && activeDaily?.date === targetDate) return
+    clearMotionState()
+    if (currentMode === 'campaign') {
+      savedCampaignState = puzzleState
+      savedCampaignAssist = usedAssistFlag
+    }
+    if (activeDaily?.date === targetDate && savedDailyState) {
+      puzzleState = savedDailyState
+      usedAssistFlag = savedDailyAssist
+    } else {
+      activeDaily = generateDailyPuzzle(targetDate)
+      puzzleState = createPuzzle(activeDaily.flasks)
+      savedDailyState = null
+      savedDailyAssist = false
+      usedAssistFlag = false
+    }
+    currentMode = 'daily'
+    rebuildRigs()
+    emit()
+  }
+
+  function enterCampaign(): void {
+    if (currentMode === 'campaign') return
+    clearMotionState()
+    savedDailyState = puzzleState
+    savedDailyAssist = usedAssistFlag
+    currentMode = 'campaign'
+    puzzleState =
+      savedCampaignState ?? createPuzzle(LEVELS[levelIdx].flasks)
+    usedAssistFlag = savedCampaignState ? savedCampaignAssist : false
+    savedCampaignState = null
+    savedCampaignAssist = false
+    rebuildRigs()
+    emit()
+  }
+
+  return {
+    stage,
+    mode: () => currentMode,
+    dailyDate: () => activeDaily?.date ?? localDateKey(),
+    dailyLabel: () => activeDaily?.label ?? '',
+    level: () => levelIdx,
+    levelName: () => LEVELS[levelIdx].name,
+    levelDifficulty: () => LEVELS[levelIdx].difficulty,
+    state: () => puzzleState,
+    selected: () => selectedIdx,
+    focused: () => focusedIdx,
+    isAnimating: () => anim !== null,
+    isSolved: () => isSolved(puzzleState),
+    isStuck: () => isStuck(puzzleState),
+    extraFlasksUsed: () => puzzleState.extraFlasksUsed,
+    canAddExtraFlask: () => canAddExtraFlaskPuzzle(puzzleState),
+    usedAssist: () => usedAssistFlag,
+    activeHint: () => hintMove,
+    hintNotice: () => noticeText,
+    decorativeOffset: () => currentBob,
+    selectOrPour,
+    deselect() {
+      if (anim !== null || selectedIdx === null) return
+      selectedIdx = null
+      syncAllVisuals()
+      emit()
+    },
+    moveFocus,
+    activateFocused() {
+      if (focusedIdx === null) {
+        focusedIdx = 0
+      }
+      return selectOrPour(focusedIdx)
+    },
+    requestHint() {
+      if (anim !== null || isSolved(puzzleState)) return false
+      const res = getHint(puzzleState)
+      if (res.kind === 'solved') {
+        hintMove = null
+        noticeText = null
+        syncAllVisuals()
+        emit()
+        return false
+      }
+      usedAssistFlag = true
+      if (res.kind === 'move') {
+        hintMove = res.move
+        noticeText = null
+        playHint()
+        syncAllVisuals()
+        emit()
+        return true
+      }
+      hintMove = null
+      noticeText =
+        res.undoSteps > 0
+          ? `Dead end — undo ${res.undoSteps} move${res.undoSteps === 1 ? '' : 's'} or add a flask.`
+          : 'No winning path left — try + Flask or Restart.'
+      playInvalid()
+      syncAllVisuals()
+      emit()
+      return false
+    },
+    addExtraFlask() {
+      if (anim !== null) return false
+      const next = addExtraFlaskPuzzle(puzzleState)
+      if (!next) return false
+      puzzleState = next
+      usedAssistFlag = true
+      hintMove = null
+      noticeText = null
+      selectedIdx = null
+      playAddFlask()
+      rebuildRigs()
+      emit()
+      return true
+    },
+    undo() {
+      if (anim !== null || puzzleState.history.length === 0) return false
+      puzzleState = undoPuzzle(puzzleState)
+      selectedIdx = null
+      hintMove = null
+      noticeText = null
+      playUndo()
+      syncAllVisuals()
+      emit()
+      return true
+    },
+    restart() {
+      anim = null
+      pourStream.visible = false
+      shakeIdx = null
+      shakeTimer = 0
+      selectedIdx = null
+      hintMove = null
+      noticeText = null
+      usedAssistFlag = false
+      scenery.clearBursts()
+      puzzleState = restartPuzzle(puzzleState)
+      if (rigs.length !== puzzleState.flasks.length) {
+        rebuildRigs()
+      } else {
+        syncAllVisuals()
+      }
+      emit()
+    },
+    goTo,
+    nextLevel() {
+      if (levelIdx + 1 < LEVELS.length) {
+        goTo(levelIdx + 1)
+      }
+    },
+    restartCampaign() {
+      goTo(0)
+    },
+    enterDaily,
+    enterCampaign,
+    pickAtClientPoint(clientX: number, clientY: number): number | null {
+      const rect = stage.renderer.domElement.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return null
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1
+      raycaster.setFromCamera(pointerNdc, camera)
+      const hits = raycaster.intersectObjects(
+        rigs.map((r) => r.hitMesh),
+        false,
+      )
+      if (hits.length === 0) return null
+      const idx = hits[0].object.userData.flaskIndex
+      return typeof idx === 'number' ? idx : null
+    },
+    flaskScreenPos(index: number): { x: number; y: number } | null {
+      const slot = slots[index]
+      if (!slot) return null
+      const { width, height } = stage.size()
+      const p = new THREE.Vector3(
+        slot.x,
+        slot.y + FLASK_HEIGHT * 0.5,
+        slot.z,
+      ).project(camera)
+      return {
+        x: ((p.x + 1) / 2) * width,
+        y: ((1 - p.y) / 2) * height,
+      }
+    },
+    flaskBoundsOnScreen(): boolean {
+      camera.updateMatrixWorld()
+      const v = new THREE.Vector3()
+      for (const slot of slots) {
+        for (const dx of [-FLASK_RIM_RADIUS, FLASK_RIM_RADIUS]) {
+          for (const dy of [0, FLASK_HEIGHT + FLASK_LIFT]) {
+            for (const dz of [-FLASK_RIM_RADIUS, FLASK_RIM_RADIUS]) {
+              v.set(slot.x + dx, slot.y + dy, slot.z + dz).project(camera)
+              if (
+                v.x < -1 ||
+                v.x > 1 ||
+                v.y < -1 ||
+                v.y > 1 ||
+                v.z < -1 ||
+                v.z > 1
+              ) {
+                return false
+              }
+            }
+          }
+        }
+      }
+      return true
+    },
+    onChange(listener: () => void): () => void {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    dispose() {
+      disposed = true
+      cancelAnimationFrame(rafId)
+      streamGeo.dispose()
+      scenery.dispose()
+      assets.dispose()
+      stage.dispose()
+    },
+  }
+}
