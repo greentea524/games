@@ -6,6 +6,7 @@
 // of a cold run).
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { startDevServer } from '../../qa/harness.mjs'
 
 const PORT = process.env.QA_PORT ?? '5178'
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
@@ -35,22 +36,21 @@ function run(script, env) {
   })
 }
 
-let server
+// `spawn('npm')` fails on Windows, where `npm` is `npm.cmd` — a shell command,
+// not an executable, and Node no longer wraps a batch file for `spawn`
+// (EINVAL). The spawn and its teardown live in `qa/harness.mjs` with that
+// fixed, which is also where the touch, motion, painted and thumbnail suites
+// get their server from.
+let server = { stop() {} }
 let url = process.env.QA_URL
 
 if (!url) {
   url = `http://localhost:${PORT}/games/static/`
   console.log(`starting a dev server on ${PORT}...`)
-  server = spawn('npm', ['run', 'dev', '--', '--port', PORT], {
-    cwd: ROOT,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    // Detached so we can take the whole process group down: npm spawns vite as
-    // a child, and killing npm alone leaves vite holding the port.
-    detached: true,
-  })
+  server = await startDevServer({ port: PORT })
   if (!(await waitForServer(url))) {
     console.error(`the dev server never came up on ${url}`)
-    if (server.pid) process.kill(-server.pid, 'SIGTERM')
+    server.stop()
     process.exit(1)
   }
 }
@@ -64,12 +64,6 @@ failed += await run('./reachability.mjs', env)
 console.log('\n### playthrough ###\n')
 failed += await run('./playthrough.mjs', env)
 
-if (server?.pid) {
-  try {
-    process.kill(-server.pid, 'SIGTERM')
-  } catch {
-    // already gone
-  }
-}
+server.stop()
 
 process.exit(failed ? 1 : 0)

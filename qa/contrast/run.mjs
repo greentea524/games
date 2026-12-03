@@ -14,8 +14,7 @@
 // its own colour and disappears.
 //
 // See qa/contrast/README.md before extending this.
-import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { startDevServer } from '../harness.mjs'
 import { GAMES } from './manifest.mjs'
 import {
   PAGE_HELPERS, SAME_TONE, STRONG_TONE, MIN_STRONG_PIXELS,
@@ -24,36 +23,16 @@ import {
 } from './contrast.mjs'
 
 const PORT = process.env.QA_PORT ?? '5179'
-const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 
-async function waitForServer(url, timeoutMs = 30_000) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try {
-      if ((await fetch(url)).ok) return true
-    } catch {
-      // not up yet
-    }
-    await new Promise((r) => setTimeout(r, 250))
-  }
-  return false
-}
-
-let server
+// `spawn('npm')` fails on Windows, where `npm` is `npm.cmd` — a shell command,
+// not an executable, and Node no longer wraps a batch file for `spawn`
+// (EINVAL). `startDevServer` in `qa/harness.mjs` holds that fix and the
+// teardown, and waits for the server itself, so this file only needs the URL.
+let server = { stop() {} }
 if (!process.env.QA_URL) {
-  const url = `http://localhost:${PORT}/games/`
   console.log(`starting a dev server on ${PORT}...`)
-  server = spawn('npm', ['run', 'dev', '--', '--port', PORT], {
-    cwd: ROOT,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    detached: true,
-  })
-  if (!(await waitForServer(url))) {
-    console.error(`the dev server never came up on ${url}`)
-    if (server.pid) process.kill(-server.pid, 'SIGTERM')
-    process.exit(1)
-  }
-  process.env.QA_URL = url
+  server = await startDevServer({ port: PORT })
+  process.env.QA_URL = server.url
 }
 
 // Imported *after* QA_URL is set, deliberately. driver.mjs resolves its base
@@ -450,13 +429,7 @@ for (const entry of GAMES) {
   await t.browser.close()
 }
 
-if (server?.pid) {
-  try {
-    process.kill(-server.pid, 'SIGTERM')
-  } catch {
-    // already gone
-  }
-}
+server.stop()
 
 console.log(allOk ? '\nALL CONTRAST CHECKS PASS' : '\nFAILURES ABOVE')
 process.exit(allOk ? 0 : 1)
