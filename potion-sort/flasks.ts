@@ -485,6 +485,7 @@ export function syncFlaskRig(
   if (count > 0 && topColor && totalLiquidHeight > 0.02) {
     rig.meniscusMesh.material = assets.meniscusMats[topColor]
     rig.meniscusMesh.position.y = LIQUID_BASE_Y + totalLiquidHeight + 0.002
+    rig.meniscusMesh.scale.setScalar(1)
     rig.meniscusMesh.visible = true
   } else {
     rig.meniscusMesh.visible = false
@@ -493,22 +494,299 @@ export function syncFlaskRig(
   rig.corkMesh.visible = options.complete
 }
 
-/** Smoothly interpolates `streamMesh` between two world-space endpoints. */
-export function updatePourStream(
-  stream: THREE.Mesh,
-  from: THREE.Vector3,
-  to: THREE.Vector3,
-  color: PotionColor,
-  assets: FlaskAssets,
-): void {
-  stream.material = assets.meniscusMats[color]
-  const delta = new THREE.Vector3().subVectors(to, from)
-  const len = Math.max(0.05, delta.length())
-  stream.position.copy(from).addScaledVector(delta, 0.5)
-  stream.scale.set(1, len, 1)
-  stream.quaternion.setFromUnitVectors(
-    new THREE.Vector3(0, 1, 0),
-    delta.normalize(),
+export interface PourEffectsRig {
+  readonly group: THREE.Group
+  updateStream(opts: {
+    readonly from: THREE.Vector3
+    readonly to: THREE.Vector3
+    readonly color: PotionColor
+    readonly headT: number
+    readonly tailT: number
+    readonly flowScale: number
+    readonly time: number
+    readonly dt: number
+  }): void
+  tickIdle(dt: number): void
+  reset(): void
+  dispose(): void
+}
+
+interface SplashDroplet {
+  readonly mesh: THREE.Mesh
+  active: boolean
+  vx: number
+  vy: number
+  vz: number
+  life: number
+  maxLife: number
+  centerX: number
+  centerZ: number
+  floorY: number
+}
+
+const STREAM_SEGMENTS = 14
+const STREAM_RADIAL = 10
+const DROPLET_COUNT = 10
+const GRAVITY = -9.5
+
+/**
+ * Reusable zero-allocation ballistic liquid stream, impact ripple ring, and
+ * confined splash-droplet pool for pour animations.
+ */
+export function createPourEffects(assets: FlaskAssets): PourEffectsRig {
+  const group = new THREE.Group()
+
+  const vertCount = (STREAM_SEGMENTS + 1) * STREAM_RADIAL
+  const positions = new Float32Array(vertCount * 3)
+  const indices: number[] = []
+  for (let i = 0; i < STREAM_SEGMENTS; i++) {
+    for (let j = 0; j < STREAM_RADIAL; j++) {
+      const nextJ = (j + 1) % STREAM_RADIAL
+      const a = i * STREAM_RADIAL + j
+      const b = i * STREAM_RADIAL + nextJ
+      const c = (i + 1) * STREAM_RADIAL + j
+      const d = (i + 1) * STREAM_RADIAL + nextJ
+      indices.push(a, c, b, b, c, d)
+    }
+  }
+
+  const streamGeo = new THREE.BufferGeometry()
+  const posAttr = new THREE.BufferAttribute(positions, 3)
+  posAttr.setUsage(THREE.DynamicDrawUsage)
+  streamGeo.setAttribute('position', posAttr)
+  streamGeo.setIndex(indices)
+
+  const streamMesh = new THREE.Mesh(streamGeo, assets.meniscusMats.crimson)
+  streamMesh.castShadow = true
+  streamMesh.visible = false
+  streamMesh.frustumCulled = false
+  group.add(streamMesh)
+
+  const rippleGeo = new THREE.RingGeometry(0.08, 0.24, 24)
+  rippleGeo.rotateX(-Math.PI / 2)
+  const rippleMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+  const rippleMesh = new THREE.Mesh(rippleGeo, rippleMat)
+  rippleMesh.visible = false
+  group.add(rippleMesh)
+
+  const dropGeo = new THREE.SphereGeometry(0.036, 8, 6)
+  const droplets: SplashDroplet[] = []
+  for (let i = 0; i < DROPLET_COUNT; i++) {
+    const mesh = new THREE.Mesh(dropGeo, assets.meniscusMats.crimson)
+    mesh.visible = false
+    group.add(mesh)
+    droplets.push({
+      mesh,
+      active: false,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      life: 0,
+      maxLife: 0.35,
+      centerX: 0,
+      centerZ: 0,
+      floorY: 0,
+    })
+  }
+
+  const ringPoints: THREE.Vector3[] = Array.from(
+    { length: STREAM_SEGMENTS + 1 },
+    () => new THREE.Vector3(),
   )
-  stream.visible = true
+  const tangent = new THREE.Vector3()
+  const normal = new THREE.Vector3()
+  const binormal = new THREE.Vector3()
+  const fallbackRef = new THREE.Vector3()
+  const tintWhite = new THREE.Color(0xffffff)
+  const maxSplashRadius = FLASK_RADIUS * 0.68
+  let spawnTimer = 0
+  let dropletSeed = 1
+
+  function nextRand(): number {
+    dropletSeed = (dropletSeed * 1664525 + 1013904223) >>> 0
+    return dropletSeed / 4294967296
+  }
+
+  function stepDroplets(dt: number): void {
+    const clampedDt = Math.min(0.05, Math.max(0, dt))
+    if (clampedDt <= 0) return
+    for (const d of droplets) {
+      if (!d.active) continue
+      d.life += clampedDt
+      d.vy += GRAVITY * clampedDt
+      const p = d.mesh.position
+      p.x += d.vx * clampedDt
+      p.y += d.vy * clampedDt
+      p.z += d.vz * clampedDt
+
+      const dx = p.x - d.centerX
+      const dz = p.z - d.centerZ
+      const distSq = dx * dx + dz * dz
+      if (distSq > maxSplashRadius * maxSplashRadius) {
+        const dist = Math.sqrt(distSq)
+        p.x = d.centerX + (dx / dist) * maxSplashRadius
+        p.z = d.centerZ + (dz / dist) * maxSplashRadius
+        d.vx *= -0.35
+        d.vz *= -0.35
+      }
+
+      if (d.life >= d.maxLife || p.y < d.floorY) {
+        d.active = false
+        d.mesh.visible = false
+      }
+    }
+  }
+
+  function spawnDroplet(to: THREE.Vector3, color: PotionColor): void {
+    const slot = droplets.find((d) => !d.active)
+    if (!slot) return
+    const angle = nextRand() * Math.PI * 2
+    const radialSpeed = 0.45 + nextRand() * 0.5
+    slot.active = true
+    slot.life = 0
+    slot.maxLife = 0.24 + nextRand() * 0.14
+    slot.centerX = to.x
+    slot.centerZ = to.z
+    slot.floorY = to.y - 0.02
+    slot.vx = Math.cos(angle) * radialSpeed
+    slot.vy = 1.65 + nextRand() * 1.1
+    slot.vz = Math.sin(angle) * radialSpeed
+    slot.mesh.material = assets.meniscusMats[color]
+    slot.mesh.position.set(
+      to.x + Math.cos(angle) * 0.04,
+      to.y + 0.02,
+      to.z + Math.sin(angle) * 0.04,
+    )
+    const s = 0.75 + nextRand() * 0.45
+    slot.mesh.scale.setScalar(s)
+    slot.mesh.visible = true
+  }
+
+  return {
+    group,
+    updateStream({ from, to, color, headT, tailT, flowScale, time, dt }) {
+      const clampedTail = Math.max(0, Math.min(1, tailT))
+      const clampedHead = Math.max(0, Math.min(1, headT))
+
+      if (clampedHead <= clampedTail + 0.015 || flowScale <= 0.02) {
+        streamMesh.visible = false
+        rippleMesh.visible = false
+        stepDroplets(dt)
+        return
+      }
+
+      for (let i = 0; i <= STREAM_SEGMENTS; i++) {
+        const u = clampedTail + (clampedHead - clampedTail) * (i / STREAM_SEGMENTS)
+        const hx = 1 - Math.pow(1 - u, 1.65)
+        const hy = Math.pow(u, 1.85)
+        ringPoints[i].set(
+          from.x + (to.x - from.x) * hx,
+          from.y + (to.y - from.y) * hy,
+          from.z + (to.z - from.z) * hx,
+        )
+      }
+
+      for (let i = 0; i <= STREAM_SEGMENTS; i++) {
+        const prev = ringPoints[Math.max(0, i - 1)]
+        const next = ringPoints[Math.min(STREAM_SEGMENTS, i + 1)]
+        tangent.subVectors(next, prev)
+        if (tangent.lengthSq() < 1e-8) {
+          tangent.set(0, -1, 0)
+        } else {
+          tangent.normalize()
+        }
+
+        if (i === 0) {
+          fallbackRef.set(
+            Math.abs(tangent.y) < 0.94 ? 0 : 1,
+            Math.abs(tangent.y) < 0.94 ? 1 : 0,
+            0,
+          )
+          normal.crossVectors(fallbackRef, tangent).normalize()
+        } else {
+          // Parallel transport along the curve prevents sudden frame twists.
+          normal.addScaledVector(tangent, -normal.dot(tangent))
+          if (normal.lengthSq() < 1e-8) {
+            fallbackRef.set(
+              Math.abs(tangent.y) < 0.94 ? 0 : 1,
+              Math.abs(tangent.y) < 0.94 ? 1 : 0,
+              0,
+            )
+            normal.crossVectors(fallbackRef, tangent)
+          }
+          normal.normalize()
+        }
+        binormal.crossVectors(tangent, normal).normalize()
+
+        const u = clampedTail + (clampedHead - clampedTail) * (i / STREAM_SEGMENTS)
+        let r = (0.068 - 0.024 * u) * flowScale
+        r *= 1 + 0.08 * Math.sin(u * 14 - time * 28)
+        if (i === 0 && clampedTail > 0.02) r *= 0.65
+        if (i === STREAM_SEGMENTS && clampedHead < 0.98) r *= 0.65
+
+        const center = ringPoints[i]
+        for (let j = 0; j < STREAM_RADIAL; j++) {
+          const angle = (j / STREAM_RADIAL) * Math.PI * 2
+          const ca = Math.cos(angle)
+          const sa = Math.sin(angle)
+          const idx = (i * STREAM_RADIAL + j) * 3
+          positions[idx] = center.x + (normal.x * ca + binormal.x * sa) * r
+          positions[idx + 1] = center.y + (normal.y * ca + binormal.y * sa) * r
+          positions[idx + 2] = center.z + (normal.z * ca + binormal.z * sa) * r
+        }
+      }
+
+      posAttr.needsUpdate = true
+      streamGeo.computeVertexNormals()
+      streamMesh.material = assets.meniscusMats[color]
+      streamMesh.visible = true
+
+      if (clampedHead >= 0.92 && clampedTail < 0.95) {
+        const phase = (time * 3.8) % 1
+        rippleMesh.position.set(to.x, to.y + 0.018, to.z)
+        rippleMesh.scale.setScalar(0.55 + phase * 0.9)
+        rippleMat.color
+          .setHex(POTION_PALETTE[color].hex)
+          .lerp(tintWhite, 0.45)
+        rippleMat.opacity = (1 - phase) * 0.65
+        rippleMesh.visible = true
+
+        spawnTimer += dt
+        if (spawnTimer >= 0.026) {
+          spawnTimer %= 0.026
+          spawnDroplet(to, color)
+        }
+      } else {
+        rippleMesh.visible = false
+      }
+
+      stepDroplets(dt)
+    },
+    tickIdle(dt) {
+      streamMesh.visible = false
+      rippleMesh.visible = false
+      stepDroplets(dt)
+    },
+    reset() {
+      streamMesh.visible = false
+      rippleMesh.visible = false
+      spawnTimer = 0
+      for (const d of droplets) {
+        d.active = false
+        d.mesh.visible = false
+      }
+    },
+    dispose() {
+      streamGeo.dispose()
+      rippleGeo.dispose()
+      rippleMat.dispose()
+      dropGeo.dispose()
+    },
+  }
 }

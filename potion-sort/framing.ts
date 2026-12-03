@@ -10,9 +10,9 @@ export const FLASK_RADIUS = 0.42
 export const FLASK_RIM_RADIUS = 0.48
 export const FLASK_HEIGHT = 2.4
 export const FLASK_LIFT = 0.72
-export const FLASK_SPACING_X = 1.38
+export const FLASK_SPACING_X = 1.52
 export const ROW_SPACING_Z = 1.95
-export const ROW_STEP_Y = 0.48
+export const ROW_STEP_Y = 0.62
 
 /** Camera looks down slightly from the front so back rows read cleanly over front rows. */
 export const VIEW_DIR = { x: 0, y: 0.42, z: 1.0 }
@@ -82,13 +82,16 @@ export function layoutFlasks(count: number, aspect: number): FlaskSlot[] {
 
   const backCount = Math.ceil(count / 2)
   const frontCount = count - backCount
+  // Even splits have equal row sizes, so offset them oppositely by +/-0.25 slot
+  // width to place every back flask cleanly in the gap between front flasks.
+  const stagger = backCount === frontCount ? FLASK_SPACING_X * 0.25 : 0
   for (let col = 0; col < backCount; col++) {
     slots.push({
       index: col,
       row: 0,
       col,
       rowCount: backCount,
-      x: (col - (backCount - 1) / 2) * FLASK_SPACING_X,
+      x: (col - (backCount - 1) / 2) * FLASK_SPACING_X - stagger,
       y: ROW_STEP_Y,
       z: -ROW_SPACING_Z / 2,
     })
@@ -99,7 +102,7 @@ export function layoutFlasks(count: number, aspect: number): FlaskSlot[] {
       row: 1,
       col,
       rowCount: frontCount,
-      x: (col - (frontCount - 1) / 2) * FLASK_SPACING_X,
+      x: (col - (frontCount - 1) / 2) * FLASK_SPACING_X + stagger,
       y: 0,
       z: ROW_SPACING_Z / 2,
     })

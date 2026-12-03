@@ -27,12 +27,13 @@ import {
   POTION_PALETTE,
   createFlaskAssets,
   createFlaskRig,
+  createPourEffects,
   syncFlaskRig,
-  updatePourStream,
   type FlaskRig,
 } from './flasks'
 import { LEVELS } from './levels'
 import {
+  FLASK_CAPACITY,
   addExtraFlask as addExtraFlaskPuzzle,
   applyPour,
   canAddExtraFlask as canAddExtraFlaskPuzzle,
@@ -66,8 +67,11 @@ interface PourAnim {
   readonly beforeSrc: Flask
   readonly beforeDst: Flask
   readonly nextState: PuzzleState
-  readonly approachPos: THREE.Vector3
-  readonly tiltAngle: number
+  readonly side: number
+  readonly startTilt: number
+  readonly endTilt: number
+  readonly targetLipWorld: THREE.Vector3
+  soundPlayed: boolean
   elapsed: number
   readonly approachDur: number
   readonly pourDur: number
@@ -116,13 +120,41 @@ export interface PotionSortGame {
   dispose(): void
 }
 
-const APPROACH_DUR = 0.16
-const RETURN_DUR = 0.16
+const APPROACH_DUR = 0.22
+const RETURN_DUR = 0.20
 const SHAKE_DUR = 0.24
 
+function clamp01(t: number): number {
+  return Math.max(0, Math.min(1, t))
+}
+
 function smoothstep(t: number): number {
-  const c = Math.max(0, Math.min(1, t))
+  const c = clamp01(t)
   return c * c * (3 - 2 * c)
+}
+
+/**
+ * Computes `bodyGroup.position` so the tilted flask's pouring lip stays pinned
+ * at `targetLipWorld`, pivoting around the rim instead of overshooting past
+ * the destination mouth.
+ */
+function lipPivotBodyLocal(
+  srcSlot: FlaskSlot,
+  targetLipWorld: THREE.Vector3,
+  side: number,
+  tiltAngle: number,
+): THREE.Vector3 {
+  const lipLocalX = -side * FLASK_RIM_RADIUS
+  const theta = side * tiltAngle
+  const c = Math.cos(theta)
+  const s = Math.sin(theta)
+  const rotX = lipLocalX * c - FLASK_HEIGHT * s
+  const rotY = lipLocalX * s + FLASK_HEIGHT * c
+  return new THREE.Vector3(
+    targetLipWorld.x - srcSlot.x - rotX,
+    targetLipWorld.y - srcSlot.y - rotY,
+    targetLipWorld.z - srcSlot.z,
+  )
 }
 
 export function createGame(parent: HTMLElement): PotionSortGame {
@@ -164,10 +196,8 @@ export function createGame(parent: HTMLElement): PotionSortGame {
   const rackGroup = new THREE.Group()
   scene.add(rackGroup)
 
-  const streamGeo = new THREE.CylinderGeometry(0.045, 0.032, 1, 10)
-  const pourStream = new THREE.Mesh(streamGeo, assets.meniscusMats.crimson)
-  pourStream.visible = false
-  scene.add(pourStream)
+  const pourFx = createPourEffects(assets)
+  scene.add(pourFx.group)
 
   let currentMode: GameMode = 'campaign'
   let levelIdx = 0
@@ -283,11 +313,11 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     noticeText = null
     shakeIdx = null
     shakeTimer = 0
-    playPour(res.state.flasks[to].length, res.move.count)
 
     if (prefersReducedMotion()) {
+      playPour(res.state.flasks[to].length, res.move.count)
       puzzleState = res.state
-      pourStream.visible = false
+      pourFx.reset()
       syncAllVisuals()
       if (isSolved(puzzleState)) {
         playClear()
@@ -311,15 +341,15 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     const srcSlot = slots[from]
     const dstSlot = slots[to]
     const side = srcSlot.x >= dstSlot.x ? 1 : -1
-    const worldDst = new THREE.Vector3(
-      dstSlot.x + side * 0.94,
-      dstSlot.y + FLASK_HEIGHT + 0.28,
-      dstSlot.z,
+    const startTilt = 0.72 + (FLASK_CAPACITY - puzzleState.flasks[from].length) * 0.13
+    const endTilt = Math.min(
+      1.58,
+      startTilt + 0.16 + res.move.count * 0.14,
     )
-    const approachLocal = new THREE.Vector3(
-      worldDst.x - srcSlot.x,
-      worldDst.y - srcSlot.y,
-      worldDst.z - srcSlot.z,
+    const targetLipWorld = new THREE.Vector3(
+      dstSlot.x + side * 0.24,
+      dstSlot.y + FLASK_HEIGHT + 0.42,
+      dstSlot.z,
     )
 
     anim = {
@@ -327,11 +357,14 @@ export function createGame(parent: HTMLElement): PotionSortGame {
       beforeSrc: puzzleState.flasks[from],
       beforeDst: puzzleState.flasks[to],
       nextState: res.state,
-      approachPos: approachLocal,
-      tiltAngle: side * 1.15,
+      side,
+      startTilt,
+      endTilt,
+      targetLipWorld,
+      soundPlayed: false,
       elapsed: 0,
       approachDur: APPROACH_DUR,
-      pourDur: 0.22 + 0.05 * res.move.count,
+      pourDur: 0.34 + 0.09 * res.move.count,
       returnDur: RETURN_DUR,
     }
     syncAllVisuals()
@@ -354,8 +387,16 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     if (anim !== null) {
       currentBob = 0
       anim.elapsed += dt
-      const { move, beforeSrc, beforeDst, nextState, approachPos, tiltAngle } =
-        anim
+      const {
+        move,
+        beforeSrc,
+        beforeDst,
+        nextState,
+        side,
+        startTilt,
+        endTilt,
+        targetLipWorld,
+      } = anim
       const srcRig = rigs[move.from]
       const dstRig = rigs[move.to]
       const srcSlot = slots[move.from]
@@ -366,19 +407,40 @@ export function createGame(parent: HTMLElement): PotionSortGame {
 
       if (anim.elapsed < tApproach) {
         const u = smoothstep(anim.elapsed / tApproach)
+        const curTilt = startTilt * 0.45 * u
+        const endPos = lipPivotBodyLocal(srcSlot, targetLipWorld, side, curTilt)
+        const arcLift = Math.sin(u * Math.PI) * 0.55
         srcRig.bodyGroup.position.set(
-          approachPos.x * u,
-          0.32 + (approachPos.y - 0.32) * u,
-          approachPos.z * u,
+          endPos.x * u,
+          0.32 + (endPos.y - 0.32) * u + arcLift,
+          endPos.z * u,
         )
-        srcRig.bodyGroup.rotation.z = tiltAngle * 0.2 * u
-        pourStream.visible = false
+        srcRig.bodyGroup.rotation.z = side * curTilt
+        pourFx.tickIdle(dt)
       } else if (anim.elapsed < tPourEnd) {
-        const p = Math.min(1, (anim.elapsed - tApproach) / anim.pourDur)
-        srcRig.bodyGroup.position.copy(approachPos)
-        srcRig.bodyGroup.rotation.z = tiltAngle * (0.2 + 0.8 * Math.min(1, p * 2.5))
+        const p = clamp01((anim.elapsed - tApproach) / anim.pourDur)
+        let curTilt: number
+        if (p < 0.12) {
+          curTilt = startTilt * (0.45 + 0.55 * smoothstep(p / 0.12))
+        } else if (p < 0.92) {
+          curTilt =
+            startTilt + (endTilt - startTilt) * smoothstep((p - 0.12) / 0.8)
+        } else {
+          curTilt =
+            endTilt - (endTilt - startTilt) * 0.15 * smoothstep((p - 0.92) / 0.08)
+        }
 
-        const srcTotal = beforeSrc.length - p * move.count
+        const bodyPos = lipPivotBodyLocal(
+          srcSlot,
+          targetLipWorld,
+          side,
+          curTilt,
+        )
+        srcRig.bodyGroup.position.copy(bodyPos)
+        srcRig.bodyGroup.rotation.z = side * curTilt
+
+        const srcFlow = smoothstep((p - 0.08) / 0.8)
+        const srcTotal = beforeSrc.length - srcFlow * move.count
         const srcVisible =
           srcTotal <= 1e-4 ? 0 : Math.max(0, Math.ceil(srcTotal - 1e-4))
         const srcTopScale = srcVisible === 0 ? 0 : srcTotal - (srcVisible - 1)
@@ -389,7 +451,8 @@ export function createGame(parent: HTMLElement): PotionSortGame {
         })
 
         const afterDst = nextState.flasks[move.to]
-        const dstTotal = beforeDst.length + p * move.count
+        const dstFlow = smoothstep((p - 0.16) / 0.8)
+        const dstTotal = beforeDst.length + dstFlow * move.count
         const dstVisible =
           dstTotal <= 1e-4 ? 0 : Math.ceil(dstTotal - 1e-4)
         const dstTopScale = dstVisible === 0 ? 0 : dstTotal - (dstVisible - 1)
@@ -398,27 +461,62 @@ export function createGame(parent: HTMLElement): PotionSortGame {
           visibleCount: dstVisible,
           topFillScale: dstTopScale,
         })
+        if (dstFlow > 0 && dstFlow < 1 && dstRig.meniscusMesh.visible) {
+          const ripple = Math.sin(clockElapsed * 24) * 0.04
+          dstRig.meniscusMesh.scale.set(1 + ripple, 1 + ripple, 1)
+        }
 
-        const lipWorld = new THREE.Vector3(0, FLASK_HEIGHT, 0)
+        const lipWorld = new THREE.Vector3(
+          -side * FLASK_RIM_RADIUS,
+          FLASK_HEIGHT,
+          0,
+        )
         srcRig.bodyGroup.localToWorld(lipWorld)
         const dstSurface = new THREE.Vector3(
           dstSlot.x,
           dstSlot.y + LIQUID_BASE_Y + dstTotal * LAYER_HEIGHT,
           dstSlot.z,
         )
-        // Guard against zero-length vectors when lip overlaps surface.
+        const headT = clamp01((p - 0.08) / 0.1)
+        const tailT = clamp01((p - 0.88) / 0.12)
+        const flowScale =
+          p < 0.12
+            ? smoothstep(p / 0.12)
+            : tailT > 0
+              ? Math.max(0.25, 1 - tailT * 0.75)
+              : 1
+        if (headT >= 0.85 && !anim.soundPlayed) {
+          anim.soundPlayed = true
+          playPour(nextState.flasks[move.to].length, move.count)
+        }
         if (srcSlot) {
-          updatePourStream(pourStream, lipWorld, dstSurface, move.color, assets)
+          pourFx.updateStream({
+            from: lipWorld,
+            to: dstSurface,
+            color: move.color,
+            headT,
+            tailT,
+            flowScale,
+            time: clockElapsed,
+            dt,
+          })
         }
       } else if (anim.elapsed < tTotal) {
-        pourStream.visible = false
+        pourFx.tickIdle(dt)
         const u = smoothstep((anim.elapsed - tPourEnd) / anim.returnDur)
-        srcRig.bodyGroup.position.set(
-          approachPos.x * (1 - u),
-          approachPos.y * (1 - u),
-          approachPos.z * (1 - u),
+        const returnTilt = endTilt - (endTilt - startTilt) * 0.15
+        const startPos = lipPivotBodyLocal(
+          srcSlot,
+          targetLipWorld,
+          side,
+          returnTilt,
         )
-        srcRig.bodyGroup.rotation.z = tiltAngle * (1 - u)
+        srcRig.bodyGroup.position.set(
+          startPos.x * (1 - u),
+          startPos.y * (1 - u) + Math.sin(u * Math.PI) * 0.25,
+          startPos.z * (1 - u),
+        )
+        srcRig.bodyGroup.rotation.z = side * returnTilt * (1 - u)
         syncFlaskRig(srcRig, nextState.flasks[move.from], assets, {
           complete: isFlaskComplete(nextState.flasks[move.from], nextState.capacity),
         })
@@ -426,7 +524,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
           complete: isFlaskComplete(nextState.flasks[move.to], nextState.capacity),
         })
       } else {
-        pourStream.visible = false
+        pourFx.tickIdle(dt)
         puzzleState = nextState
         anim = null
         syncAllVisuals()
@@ -453,7 +551,11 @@ export function createGame(parent: HTMLElement): PotionSortGame {
         emit()
       }
     } else {
-      pourStream.visible = false
+      if (reduced) {
+        pourFx.reset()
+      } else {
+        pourFx.tickIdle(dt)
+      }
       if (selectedIdx !== null && rigs[selectedIdx]) {
         currentBob = reduced ? 0 : Math.sin(clockElapsed * 3.5) * 0.05
         rigs[selectedIdx].bodyGroup.position.y = 0.32 + currentBob
@@ -577,7 +679,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
 
   function clearMotionState(): void {
     anim = null
-    pourStream.visible = false
+    pourFx.reset()
     shakeIdx = null
     shakeTimer = 0
     selectedIdx = null
@@ -729,7 +831,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     },
     restart() {
       anim = null
-      pourStream.visible = false
+      pourFx.reset()
       shakeIdx = null
       shakeTimer = 0
       selectedIdx = null
@@ -817,7 +919,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     dispose() {
       disposed = true
       cancelAnimationFrame(rafId)
-      streamGeo.dispose()
+      pourFx.dispose()
       scenery.dispose()
       assets.dispose()
       stage.dispose()

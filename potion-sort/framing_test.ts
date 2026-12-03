@@ -4,6 +4,7 @@
  *   npx tsx potion-sort/framing_test.ts
  */
 import {
+  FLASK_SPACING_X,
   fitDistance,
   fits,
   layoutFlasks,
@@ -67,6 +68,49 @@ for (const [label, w, h] of SCREENS) {
     Math.abs(center.x) < 1e-9 &&
       Math.abs(center.y) < 1e-9 &&
       Math.abs(slots.reduce((s, slot) => s + slot.x, 0)) < 1e-9,
+  )
+}
+
+{
+  // Back-row flasks sit inside the horizontal gaps of the front row on both
+  // portrait and landscape viewports.
+  const minOffsetFor = (
+    rows: { back: number[]; front: number[] },
+  ): number => {
+    let minDx = Infinity
+    for (const bx of rows.back) {
+      for (const fx of rows.front) {
+        minDx = Math.min(minDx, Math.abs(bx - fx))
+      }
+    }
+    return minDx
+  }
+
+  let worstGap = Infinity
+  for (const aspect of [390 / 844, 1280 / 800]) {
+    for (const count of [6, 7, 8, 9, 10, 11]) {
+      const slots = layoutFlasks(count, aspect)
+      const back = slots.filter((s) => s.row === 0).map((s) => s.x)
+      const front = slots.filter((s) => s.row === 1).map((s) => s.x)
+      if (front.length > 0) {
+        worstGap = Math.min(worstGap, minOffsetFor({ back, front }))
+      }
+    }
+  }
+  check(
+    'two-row back flasks align in front-row horizontal gaps (>= 0.49 slot pitch)',
+    worstGap >= FLASK_SPACING_X * 0.49,
+    `min horizontal offset ${worstGap.toFixed(3)} vs half-pitch ${(FLASK_SPACING_X * 0.5).toFixed(3)}`,
+  )
+
+  // Control: an unstaggered equal-row 8-flask layout lines back directly behind front.
+  const unstaggered = {
+    back: [0, 1, 2, 3].map((c) => (c - 1.5) * FLASK_SPACING_X),
+    front: [0, 1, 2, 3].map((c) => (c - 1.5) * FLASK_SPACING_X),
+  }
+  check(
+    'control: unstaggered equal rows have zero horizontal gap offset',
+    minOffsetFor(unstaggered) === 0,
   )
 }
 

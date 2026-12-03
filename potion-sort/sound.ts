@@ -93,7 +93,9 @@ export function playPour(fillAfter: number, count: number): void {
   for (let i = 0; i < layers; i++) {
     const level = Math.max(1, fillAfter - layers + i + 1)
     const base = 260 + level * 75
-    tone(base, base + 110, 95, 'sine', 0.14, i * 0.075)
+    const delay = i * 0.085
+    tone(base, base + 120, 105, 'sine', 0.14, delay)
+    tone(base * 0.5, base * 0.5 + 65, 85, 'triangle', 0.06, delay)
   }
 }
 
