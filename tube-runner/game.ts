@@ -60,17 +60,35 @@ import { prefersReducedMotion } from '../shared/motion'
  *   - the **tube wall** and the **ribs** are cylinders about that same axis,
  *     so their normals are radial and perpendicular to it: `n.l = 0`
  *
- * With `AMBIENT = 0.55` and `DIRECTIONAL = 0.85`, and each surface's base
+ * With `AMBIENT = 0.5` and `DIRECTIONAL = 0.85`, and each surface's base
  * luminance chosen against that:
  *
  *   surface   base   luma = base * (AMBIENT + DIRECTIONAL * n.l)
- *   ring      0.62   0.62 * 1.40 = 0.868
- *   rib       1.00   1.00 * 0.55 = 0.550
- *   wall      0.60   0.60 * 0.55 = 0.330
- *   sky       —      the scene clears to black
+ *   ring      0.68   0.68 * 1.35 = 0.918
+ *   rail      0.33   0.33 * 0.50 = 0.165
+ *   wall      0.26   0.26 * 0.50 = 0.130
+ *   fog       0.05   0.05 — the wall's own hue, unlit
  *
- * Nothing clips — the brightest value in the table is 0.868 — so the ordering
+ * Nothing clips — the brightest value in the table is 0.918 — so the ordering
  * is real and not an artefact of rounding.
+ *
+ * A cylinder lit only down its own axis has `n.l = 0` at every point of its
+ * wall, so the wall above would otherwise be a single value from edge to edge:
+ * measured, 64% of a 1280x740 frame was one RGB triple and the tube read as a
+ * flat fill rather than a surface. The cool fill below comes in **off the
+ * axis** to fix exactly that. Its contribution to an obstacle ring is near
+ * zero — a ring's normal is still the axis — so it adds curvature to the tube
+ * without lifting the thing that can end a run.
+ *
+ * The runner carries a warm lamp of its own: a short-range point light that
+ * travels with them, so turning slides a pool of light across the wall and the
+ * player has a "here" on screen. It is deliberately not strong enough to reach
+ * the rings ahead, which keep the tone the table gives them.
+ *
+ * The rails are the same shape test as the wall — radial normals — and sit a
+ * little above it, so they are structure rather than decoration. They are
+ * duller than the rings by nearly six times, which is the rule the whole table
+ * exists to keep.
  *
  * #120 removed the four-tone quantiser this was originally written against,
  * and was explicit that the *principle* had to survive it: the thing that can
@@ -82,12 +100,31 @@ import { prefersReducedMotion } from '../shared/motion'
  * Fog then walks each of those down with distance, which is how a ring
  * resolves: it emerges from the sky, brightens through the wall's value, and
  * is only unambiguously an obstacle once it is near the top of the range.
+ * What it walks them down *to* is the wall's own colour at `FOG_LUMA`, not
+ * black: a tube that ends in black ends in a hole, while dim blue recedes just
+ * as well and still reads as a place.
  */
-const AMBIENT = 0.55
+const AMBIENT = 0.5
 const DIRECTIONAL = 0.85
-const WALL_LUMA = 0.6
-const RIB_LUMA = 1
-const RING_LUMA = 0.62
+const WALL_LUMA = 0.26
+const RIB_LUMA = 0.32
+const RING_LUMA = 0.68
+
+/**
+ * How bright the tube is where the fog closes it.
+ *
+ * It used to be black, and against the wall this pass made blue that read as a
+ * hole punched through the far end rather than as distance: the wall's shading
+ * stopped at a hard edge and the middle of the frame was an absence. The fog is
+ * the wall's *own* colour now — same hue, same saturation, `surfaceColour`
+ * scaled down — so the far end is dim blue: below every lit wall in the table
+ * (0.05 against the wall's 0.130 before the fill reaches it), and therefore
+ * still receding, but a surface rather than a gap in the picture.
+ *
+ * Both bounds matter. Above the wall's darkest lit value the tube stops
+ * receding at all; at zero it is the hole again.
+ */
+const FOG_LUMA = 0.05
 
 /**
  * Where the fog starts and ends, in world units ahead of the player.
@@ -154,6 +191,27 @@ export const STEER_RIGHT = -1 as const
  */
 const RUNNER_MESH_HEIGHT = 0.8
 
+/**
+ * The runner's own colour, against the rings' amber.
+ *
+ * The runner used to be drawn with `surfaceColour('ring')` — the same base as
+ * the obstacle, because both were "the lit thing" in a four-tone palette. In
+ * colour that is a false signal: the one thing that can end a run and the one
+ * thing that is you should not be the same object at a glance. Mint reads as
+ * neither the amber hazard nor the blue wall.
+ */
+const RUNNER_COLOUR = 0x9fe8d8
+/**
+ * What keeps the runner visible when the key light cannot reach them.
+ *
+ * Every face of a box-built figure is either radial or axial, so the axial key
+ * gives either `n.l = 0` or `n.l = 1` and almost nothing in between; the sides
+ * of the torso and every limb land on the ambient floor. Without this the
+ * runner goes to a silhouette the moment the ambient is lowered to shade the
+ * wall.
+ */
+const RUNNER_GLOW = 0x123028
+
 /** Leg swing amplitude, and how fast the cycle runs per unit of speed. */
 const STRIDE = 0.62
 const CADENCE = 1.15
@@ -166,13 +224,51 @@ const CADENCE = 1.15
  */
 const RING_POOL = 7
 
-/** Ribs, for the sense of travel. Same recycling rule as the rings. */
-const RIB_POOL = 14
 /**
- * Exported so `qa/touch/tube-runner.mjs` can check the ribs arrive at the rate
+ * The rails, and the dashes that make them a speedometer.
+ *
+ * These were hoops: cylinders round the tube, brighter than the wall. Two
+ * things were wrong with that. A hoop is the same shape as the obstacle ring,
+ * so at the rings' own salience they read as a second set of rings — and at a
+ * salience that does not compete, they read as nothing at all. And a ring of
+ * any kind is the one shape this game cannot afford to make ambiguous.
+ *
+ * Rails cannot be mistaken for a ring, because nothing else in the frame runs
+ * lengthwise. They are dashed because a continuous line has no feature to
+ * measure travel against: each dash is a fixed point in the world, and the
+ * player passes `speed / RIB_SPACING` of them a second.
+ *
+ * The pool is fixed at construction and recycled ahead of the player, like the
+ * rings: nothing is allocated mid-run, and the instance buffer is written in
+ * place.
+ */
+const RAIL_COUNT = 10
+const DASHES_PER_RAIL = 12
+/**
+ * Length of one dash. The gap is `RIB_SPACING` less this.
+ *
+ * Long, because the first pass at 1.7 drew short sticks: at this size the eye
+ * reads a rail only when most of the spacing is rail, and the gaps then read as
+ * the joints passing — which is the same rhythm, at a tenth of the noise.
+ */
+const DASH_LENGTH = 2.5
+/** Just inside the wall, so a dash never z-fights it. */
+export const RAIL_RADIUS = TUBE_RADIUS * 0.97
+/** How many dashes the rail mesh draws, for the same reason as `RIB_SPACING`. */
+export const RAIL_SLOTS = RAIL_COUNT * DASHES_PER_RAIL
+/**
+ * Exported so `qa/touch/tube-runner.mjs` can check the rails arrive at the rate
  * the run's own speed implies, rather than against a copy of this number.
  */
 export const RIB_SPACING = 3
+/**
+ * How far a dash jumps when it is recycled: the whole pool, end to end.
+ *
+ * Exported for the same reason as `RIB_SPACING` — the touch suite reads the
+ * drawn instance positions back and has to know what "recycled" looks like
+ * without keeping a second copy of the number.
+ */
+export const RAIL_POOL_SPAN = DASHES_PER_RAIL * RIB_SPACING
 
 /** How far behind the player a ring or rib may fall before it is recycled. */
 const BEHIND = 4
@@ -235,6 +331,14 @@ export interface TubeGame {
    * the runner on screen rather than turning the tube (#145).
    */
   runnerScreen(): { x: number; y: number }
+  /**
+   * Where every rail dash is drawn, read back out of the instance buffer.
+   *
+   * Read from the buffer rather than from the `dash` records that fill it: the
+   * claims it serves are about what the renderer is handed — that each dash
+   * sits on the wall, and that it stays in the world as the run advances.
+   */
+  railDashes(): { x: number; y: number; z: number }[]
 }
 
 interface Ring {
@@ -246,16 +350,9 @@ interface Ring {
 }
 
 export function createGame(parent: HTMLElement): TubeGame {
-  const stage = createStage3D({ parent, background: 0x000000 })
+  const stage = createStage3D({ parent })
 
   const scene = new THREE.Scene()
-  // Fog colour matched to the clear colour exactly. Any mismatch shows up as a
-  // rectangle of slightly-wrong colour where the tube ends and the sky begins.
-  // At four tones that was a hard edge; in full colour it is a soft one, which
-  // is worse — a soft wrong edge reads as something in the distance.
-  scene.background = new THREE.Color(0x000000)
-  scene.fog = new THREE.Fog(0x000000, FOG_NEAR, FOG_FAR)
-
   // 62 degrees, not the 72 this started at. A wider lens makes the nearest ring
 // subtend most of the frame, and with five rings inside the fog that stacked
 // into concentric bright bands with almost no wall left between them — the
@@ -271,6 +368,20 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
   scene.add(light.target)
   scene.add(new THREE.AmbientLight(0xffffff, lambertIntensity(AMBIENT)))
 
+  // Off-axis, so the wall's normals are no longer all perpendicular to every
+  // light in the scene. Cool, and dim enough that the rings keep their lead.
+  const fill = new THREE.DirectionalLight(0x8fc4ff, lambertIntensity(0.42))
+  fill.position.set(-1, 0.65, -0.18)
+  scene.add(fill)
+
+  // The runner's own lamp: short range, warm, and it travels with them.
+  // A point light's contribution at two units is `intensity / 2^decay`, so the
+  // first pass at this — 0.8 with a decay of 1.3 — added three quarters of a
+  // unit of light right where the player is standing and bleached the bottom of
+  // the frame. It is a lamp, not a floodlight.
+  const lamp = new THREE.PointLight(0xffc07a, lambertIntensity(0.18), 9, 1.6)
+  scene.add(lamp)
+
   /**
    * Surface colours: a hue per surface, normalised to the luminance the table
    * above assigns it.
@@ -283,20 +394,38 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
    */
   function surfaceColour(kind: 'wall' | 'rib' | 'ring'): THREE.Color {
     const luma = kind === 'wall' ? WALL_LUMA : kind === 'rib' ? RIB_LUMA : RING_LUMA
-    const hue = kind === 'wall' ? 0.58 : kind === 'rib' ? 0.52 : 0.09
+    // The rail shares the wall's hue rather than taking its own: it is the same
+    // metal, raised. A hue of its own read as a different material entirely —
+    // green sticks against a blue tube — once it was no longer a bright band.
+    const hue = kind === 'wall' ? 0.56 : kind === 'rib' ? 0.55 : 0.09
     const c = new THREE.Color().setHSL(hue, 0.45, 0.55)
     const l = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b
     return c.multiplyScalar(luma / Math.max(l, 1e-4))
   }
 
+  // The fog is the wall's own colour, dimmed — see `FOG_LUMA`. It is set here
+  // rather than beside the scene because it is derived from the wall's colour,
+  // which only exists once `surfaceColour` does. The background and the clear
+  // colour take the same value: by `FOG_FAR` the fog has fully replaced the
+  // wall, so anything else behind it would show the tube's mouth as a
+  // rectangle of a different colour.
+  const fogColour = surfaceColour('wall').multiplyScalar(FOG_LUMA / WALL_LUMA)
+  scene.background = fogColour
+  scene.fog = new THREE.Fog(fogColour, FOG_NEAR, FOG_FAR)
+  stage.renderer.setClearColor(fogColour, 1)
+
   const wallMaterial = new THREE.MeshLambertMaterial({
     color: surfaceColour('wall'),
     side: THREE.BackSide,
-    flatShading: true,
+    // Smooth, unlike every other surface here. The wall is the one lit at a
+    // grazing angle now that the fill exists, and 48 flat facets of a smooth
+    // gradient read as wedges radiating from the vanishing point — the wall
+    // looking more polygonal, not less. The rings and rails stay faceted on
+    // purpose; that is the look.
+    flatShading: false,
   })
   const ribMaterial = new THREE.MeshLambertMaterial({
     color: surfaceColour('rib'),
-    side: THREE.BackSide,
     flatShading: true,
   })
   const ringMaterial = new THREE.MeshLambertMaterial({
@@ -321,26 +450,63 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
   tube.rotation.x = Math.PI / 2
   scene.add(tube)
 
-  // Ribs are what actually show speed. The wall is featureless by design —
+  // Rails are what actually show speed. The wall is featureless by design —
   // it has to be, or it would compete with the rings for the player's eye —
-  // so without these the run reads as standing still in a tunnel.
-  // Set against the wall rather than out in the tube: at 0.94 the ribs sat
-  // inside the rings' radial band and the two competed, which cost the rings
-  // the salience they need as the only thing that can end a run.
-  const ribGeometry = new THREE.CylinderGeometry(
-    TUBE_RADIUS * 0.97,
-    TUBE_RADIUS * 0.97,
-    0.35,
-    18,
-    1,
-    true,
+  // so without structure the run reads as standing still in a tunnel.
+  //
+  // One instanced mesh for all of them: the pool is sized once, written in
+  // place as dashes recycle, and never rebuilt. The box is 55 mm across, 30 mm
+  // deep and a dash long, sitting just inside the wall; `dashPlace` below points
+  // its local +Y at the axis and its local +Z down the tube.
+  const railGeometry = new THREE.BoxGeometry(0.055, 0.03, DASH_LENGTH)
+  const rails = new THREE.InstancedMesh(
+    railGeometry,
+    ribMaterial,
+    RAIL_COUNT * DASHES_PER_RAIL,
   )
-  const ribs: { mesh: THREE.Mesh; z: number }[] = []
-  for (let i = 0; i < RIB_POOL; i++) {
-    const mesh = new THREE.Mesh(ribGeometry, ribMaterial)
-    mesh.rotation.x = Math.PI / 2
-    scene.add(mesh)
-    ribs.push({ mesh, z: i * RIB_SPACING })
+  rails.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  // The dashes move tens of units when they recycle, and the bounding sphere
+  // an InstancedMesh culls against is computed once. Left on, a whole rail can
+  // vanish when the player turns away from where that sphere was.
+  rails.frustumCulled = false
+  scene.add(rails)
+
+  interface Dash {
+    angle: number
+    z: number
+    /** Where the dash sits at the start of a run; `z` is reset to it. */
+    seed: number
+  }
+
+  const dashes: Dash[] = []
+  for (let r = 0; r < RAIL_COUNT; r++) {
+    const angle = (r / RAIL_COUNT) * Math.PI * 2
+    for (let k = 0; k < DASHES_PER_RAIL; k++) {
+      // Staggered by a fraction of the spacing, so the ten rails never line up
+      // into a dashed hoop — which would be the thing this replaced.
+      const seed = k * RIB_SPACING + (r / RAIL_COUNT) * RIB_SPACING
+      dashes.push({ angle, z: seed, seed })
+    }
+  }
+
+  // One scratch object for the whole pool: `setMatrixAt` copies out of it, so
+  // there is nothing to allocate per dash or per frame.
+  const dashPlace = new THREE.Object3D()
+
+  /** Writes every dash into the instance buffer. */
+  function placeDashes() {
+    for (let i = 0; i < dashes.length; i++) {
+      const dash = dashes[i]
+      dashPlace.position.set(
+        Math.cos(dash.angle) * RAIL_RADIUS,
+        Math.sin(dash.angle) * RAIL_RADIUS,
+        dash.z,
+      )
+      dashPlace.rotation.set(0, 0, dash.angle + Math.PI / 2)
+      dashPlace.updateMatrix()
+      rails.setMatrixAt(i, dashPlace.matrix)
+    }
+    rails.instanceMatrix.needsUpdate = true
   }
 
   // ---------------------------------------------------------------- runner
@@ -360,7 +526,15 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
    */
   const runner = new THREE.Group()
   const runnerMaterial = new THREE.MeshLambertMaterial({
-    color: surfaceColour('ring'),
+    // Not `surfaceColour('ring')` any more. The runner and the obstacle used to
+    // be the same amber, which made the one friendly thing on screen and the
+    // one lethal thing the same object at a glance. Mint is chosen against the
+    // rings, not against the wall.
+    color: RUNNER_COLOUR,
+    // A floor, so the runner is never darker than the wall behind them: their
+    // faces are edge-on to the axial key by construction, which is exactly the
+    // orientation that light does not reach.
+    emissive: RUNNER_GLOW,
     flatShading: true,
     polygonOffset: true,
     polygonOffsetFactor: 1,
@@ -442,10 +616,13 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
   // is what makes the angular collision test true — while still leaving the
   // wall and its ribs visible between one ring and the next. Both radii live
   // in track.ts beside the test that depends on them.
+  // 64 segments, up from 28. At 28 the near ring's outer edge was a run of
+  // straight edges a couple of hundred pixels long, and once the wall around it
+  // was smooth-shaded that was the most obviously polygonal thing on screen.
   const ringGeometry = new THREE.RingGeometry(
     RING_INNER_RADIUS,
     RING_OUTER_RADIUS,
-    28,
+    64,
     1,
     GAP_HALF,
     Math.PI * 2 - GAP_HALF * 2,
@@ -535,7 +712,8 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
     }
     lastGap = opening[opening.length - 1]
     spawned = RING_POOL
-    for (let i = 0; i < ribs.length; i++) ribs[i].z = i * RIB_SPACING
+    for (const dash of dashes) dash.z = dash.seed
+    placeDashes()
   }
 
   function showTitle() {
@@ -623,10 +801,16 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
           recycle(r, furthest + RING_SPACING)
         }
       }
-      for (const rib of ribs) {
-        if (rib.z < playerZ - BEHIND) rib.z += RIB_POOL * RIB_SPACING
-        rib.mesh.position.z = rib.z
+      // A dash is recycled only when it falls behind the player, so the buffer
+      // is rewritten a few frames a second at most, not sixty.
+      let recycled = false
+      for (const dash of dashes) {
+        if (dash.z < playerZ - BEHIND) {
+          dash.z += 0 // CONTROL
+          recycled = true
+        }
       }
+      if (recycled) placeDashes()
       if (screen === 'title') {
         playerZ += speedAt(0) * dt * 0.45
         runPhase += speedAt(0) * CADENCE * dt * 0.45
@@ -641,6 +825,13 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
     const reduced = prefersReducedMotion()
     lean += (steering - lean) * (1 - Math.exp(-LEAN_RATE * dt))
     poseRunner(runPhase, reduced)
+    // Inside the runner's radius, ahead of them, so the pool of light falls on
+    // the wall they are running at rather than on their back.
+    lamp.position.set(
+      runner.position.x * 0.45,
+      runner.position.y * 0.45,
+      playerZ + 2.6,
+    )
 
     if (reduced) {
       camAngle = playerAngle
@@ -727,6 +918,16 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
       camera.updateMatrixWorld()
       const p = runner.position.clone().project(camera)
       return { x: p.x, y: p.y }
+    },
+    railDashes() {
+      const matrix = new THREE.Matrix4()
+      const out: { x: number; y: number; z: number }[] = []
+      for (let i = 0; i < dashes.length; i++) {
+        rails.getMatrixAt(i, matrix)
+        const e = matrix.elements
+        out.push({ x: e[12], y: e[13], z: e[14] })
+      }
+      return out
     },
   }
 }

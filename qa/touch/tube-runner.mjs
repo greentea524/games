@@ -69,6 +69,7 @@ const tones = (page) =>
     lum.sort((a, b) => a - b)
     const pct = (p) => lum[Math.floor((lum.length - 1) * p)]
     return {
+      p01: pct(0.01),
       p50: pct(0.5),
       p99: pct(0.99),
       dark: lum.filter((l) => l < 0.12).length / lum.length,
@@ -148,93 +149,58 @@ const survive = (page, ms) =>
   }, ms)
 
 /**
- * The rib pattern on the near wall, measured down one column of a live run.
+ * The wall's rails, as they are drawn.
  *
- * This is #130. The frame-wide tone checks below cannot see the ribs at all —
- * they ask what the brightest and middling values are, and the ribs are
- * neither — so the bands that carry the entire sense of speed were unguarded
- * from #111 until here.
+ * This was #130's rib pattern, and the measurement changed with the thing it
+ * measures. A hoop is a transverse band: it sweeps down a fixed column of the
+ * screen as the player advances, so tracking the nearest band down one column
+ * gave a sawtooth whose period was `RIB_SPACING / speed`. A longitudinal rail
+ * has no such sweep — it runs *along* the tube, and the dashes that break it
+ * into segments are a few pixels wide at phone size, so there is no column to
+ * watch.
  *
- * Two claims, and the second is the one worth having:
+ * What replaces it is read from the instance buffer the renderer draws from,
+ * not from the `dash` records that fill it, and it makes two claims:
  *
- *   1. the ribs are on screen at a tone of their own, between the wall's and
- *      the ring's;
- *   2. they *arrive at the rate the run's own speed implies*. The ribs are
- *      `RIB_SPACING` apart in world units, so a player travelling at `speed`
- *      meets `speed / RIB_SPACING` of them a second, and that is what makes
- *      the pattern a truthful speedometer rather than a flicker.
+ *   1. every dash is drawn on the wall. All `RAIL_SLOTS` of them, each at
+ *      `RAIL_RADIUS` from the tube's axis. This is what catches a rail placed
+ *      at the axis, or one left behind at a hoop's radius.
  *
- * Measured by tracking the nearest rib. Looking forward along the tube the
- * ribs bunch towards the vanishing point, so only the near ones are separable;
- * the column is therefore cropped to the bottom `NEAR` of the frame, where the
- * whole sawtooth lives — the nearest rib sweeps down to the bottom edge, off
- * it, and the next one appears at the top of the crop. Sampling a *position*
- * rather than counting brightness pulses is what makes this robust at the ~20
- * frames a second a headless renderer manages: a pulse is one frame wide and
- * can fall between two of them, but the position is there in every frame.
+ *   2. and they are **held in the world, not in the camera**. Every dash has to
+ *      have stayed exactly where it was across the window — or jumped forward
+ *      by one pool span, because it recycled as the player passed it. A wall
+ *      that scrolls with the camera tells the player the run is standing still,
+ *      and that is the defect the old rate check existed for.
  *
- * The band is in framebuffer values, not in the lighting table's, and the gap
- * between the two is worth stating because it looks like an error. Colour
- * management is on, so the buffer is sRGB-encoded: the table's linear 0.33
- * wall reads 0.61, its 0.55 rib reads 0.77, its 0.868 ring reads 0.94. The
- * numbers below were measured, and they agree with the transfer function to
- * within the antialiasing.
+ * There is no longer a pixel check here, and the reason is measured rather than
+ * assumed. A horizontal scan line does show narrow bands, but hiding the rails
+ * entirely leaves seven or eight of them: in a tube, the ring arcs and the fog
+ * edge cross any line as often as the rails do. The rails' own contribution is
+ * two to five low-contrast edges at phone width, which is not a threshold
+ * anything could sit on. The old check worked because a hoop's brightness band
+ * was unmistakable; these are a texture, and the honest test of a texture is
+ * where it is drawn.
  *
- * Both edges of the band are load-bearing. The lower one is the defect this
- * exists for — a rib drawn at the wall's value. The upper one is the other
- * direction, and a real one: `game.ts` records that ribs bright enough to
- * compete with the rings cost the rings the salience they need as the only
- * thing that can end a run.
+ * The distance is integrated from the game's own clock and speed rather than
+ * wall time, for a reason this file has recorded since #182: the loop clamps a
+ * long frame, so wall time over-counts how far the run actually went.
  *
- * Four defects were reintroduced to watch these go red, per CLAUDE.md:
- *
- *   - `RIB_LUMA = WALL_LUMA` — 16 to 19 frames of 81 keep a value in the band,
- *     and those are rings fogged through it rather than ribs;
- *   - `RIB_LUMA = 1.6`, bright enough to compete with the rings — 38 of 81;
- *   - `rib.mesh.position.z` never assigned — 10 of 81;
- *   - the ribs moved with the camera instead of the world. This one **passes**
- *     the tone check at 75 of 81 and fails the rate check at 1 arrival against
- *     9.8, which is the whole reason there are two checks here and not one: a
- *     pattern can be three distinct tones on screen and still tell the player
- *     the run is standing still.
- *
- * A fifth candidate is *not* a defect and was checked rather than assumed:
- * changing the rib's hue to the wall's leaves both checks green, and should.
- * `surfaceColour` normalises every surface to the luminance the table assigns
- * it, so a rib that shares the wall's hue still sits a third brighter than it
- * and still reads as a band. That normalisation is the property #120 asked to
- * preserve, and measuring luminance here rather than colour is what keeps this
- * check aligned with it.
+ * What is also not claimed any more is a dash arrival rate per second. Ten
+ * staggered rails put a dash past the player every 0.3 units, which at
+ * cruising speed is thirty a second — a flicker, not a rhythm, and nothing a
+ * 20-frames-a-second measurement could count honestly. The rails are structure
+ * now; the ring sequence and `track.ts` are what keep the run's pace honest.
  */
-const RIB_LO = 0.72
-const RIB_HI = 0.82
-/** Fraction of the frame, from the bottom, the sawtooth is measured in. */
-const NEAR = 0.4
-/**
- * A rib counts as arrived below this fraction of the crop, and re-arms above.
- *
- * `ARRIVE` is generous on purpose. Perspective makes the nearest rib accelerate
- * as it leaves — the last frames of a sweep move it a fifth of the crop each —
- * so a tight line at the very bottom edge is one a rib can step over between
- * two frames. At 0.08 that lost an arrival or two in ten; at 0.2 every sweep
- * lands inside it, and the hysteresis at `REARM` is what stops one sweep being
- * counted twice.
- */
-const ARRIVE = 0.2
-const REARM = 0.45
 
-const ribPattern = (page, seconds) =>
+const railPattern = (page, seconds) =>
   page.evaluate(
-    async ({ seconds, lo, hi, near, arrive, rearm }) => {
+    async ({ seconds }) => {
       const g = window.__game
-      const { RIB_SPACING } = await import('/games/tube-runner/game.ts')
+      const { RAIL_POOL_SPAN, RAIL_RADIUS, RAIL_SLOTS } = await import(
+        '/games/tube-runner/game.ts'
+      )
+      const before = g.railDashes()
       let frames = 0
-      let withRib = 0
-      let arrivals = 0
-      let armed = true
-      // Distance is integrated from the game's own clock and speed rather than
-      // wall time, for the reason the rate check below gives: the loop clamps a
-      // long frame, so wall time over-counts how far the run actually went.
       let travelled = 0
       let lastT = g.clock()
       let lastSpeed = g.speed()
@@ -256,42 +222,21 @@ const ribPattern = (page, seconds) =>
         lastT = now
         lastSpeed = speed
 
-        const { data, width, height } = g.stage.readPixels()
-        // `readPixels` is raw GL, so row 0 is the bottom of the frame.
-        const rows = Math.floor(height * near)
-        const x = Math.floor(width * 0.12)
-        let nearest = null
-        for (let y = 0; y < rows; y++) {
-          const i = (y * width + x) * 4
-          const l = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255
-          if (l >= lo && l <= hi) {
-            nearest = y
-            break
-          }
-        }
         frames++
-        if (nearest !== null) withRib++
-        // Hysteresis, so a ring fogged into the band for one frame cannot be
-        // counted as a rib arriving. Measured: two such frames in 141.
-        if (armed && nearest !== null && nearest < rows * arrive) {
-          arrivals++
-          armed = false
-        } else if (nearest === null || nearest > rows * rearm) {
-          armed = true
-        }
       }
       g.steer(0)
       return {
         frames,
-        withRib,
-        arrivals,
         travelled,
-        expected: travelled / RIB_SPACING,
-        ribSpacing: RIB_SPACING,
+        before,
+        after: g.railDashes(),
+        span: RAIL_POOL_SPAN,
+        radius: RAIL_RADIUS,
+        slots: RAIL_SLOTS,
         screen: g.screen(),
       }
     },
-    { seconds, lo: RIB_LO, hi: RIB_HI, near: NEAR, arrive: ARRIVE, rearm: REARM },
+    { seconds },
   )
 
 async function run() {
@@ -536,52 +481,77 @@ async function run() {
   check(
     'the brightest surface reaches the value the table gives a ring',
     tone.p99 >= 0.85,
-    `${tone.p99.toFixed(3)} — with DIRECTIONAL at 0 the ribs become the brightest thing at 0.76`,
+    `${tone.p99.toFixed(3)} — the ring's lit face, which nothing else in the frame reaches`,
   )
   check(
     'and the wall sits far below it',
     tone.p99 - tone.p50 >= 0.25,
     `wall ${tone.p50.toFixed(3)}, brightest ${tone.p99.toFixed(3)}`,
   )
-  // The fogged far end. A `FOG_FAR` past the end of the tube takes this to
-  // nothing, because the distance is the only thing in frame that reaches it.
+  // The fogged far end. It used to fade to black, which against the wall this
+  // pass made blue read as a hole punched through the end of the tube; it now
+  // fades to the wall's own colour at `FOG_LUMA`. Both halves are needed. A
+  // tube that fogs to the wall's colour and one that does not fog at all both
+  // put a colour there, and only the second is wrong. The first check is the
+  // old one inverted: this was a floor proving the black was there, and it is
+  // a ceiling proving it is not.
   check(
-    'the tube fogs out to black in the distance',
-    tone.dark > 0.005,
-    `${(tone.dark * 100).toFixed(2)}% of the frame`,
+    'the tube no longer fogs out to black in the distance',
+    tone.dark < 0.005 && tone.p01 > 0.12,
+    `${(tone.dark * 100).toFixed(2)}% of the frame below 0.12, ` +
+      `darkest 1% at ${tone.p01.toFixed(3)}`,
+  )
+  // Dim blue, not a second wall. The far end is the wall's own colour, so the
+  // margin between it and the lit wall is what keeps the tube receding; at zero
+  // the fog would be invisible and the tube would end flat against the camera's
+  // far plane.
+  check(
+    'and the far end still sits dimmer than the wall it is made of',
+    tone.p50 - tone.p01 >= 0.08,
+    `far end ${tone.p01.toFixed(3)}, wall ${tone.p50.toFixed(3)}`,
   )
 
-  // --------------------------------------------------- the ribs, as a speedometer
+  // -------------------------------------------------------- the rails, as drawn
   //
   // #130. Retried like the tone checks above, and for the same reason: the
   // measurement needs a run that stays alive for its whole window.
-  let rib = null
+  let rail = null
   for (let attempt = 0; attempt < 3; attempt++) {
     await freshRun(page)
-    rib = await ribPattern(page, 4)
-    if (rib.screen === 'run' && rib.frames >= 20) break
+    rail = await railPattern(page, 3)
+    if (rail.screen === 'run' && rail.frames >= 20) break
   }
   check(
-    'the rib measurement ran on a live run, with frames to work from',
-    rib?.screen === 'run' && rib.frames >= 20,
-    `${rib?.frames} frames over ${rib?.travelled.toFixed(1)} units, screen=${rib?.screen}`,
+    'the rail measurement ran on a live run, with frames to work from',
+    rail?.screen === 'run' && rail.frames >= 20 && rail.travelled > 10,
+    `${rail?.frames} frames over ${rail?.travelled.toFixed(1)} units, screen=${rail?.screen}`,
+  )
+  // 2% of the radius is loose enough for the instance buffer's float32 and
+  // tight enough that a dash at the axis, or at a hoop's radius, misses it.
+  const offWall = (rail?.after ?? []).filter(
+    (d) => Math.abs(Math.hypot(d.x, d.y) - rail.radius) > rail.radius * 0.02,
   )
   check(
-    'the near wall carries a rib at a tone of its own, in every frame',
-    rib && rib.frames > 0 && rib.withRib / rib.frames >= 0.9,
-    `${rib?.withRib}/${rib?.frames} frames — collapsing RIB_LUMA into WALL_LUMA gives about 18,`
-      + ' which is rings fogged through the band rather than ribs',
+    'every rail dash is drawn on the wall',
+    rail?.after.length === rail?.slots && offWall.length === 0,
+    `${rail?.after.length}/${rail?.slots} dashes at radius ${rail?.radius.toFixed(2)}, ` +
+      `${offWall.length} off the wall`,
   )
-  // The claim the ribs exist for. `travelled` is the distance the run covered
-  // by its own reckoning, so `travelled / RIB_SPACING` is how many ribs it went
-  // past — and each one has to have swept down the near wall and off the
-  // bottom of the frame. A pattern that scrolls at a fixed rate, or one pinned
-  // to the camera, fails this while passing the check above.
+  // The defect the old rate check existed for: a pattern that scrolls with the
+  // camera instead of the world. A dash held in the world is either exactly
+  // where it was, or one pool span ahead because it was recycled behind the
+  // player. A camera-held wall moves every one of them.
+  // A thousandth, not an epsilon: the instance buffer is a Float32Array, so a
+  // dash that jumped 36 units reads back as 35.999998 rather than 36. The two
+  // values are a whole pool span apart, so nothing is hidden by the slack.
+  const drift = rail ? rail.after.map((d, i) => d.z - rail.before[i].z) : []
+  const held = drift.filter((d) => Math.abs(d) < 1e-3).length
+  const recycled = drift.filter((d) => Math.abs(d - (rail?.span ?? 0)) < 1e-3).length
   check(
-    'and the ribs arrive at the rate the run\'s own speed implies',
-    rib && rib.expected > 3 && Math.abs(rib.arrivals - rib.expected) / rib.expected < 0.25,
-    `${rib?.arrivals} arrivals against ${rib?.expected.toFixed(1)} expected ` +
-      `(${rib?.travelled.toFixed(1)} units at ${rib?.ribSpacing} apart)`,
+    'and every dash stays in the world as the run advances',
+    drift.length > 0 && held + recycled === drift.length && (rail?.travelled ?? 0) > 10,
+    `${held} held, ${recycled} recycled, ${drift.length - held - recycled} drifted ` +
+      `over ${rail?.travelled.toFixed(1)} units`,
   )
 
   // ------------------------------------------------- crashing and retrying

@@ -1,5 +1,23 @@
 /* Tube Runner's HUD. Real DOM over the canvas — see tube-runner/hud.ts. */
 
+/* The tunnel fills the frame and its corners are the part of it with the
+   least to say. A vignette pulls the eye to the gap without touching the
+   contrast where the game is read: it only reaches 0.52 at the very edge, and
+   nothing below 55% of the radius. It is a still image, so there is nothing
+   here for reduced motion to stop. */
+.tr-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 78% 74% at 50% 55%,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0) 55%,
+    rgba(0, 0, 0, 0.26) 80%,
+    rgba(0, 0, 0, 0.52) 100%
+  );
+}
+
 .tr-score {
   position: absolute;
   top: 12px;

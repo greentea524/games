@@ -35,6 +35,12 @@ export interface HudHooks {
 export function createHud(game: TubeGame, hooks: HudHooks): void {
   const overlay = game.stage.overlay
 
+  // A soft edge to the frame, screen-space rather than a scene object: it costs
+  // nothing per frame and it does not care what the camera is doing. Appended
+  // first so it sits *under* the HUD — over it, it would dim the score pill at
+  // the exact moment the pill is doing its job.
+  overlay.append(el('div', 'tr-vignette'))
+
   const back = el('a', 'stage3d-back', '← Games')
   back.href = `${import.meta.env.BASE_URL}`
   overlay.append(back)
