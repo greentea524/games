@@ -19,6 +19,7 @@
 // `thumbnail.mjs` beside it exporting `pose(page)`, which drives its own
 // `window.__game` handle however it needs to. The tool owns everything else.
 import { readdirSync, writeFileSync, existsSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { ROOT, browserLaunchOptions, startDevServer } from '../qa/harness.mjs'
 import { IMAGE_DIR, declaredSize } from '../qa/thumbnails.mjs'
@@ -67,7 +68,11 @@ const DEFAULT_VIEWPORT = { width: 520, height: 900 }
 const BLANK_RANGE = 0.05
 
 async function capture(game, page, baseUrl, size) {
-  const hook = await import(`${ROOT}${game}/thumbnail.mjs`)
+  // A local path is not a module specifier on Windows: `import('C:\\...')` is
+  // parsed as a URL whose scheme is `c`, and the loader rejects it with
+  // ERR_UNSUPPORTED_ESM_URL_SCHEME. A `file://` URL is what it wants on every
+  // platform, so the path is converted rather than special-cased.
+  const hook = await import(pathToFileURL(`${ROOT}${game}/thumbnail.mjs`).href)
   const { pose, viewport = DEFAULT_VIEWPORT } = hook
   await page.setViewportSize(viewport)
 

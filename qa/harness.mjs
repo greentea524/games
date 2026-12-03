@@ -7,7 +7,7 @@
 // caller, which is this repo's usual moment to extract — the same one that
 // produced `shared/buttons.ts` and `shared/shell.css`.
 import fs from 'node:fs'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 /** Repository root, as an absolute path with a trailing separator. */
@@ -60,12 +60,26 @@ export async function startDevServer({ port = '5178', reuse = process.env.QA_URL
   if (reuse) return { url: reuse, spawned: false, stop() {}, logText: () => '' }
 
   const url = `http://localhost:${port}/games/`
-  const server = spawn('npm', ['run', 'dev', '--', '--port', String(port)], {
+  // `npm` is not an executable on Windows, it is a shell command: the file on
+  // PATH is `npm.cmd`, and `spawn('npm')` fails with ENOENT there. Without this
+  // every suite and the thumbnail tool died before a server was ever reached.
+  const win = process.platform === 'win32'
+  const npm = win ? 'npm.cmd' : 'npm'
+  const server = spawn(npm, ['run', 'dev', '--', '--port', String(port)], {
     cwd: ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
     // Detached so the whole process group can be taken down: npm spawns vite as
-    // a child, and killing npm alone leaves vite holding the port.
-    detached: true,
+    // a child, and killing npm alone leaves vite holding the port. A process
+    // group is a POSIX idea — Windows has no negative-pid kill — so `stop`
+    // takes the tree with `taskkill /T` there and the flag is left off, or
+    // Windows would give the child a console of its own.
+    detached: !win,
+    // A `.cmd` is a shell command, not an executable: Node stopped wrapping one
+    // for `spawn` (EINVAL) when it closed the batch-file injection hole, so the
+    // only way to run the shim is through the shell it belongs to. The arguments
+    // hold no spaces or metacharacters, and `cwd` is passed to the process rather
+    // than built into a command line, so nothing here needs quoting.
+    shell: win,
   })
 
   // Drain both pipes. A piped stream nobody reads fills its buffer and then
@@ -85,7 +99,15 @@ export async function startDevServer({ port = '5178', reuse = process.env.QA_URL
   const stop = () => {
     if (!server.pid) return
     try {
-      process.kill(-server.pid, 'SIGTERM')
+      if (process.platform === 'win32') {
+        // `/T` takes the tree npm started, `/F` because a console app cannot be
+        // asked politely. It matters that this works: a server left holding the
+        // port answers the *next* run's readiness poll, so the capture would be
+        // taken from whatever code that stale server is serving.
+        spawnSync('taskkill', ['/pid', String(server.pid), '/T', '/F'], { stdio: 'ignore' })
+      } else {
+        process.kill(-server.pid, 'SIGTERM')
+      }
     } catch {
       // already gone
     }
