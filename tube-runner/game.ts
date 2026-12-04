@@ -658,7 +658,10 @@ export function createGame(parent: HTMLElement): TubeGame {
       new THREE.PlaneGeometry(LANE_WIDTH - 0.1, 0.14),
       bandMaterial,
     )
-    band.position.set(0, GATE_HEIGHT - 0.3, FORK_WALL_DEPTH / 2 + 0.006)
+    // The band is a child of the wall, whose origin is its middle. The gate's
+    // band is a child of its group at the deck, which is why its height is
+    // written against the deck and this one against the wall.
+    band.position.set(0, GATE_HEIGHT / 2 - 0.3, FORK_WALL_DEPTH / 2 + 0.006)
     wall.add(band)
     group.add(wall)
 

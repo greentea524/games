@@ -19,8 +19,10 @@
 // falls in the first pit; the button restarts; a run that answers every
 // obstacle, fork and gate reaches the cap, where a timed slide clears the next
 // arch too; and a run that takes the fork's inside branch is stopped by its
-// wall with the fork's own name. The bounds themselves, and their controls,
-// are in `jump_test.ts`, `course_test.ts`, `bend_test.ts` and `fork_test.ts`.
+// wall with the fork's own name; and the frame it is stopped in holds the
+// inside wall, the middle gap and the lips, so a fork that is only simulated
+// fails. The bounds themselves, and their controls, are in `jump_test.ts`,
+// `course_test.ts`, `bend_test.ts` and `fork_test.ts`.
 import {
   AUDIBLE,
   MUTE_SETTLE_MS,
@@ -281,6 +283,32 @@ const runToCap = (page, { events, stopIndex }) =>
       let jumps = 0
       let slides = 0
       let lanes = 0
+      let forkEntry = -1
+      let forkPixels = null
+      /**
+       * The frame at the fork's entry: the inside wall, the middle gap and the
+       * lips, in the regions a gate would not put them. The first fork is a
+       * left bend, so its inside wall is on the left; a gate's red is on the
+       * outside lane, and cannot stand in for the fork.
+       */
+      const countFork = () => {
+        const { data, width, height } = g.stage.readPixels()
+        let wall = 0
+        let gap = 0
+        let lip = 0
+        for (let y = Math.floor(height * 0.2); y < Math.floor(height * 0.85); y++) {
+          for (let x = 0; x < width; x++) {
+            const i = (y * width + x) * 4
+            const r = data[i]
+            const gg = data[i + 1]
+            const b = data[i + 2]
+            if (x < width * 0.55 && r > 110 && r > gg + 40 && r > b + 40) wall++
+            else if (x > width * 0.25 && x < width * 0.75 && r < 26 && gg < 26 && b < 32) gap++
+            else if (x > width * 0.15 && x < width * 0.85 && r > 205 && gg > 185 && b > 150 && r >= b + 25) lip++
+          }
+        }
+        return { wall, gap, lip, width, height }
+      }
       const done = () => g.speed() >= 14 && next > plan.stopIndex
       while (g.screen() === 'run' && !done()) {
         const event = plan.events[next]
@@ -308,6 +336,7 @@ const runToCap = (page, { events, stopIndex }) =>
               const moves = event.lane - here
               for (let i = 0; i < Math.abs(moves); i++) g.move(Math.sign(moves))
               lanes += Math.abs(moves)
+              forkEntry = event.s
             } else {
               const here = g.lane()
               // The middle is safe for every gate, and a barrel in an outer
@@ -322,6 +351,7 @@ const runToCap = (page, { events, stopIndex }) =>
             next++
           }
         }
+        if (forkEntry >= 0 && !forkPixels && g.distance() >= forkEntry) forkPixels = countFork()
         await new Promise((r) => requestAnimationFrame(r))
       }
       return {
@@ -331,6 +361,7 @@ const runToCap = (page, { events, stopIndex }) =>
         jumps,
         slides,
         lanes,
+        forkPixels,
       }
     },
     { events, stopIndex },
@@ -953,6 +984,17 @@ async function run() {
     cap.screen === 'run' && cap.speed >= 13.99 && cap.jumps === capJumps && cap.lanes === 4,
     `screen=${cap.screen}, speed ${cap.speed.toFixed(2)} u/s at ${cap.distance.toFixed(1)} u, ` +
       `${cap.jumps}/${capJumps} jumps, ${cap.slides} slides and ${cap.lanes} lane moves`,
+  )
+  check(
+    'the fork is drawn — its inside wall, middle gap and lips, not a gate',
+    Boolean(cap.forkPixels) &&
+      cap.forkPixels.wall > 2000 &&
+      cap.forkPixels.gap > 2000 &&
+      cap.forkPixels.lip > 500,
+    cap.forkPixels
+      ? `${cap.forkPixels.wall} wall pixels, ${cap.forkPixels.gap} gap pixels, ` +
+        `${cap.forkPixels.lip} lip pixels at ${cap.forkPixels.width}x${cap.forkPixels.height}`
+      : 'no fork frame was captured',
   )
 
   const capAfter = await waitPast(page, capDistance + 1.5, 3)

@@ -230,7 +230,10 @@ a guess.
 
 A fork is drawn from the bend's own pooled mesh: its normal gate is hidden and
 a gap strip, two lips and an inside wall are shown instead. Every bend carries
-both pieces, so the pool and the allocation count do not grow.
+both pieces, so the pool and the allocation count do not grow. The touch suite
+reads the frame at the first fork's entry and counts the inside wall, the
+middle gap and the lips; a normal gate's red is on the outside lane, where the
+wall is not, so a bend that shows the gate instead of the fork fails the check.
 
 ## What is kept, and what goes
 
@@ -295,7 +298,8 @@ renamed, and renaming breaks both.
    Acceptance: `fork_test.ts` holds the schedule, both branches and the
    wall-less control; `bend_test.ts` labels the fork demand; the touch suite
    takes the open branch at the cap and takes the inside one into its wall,
-   whose panel names the fork.
+   whose panel names the fork, and reads the first fork's frame for its
+   inside wall, middle gap and lips.
 
 ## Open decisions
 
