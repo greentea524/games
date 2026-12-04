@@ -1,9 +1,10 @@
 // Touch coverage for Tube Runner (#111, #189), on the standalone stage.
 //
-// Milestone 5 adds the pit and the barrel and an obstacle schedule that
-// escalates its mix by period. A tap asks for one lane, a swipe up jumps and a
-// swipe down slides; the first arch is at 86 u, the first barrel at 127 and
-// the first pit at 169.9. A run ends at the first obstacle or bend gate it
+// Milestone 6 adds the fork: the second period's first bend splits the deck
+// around its middle lane, and the outside branch is the only way through. A
+// tap asks for one lane, a swipe up jumps and a swipe down slides; the first
+// arch is at 86 u, the first barrel at 127, the first pit at 169.9 and the
+// first fork at 184. A run ends at the first obstacle, fork or bend gate it
 // does not answer, so the suite is split into separate runs, and every phase
 // starts from the title the way a player does.
 //
@@ -15,10 +16,11 @@
 // the same run in the outside lane hits its gate; a swipe down clears the
 // first arch and the same arch without one ends the run; staying in the middle
 // hits the first barrel while moving left clears it, and the same run then
-// falls in the first pit; the button restarts; and a run that answers every
-// obstacle and gate reaches the cap, where a timed slide clears the next arch
-// too. The bounds themselves, and their controls, are in `jump_test.ts`,
-// `course_test.ts` and `bend_test.ts`.
+// falls in the first pit; the button restarts; a run that answers every
+// obstacle, fork and gate reaches the cap, where a timed slide clears the next
+// arch too; and a run that takes the fork's inside branch is stopped by its
+// wall with the fork's own name. The bounds themselves, and their controls,
+// are in `jump_test.ts`, `course_test.ts`, `bend_test.ts` and `fork_test.ts`.
 import {
   AUDIBLE,
   MUTE_SETTLE_MS,
@@ -262,9 +264,9 @@ const waitOver = (page, seconds = 8) =>
  * 2.2 u before its hurdle or pit (inside the clearance window at every speed);
  * a slide 0.3 s before its arch (the duck takes 0.1 s and the low body lasts
  * 0.35 s); a gate or a barrel is met in the middle lane — a gate walls one
- * outside lane, and a middle barrel is left for the left lane. The run returns
- * to the middle after any move, so the next gate is never taken in a lane it
- * walls.
+ * outside lane, and a middle barrel is left for the left lane; a fork is taken
+ * on its open outside branch, 10 u out. The run returns to the middle after
+ * any move, so the next gate is never taken in a lane it walls.
  *
  * The loop stops after the cap jump *and* the gate that follows it. Leaving
  * that gate to a later CDP call would take it from whatever lane the barrel
@@ -284,7 +286,13 @@ const runToCap = (page, { events, stopIndex }) =>
         const event = plan.events[next]
         if (event) {
           const lead =
-            event.verb === 'jump' ? 2.2 : event.verb === 'slide' ? g.speed() * 0.3 : 6
+            event.verb === 'jump'
+              ? 2.2
+              : event.verb === 'slide'
+                ? g.speed() * 0.3
+                : event.verb === 'fork'
+                  ? 10
+                  : 6
           if (g.distance() >= event.s - lead) {
             if (event.verb === 'jump') {
               g.jump()
@@ -292,6 +300,14 @@ const runToCap = (page, { events, stopIndex }) =>
             } else if (event.verb === 'slide') {
               g.slide()
               slides++
+            } else if (event.verb === 'fork') {
+              // The fork opens one outer branch. From the lane on the other
+              // side that is two lanes of travel, so both requests are made
+              // here and the body crosses them at LANE_RATE.
+              const here = g.lane()
+              const moves = event.lane - here
+              for (let i = 0; i < Math.abs(moves); i++) g.move(Math.sign(moves))
+              lanes += Math.abs(moves)
             } else {
               const here = g.lane()
               // The middle is safe for every gate, and a barrel in an outer
@@ -893,8 +909,8 @@ async function run() {
   // The ramp ends at 192 u, and the next hurdle is the first at or after it.
   // Every hurdle on the way is jumped, so the run arrives at the cap alive
   // and the window is measured against the fastest the course gets. Every
-  // gate in between is taken in the middle lane, which is the lane the
-  // player who never steers is in.
+  // gate in between is taken in the middle lane, and the first fork — the
+  // second period's first bend, at 184 u — on its open outside branch.
 
   const plan = await page.evaluate(async (path) => {
     const m = await import(path)
@@ -907,7 +923,21 @@ async function run() {
     }
     for (let cycle = 0; cycle <= 2; cycle++) {
       for (const bend of m.BENDS) {
-        events.push({ s: bend.start + cycle * m.PERIOD, verb: 'gate', lane: bend.outside, kind: 'gate' })
+        const s = bend.start + cycle * m.PERIOD
+        // A hair inside the bend: the exact boundary can land on the straight
+        // by floating point, which is `chunkAt`'s business, not the fork's.
+        const fork = m.forkAt(m.chunkAt(s + 1e-6))
+        if (fork) {
+          events.push({
+            s: fork.entry,
+            verb: 'fork',
+            lane: fork.open,
+            wall: fork.wall,
+            kind: 'fork',
+          })
+        } else {
+          events.push({ s, verb: 'gate', lane: bend.outside, kind: 'gate' })
+        }
       }
     }
     events.sort((a, b) => a.s - b.s)
@@ -919,8 +949,8 @@ async function run() {
   const capStopIndex = plan.findIndex((e) => e.verb === 'gate' && e.s > capDistance)
   const cap = await runToCap(page, { events: plan, stopIndex: capStopIndex })
   check(
-    'the run reaches the 14 u/s cap by answering every obstacle on the way',
-    cap.screen === 'run' && cap.speed >= 13.99 && cap.jumps === capJumps && cap.lanes === 2,
+    'the run reaches the 14 u/s cap by answering every obstacle, fork and gate on the way',
+    cap.screen === 'run' && cap.speed >= 13.99 && cap.jumps === capJumps && cap.lanes === 4,
     `screen=${cap.screen}, speed ${cap.speed.toFixed(2)} u/s at ${cap.distance.toFixed(1)} u, ` +
       `${cap.jumps}/${capJumps} jumps, ${cap.slides} slides and ${cap.lanes} lane moves`,
   )
@@ -947,6 +977,36 @@ async function run() {
       capArchPass.speed >= 13.99,
     `${capSlide.ok ? `slid at ${capSlide.at.toFixed(1)} u` : capSlide.why}, ` +
       `screen=${capArchPass.screen} at ${capArchPass.distance.toFixed(1)} u, arch ${capArch.s}`,
+  )
+
+  // ---------------------------------------------------- the fork's wrong branch
+  //
+  // The cap run took the first fork on its open outside branch. This run takes
+  // the same fork on its inside branch, which dead-ends at a wall just before
+  // the bend's exit. The run must end there with the fork's own name — not a
+  // silent merge and not a gate — which is the milestone's fatal-branch check.
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(350)
+
+  const wrongPlan = plan.map((e) => (e.verb === 'fork' ? { ...e, lane: -e.lane } : e))
+  const wrongFork = wrongPlan.find((e) => e.verb === 'fork')
+  if (!wrongFork) throw new Error('the plan has no fork to take the wrong way')
+  const wrongRun = await runToCap(page, {
+    events: wrongPlan,
+    stopIndex: wrongPlan.indexOf(wrongFork),
+  })
+  const wrong = await waitOver(page, 6)
+  check(
+    'and the inside branch is fatal rather than silent',
+    wrongRun.screen === 'over' &&
+      wrong.screen === 'over' &&
+      Math.abs(wrong.distance - wrongFork.wall) < 1.5 &&
+      wrong.title === 'Took the dead branch',
+    `screen=${wrong.screen} at ${wrong.distance.toFixed(1)} u, wall ${wrongFork.wall}, ` +
+      `"${wrong.title}"`,
   )
 
   // ------------------------------------------------------------- the sound

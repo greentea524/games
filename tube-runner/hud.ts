@@ -31,6 +31,8 @@ const CAUSE_TITLE: Record<CrashCause, string> = {
   pit: 'Fell in a pit',
   barrel: 'Hit a barrel',
   gate: 'Clipped a gate',
+  fork: 'Took the dead branch',
+  gap: 'Fell through the split',
 }
 
 export function createHud(game: TubeGame, hooks: HudHooks): void {
@@ -89,7 +91,7 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     if (screen === 'title') {
       panelTitle.textContent = 'Tube Runner'
       const best = game.runs() > 0 ? ` Best ${game.best()} m.` : ''
-      panelBody.textContent = `Run the deck. Jump hurdles and pits, slide arches, dodge barrels, take the bends.${best}`
+      panelBody.textContent = `Run the deck. Jump hurdles and pits, slide arches, dodge barrels, take the bends and pick the open fork.${best}`
       panelBtn.textContent = 'Run'
     } else if (screen === 'over') {
       const cause = game.cause()

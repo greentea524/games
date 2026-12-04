@@ -13,11 +13,13 @@
 // own `s`, so they stay fixed in the world without the old counter-scrolling
 // single mesh.
 //
-// This is milestone 5: a straight, a bend that demands the inside lane, a
-// hurdle to jump, an arch to slide under, a pit to jump and a barrel to go
-// round. The obstacle schedule escalates its mix by period (course.ts) while
-// the speed stays capped, so the course keeps teaching past the old 32-ring
-// wall. The ring pool, the gap walk and the rails are gone.
+// This is milestone 6: a straight, a bend that demands the inside lane, a
+// hurdle to jump, an arch to slide under, a pit to jump, a barrel to go round,
+// and a fork. The obstacle schedule escalates its mix by period (course.ts)
+// while the speed stays capped, so the course keeps teaching past the old
+// 32-ring wall. A fork is a bend that splits the deck into two branches around
+// the middle lane's gap; the outside branch is open, the inside one dead-ends.
+// The ring pool, the gap walk and the rails are gone.
 import * as THREE from 'three'
 import {
   ARCH_CLEARANCE,
@@ -27,6 +29,8 @@ import {
   BEND_GATE_LENGTH,
   BEND_RADIUS,
   DECK_HALF,
+  FORK_WALL_DEPTH,
+  FORK_WALL_INSET,
   HURDLE_DEPTH,
   HURDLE_HEIGHT,
   LANE_WIDTH,
@@ -37,6 +41,8 @@ import {
   chunkFrom,
   createPlayer,
   firstObstacleIndex,
+  forkAt,
+  hitsFork,
   hitsGate,
   hitsObstacle,
   obstacleAt,
@@ -79,15 +85,15 @@ import { prefersReducedMotion } from '../shared/motion'
  * purpose — it is the dark lip between the two, and a kerb brighter than the
  * deck would read as another lane.
  *
- * The hurdle, the gate and the barrel are the one warm red in a blue, mint and
+ * The hurdle, the gate, the fork's wall and the barrel are the one warm red in
  * amber palette: the things that end the run should not be mistakable for the
  * road or the markings. Their front faces get only ambient, which is why their
  * bases are the brightest reds on the stage — the face, not the top, is what
  * the player sees at a distance. A gate is a wall rather than a bar, so its
  * top edge is the part the key finds; the face is the dark red square it
- * shows the player who is in the wrong lane. The pit is deliberately not in
- * this table: it is an unlit near-black, because a gap should not catch the
- * key.
+ * shows the player who is in the wrong lane. The pit and the fork's gap are
+ * deliberately not in this table: they are an unlit near-black, because a gap
+ * should not catch the key.
  *
  * The fill is off the axis so the tunnel's walls are not one flat value from
  * edge to edge. On a cylinder lit only from above, the whole upper wall has
@@ -189,7 +195,7 @@ const CADENCE = 1.15
 const LEAN_RATE = 14
 
 /** Why a run ended, for the over panel. */
-export type CrashCause = 'hurdle' | 'arch' | 'pit' | 'barrel' | 'gate'
+export type CrashCause = 'hurdle' | 'arch' | 'pit' | 'barrel' | 'gate' | 'fork' | 'gap'
 
 /** The handle `exposeForQA` publishes. */
 export interface TubeGame {
@@ -325,6 +331,8 @@ export function createGame(parent: HTMLElement): TubeGame {
   const hurdleOutline = new THREE.LineBasicMaterial({ color: OUTLINE })
   /** The cream warning band on the gate and the arch. */
   const bandMaterial = new THREE.MeshBasicMaterial({ color: 0xf2e6c8 })
+  /** The fork's gap: the pit's unlit near-black, so a hole does not catch the key. */
+  const forkGapMaterial = new THREE.MeshBasicMaterial({ color: 0x05090e })
 
   // -------------------------------------------------------------- geometry
   //
@@ -515,6 +523,10 @@ export function createGame(parent: HTMLElement): TubeGame {
     group: THREE.Group
     /** The dash texture this chunk phases; null is never (kept for clarity). */
     texture: THREE.CanvasTexture | null
+    /** The bend's gate; null on a straight. Hidden when the bend is a fork. */
+    gate: THREE.Group | null
+    /** The bend's fork pieces; null on a straight. Shown when it is a fork. */
+    fork: THREE.Group | null
   }
 
   function makeStraight(length: number): ChunkMesh {
@@ -544,7 +556,7 @@ export function createGame(parent: HTMLElement): TubeGame {
         markMaterial(texture),
       ),
     )
-    return { group, texture }
+    return { group, texture, gate: null, fork: null }
   }
 
   /**
@@ -591,6 +603,69 @@ export function createGame(parent: HTMLElement): TubeGame {
     return group
   }
 
+  /**
+   * The fork: the middle lane is a gap, and the inside branch dead-ends.
+   *
+   * The gap is the same unlit near-black as the pit and runs the whole bend;
+   * its pale lips are the pit's lips, turned along the road. The wall stands
+   * in the inside lane just before the exit, tall enough that the jump cannot
+   * be mistaken for an answer. The open branch is the outside lane, with no
+   * gate at the entry: the normal gate is hidden when this piece is shown.
+   */
+  function makeFork(
+    side: Side,
+    frameAt: (u: number) => Frame,
+    length: number,
+    segments: number,
+  ): THREE.Group {
+    const group = new THREE.Group()
+
+    group.add(
+      new THREE.Mesh(
+        stripGeometry(
+          length,
+          frameAt,
+          [{ left: -LANE_WIDTH / 2, right: LANE_WIDTH / 2, y: 0.02 }],
+          segments,
+        ),
+        forkGapMaterial,
+      ),
+    )
+    group.add(
+      new THREE.Mesh(
+        stripGeometry(
+          length,
+          frameAt,
+          [
+            { left: -LANE_WIDTH / 2 - 0.04, right: -LANE_WIDTH / 2, y: 0.035 },
+            { left: LANE_WIDTH / 2, right: LANE_WIDTH / 2 + 0.04, y: 0.035 },
+          ],
+          segments,
+        ),
+        bandMaterial,
+      ),
+    )
+
+    const wallU = length - FORK_WALL_INSET
+    const f = frameAt(wallU)
+    const lateral = side * LANE_WIDTH
+    const wallGeometry = new THREE.BoxGeometry(LANE_WIDTH, GATE_HEIGHT, FORK_WALL_DEPTH)
+    const wall = new THREE.Mesh(wallGeometry, hurdleMaterial)
+    wall.position.set(f.x + f.rx * lateral, GATE_HEIGHT / 2, f.z + f.rz * lateral)
+    wall.rotation.y = -side * (wallU / BEND_RADIUS)
+    wall.add(new THREE.LineSegments(new THREE.EdgesGeometry(wallGeometry), hurdleOutline))
+    const band = new THREE.Mesh(
+      new THREE.PlaneGeometry(LANE_WIDTH - 0.1, 0.14),
+      bandMaterial,
+    )
+    band.position.set(0, GATE_HEIGHT - 0.3, FORK_WALL_DEPTH / 2 + 0.006)
+    wall.add(band)
+    group.add(wall)
+
+    group.visible = false
+    return group
+  }
+
   function makeBend(side: Side, angle: number): ChunkMesh {
     const group = new THREE.Group()
     const length = angle * BEND_RADIUS
@@ -610,8 +685,11 @@ export function createGame(parent: HTMLElement): TubeGame {
     group.add(
       new THREE.Mesh(stripGeometry(length, frameAt, dashStrips, segments), markMaterial(texture)),
     )
-    group.add(makeGate(side, frameAt))
-    return { group, texture }
+    const gate = makeGate(side, frameAt)
+    group.add(gate)
+    const fork = makeFork(side, frameAt, length, segments)
+    group.add(fork)
+    return { group, texture, gate, fork }
   }
 
   /** The pool key: straights by length, bends by direction and angle. */
@@ -665,6 +743,12 @@ export function createGame(parent: HTMLElement): TubeGame {
       mesh.group.position.set(pose.x, 0, pose.z)
       mesh.group.rotation.y = pose.heading
       mesh.group.visible = true
+      // One bend per period is a fork: its normal gate is hidden and the gap
+      // and dead branch take its place. The same mesh serves both roles, so
+      // the pool and the allocation count do not grow.
+      const fork = ref.spec.kind === 'bend' ? forkAt(ref) : null
+      if (mesh.gate) mesh.gate.visible = !fork
+      if (mesh.fork) mesh.fork.visible = Boolean(fork)
       // The dash pattern is fixed in the world: its phase is the chunk's own
       // distance, so the dashes cross a join without a step.
       if (mesh.texture) mesh.texture.offset.x = ref.start / DASH_CYCLE
@@ -1093,6 +1177,7 @@ export function createGame(parent: HTMLElement): TubeGame {
         }
       }
       if (!hit && hitsGate(player)) hit = 'gate'
+      if (!hit) hit = hitsFork(player)
       if (hit) crash(hit)
     }
 

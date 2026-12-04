@@ -1,12 +1,13 @@
 # Tube Runner — Course Repurpose (draft)
 
-Status: **in progress**. Milestones 1–5 are built: the straight deck, the jump
-over a hurdle, the bends with their gate, the lanes with tap and swipe controls
-and the arches, and the course proper — the pit, the barrel, an obstacle mix
-that escalates by period, a distance score saved as version 2, and a
-recaptured hub card. Milestone 6 (forks) is still a proposal. The ring/gap loop
-is replaced by a three-lane obstacle course inside the tunnel: jump, take the
-bend, slide under, dodge the barrel. The look and the fairness discipline stay.
+Status: **milestones 1–6 built**. The straight deck, the jump over a hurdle,
+the bends with their gate, the lanes with tap and swipe controls and the
+arches, the course proper — the pit, the barrel, an obstacle mix that escalates
+by period, a distance score saved as version 2, a recaptured hub card — and the
+fork: one bend per period splits into two branches, the outside one open and
+the inside one a dead end. The ring/gap loop is replaced by a three-lane
+obstacle course inside the tunnel: jump, take the bend, slide under, dodge the
+barrel, pick the open fork. The look and the fairness discipline stay.
 
 ## Why
 
@@ -66,6 +67,8 @@ allocation.
 | `BARREL_DEPTH` | 0.6 u | a lane's width of trouble |
 | `BEAT` | 0.8 s | one demand per beat, at most |
 | `BEND_RADIUS` | 16 u | 45° of arc is 12.6 u, 0.9 s at the cap |
+| `FORK_WALL_DEPTH` | 0.6 u | a gate's depth; 114 ms under the body at 7 u/s |
+| `FORK_WALL_INSET` | 0.6 u | the wall stands this far before the bend's exit |
 
 ## Bounds and their tests
 
@@ -92,10 +95,10 @@ at most one demand per `BEAT`. One beat must fit the longest recovery —
 airtime 0.467 + reaction 0.25 = 0.717 s — so 0.8 s. A lane change fits too:
 0.267 + 0.25 = 0.517 s.
 
-**Test:** `bend_test.ts` builds two periods of every demand — hurdles, arches
-and gates — and requires each consecutive pair to be ≥ `BEAT` at the cap; the
-touch suite plays a run to 14 u/s answering each one. **Control:** the old 6 u
-ring spacing at 14 u/s is 0.43 s.
+**Test:** `bend_test.ts` builds two periods of every demand — hurdles, arches,
+forks and gates — and requires each consecutive pair to be ≥ `BEAT` at the cap;
+the touch suite plays a run to 14 u/s answering each one. **Control:** the old 6
+u ring spacing at 14 u/s is 0.43 s.
 
 ### 3. A lane change arrives
 
@@ -132,7 +135,7 @@ arch; **control:** `SLIDE_TIME` 0.2 fails at 7 u/s.
 
 After a bend, hazards may be hidden until the corner is turned — that is the
 point — but never closer than one beat past the exit. **Test:** `bend_test.ts` asserts the first demand after a bend is ≥ `BEAT`
-after the path's exit `s`.
+after the path's exit `s`; `fork_test.ts` holds the fork's own exit.
 
 ### 7. A jump clears a pit
 
@@ -161,6 +164,22 @@ demand spacing with the new kinds. **Control:** the hurdle is the same test's
 counter-example — the same jump clears a 0.35 u bar and does not clear the
 barrel.
 
+### 9. A fork has two bounded branches, and the wrong one is fatal
+
+The middle lane is a gap for the whole bend, so the deck splits into the two
+outer branches. Each is 1.2 u, the runner is 0.5, and the gap is the third
+lane. The outside branch is open; the inside one is walled 0.6 u before the
+bend's exit. The wall is 1.7 u tall, above the 1.32 u a jump reaches, and is a
+lane rule: neither jump nor slide is an answer. The gap is the space between
+two decks, not a pit, and is fatal at any height too. The entry is the bend's
+start, the gate's old demand, so bounds 2 and 6 are unchanged; the wall is a
+consequence inside the wrong branch.
+
+**Test:** `fork_test.ts` rotates the four bends, holds the entry, exit and
+wall, both branches and the gap, and plays the closed branch at 240, 60 and 20
+Hz and every speed from 7 to 14. **Control:** a fork with its wall removed runs
+the inside branch through silently; the fatal check must fail against it.
+
 ## The escalating mix
 
 Each period still holds four obstacle slots, one in each straight, so no gap
@@ -179,6 +198,39 @@ second period the pit joins and the pit and barrel trade places, so all four
 kinds are met every period after 154 u. The speed caps at 192 u (the old
 game's 32nd ring); this table is what the course does after that instead of
 repeating one loop for ever.
+
+## Forks
+
+One bend per period is a fork, from the second period on: period 1 forks its
+first bend, period 2 its second, and so on, repeating after all four. The first
+period keeps four normal gates so the gate is learned before the fork asks the
+player to read one; the first fork is at 184 u, just before the old game's
+192 u wall.
+
+The fork is the bend's gate turned into a choice. The middle lane is a gap for
+the whole bend, so the deck splits into the two outer branches. The outside
+branch is open and carries into the next straight; the inside branch is a dead
+end, walled 0.6 u before the bend's exit. The entry is the bend's start, so the
+demand is the gate's old slot — bound 2 is unchanged, and the wall is a
+consequence inside the wrong branch, not a second demand on the right one. The
+next obstacle is a beat past the exit (bound 6).
+
+Both branches are bounded: each is one lane of the 3.6 u deck, and the runner
+is 0.5 u; the gap is the third lane. The wall is 1.7 u, above the 1.32 u a jump
+reaches, and it is a lane rule — `y` does not clear it, and neither does a
+slide. The gap is not a pit: it is the space between two decks, so it is fatal
+at any height too.
+
+The choice is visible. The gap begins with a pale lip at the bend's entry; the
+inside branch's wall stands 7.8–12.0 u into the bend with the gate's cream
+band. The inside of the curve is the side the camera can see, so the dead
+branch's wall is in view as the player turns. The open branch is the outside,
+which the tunnel hides, so the choice is read as "not the walled one", not as
+a guess.
+
+A fork is drawn from the bend's own pooled mesh: its normal gate is hidden and
+a gap strip, two lips and an inside wall are shown instead. Every bend carries
+both pieces, so the pool and the allocation count do not grow.
 
 ## What is kept, and what goes
 
@@ -238,12 +290,17 @@ renamed, and renaming breaks both.
    `save_test.ts` hold the new bounds and their controls; the touch suite
    clears the barrel, falls in the pit, and reaches the cap answering every
    demand kind; a v1 save is not shown.
-6. **Forks**, only if 1–5 hold: a Y chunk, both branches bounded, and a check
-   that the wrong branch is fatal rather than silent.
+6. **Forks.** Built: one bend per period is a fork; the outside branch is
+   open, the inside one dead-ends at a wall, and the middle lane is the gap.
+   Acceptance: `fork_test.ts` holds the schedule, both branches and the
+   wall-less control; `bend_test.ts` labels the fork demand; the touch suite
+   takes the open branch at the cap and takes the inside one into its wall,
+   whose panel names the fork.
 
 ## Open decisions
 
 The course settled these as it was built: three lanes with tap, swipe and
 keyboard steering; one hit; bend-as-gate; no ring motif; the name and URL kept.
-The remaining question is milestone 6: forks, and whether their two branches
-can be bounded without breaking bound 2 or 6.
+Milestone 6 settled the fork too. It is a bend variant, so its entry is the
+gate's old demand and its branches are the outer lanes; the wall is the inside
+branch's dead end, not a second demand. Bounds 2 and 6 are unchanged.

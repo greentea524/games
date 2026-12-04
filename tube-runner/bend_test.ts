@@ -31,6 +31,7 @@ import {
   SPEED_CAP,
   chunkAt,
   createPlayer,
+  forkAt,
   gateBlocks,
   hitsGate,
   laneAt,
@@ -141,7 +142,7 @@ check(
 
 interface Demand {
   s: number
-  kind: ObstacleKind | 'gate'
+  kind: ObstacleKind | 'gate' | 'fork'
 }
 
 /** Every demand of two periods: the obstacles and the four gates. */
@@ -149,7 +150,10 @@ function demands(): Demand[] {
   const out: Demand[] = []
   for (let i = 0; obstacleAt(i).s < 2 * PERIOD; i++) out.push({ s: obstacleAt(i).s, kind: obstacleAt(i).kind })
   for (let cycle = 0; cycle <= 1; cycle++) {
-    for (const bend of bends) out.push({ s: bend.start + cycle * PERIOD, kind: 'gate' })
+    for (const bend of bends) {
+      const s = bend.start + cycle * PERIOD
+      out.push({ s, kind: forkAt(chunkAt(s)) ? 'fork' : 'gate' })
+    }
   }
   out.sort((a, b) => a.s - b.s)
   const unique: Demand[] = []
@@ -230,8 +234,18 @@ check(
 
 check(
   'two periods hold all four obstacle kinds',
-  new Set(schedule.filter((d) => d.kind !== 'gate').map((d) => d.kind)).size === 4,
-  [...new Set(schedule.filter((d) => d.kind !== 'gate').map((d) => d.kind))].join(' '),
+  new Set(schedule.filter((d) => d.kind !== 'gate' && d.kind !== 'fork').map((d) => d.kind)).size === 4,
+  [...new Set(schedule.filter((d) => d.kind !== 'gate' && d.kind !== 'fork').map((d) => d.kind))].join(
+    ' ',
+  ),
+)
+check(
+  'the second period forks its first bend instead of gating it',
+  schedule.some((d) => d.kind === 'fork' && Math.abs(d.s - (bends[0].start + PERIOD)) < 1e-9),
+  schedule
+    .filter((d) => d.kind === 'fork')
+    .map((d) => d.s.toFixed(1))
+    .join(' '),
 )
 
 // ------------------------------------------------------- bound 4: the gate

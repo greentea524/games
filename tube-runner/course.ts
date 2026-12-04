@@ -9,8 +9,9 @@
 //
 // The old ring game's rules and their check are deleted (milestone 4); the
 // course bounds in DESIGN.md replace them. The jump arrived in milestone 2,
-// the bend gate in milestone 3, the slide and its arches in milestone 4, and
-// the pit, the barrel and the escalating obstacle mix in milestone 5.
+// the bend gate in milestone 3, the slide and its arches in milestone 4, the
+// pit, the barrel and the escalating obstacle mix in milestone 5, and the fork
+// in milestone 6.
 
 /**
  * Half the deck's width.
@@ -40,6 +41,9 @@ export const LANE_RATE = 4.5
  * it over the kerb and into the wall.
  */
 export const EDGE_MARGIN = 0.25
+
+/** The body's depth into the deck; every obstacle's reach includes it. */
+export const RUNNER_DEPTH = 0.2
 
 /**
  * The old ring game's speed curve, keyed on distance instead of ring count.
@@ -284,8 +288,98 @@ export function gateBlocks(spec: ChunkSpec, lane: Lane): boolean {
 export function hitsGate(player: Player): boolean {
   const ref = chunkAt(player.s)
   if (ref.spec.kind !== 'bend') return false
+  // A fork replaces the gate with a choice between two branches; the outside
+  // lane is open past it, so there is no wall at the entry to hit.
+  if (forkAt(ref)) return false
   if (player.s - ref.start >= BEND_GATE_LENGTH) return false
   return player.lane === ref.spec.outside
+}
+
+// ------------------------------------------------------------------- fork
+//
+// Milestone 6: one bend per period is a fork. The middle lane is a gap for
+// the whole bend, so the deck splits into the two outer branches. The outside
+// branch is open; the inside branch dead-ends at a wall just before the exit.
+// The entry is the bend's start, so the demand is the gate's old slot and
+// bound 2 is unchanged. The wall is a consequence inside the wrong branch,
+// not a second demand on the right one, and the next obstacle is a beat past
+// the exit (bound 6).
+
+/**
+ * How deep the dead branch's wall is, in `s`.
+ *
+ * The runner's body is 0.2 u, so the wall is under it for `(0.6 + 0.2) / v`:
+ * 0.114 s at the opening speed and 0.057 s at the cap. The wall is a lane
+ * rule like the gate's, so only the branch matters; `y` does not.
+ */
+export const FORK_WALL_DEPTH = 0.6
+/** Half the span over which the wall and the runner overlap in `s`. */
+export const FORK_WALL_REACH = (FORK_WALL_DEPTH + RUNNER_DEPTH) / 2
+/** How far before the bend's exit the wall's centre stands. */
+export const FORK_WALL_INSET = 0.6
+
+/** The two branches and the wall of one fork. */
+export interface Fork {
+  /** The bend's global chunk. */
+  bend: ChunkRef
+  /** The bend's entry, and the fork's one demand. */
+  entry: number
+  /** The bend's exit, where the open branch rejoins the full deck. */
+  exit: number
+  /** The dead branch's wall, and where a player in it is stopped. */
+  wall: number
+  /** The branch the player must take: the bend's outside lane. */
+  open: Lane
+  /** The branch that dead-ends: the bend's inside lane. */
+  closed: Lane
+}
+
+/**
+ * Which bend a period forks, or -1 for the tutorial period.
+ *
+ * Period 0 keeps all four gates, so the gate is learned before the fork asks
+ * the player to read one. From period 1 the four bends take turns, so every
+ * period after the first has a fork and all four variants are met in four.
+ */
+export function forkBendIndex(cycle: number): number {
+  return cycle < 1 ? -1 : (cycle - 1) % BENDS.length
+}
+
+/** The fork on a chunk, or null if the chunk is not a bend the period forks. */
+export function forkAt(ref: ChunkRef): Fork | null {
+  if (ref.spec.kind !== 'bend') return null
+  const bendIndex = BENDS.findIndex((bend) => bend.start === ref.spec.start)
+  if (bendIndex !== forkBendIndex(ref.cycle)) return null
+  const bend = BENDS[bendIndex]
+  return {
+    bend: ref,
+    entry: ref.start,
+    exit: ref.start + bend.length,
+    wall: ref.start + bend.length - FORK_WALL_INSET,
+    open: bend.outside,
+    closed: (-bend.outside) as Lane,
+  }
+}
+
+/**
+ * The fork's two ways to end a run: the middle gap, or the dead branch's wall.
+ *
+ * The middle lane is the gap for the whole bend. The outside branch is open;
+ * the inside one is safe until the wall, which is what makes the choice a
+ * branch rather than an immediate gate: a player who takes it can see the
+ * wall ahead and cannot cross the gap to leave. `fork` is an optional
+ * argument so the check can stage the wall-less control.
+ */
+export type ForkHit = 'fork' | 'gap'
+
+export function hitsFork(
+  player: Player,
+  fork: Fork | null = forkAt(chunkAt(player.s)),
+): ForkHit | null {
+  if (!fork || player.s < fork.entry || player.s > fork.exit) return null
+  if (player.lane === 0) return 'gap'
+  if (player.lane === fork.closed && player.s >= fork.wall - FORK_WALL_REACH) return 'fork'
+  return null
 }
 
 // ----------------------------------------------------------------- hurdle
@@ -299,7 +393,6 @@ export function hitsGate(player: Player): boolean {
  */
 export const HURDLE_HEIGHT = 0.35
 export const HURDLE_DEPTH = 0.6
-export const RUNNER_DEPTH = 0.2
 
 /** Half the span over which the hurdle and the runner overlap in `s`. */
 export const HURDLE_REACH = (HURDLE_DEPTH + RUNNER_DEPTH) / 2
