@@ -3,9 +3,10 @@
 Status: **milestones 1–6 built**. The straight deck, the jump over a hurdle,
 the bends with their gate, the lanes with tap and swipe controls and the
 arches, the course proper — the pit, the barrel, an obstacle mix that escalates
-by period, a distance score saved as version 2, a recaptured hub card — and the
-fork: one bend per period splits into two branches, the outside one open and
-the inside one a dead end. The ring/gap loop is replaced by a three-lane
+by period, a distance score saved as version 2 — and the fork: one bend per
+period splits into two branches, the outside one open and the inside one a
+dead end. Both branches' deaths are named on the over panel with a line of
+advice, and the hub card is the split itself. The ring/gap loop is replaced by a three-lane
 obstacle course inside the tunnel: jump, take the bend, slide under, dodge the
 barrel, pick the open fork. The look and the fairness discipline stay.
 
@@ -235,6 +236,16 @@ reads the frame at the first fork's entry and counts the inside wall, the
 middle gap and the lips; a normal gate's red is on the outside lane, where the
 wall is not, so a bend that shows the gate instead of the fork fails the check.
 
+The fork has two ways to end a run, and the over panel gives each its own title
+and one line of advice: the wall is "Took the dead branch — the open branch is
+the outside of the bend", the middle lane is "Fell through the split — the
+middle lane is the split, keep to an outer branch". The title alone says which
+one happened; the advice says which branch was the open one, which is what a
+player meeting the fork for the first time cannot yet read. The touch suite
+takes both branches into their deaths and holds each panel to its title and
+advice. The hub card is the first fork's split, in the open branch, so the card
+shows the choice the game is built around rather than the first hurdle.
+
 ## What is kept, and what goes
 
 | | Fate |
@@ -250,7 +261,7 @@ wall is not, so a bend that shows the gate instead of the fork fails the check.
 | the lighting tone table | **redrawn** for a deck whose normal is +Y |
 | `track_test.ts`'s ring bound | deleted with `track.ts`; the bounds are `course_test.ts`, `jump_test.ts` and `bend_test.ts` |
 | `qa/touch/tube-runner.mjs` | rewritten except canvas/fit/back/sound |
-| `thumbnail.mjs` pose | rewritten: mid-jump at a hurdle, ring-free |
+| `thumbnail.mjs` pose | rewritten: at the first fork's split, ring-free |
 
 The hold-zone and `runnerScreen` checks survive, retargeted to lanes.
 
@@ -297,9 +308,11 @@ renamed, and renaming breaks both.
    open, the inside one dead-ends at a wall, and the middle lane is the gap.
    Acceptance: `fork_test.ts` holds the schedule, both branches and the
    wall-less control; `bend_test.ts` labels the fork demand; the touch suite
-   takes the open branch at the cap and takes the inside one into its wall,
-   whose panel names the fork, and reads the first fork's frame for its
-   inside wall, middle gap and lips.
+   takes the open branch at the cap, takes the inside one into its wall and the
+   middle lane into the gap, holds each over panel to its own title and
+   advice, and reads the first fork's frame for its inside wall, middle gap and
+   lips; the hub card is recaptured at the split with `npm run thumbnail --
+   tube-runner` and passes `src/thumbnails_test.ts` and `npm run qa:dist`.
 
 ## Open decisions
 

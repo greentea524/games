@@ -3,7 +3,9 @@
 // The score is distance. The best is distance too, under save version 2; a v1
 // best counted rings and is not shown. Every obstacle and a bend's gate ends a
 // run, so the over panel is where the distance is read and the cause named,
-// and it says when the run set a new best.
+// and it says when the run set a new best. The fork's two ways out also get a
+// line of advice: both end at the same bend, and the title alone says which
+// one happened, not what the branch was.
 import type { CrashCause, TubeGame } from './game'
 
 export type Screen = 'title' | 'run' | 'over'
@@ -35,6 +37,19 @@ const CAUSE_TITLE: Record<CrashCause, string> = {
   gap: 'Fell through the split',
 }
 
+/**
+ * What the over panel says to do differently, for the causes that need it.
+ *
+ * Only the fork's two deaths are here. Every other cause is answered by one of
+ * the verbs the hint teaches, so naming it is enough; the fork is a choice
+ * between two branches of the same bend, and a player who has just met it needs
+ * to know which branch was the open one.
+ */
+const CAUSE_HINT: Partial<Record<CrashCause, string>> = {
+  fork: 'The open branch is the outside of the bend. The inside one is walled.',
+  gap: 'The middle lane is the split. Keep to an outer branch.',
+}
+
 export function createHud(game: TubeGame, hooks: HudHooks): void {
   const overlay = game.stage.overlay
 
@@ -63,10 +78,11 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   const panel = el('div', 'tr-panel')
   const panelTitle = el('h1', 'tr-panel-title')
   const panelBody = el('p', 'tr-panel-body')
+  const panelHint = el('p', 'tr-panel-hint')
   const panelBtn = el('button', 'tr-btn tr-btn-primary')
   panelBtn.type = 'button'
   panelBtn.onclick = () => game.press()
-  panel.append(panelTitle, panelBody, panelBtn)
+  panel.append(panelTitle, panelBody, panelHint, panelBtn)
   overlay.append(panel)
 
   const hint = el(
@@ -92,6 +108,10 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
       panelTitle.textContent = 'Tube Runner'
       const best = game.runs() > 0 ? ` Best ${game.best()} m.` : ''
       panelBody.textContent = `Run the deck. Jump hurdles and pits, slide arches, dodge barrels, take the bends and pick the open fork.${best}`
+      // A run can only reach the title by loading the page, but the advice is
+      // written by the last crash and this panel is the same node.
+      panelHint.hidden = true
+      panelHint.textContent = ''
       panelBtn.textContent = 'Run'
     } else if (screen === 'over') {
       const cause = game.cause()
@@ -102,6 +122,9 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
           ? ` Best ${game.best()} m.`
           : ''
       panelBody.textContent = `You ran ${Math.floor(game.distance())} m.${best}`
+      const advice = cause ? CAUSE_HINT[cause] : undefined
+      panelHint.hidden = !advice
+      panelHint.textContent = advice ?? ''
       panelBtn.textContent = 'Again'
     }
   }

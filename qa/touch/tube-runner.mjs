@@ -18,11 +18,13 @@
 // hits the first barrel while moving left clears it, and the same run then
 // falls in the first pit; the button restarts; a run that answers every
 // obstacle, fork and gate reaches the cap, where a timed slide clears the next
-// arch too; and a run that takes the fork's inside branch is stopped by its
-// wall with the fork's own name; and the frame it is stopped in holds the
-// inside wall, the middle gap and the lips, so a fork that is only simulated
-// fails. The bounds themselves, and their controls, are in `jump_test.ts`,
-// `course_test.ts`, `bend_test.ts` and `fork_test.ts`.
+// arch too; a run that takes the fork's inside branch is stopped by its wall
+// with the fork's own name, and a run that stays in the middle lane falls
+// through the gap with the other one; both over panels say which branch was
+// open; and the frame at the entry holds the inside wall, the middle gap and
+// the lips, so a fork that is only simulated fails. The bounds themselves, and
+// their controls, are in `jump_test.ts`, `course_test.ts`, `bend_test.ts` and
+// `fork_test.ts`.
 import {
   AUDIBLE,
   MUTE_SETTLE_MS,
@@ -255,6 +257,7 @@ const waitOver = (page, seconds = 8) =>
       distance: g.distance(),
       title: document.querySelector('.tr-panel-title')?.textContent ?? '',
       body: document.querySelector('.tr-panel-body')?.textContent ?? '',
+      hint: document.querySelector('.tr-panel-hint')?.textContent ?? '',
       button: document.querySelector('.tr-btn-primary')?.textContent ?? '',
     }
   }, seconds)
@@ -1049,6 +1052,43 @@ async function run() {
       wrong.title === 'Took the dead branch',
     `screen=${wrong.screen} at ${wrong.distance.toFixed(1)} u, wall ${wrongFork.wall}, ` +
       `"${wrong.title}"`,
+  )
+  check(
+    'and its panel says which branch was the open one',
+    /outside/.test(wrong.hint) && /walled/.test(wrong.hint),
+    `"${wrong.hint}"`,
+  )
+
+  // --------------------------------------------------------- the fork's gap
+  //
+  // The fork's other way to end a run. The middle lane is the gap for the whole
+  // bend, so a run that never steers out of it is gone at the entry. The wall
+  // check above says the dead branch is fatal; this says the gap is its own
+  // death, with its own name and its own advice, rather than being folded into
+  // the bend's gate or the wall.
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(400)
+  const gapPlan = plan.map((e) => (e.verb === 'fork' ? { ...e, lane: 0 } : e))
+  const gapFork = gapPlan.find((e) => e.verb === 'fork')
+  if (!gapFork) throw new Error('the plan has no fork to take through the gap')
+  const gapRun = await runToCap(page, {
+    events: gapPlan,
+    stopIndex: gapPlan.indexOf(gapFork),
+  })
+  const gap = await waitOver(page, 6)
+  check(
+    'and the middle lane is the split, named on the panel',
+    gapRun.screen === 'over' &&
+      gap.screen === 'over' &&
+      Math.abs(gap.distance - gapFork.s) < 1.5 &&
+      gap.title === 'Fell through the split',
+    `screen=${gap.screen} at ${gap.distance.toFixed(1)} u, entry ${gapFork.s}, ` +
+      `"${gap.title}"`,
+  )
+  check(
+    'and its panel says which lane to keep to',
+    /middle lane/.test(gap.hint) && /outer branch/.test(gap.hint),
+    `"${gap.hint}"`,
   )
 
   // ------------------------------------------------------------- the sound
