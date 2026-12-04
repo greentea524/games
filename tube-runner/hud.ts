@@ -1,17 +1,9 @@
-// Tube Runner's HUD (#111, #120), as DOM over the canvas.
+// Tube Runner's HUD (#111, #120, #189), as DOM over the canvas.
 //
-// It used to be 8px glyphs drawn into a 160x144 2D canvas and composited into
-// the same framebuffer as the game. On `shared/stage3d.ts` the overlay is real
-// DOM, so the text is real text.
-//
-// #120 asks what happens to the player marker. The answer is that it went
-// before this rework did, and for a better reason than the palette: the marker
-// existed because the camera sat on the tube's axis and the player had no
-// body, so nothing on screen said where "you" were. #126 gave the player a
-// body at the radius the collision test actually uses, and the camera now
-// trails it. The runner *is* the marker, and a HUD stand-in would be a second,
-// less accurate answer to the same question.
-import { prefersReducedMotion } from '../shared/motion'
+// The score is distance now. The old best counted rings, and the save returns
+// with the score in milestone 5, versioned, rather than showing a ring count
+// against a run that no longer measures rings. A hurdle or a bend's gate ends
+// a run, so the over panel is where the distance is read and the cause named.
 import type { TubeGame } from './game'
 
 export type Screen = 'title' | 'run' | 'over'
@@ -37,8 +29,7 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
 
   // A soft edge to the frame, screen-space rather than a scene object: it costs
   // nothing per frame and it does not care what the camera is doing. Appended
-  // first so it sits *under* the HUD — over it, it would dim the score pill at
-  // the exact moment the pill is doing its job.
+  // first so it sits *under* the HUD.
   overlay.append(el('div', 'tr-vignette'))
 
   const back = el('a', 'stage3d-back', '← Games')
@@ -54,9 +45,8 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   overlay.append(sound)
 
   const score = el('div', 'tr-score')
-  const ringLabel = el('span', 'tr-rings')
-  const bestLabel = el('span', 'tr-best')
-  score.append(ringLabel, bestLabel)
+  const distance = el('span', 'tr-distance')
+  score.append(distance)
   overlay.append(score)
 
   const panel = el('div', 'tr-panel')
@@ -68,7 +58,11 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   panel.append(panelTitle, panelBody, panelBtn)
   overlay.append(panel)
 
-  const hint = el('p', 'tr-hint', 'Hold the left or right side of the screen — or the arrow keys — to turn.')
+  const hint = el(
+    'p',
+    'tr-hint',
+    'Tap a side or use the arrow keys — swipe up/down or Space/↓ to jump and slide.',
+  )
   overlay.append(hint)
 
   function refresh() {
@@ -77,32 +71,30 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     sound.setAttribute('aria-pressed', String(hooks.muted()))
 
     score.hidden = screen !== 'run'
-    ringLabel.textContent = String(game.rings())
-    bestLabel.textContent = `best ${game.best()}`
-    // Pulses as a ring is cleared, which is the only feedback that a ring
-    // counted — the ring itself is behind the player by then.
-    score.classList.toggle(
-      'tr-pulse',
-      screen === 'run' && game.clearFlash() > 0.4 && !prefersReducedMotion(),
-    )
-
-    hint.hidden = screen !== 'run' || game.rings() > 0
+    distance.textContent = `${Math.floor(game.distance())} m`
+    // Until the first arch at 86: the hint has to survive long enough to
+    // teach the slide, as it survived to teach the gate at 30.
+    hint.hidden = screen !== 'run' || game.distance() > 90
 
     panel.hidden = screen === 'run'
     if (screen === 'title') {
       panelTitle.textContent = 'Tube Runner'
-      panelBody.textContent =
-        game.best() > 0 ? `Best ${game.best()} rings. Turn to line yourself up with the gap.` : 'Turn to line yourself up with the gap.'
+      panelBody.textContent = 'Run the deck. Jump the hurdles, slide the arches, take the bends.'
       panelBtn.textContent = 'Run'
     } else if (screen === 'over') {
-      panelTitle.textContent = game.isRecord() ? 'New best' : 'Crashed'
-      panelBody.textContent = `${game.rings()} rings · best ${game.best()}`
+      panelTitle.textContent =
+        game.cause() === 'gate'
+          ? 'Clipped a gate'
+          : game.cause() === 'arch'
+            ? 'Clipped an arch'
+            : 'Hit a hurdle'
+      panelBody.textContent = `You ran ${Math.floor(game.distance())} m.`
       panelBtn.textContent = 'Again'
     }
   }
 
   game.onChange(refresh)
-  // The clear flash decays continuously and nothing announces it.
-  window.setInterval(refresh, 60)
+  // The distance and the hint's one-way hide change without an event.
+  window.setInterval(refresh, 120)
   refresh()
 }

@@ -1,24 +1,17 @@
-// Tube Runner's controls (#111, #120).
+// Tube Runner's controls (#111, #120, #189, milestone 4).
 //
-// The shell wiring this file used to do is gone: no d-pad, no A button, no
-// bezel, no palette toggle. #120 offers two replacements for the d-pad —
-// hold zones on the left and right halves of the canvas, or a drag whose
-// horizontal component sets the direction — and this is the hold zones.
+// A tap on either side of the canvas asks for one lane that way; a swipe up
+// jumps and a swipe down slides. The gesture is read on release, because a
+// swipe begins as a press: acting on the press would move a lane before the
+// player had a chance to commit to the vertical. The lane move is 0.267 s of
+// walking at LANE_RATE — the rate the lane bound is written in — so the
+// screen shows what the rule does.
 //
-// **That choice is not a preference.** #120's second note says rotation must
-// stay a direct angular velocity rather than an eased one, because the
-// fairness bound in `track.ts` is derived from `ROTATE_SPEED` being a rate the
-// player actually achieves; anything slower makes every generated track
-// harder than the bound promises. A drag invites easing — mapping travel to
-// rate, ramping in, adding inertia — and each of those quietly breaks the
-// bound while feeling like an improvement. A hold zone has nothing to ease:
-// the finger is down or it is not, and the rate is the constant the generator
-// was told about.
+// The keyboard keeps the same verbs: the arrow keys (or A/D) change lane,
+// Space or Up jumps, Down or S slides. A lane key acts once per press, so
+// holding one does not run the runner across the deck.
 //
-// It also keeps exactly the property the d-pad had and this suite used to
-// check: sliding a thumb from one side to the other reverses the turn without
-// ever passing through "not turning", because both contacts are tracked and
-// the newest side wins.
+// Off a run, a press anywhere is the button, as before.
 import { createGame, STEER_LEFT, STEER_RIGHT } from './game'
 import { createHud } from './hud'
 import { exposeForQA } from '../shared/devtools'
@@ -44,45 +37,57 @@ createHud(game, {
 const canvas = game.stage.renderer.domElement
 
 /**
- * Which way a point on the canvas steers: the left half toward the left of
- * the screen, the right half toward the right. See `STEER_LEFT` for why that
- * is not simply -1 and 1.
+ * Which way a point on the canvas asks to move: the left half toward the
+ * left, the right half toward the right. See `STEER_LEFT` for why that is
+ * not simply the sign of the offset.
  */
 const sideOf = (clientX: number): -1 | 1 => {
   const rect = canvas.getBoundingClientRect()
   return clientX - rect.left < rect.width / 2 ? STEER_LEFT : STEER_RIGHT
 }
 
-/**
- * Every contact currently down, and which way it is asking to turn.
- *
- * A map rather than a single value so that a thumb sliding across the middle
- * of the screen reverses cleanly: the pointer is still down, `pointermove`
- * updates its side, and the turn flips without a gap. With one value it would
- * take a lift and a re-press to change direction, which in a game about lining
- * up with a gap is the difference between a correction and a crash.
- */
-const contacts = new Map<number, -1 | 1>()
+/** How far a press must travel vertically, in CSS pixels, to be a swipe. */
+const SWIPE = 26
 
-function applySteering() {
-  // The most recent contact wins. Two thumbs down on opposite sides is a
-  // player changing their mind, not a request to stop — cancelling to zero
-  // there would strand them mid-turn.
-  const sides = [...contacts.values()]
-  game.steer(sides.length === 0 ? 0 : sides[sides.length - 1])
+interface Press {
+  x: number
+  y: number
+  side: -1 | 1
+}
+
+/**
+ * Every pointer currently down, and where it started.
+ *
+ * A press is only a gesture once it ends: the same touch is a tap if it stays
+ * put, a lane move, and a swipe if it goes up or down. Recording the start
+ * also means a thumb that slides across the middle of the screen is read by
+ * where it began, not by where it happened to lift.
+ */
+const presses = new Map<number, Press>()
+
+function finishPress(e: PointerEvent, clientX: number, clientY: number) {
+  const start = presses.get(e.pointerId)
+  if (!start) return
+  presses.delete(e.pointerId)
+  if (game.screen() !== 'run') return
+  const dx = clientX - start.x
+  const dy = clientY - start.y
+  if (Math.abs(dy) >= SWIPE && Math.abs(dy) > Math.abs(dx)) {
+    if (dy < 0) game.jump()
+    else game.slide()
+    return
+  }
+  game.move(start.side)
 }
 
 canvas.addEventListener('pointerdown', (e) => {
   ensureCtx()
-  // Off the run screens, a press is the button. There is no separate A any
-  // more, so the same tap that turns during a run starts the next one.
   if (game.screen() !== 'run') {
     game.press()
     e.preventDefault()
     return
   }
-  contacts.set(e.pointerId, sideOf(e.clientX))
-  applySteering()
+  presses.set(e.pointerId, { x: e.clientX, y: e.clientY, side: sideOf(e.clientX) })
   try {
     canvas.setPointerCapture(e.pointerId)
   } catch {
@@ -91,46 +96,51 @@ canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault()
 })
 
-canvas.addEventListener('pointermove', (e) => {
-  if (!contacts.has(e.pointerId)) return
-  const side = sideOf(e.clientX)
-  if (contacts.get(e.pointerId) === side) return
-  contacts.set(e.pointerId, side)
-  applySteering()
+canvas.addEventListener('pointerup', (e) => {
+  finishPress(e, e.clientX, e.clientY)
+  e.preventDefault()
 })
+// A pointer whose capture is lost never sends `pointerup` here. The press is
+// dropped rather than turned into a lane move it never finished asking for.
+canvas.addEventListener('pointercancel', (e) => presses.delete(e.pointerId))
+canvas.addEventListener('lostpointercapture', (e) => presses.delete(e.pointerId))
+window.addEventListener('blur', () => presses.clear())
 
-const release = (e: PointerEvent) => {
-  if (!contacts.delete(e.pointerId)) return
-  applySteering()
-}
-canvas.addEventListener('pointerup', release)
-canvas.addEventListener('pointercancel', release)
-// A pointer whose capture is lost never sends `pointerup` to this element, and
-// a direction latched on with nothing to release it turns the player for ever.
-canvas.addEventListener('lostpointercapture', release)
-window.addEventListener('blur', () => {
-  contacts.clear()
-  applySteering()
-})
-
-// ------------------------------------------------------------- keyboard
+// -------------------------------------------------------------- keyboard
 
 const LEFT = new Set(['ArrowLeft', 'KeyA'])
 const RIGHT = new Set(['ArrowRight', 'KeyD'])
+const JUMP = new Set(['Space', 'ArrowUp', 'KeyW'])
+const SLIDE = new Set(['ArrowDown', 'KeyS'])
 const CONFIRM = new Set(['KeyZ', 'KeyX', 'Space', 'Enter', 'NumpadEnter'])
 
 const keys = new Set<string>()
 
-function applyKeys() {
-  const left = [...LEFT].some((k) => keys.has(k))
-  const right = [...RIGHT].some((k) => keys.has(k))
-  // Both at once cancels rather than picking a winner. A keyboard can hold two
-  // arrows where a thumb cannot be on two sides at once, and drifting under
-  // both would be a surprise either way.
-  game.steer(left === right ? 0 : left ? STEER_LEFT : STEER_RIGHT)
-}
-
 window.addEventListener('keydown', (e) => {
+  if (game.screen() === 'run' && JUMP.has(e.code)) {
+    e.preventDefault()
+    if (keys.has(e.code)) return
+    keys.add(e.code)
+    ensureCtx()
+    game.jump()
+    return
+  }
+  if (game.screen() === 'run' && SLIDE.has(e.code)) {
+    e.preventDefault()
+    if (keys.has(e.code)) return
+    keys.add(e.code)
+    ensureCtx()
+    game.slide()
+    return
+  }
+  if (game.screen() === 'run' && (LEFT.has(e.code) || RIGHT.has(e.code))) {
+    e.preventDefault()
+    if (keys.has(e.code)) return
+    keys.add(e.code)
+    ensureCtx()
+    game.move(LEFT.has(e.code) ? -1 : 1)
+    return
+  }
   if (CONFIRM.has(e.code)) {
     e.preventDefault()
     if (keys.has(e.code)) return
@@ -139,20 +149,12 @@ window.addEventListener('keydown', (e) => {
     game.press()
     return
   }
-  if (!LEFT.has(e.code) && !RIGHT.has(e.code)) return
-  e.preventDefault()
-  if (keys.has(e.code)) return
-  keys.add(e.code)
-  ensureCtx()
-  applyKeys()
+  // An arrow on the title or the over panel is still the game's key: it has
+  // no job there, but the page must not scroll under the tunnel either.
+  if (JUMP.has(e.code) || SLIDE.has(e.code) || LEFT.has(e.code) || RIGHT.has(e.code)) {
+    e.preventDefault()
+  }
 })
 
-window.addEventListener('keyup', (e) => {
-  if (!keys.delete(e.code)) return
-  if (LEFT.has(e.code) || RIGHT.has(e.code)) applyKeys()
-})
-
-window.addEventListener('blur', () => {
-  keys.clear()
-  applyKeys()
-})
+window.addEventListener('keyup', (e) => keys.delete(e.code))
+window.addEventListener('blur', () => keys.clear())

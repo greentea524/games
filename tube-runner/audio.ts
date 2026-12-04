@@ -61,9 +61,14 @@ export function playClear(count: number): void {
   tone(440 * Math.pow(2, step / 12), 0, 55, 'square', 0.1)
 }
 
-/** Clipping a ring. The run is over. */
+/** Clipping a hurdle. The run is over. */
 export function playCrash(): void {
   tone(180, 40, 620, 'sawtooth', 0.2)
+}
+
+/** Taking off. Short and rising, so it reads under the stride. */
+export function playJump(): void {
+  tone(300, 540, 100, 'square', 0.1)
 }
 
 /** Menus. */

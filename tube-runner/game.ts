@@ -1,539 +1,809 @@
-// Tube Runner's renderer and loop (#111, #120).
+// Tube Runner's deck, runner and loop (#111, #120, #189).
 //
-// Built first inside the GameBoy shell — a 160x144 target, a four-tone post
-// pass, a composited 8px HUD — because #109 assumed that was where a 3D game
-// belonged. #118 settled that it is not, and #120 moved this onto
-// `shared/stage3d.ts`: the display's own resolution, full colour, and the fog
-// doing the depth work with nothing quantised on top of it.
+// The rules are in `course.ts` and know nothing about three.js. This file is
+// the presentation: it walks the course's chunks, builds a straight or a bend
+// for each, places them from `poseAt`, and chases the runner along that path.
+// A bend is path data here and nowhere else (DESIGN.md).
 //
-// `track.ts` and its test are untouched. The reachability bound is the heart
-// of the game and never knew about the palette, and a rework that also
-// rewrote the rules would have made any regression impossible to attribute.
+// Chunks are pooled exactly as the ring game pooled rings: eight meshes, two
+// of each straight length and one of each bend, assigned by the chunk the
+// player is in and placed ahead. A chunk never moves once placed except when
+// it is recycled to the far end, where the fog is, and nothing is allocated
+// after load. The deck's dashes are part of each chunk, phased by the chunk's
+// own `s`, so they stay fixed in the world without the old counter-scrolling
+// single mesh.
 //
-// What is here is the tube, the ring pool, the fog, and the loop that moves
-// the player down it.
-//
-// Two things #111 asks for shape almost every decision below:
-//
-//   - **Nothing is allocated mid-run.** The rings are a fixed pool that is
-//     recycled behind the camera, and a ring changes which gap it presents by
-//     *rotating*, not by having its geometry rebuilt. So one `RingGeometry`
-//     serves the whole run.
-//   - **Fog is tuned before anything else**, because it is the thing that
-//     makes a gap resolve late, and resolving late is the entire reason this
-//     game earns a third dimension.
+// This is milestone 4: a straight, a bend that demands the inside lane, a
+// hurdle to jump and an arch to slide under. The ring pool, the gap walk and
+// the rails are gone.
 import * as THREE from 'three'
 import {
-  GAP_HALF,
-  PLAYER_FOOT_RADIUS,
-  PLAYER_HEIGHT,
-  RING_INNER_RADIUS,
-  RING_OUTER_RADIUS,
-  RING_SPACING,
-  ROTATE_SPEED,
-  TUBE_RADIUS,
-  angleDelta,
-  clearsRing,
-  generateGaps,
-  nextGap,
-  normaliseAngle,
-  seededRandom,
+  ARCH_CLEARANCE,
+  ARCH_DEPTH,
+  BEND_GATE_LENGTH,
+  BEND_RADIUS,
+  DECK_HALF,
+  HURDLE_DEPTH,
+  HURDLE_HEIGHT,
+  LANE_WIDTH,
+  LAYOUT,
+  SLIDE_DUCK,
+  archAt,
+  chunkAt,
+  chunkFrom,
+  createPlayer,
+  firstArchIndex,
+  firstHurdleIndex,
+  hitsArch,
+  hitsGate,
+  hitsHurdle,
+  hurdleAt,
+  poseAt,
+  requestLane,
   speedAt,
-} from './track'
-import { CAM_MAX_LAG, CAM_RELEASE_STIFFNESS, CAM_STIFFNESS, followStep } from './follow'
+  stepPlayer,
+  type ChunkSpec,
+  type Lane,
+  type Player,
+} from './course'
 import { OUTLINE } from './constants'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 import type { Screen } from './hud'
-import { loadTubeSave, recordRun } from './save'
-import { playBlip, playClear, playCrash, ensureCtx } from './audio'
+import { playBlip, playCrash, playJump, ensureCtx } from './audio'
 import { prefersReducedMotion } from '../shared/motion'
 
 /**
- * The lighting rig, and the whole of this game's tone separation.
+ * The lighting, and the tone separation the deck is read by.
  *
- * The light points straight down the tube, which is what makes the three
- * surfaces land in three different tones *by their orientation alone* rather
- * than by anyone eyeballing colours:
+ * The old rig pointed straight down the tube, because a ring's normal was the
+ * axis and the wall's was radial. A deck faces up, so that argument does not
+ * transfer; this one is built the other way round:
  *
- *   - an **obstacle ring** is a flat annulus facing the camera, so its normal
- *     is the light direction exactly: `n.l = 1`
- *   - the **tube wall** and the **ribs** are cylinders about that same axis,
- *     so their normals are radial and perpendicular to it: `n.l = 0`
+ *   surface   base   n.l with the key   luma = base * (AMBIENT + KEY * n.l)
+ *   deck      0.30   1.00               0.30 * 1.35 = 0.41
+ *   wall      0.24   0.00               0.24 * 0.45–0.73 = 0.11–0.18
+ *   kerb      0.14   1.00               0.14 * 1.35 = 0.19
+ *   dashes    0.52   1.00               0.52 * 1.35 = 0.70
+ *   hurdle    0.50   1.00 top           0.50 * 1.35 = 0.68 top, 0.26 face
+ *   gate      the hurdle's colour, stood up
+ *   fog       0.05   —                  the wall's own hue, unlit
  *
- * With `AMBIENT = 0.5` and `DIRECTIONAL = 0.85`, and each surface's base
- * luminance chosen against that:
+ * The deck is nearly twice the wall and the dashes are brighter than the
+ * deck, which is the order a road needs: a surface to run on, an edge you can
+ * see, and a lane marker that reads at speed. The kerb is the exception on
+ * purpose — it is the dark lip between the two, and a kerb brighter than the
+ * deck would read as another lane.
  *
- *   surface   base   luma = base * (AMBIENT + DIRECTIONAL * n.l)
- *   ring      0.68   0.68 * 1.35 = 0.918
- *   rail      0.33   0.33 * 0.50 = 0.165
- *   wall      0.26   0.26 * 0.50 = 0.130
- *   fog       0.05   0.05 — the wall's own hue, unlit
+ * The hurdle and the gate are the one warm red in a blue, mint and amber
+ * palette: the things that end the run should not be mistakable for the road
+ * or the markings. Their front faces get only ambient, which is why their
+ * bases are the brightest reds on the stage — the face, not the top, is what
+ * the player sees at a distance. A gate is a wall rather than a bar, so its
+ * top edge is the part the key finds; the face is the dark red square it
+ * shows the player who is in the wrong lane.
  *
- * Nothing clips — the brightest value in the table is 0.918 — so the ordering
- * is real and not an artefact of rounding.
- *
- * A cylinder lit only down its own axis has `n.l = 0` at every point of its
- * wall, so the wall above would otherwise be a single value from edge to edge:
- * measured, 64% of a 1280x740 frame was one RGB triple and the tube read as a
- * flat fill rather than a surface. The cool fill below comes in **off the
- * axis** to fix exactly that. Its contribution to an obstacle ring is near
- * zero — a ring's normal is still the axis — so it adds curvature to the tube
- * without lifting the thing that can end a run.
- *
- * The runner carries a warm lamp of its own: a short-range point light that
- * travels with them, so turning slides a pool of light across the wall and the
- * player has a "here" on screen. It is deliberately not strong enough to reach
- * the rings ahead, which keep the tone the table gives them.
- *
- * The rails are the same shape test as the wall — radial normals — and sit a
- * little above it, so they are structure rather than decoration. They are
- * duller than the rings by nearly six times, which is the rule the whole table
- * exists to keep.
- *
- * #120 removed the four-tone quantiser this was originally written against,
- * and was explicit that the *principle* had to survive it: the thing that can
- * end a run must be separable from its background by more than hue alone. It
- * does survive, because none of the reasoning above was about the palette —
- * it is about which way each surface faces. A ring is nearly three times the
- * wall's luminance, before any colour is chosen.
- *
- * Fog then walks each of those down with distance, which is how a ring
- * resolves: it emerges from the sky, brightens through the wall's value, and
- * is only unambiguously an obstacle once it is near the top of the range.
- * What it walks them down *to* is the wall's own colour at `FOG_LUMA`, not
- * black: a tube that ends in black ends in a hole, while dim blue recedes just
- * as well and still reads as a place.
+ * The fill is off the axis so the tunnel's walls are not one flat value from
+ * edge to edge. On a cylinder lit only from above, the whole upper wall has
+ * the same normal to the key; the cool side light is what gives the bore a
+ * curve, and it is dim enough that the wall stays under the deck.
  */
-const AMBIENT = 0.5
-const DIRECTIONAL = 0.85
-const WALL_LUMA = 0.26
-const RIB_LUMA = 0.32
-const RING_LUMA = 0.68
+const AMBIENT = 0.45
+const KEY = 0.9
+const FILL = 0.34
+const WALL_LUMA = 0.24
+const DECK_LUMA = 0.3
+const KERB_LUMA = 0.14
+const MARK_LUMA = 0.52
+const HURDLE_LUMA = 0.5
 
-/**
- * How bright the tube is where the fog closes it.
- *
- * It used to be black, and against the wall this pass made blue that read as a
- * hole punched through the far end rather than as distance: the wall's shading
- * stopped at a hard edge and the middle of the frame was an absence. The fog is
- * the wall's *own* colour now — same hue, same saturation, `surfaceColour`
- * scaled down — so the far end is dim blue: below every lit wall in the table
- * (0.05 against the wall's 0.130 before the fill reaches it), and therefore
- * still receding, but a surface rather than a gap in the picture.
- *
- * Both bounds matter. Above the wall's darkest lit value the tube stops
- * receding at all; at zero it is the hole again.
- */
-const FOG_LUMA = 0.05
-
-/**
- * Where the fog starts and ends, in world units ahead of the player.
- *
- * Tuned first, as #111 says to. The numbers matter to fairness as much as to
- * looks: `FOG_FAR` is how far the player can see at all, and it has to leave
- * more than the one ring the reachability bound assumes they are reacting to.
- * At 34 units that is about five and a half ring spacings of warning, and a
- * ring is already `light` two spacings out — comfortably before the point
- * where they have to commit to a direction.
- */
+/** Where the fog starts and ends, in units ahead of the camera. */
 const FOG_NEAR = 4
 const FOG_FAR = 30
-
 /**
- * Where the camera sits relative to the runner.
+ * How bright the tunnel is where the fog closes it.
  *
- * It used to sit at 0.35 from the axis — near the middle of the tube, looking
- * straight down it — because the player had no body and the camera *was* the
- * player. That is what made the hitbox wrong: the ring is solid only between
- * `RING_INNER_RADIUS` and `RING_OUTER_RADIUS`, so a camera at 0.35 passed
- * through the open middle of every ring while the game decided crashes from an
- * angle nothing had physically tested.
- *
- * Now the camera trails a runner who is genuinely inside that band. It sits
- * inward of them (so they appear low in the frame, running on the floor) and
- * behind them, which is also what makes a run cycle worth animating: from the
- * middle of the tube there was nobody to watch.
+ * The wall's own hue at a fifth of its luma: the far end recedes without
+ * becoming a hole, the same rule the old tube fog was tuned to.
  */
-// Inward of the runner's head, so they read as standing on a floor below the
-// lens rather than hanging beside it, and far enough back that they occupy the
-// lower third instead of the middle of the frame.
-const CAM_RADIUS = (PLAYER_FOOT_RADIUS - PLAYER_HEIGHT) * 0.62
+const FOG_LUMA = 0.085
+
+const DECK_THICKNESS = 0.16
+
+/** One lane-dash cycle, in world units. */
+const DASH_CYCLE = 3
+
+/** The tube's radius, and the deck's width as a chord: 2 * asin(1.8 / 2.2). */
+const TUBE_RADIUS = 2.2
+/**
+ * The tube's axis, above the deck.
+ *
+ * The deck is a flat chord across the cylinder: its edges are where the wall
+ * is at deck height, so the axis has to sit `sqrt(R^2 - halfWidth^2)` up —
+ * 1.265, not the 2.2 that would put the whole road outside the tube.
+ */
+const TUBE_AXIS = Math.sqrt(TUBE_RADIUS * TUBE_RADIUS - DECK_HALF * DECK_HALF)
+
+/** How far behind and above the runner the camera sits. */
 const CAM_BACK = 4.4
-const CAM_LOOK_AHEAD = 13
-/** How far toward the axis the camera aims, so the runner sits below centre. */
-const CAM_LOOK_RADIUS = CAM_RADIUS * 0.35
-
-/** How quickly the runner leans into and out of a turn, per second. */
-const LEAN_RATE = 14
-
+const CAM_HEIGHT = 1.35
+const CAM_LOOK_AHEAD = 12
+const CAM_LOOK_HEIGHT = 0.55
 /**
- * The `steer()` directions that move the runner left and right *on screen*.
+ * How much of the runner's lateral offset the camera takes with it.
  *
- * Positive steering increases the runner's angle, and with the camera behind
- * them and its up toward the axis, an increasing angle carries them to the
- * left of the screen. The input layer had it the other way round — the left
- * of the screen and the left arrow sent -1 — and nobody could tell while the
- * camera pinned the runner to the middle: a turning tube reads either way.
- * Measured once the camera trailed (#145): holding the left half put the
- * runner at x = +0.78 of the screen's half-width, on the right.
+ * At 1 the camera is the player and steering shows only as the road sliding
+ * under a fixed figure — the fault #145 fixed once. At 0 they run off the
+ * side of a phone. At 0.75 the runner moves a quarter of their offset on
+ * screen, which at a phone's 390x844 is about 0.4 of a lane.
  */
-export const STEER_LEFT = 1 as const
-export const STEER_RIGHT = -1 as const
+const CAM_LATERAL = 0.75
 
 /**
- * The height the runner is modelled at, before scaling.
+ * The lane directions that move the runner left and right on screen.
  *
- * The parts below are laid out at a comfortable size to read and edit; the
- * group is then scaled so its real height is exactly `PLAYER_HEIGHT`. That
- * keeps the one number the collision check depends on in charge of the mesh,
- * rather than the two being set independently and drifting — which is the
- * mistake that produced the original hitbox.
+ * Forward is -z, so track `x` is screen-right and these are the plain signs
+ * the input layer sends. They are named because the old tube game's screen
+ * direction was not obvious and #145 got it wrong once.
  */
-const RUNNER_MESH_HEIGHT = 0.8
+export const STEER_LEFT = -1 as const
+export const STEER_RIGHT = 1 as const
 
 /**
- * The runner's own colour, against the rings' amber.
+ * The gate's height: above the camera's eye and above the runner, so it is a
+ * wall and not a bar to jump. At 1.1 the camera looked over its top and the
+ * gate read as a crate on the deck; at 1.7 there is no top face in view, only
+ * the face the wrong lane is shown.
+ */
+const GATE_HEIGHT = 1.7
+
+/** The runner's own lamp: short range, warm, and it travels with them. */
+const RUNNER_LAMP = 0xffc07a
+const RUNNER_LAMP_INTENSITY = 0.18
+const RUNNER_LAMP_RANGE = 9
+const RUNNER_LAMP_DECAY = 1.6
+
+/**
+ * The runner's colour, against the deck's blue and the dashes' amber.
  *
- * The runner used to be drawn with `surfaceColour('ring')` — the same base as
- * the obstacle, because both were "the lit thing" in a four-tone palette. In
- * colour that is a false signal: the one thing that can end a run and the one
- * thing that is you should not be the same object at a glance. Mint reads as
- * neither the amber hazard nor the blue wall.
+ * Mint, as before: it is neither the road nor the lane markings, and it is
+ * the only thing on screen with a body to read.
  */
 const RUNNER_COLOUR = 0x9fe8d8
-/**
- * What keeps the runner visible when the key light cannot reach them.
- *
- * Every face of a box-built figure is either radial or axial, so the axial key
- * gives either `n.l = 0` or `n.l = 1` and almost nothing in between; the sides
- * of the torso and every limb land on the ambient floor. Without this the
- * runner goes to a silhouette the moment the ambient is lowered to shade the
- * wall.
- */
 const RUNNER_GLOW = 0x123028
+
+/** The height the runner is modelled at, before scaling. */
+const RUNNER_MESH_HEIGHT = 0.8
 
 /** Leg swing amplitude, and how fast the cycle runs per unit of speed. */
 const STRIDE = 0.62
 const CADENCE = 1.15
 
-/**
- * How many rings exist. Never more, never fewer, never reallocated.
- *
- * Seven spacings is 42 units, comfortably past `FOG_FAR`, so a ring is always
- * recycled into place while it is still invisible inside the fog.
- */
-const RING_POOL = 7
+/** How quickly the runner leans into and out of a strafe, per second. */
+const LEAN_RATE = 14
 
-/**
- * The rails, and the dashes that make them a speedometer.
- *
- * These were hoops: cylinders round the tube, brighter than the wall. Two
- * things were wrong with that. A hoop is the same shape as the obstacle ring,
- * so at the rings' own salience they read as a second set of rings — and at a
- * salience that does not compete, they read as nothing at all. And a ring of
- * any kind is the one shape this game cannot afford to make ambiguous.
- *
- * Rails cannot be mistaken for a ring, because nothing else in the frame runs
- * lengthwise. They are dashed because a continuous line has no feature to
- * measure travel against: each dash is a fixed point in the world, and the
- * player passes `speed / RIB_SPACING` of them a second.
- *
- * The pool is fixed at construction and recycled ahead of the player, like the
- * rings: nothing is allocated mid-run, and the instance buffer is written in
- * place.
- */
-const RAIL_COUNT = 10
-const DASHES_PER_RAIL = 12
-/**
- * Length of one dash. The gap is `RIB_SPACING` less this.
- *
- * Long, because the first pass at 1.7 drew short sticks: at this size the eye
- * reads a rail only when most of the spacing is rail, and the gaps then read as
- * the joints passing — which is the same rhythm, at a tenth of the noise.
- */
-const DASH_LENGTH = 2.5
-/** Just inside the wall, so a dash never z-fights it. */
-export const RAIL_RADIUS = TUBE_RADIUS * 0.97
-/** How many dashes the rail mesh draws, for the same reason as `RIB_SPACING`. */
-export const RAIL_SLOTS = RAIL_COUNT * DASHES_PER_RAIL
-/**
- * Exported so `qa/touch/tube-runner.mjs` can check the rails arrive at the rate
- * the run's own speed implies, rather than against a copy of this number.
- */
-export const RIB_SPACING = 3
-/**
- * How far a dash jumps when it is recycled: the whole pool, end to end.
- *
- * Exported for the same reason as `RIB_SPACING` — the touch suite reads the
- * drawn instance positions back and has to know what "recycled" looks like
- * without keeping a second copy of the number.
- */
-export const RAIL_POOL_SPAN = DASHES_PER_RAIL * RIB_SPACING
-
-/** How far behind the player a ring or rib may fall before it is recycled. */
-const BEHIND = 4
-
-/**
- * Clear distance before the first ring of a run, in world units.
- *
- * Without it the first ring arrives 0.85 seconds after the A button, which is
- * long enough to clear it — the opening gap is directly ahead — but not long
- * enough to have looked at the tube first. Two seconds of empty tube is the
- * difference between a run that starts and one that ambushes.
- */
-const OPENING_RUNWAY = RING_SPACING * 2.5
-
-/**
- * Seconds the end screen ignores input, matching shared/runSummary — in real
- * time, as runSummary's are. It used to be timed on the run's clock, which is
- * clamped to 1/20 s a frame, so on a device drawing 10 frames a second the
- * lock ran at half speed and lasted a full second: a retry tap at 0.7 s was
- * swallowed. The clamp is right for the run and wrong for a thumb.
- */
-const OVER_LOCK = 0.5
+/** Why a run ended, for the over panel. */
+export type CrashCause = 'hurdle' | 'arch' | 'gate'
 
 /** The handle `exposeForQA` publishes. */
 export interface TubeGame {
   screen(): Screen
-  /** Rings cleared this run. */
-  rings(): number
-  best(): number
-  /** The player's angle around the tube, in radians. */
-  angle(): number
-  /** The gap angle of the next ring the player has not passed, or null. */
-  nextGapAngle(): number | null
-  /** Distance to that ring, in world units. */
-  nextGapDistance(): number | null
-  /** Forward speed right now, in world units per second. */
+  /** Metres down the deck. */
+  distance(): number
+  /** Forward speed, units per second. */
   speed(): number
+  /** Lateral offset from the deck's centre, positive to the right. */
+  lateral(): number
+  /** Height above the deck: zero on the ground, the jump's arc in the air. */
+  height(): number
+  /** The lane `lateral()` is nearest: -1, 0, 1. */
+  lane(): Lane
+  /** What ended the last run, or null while it has not. */
+  cause(): CrashCause | null
   /**
-   * The run cycle's phase, in radians.
-   *
-   * Advances with distance travelled rather than with time, so it is also the
-   * check that the legs are driven by the run and not by a clock.
+   * The run cycle's phase, in radians. Advances with distance rather than
+   * with time, so it is also the check that the legs are driven by the run.
    */
   stridePhase(): number
-  /** The run that just ended beat the stored best. */
-  isRecord(): boolean
-  /** 1 just after a ring is cleared, decaying. */
-  clearFlash(): number
-  /** Seconds since load, for blinking prompts. */
+  /** Seconds since load. */
   clock(): number
   stage: Stage3D
   onChange(fn: () => void): void
   /** Start or retry. */
   press(): void
-  /** Hold a direction: -1, 1, or 0 for neither. */
-  steer(direction: -1 | 0 | 1): void
-  /**
-   * Where the runner is on the screen, in normalised device coordinates:
-   * x and y in -1..1, centre 0. Read-only, for the check that steering moves
-   * the runner on screen rather than turning the tube (#145).
-   */
+  /** Jump, if the runner is on the deck and the run is going. */
+  jump(): void
+  /** Ask for one lane left (-1) or right (1). */
+  move(direction: -1 | 1): void
+  /** Slide, if the runner is on the deck and not already sliding. */
+  slide(): void
+  /** True while a slide is running; the body is low from `SLIDE_DUCK`. */
+  sliding(): boolean
+  /** Where the runner is on screen, in normalised device coordinates. */
   runnerScreen(): { x: number; y: number }
-  /**
-   * Where every rail dash is drawn, read back out of the instance buffer.
-   *
-   * Read from the buffer rather than from the `dash` records that fill it: the
-   * claims it serves are about what the renderer is handed — that each dash
-   * sits on the wall, and that it stays in the world as the run advances.
-   */
-  railDashes(): { x: number; y: number; z: number }[]
-}
-
-interface Ring {
-  mesh: THREE.Mesh
-  z: number
-  gap: number
-  /** Index in the generated sequence, so the score counts each ring once. */
-  index: number
 }
 
 export function createGame(parent: HTMLElement): TubeGame {
   const stage = createStage3D({ parent })
 
   const scene = new THREE.Scene()
-  // 62 degrees, not the 72 this started at. A wider lens makes the nearest ring
-// subtend most of the frame, and with five rings inside the fog that stacked
-// into concentric bright bands with almost no wall left between them — the
-// gaps were there but the picture was too busy to read one at a glance.
-const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
+  // 62 degrees: at 4.4 back the deck's 3.6 width does not fit the frame, so
+  // the road fills it and the walls are read at the edges. The lane dashes are
+  // what carry the speed; a wider lens showed more road and less motion.
+  const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
   stage.track(camera)
 
-  // Straight down the tube. See the tone table above.
-  const light = new THREE.DirectionalLight(0xffffff, lambertIntensity(DIRECTIONAL))
-  light.position.set(0, 0, -1)
-  light.target.position.set(0, 0, 0)
-  scene.add(light)
-  scene.add(light.target)
+  // ------------------------------------------------------------- lighting
+
+  // Straight down. A wall lit by a top key is one value on both sides at
+  // every height, which is why the fill below exists; the deck, whose normal
+  // is +Y, is the one surface the key reaches in full.
+  const key = new THREE.DirectionalLight(0xfff4e2, lambertIntensity(KEY))
+  key.position.set(0, 1, 0)
+  key.target.position.set(0, 0, 0)
+  scene.add(key)
+  scene.add(key.target)
   scene.add(new THREE.AmbientLight(0xffffff, lambertIntensity(AMBIENT)))
 
-  // Off-axis, so the wall's normals are no longer all perpendicular to every
-  // light in the scene. Cool, and dim enough that the rings keep their lead.
-  const fill = new THREE.DirectionalLight(0x8fc4ff, lambertIntensity(0.42))
-  fill.position.set(-1, 0.65, -0.18)
+  // Off the axis, so the tunnel's walls are not one flat value edge to edge.
+  const fill = new THREE.DirectionalLight(0x8fc4ff, lambertIntensity(FILL))
+  fill.position.set(-1, 0.65, 0.2)
   scene.add(fill)
 
-  // The runner's own lamp: short range, warm, and it travels with them.
-  // A point light's contribution at two units is `intensity / 2^decay`, so the
-  // first pass at this — 0.8 with a decay of 1.3 — added three quarters of a
-  // unit of light right where the player is standing and bleached the bottom of
-  // the frame. It is a lamp, not a floodlight.
-  const lamp = new THREE.PointLight(0xffc07a, lambertIntensity(0.18), 9, 1.6)
+  // The runner's own lamp, so turning slides a pool of light across the deck
+  // and the player has a "here" on screen.
+  const lamp = new THREE.PointLight(
+    RUNNER_LAMP,
+    lambertIntensity(RUNNER_LAMP_INTENSITY),
+    RUNNER_LAMP_RANGE,
+    RUNNER_LAMP_DECAY,
+  )
   scene.add(lamp)
 
   /**
-   * Surface colours: a hue per surface, normalised to the luminance the table
-   * above assigns it.
+   * Surface colours: a hue per surface, normalised to the luminance above.
    *
-   * The normalisation is the whole point and is what #120 asked to preserve.
-   * Hue is the decoration; the luminance ordering is the information, and it
-   * has to survive whatever hues are chosen. Picking colours that merely
-   * *looked* different would put a game-ending obstacle and the wall behind it
-   * at the same brightness for anyone who cannot separate them by hue.
+   * Hue is decoration; the luminance ordering is the information and has to
+   * survive whatever hues are chosen.
    */
-  function surfaceColour(kind: 'wall' | 'rib' | 'ring'): THREE.Color {
-    const luma = kind === 'wall' ? WALL_LUMA : kind === 'rib' ? RIB_LUMA : RING_LUMA
-    // The rail shares the wall's hue rather than taking its own: it is the same
-    // metal, raised. A hue of its own read as a different material entirely —
-    // green sticks against a blue tube — once it was no longer a bright band.
-    const hue = kind === 'wall' ? 0.56 : kind === 'rib' ? 0.55 : 0.09
-    const c = new THREE.Color().setHSL(hue, 0.45, 0.55)
+  function surfaceColour(kind: 'wall' | 'deck' | 'kerb' | 'mark' | 'hurdle'): THREE.Color {
+    const luma =
+      kind === 'wall'
+        ? WALL_LUMA
+        : kind === 'deck'
+          ? DECK_LUMA
+          : kind === 'kerb'
+            ? KERB_LUMA
+            : kind === 'hurdle'
+              ? HURDLE_LUMA
+              : MARK_LUMA
+    const hue = kind === 'mark' ? 0.09 : kind === 'deck' ? 0.58 : kind === 'hurdle' ? 0.02 : 0.56
+    const c = new THREE.Color().setHSL(hue, kind === 'hurdle' ? 0.82 : 0.45, 0.55)
     const l = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b
     return c.multiplyScalar(luma / Math.max(l, 1e-4))
   }
 
-  // The fog is the wall's own colour, dimmed — see `FOG_LUMA`. It is set here
-  // rather than beside the scene because it is derived from the wall's colour,
-  // which only exists once `surfaceColour` does. The background and the clear
-  // colour take the same value: by `FOG_FAR` the fog has fully replaced the
-  // wall, so anything else behind it would show the tube's mouth as a
-  // rectangle of a different colour.
+  // The fog is the wall's own colour, dimmed — see `FOG_LUMA`.
   const fogColour = surfaceColour('wall').multiplyScalar(FOG_LUMA / WALL_LUMA)
   scene.background = fogColour
   scene.fog = new THREE.Fog(fogColour, FOG_NEAR, FOG_FAR)
   stage.renderer.setClearColor(fogColour, 1)
 
+  // --------------------------------------------------------------- material
+
   const wallMaterial = new THREE.MeshLambertMaterial({
     color: surfaceColour('wall'),
     side: THREE.BackSide,
-    // Smooth, unlike every other surface here. The wall is the one lit at a
-    // grazing angle now that the fill exists, and 48 flat facets of a smooth
-    // gradient read as wedges radiating from the vanishing point — the wall
-    // looking more polygonal, not less. The rings and rails stay faceted on
-    // purpose; that is the look.
+    // Smooth: 32 flat facets read as wedges radiating from the vanishing
+    // point, which is more polygonal than the wall it draws.
     flatShading: false,
   })
-  const ribMaterial = new THREE.MeshLambertMaterial({
-    color: surfaceColour('rib'),
+  const deckMaterial = new THREE.MeshLambertMaterial({
+    color: surfaceColour('deck'),
     flatShading: true,
   })
-  const ringMaterial = new THREE.MeshLambertMaterial({
-    color: surfaceColour('ring'),
-    // The player sees the front of a ring approaching and the back of one just
-    // passed; a single-sided annulus would blink out of existence at the
-    // moment of the crossing, which is the moment it matters most.
-    side: THREE.DoubleSide,
+  const kerbMaterial = new THREE.MeshLambertMaterial({
+    color: surfaceColour('kerb'),
     flatShading: true,
   })
+  const hurdleMaterial = new THREE.MeshLambertMaterial({
+    color: surfaceColour('hurdle'),
+    flatShading: true,
+  })
+  const hurdleOutline = new THREE.LineBasicMaterial({ color: OUTLINE })
+  /** The cream warning band on the gate and the arch. */
+  const bandMaterial = new THREE.MeshBasicMaterial({ color: 0xf2e6c8 })
 
-  // ------------------------------------------------------------------- tube
-
-  // One long cylinder that travels with the player, rather than a run of them
-  // recycled: the wall has no features to mark position, so nothing is gained
-  // by segmenting it and a single mesh cannot show a seam.
-  const tubeLength = FOG_FAR + 20
-  const tube = new THREE.Mesh(
-    new THREE.CylinderGeometry(TUBE_RADIUS, TUBE_RADIUS, tubeLength, 18, 1, true),
-    wallMaterial,
-  )
-  tube.rotation.x = Math.PI / 2
-  scene.add(tube)
-
-  // Rails are what actually show speed. The wall is featureless by design —
-  // it has to be, or it would compete with the rings for the player's eye —
-  // so without structure the run reads as standing still in a tunnel.
+  // -------------------------------------------------------------- geometry
   //
-  // One instanced mesh for all of them: the pool is sized once, written in
-  // place as dashes recycle, and never rebuilt. The box is 55 mm across, 30 mm
-  // deep and a dash long, sitting just inside the wall; `dashPlace` below points
-  // its local +Y at the axis and its local +Z down the tube.
-  const railGeometry = new THREE.BoxGeometry(0.055, 0.03, DASH_LENGTH)
-  const rails = new THREE.InstancedMesh(
-    railGeometry,
-    ribMaterial,
-    RAIL_COUNT * DASHES_PER_RAIL,
-  )
-  rails.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  // The dashes move tens of units when they recycle, and the bounding sphere
-  // an InstancedMesh culls against is computed once. Left on, a whole rail can
-  // vanish when the player turns away from where that sphere was.
-  rails.frustumCulled = false
-  scene.add(rails)
+  // A chunk is built in its own frame: the origin is the chunk's start, the
+  // path runs down -z, and `right` is the deck's screen-right at each point.
+  // An arc is the same frame turned by `-side * phi / R` as it goes, which is
+  // the same expression `course.ts` walks for the pose.
 
-  interface Dash {
-    angle: number
+  interface Frame {
+    x: number
     z: number
-    /** Where the dash sits at the start of a run; `z` is reset to it. */
-    seed: number
+    /** The deck's screen-right at this point. */
+    rx: number
+    rz: number
   }
 
-  const dashes: Dash[] = []
-  for (let r = 0; r < RAIL_COUNT; r++) {
-    const angle = (r / RAIL_COUNT) * Math.PI * 2
-    for (let k = 0; k < DASHES_PER_RAIL; k++) {
-      // Staggered by a fraction of the spacing, so the ten rails never line up
-      // into a dashed hoop — which would be the thing this replaced.
-      const seed = k * RIB_SPACING + (r / RAIL_COUNT) * RIB_SPACING
-      dashes.push({ angle, z: seed, seed })
+  type Side = 1 | -1
+
+  const straightFrame = (u: number): Frame => ({ x: 0, z: -u, rx: 1, rz: 0 })
+
+  function bendFrame(side: Side, u: number): Frame {
+    const phi = u / BEND_RADIUS
+    return {
+      x: side * BEND_RADIUS * (1 - Math.cos(phi)),
+      z: -BEND_RADIUS * Math.sin(phi),
+      rx: Math.cos(phi),
+      rz: side * Math.sin(phi),
     }
   }
 
-  // One scratch object for the whole pool: `setMatrixAt` copies out of it, so
-  // there is nothing to allocate per dash or per frame.
-  const dashPlace = new THREE.Object3D()
-
-  /** Writes every dash into the instance buffer. */
-  function placeDashes() {
-    for (let i = 0; i < dashes.length; i++) {
-      const dash = dashes[i]
-      dashPlace.position.set(
-        Math.cos(dash.angle) * RAIL_RADIUS,
-        Math.sin(dash.angle) * RAIL_RADIUS,
-        dash.z,
-      )
-      dashPlace.rotation.set(0, 0, dash.angle + Math.PI / 2)
-      dashPlace.updateMatrix()
-      rails.setMatrixAt(i, dashPlace.matrix)
-    }
-    rails.instanceMatrix.needsUpdate = true
+  interface Strip {
+    left: number
+    right: number
+    y: number
   }
-
-  // ---------------------------------------------------------------- runner
 
   /**
-   * The player, as an actual body in the world.
+   * A flat ribbon along the path, one or more strips in one geometry.
    *
-   * Built from boxes rather than loaded: at this size the whole figure is
-   * around twenty pixels tall, so a model would be wasted and a silhouette is
-   * all that survives. What has to read is the *cycle* — legs alternating —
-   * because that is the only thing that says "running" rather than "sliding".
-   *
-   * Every part carries a `darkest` outline for the reason CLAUDE.md gives:
-   * the runner's camera-facing side is lit head-on, exactly like an obstacle
-   * ring, so the two land on the same tone. The outline is what keeps the
-   * runner readable when a ring passes directly behind them.
+   * The lane dashes are two strips and one draw call; the kerbs are two more
+   * in theirs. UVs run along the arc in dash cycles, so the dash texture can
+   * be phased once per chunk. Winding is chosen so the normal is +Y.
    */
+  function stripGeometry(
+    length: number,
+    frameAt: (u: number) => Frame,
+    strips: readonly Strip[],
+    segments: number,
+  ): THREE.BufferGeometry {
+    const geometry = new THREE.BufferGeometry()
+    const positions: number[] = []
+    const uvs: number[] = []
+    const indices: number[] = []
+    let base = 0
+    for (const strip of strips) {
+      for (let i = 0; i <= segments; i++) {
+        const u = (i / segments) * length
+        const f = frameAt(u)
+        positions.push(f.x + f.rx * strip.left, strip.y, f.z + f.rz * strip.left)
+        positions.push(f.x + f.rx * strip.right, strip.y, f.z + f.rz * strip.right)
+        uvs.push(u / DASH_CYCLE, 0, u / DASH_CYCLE, 1)
+      }
+      for (let i = 0; i < segments; i++) {
+        const a = base + i * 2
+        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+      }
+      base += (segments + 1) * 2
+    }
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+    geometry.setIndex(indices)
+    geometry.computeVertexNormals()
+    return geometry
+  }
+
+  /**
+   * A vertical ribbon along the path at one lateral offset.
+   *
+   * The normal is the inside face: it points toward the deck's centre, so the
+   * gate's inner wall is lit and read from the lane the player is in.
+   */
+  function wallGeometry(
+    length: number,
+    frameAt: (u: number) => Frame,
+    lateral: number,
+    height: number,
+    segments: number,
+  ): THREE.BufferGeometry {
+    const geometry = new THREE.BufferGeometry()
+    const positions: number[] = []
+    const indices: number[] = []
+    for (let i = 0; i <= segments; i++) {
+      const u = (i / segments) * length
+      const f = frameAt(u)
+      const x = f.x + f.rx * lateral
+      const z = f.z + f.rz * lateral
+      positions.push(x, 0, z, x, height, z)
+    }
+    for (let i = 0; i < segments; i++) {
+      const a = i * 2
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+    }
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geometry.setIndex(indices)
+    geometry.computeVertexNormals()
+    return geometry
+  }
+
+  /** The tunnel wall of a bend: a torus section, built in the chunk's frame. */
+  function bendTubeGeometry(side: Side, angle: number): THREE.BufferGeometry {
+    const length = angle * BEND_RADIUS
+    const along = Math.max(4, Math.ceil(angle / (Math.PI / 48)))
+    const around = 32
+    const positions: number[] = []
+    const indices: number[] = []
+    for (let i = 0; i <= along; i++) {
+      const f = bendFrame(side, (i / along) * length)
+      for (let j = 0; j <= around; j++) {
+        const v = (j / around) * Math.PI * 2
+        const lateral = TUBE_RADIUS * Math.cos(v)
+        const y = TUBE_AXIS + TUBE_RADIUS * Math.sin(v)
+        positions.push(f.x + f.rx * lateral, y, f.z + f.rz * lateral)
+      }
+    }
+    for (let i = 0; i < along; i++) {
+      for (let j = 0; j < around; j++) {
+        const a = i * (around + 1) + j
+        const b = a + around + 1
+        indices.push(a, b, a + 1, b, b + 1, a + 1)
+      }
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geometry.setIndex(indices)
+    geometry.computeVertexNormals()
+    return geometry
+  }
+
+  /**
+   * The lane dashes' texture: half the cycle white, half clear.
+   *
+   * One instance per chunk, because the phase lives in the texture's offset
+   * and every chunk starts at a different `s`. Eight 64x4 canvases cost less
+   * than a second draw call per lane.
+   */
+  function dashTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas')
+    canvas.width = 64
+    canvas.height = 4
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('2D canvas is unavailable for the lane dashes')
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, 32, 4)
+    const texture = new THREE.CanvasTexture(canvas)
+    texture.wrapS = THREE.RepeatWrapping
+    texture.wrapT = THREE.ClampToEdgeWrapping
+    texture.minFilter = THREE.LinearMipmapLinearFilter
+    texture.magFilter = THREE.LinearFilter
+    texture.anisotropy = 4
+    return texture
+  }
+
+  function markMaterial(texture: THREE.Texture): THREE.MeshLambertMaterial {
+    return new THREE.MeshLambertMaterial({
+      color: surfaceColour('mark'),
+      map: texture,
+      // Hard-edged dashes: discard the gaps instead of blending them, so the
+      // road shows through without the sorting a transparent material needs.
+      alphaTest: 0.4,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+  }
+
+  const dashStrips: readonly Strip[] = [
+    { left: -LANE_WIDTH / 2 - 0.025, right: -LANE_WIDTH / 2 + 0.025, y: 0.012 },
+    { left: LANE_WIDTH / 2 - 0.025, right: LANE_WIDTH / 2 + 0.025, y: 0.012 },
+  ]
+  const kerbStrips: readonly Strip[] = [
+    { left: -DECK_HALF, right: -DECK_HALF + 0.1, y: 0.03 },
+    { left: DECK_HALF - 0.1, right: DECK_HALF, y: 0.03 },
+  ]
+
+  // ------------------------------------------------------------------ chunks
+
+  interface ChunkMesh {
+    group: THREE.Group
+    /** The dash texture this chunk phases; null is never (kept for clarity). */
+    texture: THREE.CanvasTexture | null
+  }
+
+  function makeStraight(length: number): ChunkMesh {
+    const group = new THREE.Group()
+
+    const tube = new THREE.Mesh(
+      new THREE.CylinderGeometry(TUBE_RADIUS, TUBE_RADIUS, length, 32, 1, true),
+      wallMaterial,
+    )
+    tube.rotation.x = Math.PI / 2
+    tube.position.set(0, TUBE_AXIS, -length / 2)
+    group.add(tube)
+
+    const deck = new THREE.Mesh(
+      new THREE.BoxGeometry(DECK_HALF * 2, DECK_THICKNESS, length),
+      deckMaterial,
+    )
+    deck.position.set(0, -DECK_THICKNESS / 2, -length / 2)
+    group.add(deck)
+
+    group.add(new THREE.Mesh(stripGeometry(length, straightFrame, kerbStrips, 8), kerbMaterial))
+
+    const texture = dashTexture()
+    group.add(
+      new THREE.Mesh(
+        stripGeometry(length, straightFrame, dashStrips, Math.max(4, Math.round(length / 2))),
+        markMaterial(texture),
+      ),
+    )
+    return { group, texture }
+  }
+
+  /**
+   * The gate: the outside lane, walled for the bend's first three units.
+   *
+   * A front face square to the approach, an inner wall along the lane's edge
+   * and a top between them. The face is what says which lane is closed; the
+   * inner wall is what the player in the inside lane runs beside.
+   */
+  function makeGate(side: Side, frameAt: (u: number) => Frame): THREE.Group {
+    const group = new THREE.Group()
+    const lo = side === -1 ? 0.6 : -DECK_HALF
+    const hi = side === -1 ? DECK_HALF : -0.6
+
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(hi - lo, GATE_HEIGHT), hurdleMaterial)
+    front.position.set((lo + hi) / 2, GATE_HEIGHT / 2, 0)
+    // The same dark edge the hurdle and the runner get: a flat red rectangle
+    // on a blue deck is a slab until it has an outline. The pale band near
+    // the top is a barrier's reflective strip and breaks the face up at the
+    // distance a player first reads it from.
+    front.add(new THREE.LineSegments(new THREE.EdgesGeometry(front.geometry), hurdleOutline))
+    group.add(front)
+
+    const band = new THREE.Mesh(new THREE.PlaneGeometry(hi - lo, 0.14), bandMaterial)
+    band.position.set((lo + hi) / 2, GATE_HEIGHT - 0.3, 0.006)
+    group.add(band)
+
+    const wall = new THREE.Mesh(
+      wallGeometry(BEND_GATE_LENGTH, frameAt, side === -1 ? 0.6 : -0.6, GATE_HEIGHT, 8),
+      hurdleMaterial,
+    )
+    group.add(wall)
+
+    const top = new THREE.Mesh(
+      stripGeometry(
+        BEND_GATE_LENGTH,
+        frameAt,
+        [{ left: lo, right: hi, y: GATE_HEIGHT }],
+        8,
+      ),
+      hurdleMaterial,
+    )
+    group.add(top)
+    return group
+  }
+
+  function makeBend(side: Side, angle: number): ChunkMesh {
+    const group = new THREE.Group()
+    const length = angle * BEND_RADIUS
+    const frameAt = (u: number) => bendFrame(side, u)
+    const segments = Math.max(8, Math.ceil(length))
+
+    group.add(new THREE.Mesh(bendTubeGeometry(side, angle), wallMaterial))
+    group.add(
+      new THREE.Mesh(
+        stripGeometry(length, frameAt, [{ left: -DECK_HALF, right: DECK_HALF, y: 0 }], segments),
+        deckMaterial,
+      ),
+    )
+    group.add(new THREE.Mesh(stripGeometry(length, frameAt, kerbStrips, segments), kerbMaterial))
+
+    const texture = dashTexture()
+    group.add(
+      new THREE.Mesh(stripGeometry(length, frameAt, dashStrips, segments), markMaterial(texture)),
+    )
+    group.add(makeGate(side, frameAt))
+    return { group, texture }
+  }
+
+  /** The pool key: straights by length, bends by direction and angle. */
+  const chunkKey = (spec: ChunkSpec): string =>
+    spec.kind === 'straight'
+      ? `s${spec.length.toFixed(4)}`
+      : `b${spec.side}:${spec.angle.toFixed(4)}`
+
+  /**
+   * Eight chunks, matched to the period: two of each straight (a run can see
+   * both of a length at once) and one of each bend (a period has each once,
+   * and the fog reaches less than a period). Reused for ever.
+   */
+  const chunkPools = new Map<string, ChunkMesh[]>()
+  for (const spec of LAYOUT) {
+    const copies = spec.kind === 'straight' ? 2 : 1
+    for (let i = 0; i < copies; i++) {
+      const mesh =
+        spec.kind === 'straight'
+          ? makeStraight(spec.length)
+          : makeBend(spec.side as Side, spec.angle)
+      scene.add(mesh.group)
+      const pool = chunkPools.get(chunkKey(spec)) ?? []
+      pool.push(mesh)
+      chunkPools.set(chunkKey(spec), pool)
+    }
+  }
+
+  /**
+   * Places the chunks around the player.
+   *
+   * One behind (so a chunk's far end is never in view) and six ahead, which
+   * is more than the fog reaches even on the longest straight. A chunk is
+   * placed at its own `s` from `poseAt`, so joins meet by construction: the
+   * end of one is the start of the next, in position and heading.
+   */
+  function placeChunks() {
+    for (const pool of chunkPools.values()) {
+      for (const mesh of pool) mesh.group.visible = false
+    }
+    const base = chunkAt(player.s).index
+    const used = new Map<string, number>()
+    for (let index = base - 1; index <= base + 6; index++) {
+      const ref = chunkFrom(index)
+      const key = chunkKey(ref.spec)
+      const n = used.get(key) ?? 0
+      used.set(key, n + 1)
+      const mesh = chunkPools.get(key)?.[n]
+      if (!mesh) continue
+      const pose = poseAt(ref.start)
+      mesh.group.position.set(pose.x, 0, pose.z)
+      mesh.group.rotation.y = pose.heading
+      mesh.group.visible = true
+      // The dash pattern is fixed in the world: its phase is the chunk's own
+      // distance, so the dashes cross a join without a step.
+      if (mesh.texture) mesh.texture.offset.x = ref.start / DASH_CYCLE
+    }
+  }
+
+  // ---------------------------------------------------------------- hurdles
+
+  /**
+   * The hurdle: a low bar on two legs, the thing a jump answers.
+   *
+   * It spans the deck because it has no lane answer; its top is exactly
+   * `HURDLE_HEIGHT`, so what the player sees is what the collision tests.
+   */
+  const barGeometry = new THREE.BoxGeometry(DECK_HALF * 2 - 0.28, 0.12, HURDLE_DEPTH)
+  const barEdges = new THREE.EdgesGeometry(barGeometry)
+  const legHeight = HURDLE_HEIGHT - 0.12
+  const legGeometry = new THREE.BoxGeometry(0.12, legHeight, 0.14)
+  const legEdges = new THREE.EdgesGeometry(legGeometry)
+
+  /**
+   * The arch: two rails over the whole deck, the thing a slide answers.
+   *
+   * The low rail's underside is at the collision's clearance, so the standing
+   * figure visibly meets what `hitsArch` tests. The high rail is where a
+   * jumping body would be: the rule refuses a jump because its beam reaches
+   * above the apex, and the rail shows that rather than leaving the player to
+   * learn it by dying. A solid slab between the two would say the same thing
+   * and hide the runner at the distance they pass under it — the slide would
+   * happen behind a wall of red, on a phone at the moment it matters. Two
+   * rails leave the duck visible, and the legs stand at the deck's edges,
+   * outside every lane, so no lane can go round the arch.
+   */
+  const ARCH_TOP = 1.1
+  const ARCH_RAIL = 0.14
+  const archRailGeometry = new THREE.BoxGeometry(DECK_HALF * 2, ARCH_RAIL, ARCH_DEPTH)
+  const archRailEdges = new THREE.EdgesGeometry(archRailGeometry)
+  const archPostGeometry = new THREE.BoxGeometry(0.12, ARCH_TOP, 0.14)
+  const archPostEdges = new THREE.EdgesGeometry(archPostGeometry)
+
+  function makeArch(): THREE.Group {
+    const group = new THREE.Group()
+
+    const low = new THREE.Mesh(archRailGeometry, hurdleMaterial)
+    low.position.y = ARCH_CLEARANCE + ARCH_RAIL / 2
+    low.add(new THREE.LineSegments(archRailEdges, hurdleOutline))
+    group.add(low)
+
+    const high = new THREE.Mesh(archRailGeometry, hurdleMaterial)
+    high.position.y = ARCH_TOP - ARCH_RAIL / 2
+    high.add(new THREE.LineSegments(archRailEdges, hurdleOutline))
+    group.add(high)
+
+    // The cream band marks the rail the player has to get under.
+    const band = new THREE.Mesh(new THREE.PlaneGeometry(DECK_HALF * 2 - 0.1, 0.1), bandMaterial)
+    band.position.set(0, ARCH_CLEARANCE + ARCH_RAIL / 2, ARCH_DEPTH / 2 + 0.006)
+    group.add(band)
+
+    for (const side of [-1, 1]) {
+      const post = new THREE.Mesh(archPostGeometry, hurdleMaterial)
+      post.position.set(side * (DECK_HALF - 0.08), ARCH_TOP / 2, 0)
+      post.add(new THREE.LineSegments(archPostEdges, hurdleOutline))
+      group.add(post)
+    }
+    return group
+  }
+
+  function makeHurdle(): THREE.Group {
+    const group = new THREE.Group()
+    const bar = new THREE.Mesh(barGeometry, hurdleMaterial)
+    bar.position.y = HURDLE_HEIGHT - 0.06
+    bar.add(new THREE.LineSegments(barEdges, hurdleOutline))
+    group.add(bar)
+    for (const side of [-1, 1]) {
+      const leg = new THREE.Mesh(legGeometry, hurdleMaterial)
+      // Inset from the bar's ends. At the jump the bar is wider than the
+      // frame, and legs at its very ends would be off screen — the hurdle
+      // would read as a stripe painted on the road until it was behind you.
+      leg.position.set(side * (DECK_HALF - 0.5), legHeight / 2, 0)
+      leg.add(new THREE.LineSegments(legEdges, hurdleOutline))
+      group.add(leg)
+    }
+    return group
+  }
+
+  /**
+   * Three hurdles live at a time, reassigned by index as the player passes
+   * one. Reassignment never pops: the set of positions changes only by one
+   * a few units behind the camera and one out in the fog. The pool is hidden
+   * on the title, where the deck drifts and there is nothing to jump.
+   */
+  const HURDLE_POOL = 3
+  const hurdlePool: THREE.Group[] = []
+  const hurdleS: number[] = []
+  for (let i = 0; i < HURDLE_POOL; i++) {
+    const mesh = makeHurdle()
+    mesh.visible = false
+    scene.add(mesh)
+    hurdlePool.push(mesh)
+    hurdleS.push(0)
+  }
+
+  function placeHurdles() {
+    const first = firstHurdleIndex(player.s, 6)
+    for (let i = 0; i < HURDLE_POOL; i++) {
+      const distance = hurdleAt(first + i)
+      hurdleS[i] = distance
+      const pose = poseAt(distance)
+      hurdlePool[i].position.set(pose.x, 0, pose.z)
+      hurdlePool[i].rotation.y = pose.heading
+      // Hidden on the title, and once it is under the runner's trailing edge.
+      // There it is still four units in front of the camera, and a bar that
+      // close fills the bottom of the frame with a slab of vermilion as the
+      // player passes over it — a flash, not a cleared hurdle.
+      hurdlePool[i].visible = screen !== 'title' && distance > player.s - 1.6
+    }
+  }
+
+  /**
+   * Three arches live at a time, reassigned by index as the player passes
+   * one, for the same reason the hurdles are pooled: nothing is allocated and
+   * nothing pops.
+   */
+  const ARCH_POOL = 3
+  const archPool: THREE.Group[] = []
+  const archS: number[] = []
+  for (let i = 0; i < ARCH_POOL; i++) {
+    const mesh = makeArch()
+    mesh.visible = false
+    scene.add(mesh)
+    archPool.push(mesh)
+    archS.push(0)
+  }
+
+  function placeArches() {
+    const first = firstArchIndex(player.s, 6)
+    for (let i = 0; i < ARCH_POOL; i++) {
+      const distance = archAt(first + i)
+      archS[i] = distance
+      const pose = poseAt(distance)
+      archPool[i].position.set(pose.x, 0, pose.z)
+      archPool[i].rotation.y = pose.heading
+      archPool[i].visible = screen !== 'title' && distance > player.s - 1.6
+    }
+  }
+
+  // ----------------------------------------------------------------- runner
+
   const runner = new THREE.Group()
   const runnerMaterial = new THREE.MeshLambertMaterial({
-    // Not `surfaceColour('ring')` any more. The runner and the obstacle used to
-    // be the same amber, which made the one friendly thing on screen and the
-    // one lethal thing the same object at a glance. Mint is chosen against the
-    // rings, not against the wall.
     color: RUNNER_COLOUR,
-    // A floor, so the runner is never darker than the wall behind them: their
-    // faces are edge-on to the axial key by construction, which is exactly the
-    // orientation that light does not reach.
+    // A floor, so the runner is never darker than the deck behind them.
     emissive: RUNNER_GLOW,
     flatShading: true,
     polygonOffset: true,
@@ -549,13 +819,7 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
     return mesh
   }
 
-  /**
-   * A limb that swings from a joint.
-   *
-   * The mesh hangs below an empty group placed at the hip or shoulder, so
-   * rotating the group swings the limb about its top end rather than about its
-   * middle — which is the difference between a leg and a spinning stick.
-   */
+  /** A limb that swings from a joint rather than about its middle. */
   function joint(at: THREE.Vector3, w: number, h: number, d: number): THREE.Group {
     const group = new THREE.Group()
     group.position.copy(at)
@@ -574,146 +838,94 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
   const armLeft = joint(new THREE.Vector3(-0.19, 0.55, 0), 0.09, 0.24, 0.09)
   const armRight = joint(new THREE.Vector3(0.19, 0.55, 0), 0.09, 0.24, 0.09)
   runner.add(torso, head, legLeft, legRight, armLeft, armRight)
-  runner.scale.setScalar(PLAYER_HEIGHT / RUNNER_MESH_HEIGHT)
+  const RUNNER_SCALE = 0.5 / RUNNER_MESH_HEIGHT
+  runner.scale.setScalar(RUNNER_SCALE)
   scene.add(runner)
 
-  /** Advances the run cycle and places the runner on the tube wall. */
-  function poseRunner(phase: number, reduced: boolean) {
+  // A contact shadow, so the figure sits on the deck rather than above it.
+  const shadowMaterial = new THREE.MeshBasicMaterial({
+    color: 0x05121c,
+    transparent: true,
+    opacity: 0.4,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  })
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.3, 24), shadowMaterial)
+  shadow.rotation.x = -Math.PI / 2
+  scene.add(shadow)
+
+  /**
+   * Advances the run cycle and stands the runner on the deck at `pose`.
+   *
+   * The path's heading turns the whole figure, and its right vector is what
+   * the lateral offset means; on a bend the runner leans with the road, not
+   * with the world.
+   */
+  function poseRunner(phase: number, reduced: boolean, pose: { x: number; z: number; heading: number }) {
+    const airborne = player.airborne
+    // The rule keeps the body at 0.5 u for the first SLIDE_DUCK seconds of a
+    // slide; the drawn squash waits for the same instant. Drawn low while the
+    // collision is still tall would tell a player a late slide had worked.
+    const low = player.slideTime >= SLIDE_DUCK
     const swing = Math.sin(phase) * STRIDE
-    legLeft.rotation.x = swing
-    legRight.rotation.x = -swing
-    // Arms counter-swing. Without it the figure reads as hopping rather than
-    // running, which at twenty pixels is most of what sells the animation.
-    armLeft.rotation.x = -swing * 0.75
-    armRight.rotation.x = swing * 0.75
+    // A stride in mid-air reads as floating, so the jump has its own pose:
+    // one knee up, one leg trailing, arms away from the body. A slide is the
+    // same idea low: one leg out, the arms back, the body squashed. Both snap
+    // at take-off and landing, which at this frame rate is a beat, not a
+    // glitch.
+    legLeft.rotation.x = airborne ? 0.85 : low ? 0.95 : swing
+    legRight.rotation.x = airborne ? -0.4 : low ? 0.15 : -swing
+    armLeft.rotation.x = airborne ? -0.75 : low ? 0.55 : -swing * 0.75
+    armRight.rotation.x = airborne ? 0.75 : low ? 0.55 : swing * 0.75
 
-    // The bob is the one part that is decoration: the cycle itself is
-    // locomotion the player reads as speed, but the vertical bounce carries no
-    // information, so shared/motion.ts takes it and leaves the rest.
-    const bob = reduced ? 0 : Math.abs(Math.cos(phase)) * 0.04
-
-    // Feet on the wall; the bob lifts them a little toward the axis, which is
-    // "up" for someone standing on the inside of a tube.
-    const radius = PLAYER_FOOT_RADIUS - bob
-    runner.position.set(Math.cos(playerAngle) * radius, Math.sin(playerAngle) * radius, playerZ)
-    // Stand the runner on the wall: local +Y points inward at the axis, local
-    // +Z stays forward down the tube. A rotation about Z of `angle + PI/2`
-    // maps +Y onto -radial, which is exactly that.
-    runner.rotation.z = playerAngle + Math.PI / 2
-    // Lean into the turn. Decorative, and the only thing here that tells the
-    // player the difference between holding a direction and having released it.
-    // Eased in `frame`: it used to snap between upright and full lean (#154).
-    runner.rotation.y = reduced ? 0 : -lean * 0.25
-  }
-
-  // ------------------------------------------------------------- ring pool
-
-  // The gap is cut at angle 0 and the mesh is *rotated* to place it. That is
-  // what lets one geometry serve every ring for the whole run: changing which
-  // gap a recycled ring presents costs a `rotation.z`, not a rebuild.
-  // A hoop rather than a disc with a hole, but a much deeper one than it began
-  // as. The band has to be wide enough to actually contain the runner — that
-  // is what makes the angular collision test true — while still leaving the
-  // wall and its ribs visible between one ring and the next. Both radii live
-  // in track.ts beside the test that depends on them.
-  // 64 segments, up from 28. At 28 the near ring's outer edge was a run of
-  // straight edges a couple of hundred pixels long, and once the wall around it
-  // was smooth-shaded that was the most obviously polygonal thing on screen.
-  const ringGeometry = new THREE.RingGeometry(
-    RING_INNER_RADIUS,
-    RING_OUTER_RADIUS,
-    64,
-    1,
-    GAP_HALF,
-    Math.PI * 2 - GAP_HALF * 2,
-  )
-  const rings: Ring[] = []
-  for (let i = 0; i < RING_POOL; i++) {
-    const mesh = new THREE.Mesh(ringGeometry, ringMaterial)
-    scene.add(mesh)
-    rings.push({ mesh, z: 0, gap: 0, index: i })
+    // The bob is the one part that is decoration: nothing is read from it, so
+    // `shared/motion.ts` takes it and leaves the cycle. In the air the figure
+    // is driven by the jump, and a bob on top of it would be a second lie; a
+    // sliding figure is crouched and bob is the last thing it needs.
+    const bob = reduced || airborne || low ? 0 : Math.abs(Math.cos(phase)) * 0.04
+    const rightX = Math.cos(pose.heading)
+    const rightZ = -Math.sin(pose.heading)
+    const x = pose.x + rightX * player.x
+    const z = pose.z + rightZ * player.x
+    runner.position.set(x, player.y + bob, z)
+    runner.rotation.set(0, pose.heading, reduced ? 0 : -lean * 0.18)
+    // Half the body's height is the rule's 0.5 -> 0.25, from the same instant
+    // `bodyHeight` switches; the feet stay on the deck because the scale is
+    // about the origin.
+    runner.scale.set(RUNNER_SCALE, RUNNER_SCALE * (low ? 0.5 : 1), RUNNER_SCALE)
+    // The shadow stays on the deck while the runner leaves it: shrinking and
+    // fading with height is what says how high the jump is.
+    shadow.position.set(x, 0.004, z)
+    const shrink = 1 / (1 + player.y * 1.6)
+    shadow.scale.setScalar(reduced ? shrink : shrink * (1 + bob * 1.2))
+    shadowMaterial.opacity = 0.4 / (1 + player.y * 2.5)
   }
 
   // ------------------------------------------------------------- run state
 
   let screen: Screen = 'title'
-  let playerAngle = 0
-  let steering: -1 | 0 | 1 = 0
-  /** Where the camera sits round the tube; trails `playerAngle` (#145). */
-  let camAngle = 0
-  /** The camera's own speed round the tube, radians per second. */
-  let camVelocity = 0
-  /** Where the runner was when the camera last followed them. */
-  let followedAngle = 0
-  /** The runner's lean, eased toward the direction held: -1..1. */
+  let cause: CrashCause | null = null
+  let player: Player = createPlayer()
   let lean = 0
-  let playerZ = 0
-  let cleared = 0
-  let spawned = 0
-  let lastGap = 0
-  let rand = seededRandom(1)
-  let best = loadTubeSave().best
-  let isRecord = false
-  let overAt = 0
   let elapsed = 0
-  let clearFlash = 0
-  /** Advances with distance travelled, so the stride matches the speed. */
   let runPhase = 0
+  /** Jump and slide requests from the input, consumed by the next frame. */
+  let jumpQueued = false
+  let slideQueued = false
 
   const listeners: (() => void)[] = []
-  /**
-   * Told when the score, the screen or the record changes — not every frame.
-   *
-   * The clear flash decays continuously and is polled by the HUD instead.
-   * Rebuilding the HUD's DOM sixty times a second to move a counter that
-   * changes a few times a run would be the wrong trade.
-   */
+  /** Told when the screen changes — not every frame. */
   const notify = () => listeners.forEach((fn) => fn())
 
-  const speed = () => speedAt(cleared)
-
-  /** Places ring `r` at the far end of the pool with the next generated gap. */
-  function recycle(r: Ring, z: number) {
-    lastGap = nextGap(lastGap, speedAt(spawned), rand)
-    r.z = z
-    r.gap = lastGap
-    r.index = spawned
-    r.mesh.position.z = z
-    r.mesh.rotation.z = lastGap
-    spawned++
-  }
-
   function reset() {
-    playerAngle = 0
-    camAngle = 0
-    camVelocity = 0
-    followedAngle = 0
+    player = createPlayer()
+    cause = null
     lean = 0
-    steering = 0
-    playerZ = 0
-    cleared = 0
-    spawned = 0
-    clearFlash = 0
-    isRecord = false
-    // A fresh seed each run, so a track is never memorised — but generated
-    // through the same bounded walk, so it is never unfair either.
-    rand = seededRandom((Math.random() * 0xffffffff) >>> 0)
-    // Seed the first gap directly ahead: the run should not open by demanding
-    // a turn before the player has seen anything.
-    lastGap = 0
-    const opening = generateGaps(RING_POOL, rand)
-    for (let i = 0; i < rings.length; i++) {
-      const r = rings[i]
-      r.z = OPENING_RUNWAY + i * RING_SPACING
-      r.gap = opening[i]
-      r.index = i
-      r.mesh.position.z = r.z
-      r.mesh.rotation.z = r.gap
-    }
-    lastGap = opening[opening.length - 1]
-    spawned = RING_POOL
-    for (const dash of dashes) dash.z = dash.seed
-    placeDashes()
+    runPhase = 0
+    jumpQueued = false
+    slideQueued = false
   }
 
   function showTitle() {
@@ -728,24 +940,29 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
     notify()
   }
 
-  function endRun() {
-    screen = 'over'
-    overAt = performance.now()
-    const result = recordRun(cleared)
-    best = result.best
-    isRecord = result.isRecord
-    playCrash()
-    // After the record is resolved, not before: the HUD reads `best` and
-    // `isRecord` when it is told, and telling it first shows the previous
-    // run's numbers on the screen announcing this one.
-    notify()
-  }
-
   function press() {
     if (screen === 'run') return
-    if (screen === 'over' && performance.now() - overAt < OVER_LOCK * 1000) return
     playBlip()
     startRun()
+  }
+
+  function jump() {
+    if (screen !== 'run' || player.airborne || jumpQueued) return
+    jumpQueued = true
+    playJump()
+  }
+
+  function slide() {
+    if (screen !== 'run' || player.airborne || player.slideTime >= 0 || slideQueued) return
+    slideQueued = true
+  }
+
+  function crash(why: CrashCause) {
+    if (screen !== 'run') return
+    screen = 'over'
+    cause = why
+    playCrash()
+    notify()
   }
 
   // ---------------------------------------------------------------- the loop
@@ -755,179 +972,131 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, FOG_FAR + 8)
 
   function frame(now: number) {
     // Clamped: a backgrounded tab hands back a delta of seconds, which would
-    // teleport the player through several rings between two frames and end a
-    // run they were not present for.
+    // teleport the player down the deck between two frames.
     const dt = Math.min((now - last) / 1000, 1 / 20)
     last = now
     elapsed += dt
-    clearFlash = Math.max(0, clearFlash - dt * 3)
+
+    const reduced = prefersReducedMotion()
+    const speed = speedAt(player.s)
 
     if (screen === 'run') {
-      // Direct angular velocity, not an eased one. The reachability bound in
-      // track.ts is derived from ROTATE_SPEED being a rate the player actually
-      // achieves; easing into it would make every generated track slightly
-      // harder than the bound promises, which is the exact unfairness the
-      // bound exists to rule out.
-      playerAngle = normaliseAngle(playerAngle + steering * ROTATE_SPEED * dt)
+      stepPlayer(player, speed, dt, jumpQueued, slideQueued)
+      jumpQueued = false
+      slideQueued = false
+      runPhase += speed * CADENCE * dt
+    } else if (screen === 'title') {
+      // The title's slow drift, so the deck is alive behind the panel.
+      const drift = speedAt(0) * dt * 0.45
+      player.s += drift
+      runPhase += speedAt(0) * CADENCE * dt * 0.45
+    }
 
-      const previousZ = playerZ
-      playerZ += speed() * dt
-      // Driven by speed, not by wall-clock time, so the stride keeps pace with
-      // the run rather than looking like a treadmill as the tube accelerates.
-      runPhase += speed() * CADENCE * dt
-
-      for (const r of rings) {
-        // Crossing the plane of a ring is the only moment collision is tested
-        // — one angular comparison per ring per run, which is what keeps this
-        // game free of a physics dependency.
-        if (previousZ < r.z && playerZ >= r.z) {
-          if (!clearsRing(playerAngle, r.gap)) {
-            endRun()
+    // The chunks and the hurdles follow the player; the collision is then
+    // tested against what is actually in front of them, not a second copy of
+    // the schedule. The gate is read from the chunk the player is inside.
+    placeChunks()
+    placeHurdles()
+    placeArches()
+    if (screen === 'run') {
+      let hit: CrashCause | null = null
+      for (const distance of hurdleS) {
+        if (hitsHurdle(player, distance)) {
+          hit = 'hurdle'
+          break
+        }
+      }
+      if (!hit) {
+        for (const distance of archS) {
+          if (hitsArch(player, distance)) {
+            hit = 'arch'
             break
           }
-          cleared++
-          notify()
-          clearFlash = 1
-          playClear(cleared)
         }
       }
+      if (!hit && hitsGate(player)) hit = 'gate'
+      if (hit) crash(hit)
     }
 
-    // Recycling runs on every screen so the title has a moving tube behind it.
-    if (screen !== 'over') {
-      for (const r of rings) {
-        if (r.z < playerZ - BEHIND) {
-          const furthest = rings.reduce((m, o) => Math.max(m, o.z), -Infinity)
-          recycle(r, furthest + RING_SPACING)
-        }
-      }
-      // A dash is recycled only when it falls behind the player, so the buffer
-      // is rewritten a few frames a second at most, not sixty.
-      let recycled = false
-      for (const dash of dashes) {
-        if (dash.z < playerZ - BEHIND) {
-          dash.z += 0 // CONTROL
-          recycled = true
-        }
-      }
-      if (recycled) placeDashes()
-      if (screen === 'title') {
-        playerZ += speedAt(0) * dt * 0.45
-        runPhase += speedAt(0) * CADENCE * dt * 0.45
-      }
-    }
+    // The lean follows the body's own lane move, not the request: a lean
+    // before the runner has moved would be the camera disagreeing with them.
+    const strafe = Math.sign(player.goal * LANE_WIDTH - player.x)
+    lean += (strafe - lean) * (1 - Math.exp(-LEAN_RATE * dt))
+    const pose = poseAt(player.s)
+    poseRunner(runPhase, reduced, pose)
 
-    tube.position.z = playerZ + tubeLength / 2 - BEHIND
-
-    // The camera rolls with the player rather than orbiting them: `up` points
-    // inward, at the tube's axis, so the player's side of the tube is always
-    // the bottom of the frame and the HUD marker can be a fixed chevron there.
-    const reduced = prefersReducedMotion()
-    lean += (steering - lean) * (1 - Math.exp(-LEAN_RATE * dt))
-    poseRunner(runPhase, reduced)
-    // Inside the runner's radius, ahead of them, so the pool of light falls on
-    // the wall they are running at rather than on their back.
+    // The lamp hangs ahead of the runner along the path, so a bend does not
+    // slide the light off the road the player is on.
+    const ahead = poseAt(player.s + 1.6)
     lamp.position.set(
-      runner.position.x * 0.45,
-      runner.position.y * 0.45,
-      playerZ + 2.6,
+      ahead.x + Math.cos(ahead.heading) * player.x * 0.45,
+      player.y + 0.9,
+      ahead.z - Math.sin(ahead.heading) * player.x * 0.45,
     )
 
-    if (reduced) {
-      camAngle = playerAngle
-      camVelocity = 0
-    } else {
-      // The spring in `follow.ts`: stiff while a direction is held, softer
-      // once it is let go.
-      // The runner has already moved this frame; the spring is told how fast,
-      // and starts from where the camera stood relative to them before.
-      const turned = angleDelta(followedAngle, playerAngle)
-      const next = followStep(
-        { offset: -angleDelta(camAngle, followedAngle), velocity: camVelocity },
-        steering === 0 ? CAM_RELEASE_STIFFNESS : CAM_STIFFNESS,
-        dt,
-        dt > 0 ? turned / dt : 0,
-      )
-      camVelocity = next.velocity
-      camAngle = playerAngle + next.offset
-      // Only a guard: nothing in play reaches it. A frame long enough to be
-      // clamped could otherwise leave the runner off the side of the screen.
-      const lag = angleDelta(camAngle, playerAngle)
-      if (Math.abs(lag) > CAM_MAX_LAG * 1.6) {
-        camAngle = playerAngle - Math.sign(lag) * CAM_MAX_LAG * 1.6
-        camVelocity = 0
-      }
-    }
-    followedAngle = playerAngle
-    const radialX = Math.cos(camAngle)
-    const radialY = Math.sin(camAngle)
-    // Behind the runner and inward of them, so they sit low in the frame with
-    // the tube opening out ahead. `up` points at the axis, which is what makes
-    // the player's side of the tube read as the floor.
-    camera.position.set(radialX * CAM_RADIUS, radialY * CAM_RADIUS, playerZ - CAM_BACK)
-    camera.up.set(-radialX, -radialY, 0)
+    // Behind and above on the path, taking three quarters of the runner's
+    // lateral offset so steering moves them on screen as well as moving the
+    // road. The look is 16.4 units along the straight line to the runner, off
+    // to the inside by the same 0.45 of their offset the straight course
+    // used: on a straight that is exactly the old look point, and in a bend
+    // it keeps them where a straight would (the chord to them, not either
+    // tangent) while the road ahead turns through the frame. Looking along the
+    // camera's tangent threw them to the frame's edge on a 30 degree bend;
+    // looking along theirs swung the view past the corner.
+    const back = poseAt(player.s - CAM_BACK)
+    const camX = back.x + Math.cos(back.heading) * player.x * CAM_LATERAL
+    const camZ = back.z - Math.sin(back.heading) * player.x * CAM_LATERAL
+    camera.position.set(camX, CAM_HEIGHT, camZ)
+
+    // The chord is between the two *path* points, not the two bodies: on a
+    // straight that keeps the old look exactly, with the runner still swinging
+    // across the screen when they steer. A chord to the runner would cancel
+    // most of that swing.
+    const dx = pose.x - back.x
+    const dz = pose.z - back.z
+    const span = Math.hypot(dx, dz) || 1
+    const inward = player.x * (CAM_LATERAL - CAM_LATERAL * 0.4)
     lookAt.set(
-      radialX * CAM_LOOK_RADIUS,
-      radialY * CAM_LOOK_RADIUS,
-      playerZ + CAM_LOOK_AHEAD,
+      camX + (dx / span) * (CAM_BACK + CAM_LOOK_AHEAD) - Math.cos(back.heading) * inward,
+      CAM_LOOK_HEIGHT,
+      camZ + (dz / span) * (CAM_BACK + CAM_LOOK_AHEAD) + Math.sin(back.heading) * inward,
     )
     camera.lookAt(lookAt)
 
     stage.render(scene, camera)
-
     requestAnimationFrame(frame)
   }
 
   showTitle()
   requestAnimationFrame(frame)
 
-  /** The nearest ring the player has not yet passed. */
-  function upcoming(): Ring | null {
-    let bestRing: Ring | null = null
-    for (const r of rings) {
-      if (r.z >= playerZ && (!bestRing || r.z < bestRing.z)) bestRing = r
-    }
-    return bestRing
-  }
-
   return {
     screen: () => screen,
-    rings: () => cleared,
-    best: () => best,
-    angle: () => playerAngle,
-    nextGapAngle: () => upcoming()?.gap ?? null,
-    nextGapDistance: () => {
-      const r = upcoming()
-      return r ? r.z - playerZ : null
-    },
-    speed,
+    distance: () => player.s,
+    speed: () => speedAt(player.s),
+    lateral: () => player.x,
+    height: () => player.y,
+    lane: () => player.lane,
+    cause: () => cause,
     stridePhase: () => runPhase,
-    isRecord: () => isRecord,
-    clearFlash: () => clearFlash,
     clock: () => elapsed,
     stage,
     onChange(fn) {
       listeners.push(fn)
     },
     press,
-    steer(direction) {
-      if (direction !== 0) ensureCtx()
-      steering = direction
+    jump,
+    move(direction) {
+      if (screen !== 'run') return
+      ensureCtx()
+      requestLane(player, direction)
     },
+    slide,
+    sliding: () => player.slideTime >= 0,
     runnerScreen() {
       camera.updateMatrixWorld()
       const p = runner.position.clone().project(camera)
       return { x: p.x, y: p.y }
-    },
-    railDashes() {
-      const matrix = new THREE.Matrix4()
-      const out: { x: number; y: number; z: number }[] = []
-      for (let i = 0; i < dashes.length; i++) {
-        rails.getMatrixAt(i, matrix)
-        const e = matrix.elements
-        out.push({ x: e[12], y: e[13], z: e[14] })
-      }
-      return out
     },
   }
 }

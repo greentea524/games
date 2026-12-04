@@ -1,7 +1,7 @@
 /* Tube Runner's HUD. Real DOM over the canvas — see tube-runner/hud.ts. */
 
 /* The tunnel fills the frame and its corners are the part of it with the
-   least to say. A vignette pulls the eye to the gap without touching the
+   least to say. A vignette pulls the eye to the road without touching the
    contrast where the game is read: it only reaches 0.52 at the very edge, and
    nothing below 55% of the radius. It is a still image, so there is nothing
    here for reduced motion to stop. */
@@ -33,11 +33,8 @@
   backdrop-filter: blur(6px);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  transition: transform 90ms ease-out, border-color 90ms ease-out;
 }
-.tr-rings { font-size: 1.5rem; font-weight: 700; line-height: 1; }
-.tr-best { font-size: 0.8rem; color: #8fa6c0; }
-.tr-pulse { transform: translateX(-50%) scale(1.08); border-color: #ffb15c; }
+.tr-distance { font-size: 1.5rem; font-weight: 700; line-height: 1; }
 
 .tr-btn {
   pointer-events: auto;
@@ -72,9 +69,9 @@
   max-width: 80vw;
   text-align: center;
   font-size: 0.85rem;
-  /* The tube behind this is pale blue at the start of a run, and the hint used
-     to be pale blue-grey on it — unreadable, shadow or not. A backing like the
-     score pill's holds whatever the tube is doing (#140). */
+  /* The deck behind this is bright blue, and the hint used to be pale
+     blue-grey on a pale tube — unreadable, shadow or not. A backing like the
+     score pill's holds whatever the road is doing (#140). */
   padding: 4px 12px;
   border-radius: 10px;
   background: rgba(12, 18, 28, 0.55);
@@ -99,6 +96,5 @@
 .tr-panel-body { margin: 0 0 4px; color: #8fa6c0; font-size: 0.9rem; }
 
 @media (prefers-reduced-motion: reduce) {
-  .tr-score { backdrop-filter: none; transition: none; }
-  .tr-pulse { transform: translateX(-50%); }
+  .tr-score { backdrop-filter: none; }
 }

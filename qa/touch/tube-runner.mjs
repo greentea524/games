@@ -1,49 +1,45 @@
-// Touch coverage for Tube Runner (#111), on the standalone stage (#120).
+// Touch coverage for Tube Runner (#111, #189), on the standalone stage.
 //
-// The rules — the reachability bound, the generator, the collision test and
-// the speed curve — are in `tube-runner/track_test.ts` under `npm run
-// qa:units`, untouched by the rework. This file covers the seam.
+// Milestone 4 adds lanes, the swipe verbs and the arches. A tap asks for one
+// lane, a swipe up jumps and a swipe down slides; the first arch is at 86 u
+// and only a slide goes under it. A run ends at the first hurdle, arch or
+// bend gate it does not answer, so the suite is split into separate runs, and
+// every phase starts from the title the way a player does.
 //
-// #120 replaced the d-pad with hold zones on the left and right halves of the
-// canvas, so the checks that used to drive `shared/dpad.ts` drive those
-// instead. The claims they encoded are the same and are worth restating,
-// because they are what makes a *held* control different from a button:
-// holding turns, letting go stops dead, and rolling a thumb from one side to
-// the other reverses without ever passing through "not turning". A held
-// direction that silently dropped would be invisible to a keyboard run and
-// fatal here, since letting go is how you stop.
-//
-// One check is new, and it guards #120's own second note. The fairness bound
-// in `track.ts` is derived from `ROTATE_SPEED` being a rate the player
-// actually achieves; if the control eased into it, every generated track would
-// be slightly harder than the bound promises — the exact unfairness the bound
-// exists to rule out. Easing is the natural thing to add to a touch control,
-// so the suite measures the rate at the start of a hold and again later and
-// requires them to match, and requires both to match the constant the
-// generator was told about.
-//
-// The tone checks are re-expressed rather than dropped. In four tones the
-// claim was "obstacle rings hold the lightest tone and nothing else does". In
-// full colour it is the same claim in luminance: the brightest surface on
-// screen reaches the value the lighting table gives a ring, and the wall sits
-// far below it.
-//
-// The ribs are guarded separately, by `ribPattern` below (#130). A frame-wide
-// tone check cannot see them: collapsing `RIB_LUMA` into `WALL_LUMA` left
-// every other check here green, because the rings still reached the top of the
-// range and the wall still sat at the bottom — the ribs simply stopped
-// existing in between, and nothing was asking about the middle.
-import { launchTouch, canvasPoint, gameUrl, checker, PAD, ACT, checkSound } from './driver.mjs'
+// What is asserted: the deck and the runner are drawn; one tap takes the next
+// lane and a second tap cannot leave the deck; a real Space press jumps and
+// lands; a real swipe up jumps and a real swipe down slides and stands up
+// again; a jump timed at the first hurdle clears it; a missed hurdle ends the
+// run with a panel that names it; a run in a bend's inside lane takes it while
+// the same run in the outside lane hits its gate; a swipe down clears the
+// first arch and the same arch without one ends the run; the button restarts;
+// and a run that jumps every hurdle and slides every arch reaches the cap,
+// where a timed slide clears the next arch too. The bounds themselves, and
+// their controls, are in `jump_test.ts` and `bend_test.ts`.
+import {
+  AUDIBLE,
+  MUTE_SETTLE_MS,
+  PAD,
+  audioPeak,
+  canvasPoint,
+  checker,
+  gameUrl,
+  launchTouch,
+  resetAudio,
+} from './driver.mjs'
 
 const { check, finish } = checker()
 
 const state = (page) =>
   page.evaluate(() => ({
     screen: window.__game.screen(),
-    rings: window.__game.rings(),
-    best: window.__game.best(),
-    angle: window.__game.angle(),
+    distance: window.__game.distance(),
     speed: window.__game.speed(),
+    lateral: window.__game.lateral(),
+    lane: window.__game.lane(),
+    height: window.__game.height(),
+    sliding: window.__game.sliding(),
+    stride: window.__game.stridePhase(),
   }))
 
 const canvasMetrics = (page) =>
@@ -58,185 +54,193 @@ const canvasMetrics = (page) =>
     }
   })
 
-/** Luminance percentiles of the rendered frame, and how much of it is fogged out. */
-const tones = (page) =>
+/** What the renderer has allocated, and whether it is drawing at all. */
+const drawStats = (page) =>
   page.evaluate(() => {
-    const { data } = window.__game.stage.readPixels()
-    const lum = []
-    for (let i = 0; i < data.length; i += 4) {
-      lum.push((0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255)
-    }
-    lum.sort((a, b) => a - b)
-    const pct = (p) => lum[Math.floor((lum.length - 1) * p)]
+    const info = window.__game.stage.renderer.info
     return {
-      p01: pct(0.01),
-      p50: pct(0.5),
-      p99: pct(0.99),
-      dark: lum.filter((l) => l < 0.12).length / lum.length,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      calls: info.render.calls,
+      triangles: info.render.triangles,
     }
   })
 
 /**
- * Restarts into a fresh run and returns once it is going.
+ * Jumps in the page when the run reaches a distance.
  *
- * The gestures below are measured inside the opening runway, where the track
- * has no rings yet. Anywhere else a held turn walks the player into the next
- * ring part-way through a measurement, and a run that ends mid-gesture looks
- * exactly like a control that stopped responding.
+ * Timed against the game's own `distance()` in a rAF loop, not against wall
+ * time or a CDP round trip: the clearance window is 239 ms at the opening
+ * speed and this container runs game time at about half wall time, so a late
+ * call is a missed hurdle. 2.2 u before the hurdle is inside the window at
+ * every speed from 7 to 14 (`jump_test.ts` measures the ends).
  */
-/**
- * The shortest signed turn from `a` to `b`.
- *
- * `playerAngle` is normalised to [0, 2pi), so a turn that crosses zero reads
- * as a jump of nearly a full circle in the wrong direction. Comparing the raw
- * numbers reported a reversal as "0.90 to 6.10 — it went the other way", which
- * is exactly backwards.
- */
-const turnBetween = (a, b) => {
-  let d = b - a
-  while (d > Math.PI) d -= Math.PI * 2
-  while (d < -Math.PI) d += Math.PI * 2
-  return d
-}
-
-const freshRun = async (page) => {
-  await page.evaluate(async () => {
+const jumpAt = (page, distance) =>
+  page.evaluate(async (at) => {
     const g = window.__game
-    const deadline = performance.now() + 12000
-    const toward = (target) => {
-      let d = target - g.angle()
-      while (d > Math.PI) d -= Math.PI * 2
-      while (d < -Math.PI) d += Math.PI * 2
-      return Math.abs(d) < 0.05 ? 0 : d > 0 ? 1 : -1
-    }
-    // End whatever is running first, by steering at the solid half of each
-    // ring. Skipping this when a run happened to be live was the bug: the
-    // gesture was then measured on a run several seconds old, with a ring
-    // already arriving, and it ended before the thumb had turned anything —
-    // which reads as a control that does nothing.
-    while (g.screen() === 'run' && performance.now() < deadline) {
-      const gap = g.nextGapAngle()
-      if (gap !== null) g.steer(toward(gap + Math.PI))
-      await new Promise((r) => requestAnimationFrame(r))
-    }
-    g.steer(0)
-    // Then start a new one. The end screen ignores input for half a second,
-    // which is the same lock `shared/runSummary` applies and the same reason.
-    while (g.screen() !== 'run' && performance.now() < deadline) {
-      g.press()
-      await new Promise((r) => setTimeout(r, 120))
-    }
-  })
-  await page.waitForTimeout(120)
-}
-
-/** Steers toward each gap for `ms`, so a run survives long enough to measure. */
-const survive = (page, ms) =>
-  page.evaluate(async (limit) => {
-    const g = window.__game
-    const deadline = performance.now() + limit
-    while (performance.now() < deadline && g.screen() === 'run') {
-      const gap = g.nextGapAngle()
-      if (gap !== null) {
-        let d = gap - g.angle()
-        while (d > Math.PI) d -= Math.PI * 2
-        while (d < -Math.PI) d += Math.PI * 2
-        g.steer(Math.abs(d) < 0.05 ? 0 : d > 0 ? 1 : -1)
-      }
-      await new Promise((r) => requestAnimationFrame(r))
-    }
-    g.steer(0)
-  }, ms)
-
-/**
- * The wall's rails, as they are drawn.
- *
- * This was #130's rib pattern, and the measurement changed with the thing it
- * measures. A hoop is a transverse band: it sweeps down a fixed column of the
- * screen as the player advances, so tracking the nearest band down one column
- * gave a sawtooth whose period was `RIB_SPACING / speed`. A longitudinal rail
- * has no such sweep — it runs *along* the tube, and the dashes that break it
- * into segments are a few pixels wide at phone size, so there is no column to
- * watch.
- *
- * What replaces it is read from the instance buffer the renderer draws from,
- * not from the `dash` records that fill it, and it makes two claims:
- *
- *   1. every dash is drawn on the wall. All `RAIL_SLOTS` of them, each at
- *      `RAIL_RADIUS` from the tube's axis. This is what catches a rail placed
- *      at the axis, or one left behind at a hoop's radius.
- *
- *   2. and they are **held in the world, not in the camera**. Every dash has to
- *      have stayed exactly where it was across the window — or jumped forward
- *      by one pool span, because it recycled as the player passed it. A wall
- *      that scrolls with the camera tells the player the run is standing still,
- *      and that is the defect the old rate check existed for.
- *
- * There is no longer a pixel check here, and the reason is measured rather than
- * assumed. A horizontal scan line does show narrow bands, but hiding the rails
- * entirely leaves seven or eight of them: in a tube, the ring arcs and the fog
- * edge cross any line as often as the rails do. The rails' own contribution is
- * two to five low-contrast edges at phone width, which is not a threshold
- * anything could sit on. The old check worked because a hoop's brightness band
- * was unmistakable; these are a texture, and the honest test of a texture is
- * where it is drawn.
- *
- * The distance is integrated from the game's own clock and speed rather than
- * wall time, for a reason this file has recorded since #182: the loop clamps a
- * long frame, so wall time over-counts how far the run actually went.
- *
- * What is also not claimed any more is a dash arrival rate per second. Ten
- * staggered rails put a dash past the player every 0.3 units, which at
- * cruising speed is thirty a second — a flicker, not a rhythm, and nothing a
- * 20-frames-a-second measurement could count honestly. The rails are structure
- * now; the ring sequence and `track.ts` are what keep the run's pace honest.
- */
-
-const railPattern = (page, seconds) =>
-  page.evaluate(
-    async ({ seconds }) => {
-      const g = window.__game
-      const { RAIL_POOL_SPAN, RAIL_RADIUS, RAIL_SLOTS } = await import(
-        '/games/tube-runner/game.ts'
-      )
-      const before = g.railDashes()
-      let frames = 0
-      let travelled = 0
-      let lastT = g.clock()
-      let lastSpeed = g.speed()
-      const t0 = lastT
-      while (g.clock() - t0 < seconds && g.screen() === 'run') {
-        // Steer toward the gap, or the run ends inside the measurement.
-        const gap = g.nextGapAngle()
-        if (gap !== null) {
-          let d = gap - g.angle()
-          while (d > Math.PI) d -= Math.PI * 2
-          while (d < -Math.PI) d += Math.PI * 2
-          g.steer(Math.abs(d) < 0.05 ? 0 : d > 0 ? 1 : -1)
+    return await new Promise((resolve) => {
+      const tick = () => {
+        if (g.screen() !== 'run') {
+          resolve({ ok: false, why: g.screen(), distance: g.distance() })
+          return
         }
-        await new Promise((r) => requestAnimationFrame(r))
-
-        const now = g.clock()
-        const speed = g.speed()
-        travelled += ((speed + lastSpeed) / 2) * (now - lastT)
-        lastT = now
-        lastSpeed = speed
-
-        frames++
+        if (g.distance() >= at) {
+          g.jump()
+          resolve({ ok: true, at: g.distance(), height: g.height() })
+          return
+        }
+        requestAnimationFrame(tick)
       }
-      g.steer(0)
+      tick()
+    })
+  }, distance)
+
+/** Holds the page until the run reaches a distance, or ends, or times out. */
+const waitTo = (page, distance, seconds = 6) =>
+  page.evaluate(
+    async ({ at, limit }) => {
+      const g = window.__game
+      const deadline = g.clock() + limit
+      while (g.screen() === 'run' && g.distance() < at && g.clock() < deadline) {
+        await new Promise((r) => requestAnimationFrame(r))
+      }
+      return { screen: g.screen(), distance: g.distance(), speed: g.speed() }
+    },
+    { at: distance, limit: seconds },
+  )
+
+/** Slides in the page when the run reaches a distance, timed like a jump. */
+const slideAt = (page, distance) =>
+  page.evaluate(async (at) => {
+    const g = window.__game
+    return await new Promise((resolve) => {
+      const tick = () => {
+        if (g.screen() !== 'run') {
+          resolve({ ok: false, why: g.screen(), distance: g.distance() })
+          return
+        }
+        if (g.distance() >= at) {
+          g.slide()
+          resolve({ ok: true, at: g.distance(), sliding: g.sliding() })
+          return
+        }
+        requestAnimationFrame(tick)
+      }
+      tick()
+    })
+  }, distance)
+
+/**
+ * A real swipe: down, four moves, up.
+ *
+ * The game reads a gesture on release, so the moves are what make it a swipe
+ * rather than a lane tap. The distance is CSS pixels, well over the game's
+ * 26 px threshold either way.
+ */
+const swipe = async (page, hand, from, dy) => {
+  await hand.down(PAD, from.x, from.y)
+  for (let i = 1; i <= 4; i++) {
+    await hand.move(PAD, from.x, from.y + (dy * i) / 4)
+    await page.waitForTimeout(24)
+  }
+  await hand.up(PAD)
+}
+
+/**
+ * The same swipe in one move.
+ *
+ * Used where the release has to land in a window: every CDP call costs a
+ * frame on this software renderer, and four moves' worth of latency at 10 u/s
+ * is most of the slide's 0.35 s low body. One move still carries 120 px, well
+ * over the game's 26 px threshold.
+ */
+const swipeQuick = async (hand, from, dy) => {
+  await hand.down(PAD, from.x, from.y)
+  await hand.move(PAD, from.x, from.y + dy)
+  await hand.up(PAD)
+}
+
+/** Holds the page until the run is past a distance, or ends, or times out. */
+const waitPast = (page, distance, seconds = 4) =>
+  page.evaluate(
+    async ({ at, limit }) => {
+      const g = window.__game
+      const deadline = g.clock() + limit
+      while (g.screen() === 'run' && g.distance() < at && g.clock() < deadline) {
+        await new Promise((r) => requestAnimationFrame(r))
+      }
       return {
-        frames,
-        travelled,
-        before,
-        after: g.railDashes(),
-        span: RAIL_POOL_SPAN,
-        radius: RAIL_RADIUS,
-        slots: RAIL_SLOTS,
         screen: g.screen(),
+        distance: g.distance(),
+        speed: g.speed(),
+        height: g.height(),
       }
     },
-    { seconds },
+    { at: distance, limit: seconds },
+  )
+
+/** Holds the page until the run ends, then reads the over panel. */
+const waitOver = (page, seconds = 8) =>
+  page.evaluate(async (limit) => {
+    const g = window.__game
+    const deadline = g.clock() + limit
+    while (g.screen() === 'run' && g.clock() < deadline) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    return {
+      screen: g.screen(),
+      distance: g.distance(),
+      title: document.querySelector('.tr-panel-title')?.textContent ?? '',
+      body: document.querySelector('.tr-panel-body')?.textContent ?? '',
+      button: document.querySelector('.tr-btn-primary')?.textContent ?? '',
+    }
+  }, seconds)
+
+/**
+ * Runs to the speed cap, answering every hazard on the way.
+ *
+ * The plan is the course's own lists in distance order: a jump 2.2 u before a
+ * hurdle, a slide at 0.3 s before an arch (the duck takes 0.1 s, and a slide
+ * started much earlier has ended before the beam arrives). The last jump it
+ * takes is the cap hurdle itself, in the same loop: leaving it to a later
+ * CDP call risks arriving after the window, which at 14 u/s closes 1.2 u
+ * before the bar. The loop ends once the cap is reached *and* the cap hurdle
+ * has been jumped.
+ */
+const runToCap = (page, { events, capIndex }) =>
+  page.evaluate(
+    async (plan) => {
+      const g = window.__game
+      let next = 0
+      let jumps = 0
+      let slides = 0
+      const done = () => g.speed() >= 14 && next > plan.capIndex
+      while (g.screen() === 'run' && !done()) {
+        const event = plan.events[next]
+        if (event) {
+          const lead = event.verb === 'jump' ? 2.2 : g.speed() * 0.3
+          if (g.distance() >= event.s - lead) {
+            if (event.verb === 'jump') {
+              g.jump()
+              jumps++
+            } else {
+              g.slide()
+              slides++
+            }
+            next++
+          }
+        }
+        await new Promise((r) => requestAnimationFrame(r))
+      }
+      return {
+        screen: g.screen(),
+        speed: g.speed(),
+        distance: g.distance(),
+        jumps,
+        slides,
+      }
+    },
+    { events, capIndex },
   )
 
 async function run() {
@@ -264,7 +268,9 @@ async function run() {
   check('the game opens on the title screen', opening.screen === 'title')
   check(
     'the title panel names the game',
-    await page.evaluate(() => document.querySelector('.tr-panel-title')?.textContent === 'Tube Runner'),
+    await page.evaluate(
+      () => document.querySelector('.tr-panel-title')?.textContent === 'Tube Runner',
+    ),
   )
 
   const left = await canvasPoint(page, 0.22, 0.5, '#stage canvas')
@@ -274,359 +280,532 @@ async function run() {
   await page.waitForTimeout(400)
   check('a tap starts a run', (await state(page)).screen === 'run')
 
-  // --------------------------------------------------------- the hold zones
+  // ------------------------------------------------------- the road moves
 
-  await freshRun(page)
-  const before = await state(page)
-  await hand.down(PAD, right.x, right.y)
-  await page.waitForTimeout(420)
-  const heldRight = await state(page)
-  const rightTurn = turnBetween(before.angle, heldRight.angle)
+  const start = await state(page)
+  const startClock = await page.evaluate(() => window.__game.clock())
+  // By distance, not by wall time: on a fast renderer 2.5 s of game time is
+  // 17 u, past the 16 u hurdle, and this phase is about the run not ending
+  // early. 9 u is still the opening straight at every speed.
+  await waitTo(page, 9, 8)
+  const moving = await state(page)
+  const movedClock = (await page.evaluate(() => window.__game.clock())) - startClock
+  // Against the game's own clock, not the wall's: the loop clamps a long
+  // frame, so a renderer without a GPU runs less game time than wall time and
+  // a wall-time threshold measures the container (#182's lesson).
+  const rate = (moving.distance - start.distance) / movedClock
   check(
-    'holding the right side turns the player',
-    heldRight.screen === 'run' && Math.abs(rightTurn) > 0.4,
-    `moved ${rightTurn.toFixed(3)} rad, screen=${heldRight.screen}`,
+    'the run advances at the speed it reports',
+    moving.distance > start.distance && Math.abs(rate - moving.speed) / moving.speed < 0.1,
+    `${(moving.distance - start.distance).toFixed(1)} u in ${movedClock.toFixed(2)} s of ` +
+      `game time, ${rate.toFixed(2)} against ${moving.speed.toFixed(2)} u/s`,
+  )
+  check(
+    'and the stride advances with it',
+    moving.stride > start.stride,
+    `${start.stride.toFixed(2)} -> ${moving.stride.toFixed(2)} rad`,
+  )
+  const base = await page.evaluate(
+    async (path) => (await import(path)).speedAt(0),
+    '/games/tube-runner/course.ts',
+  )
+  check(
+    'speed follows the course curve and has begun to climb',
+    moving.speed > base && moving.speed <= 14,
+    `${moving.speed.toFixed(2)} u/s from a base of ${base}`,
+  )
+  check(
+    'and the run is still going on the opening straight',
+    moving.screen === 'run',
+    `screen=${moving.screen} at ${moving.distance.toFixed(1)} u`,
   )
 
-  // Both samples are taken *after* the release has landed. A CDP gesture is a
-  // round trip of well over a hundred milliseconds, and the player keeps
-  // turning for all of it — so comparing the angle before the lift against the
-  // angle after it measures the harness, not the game, and reports half a
-  // radian of "drift" from a control that stopped on time.
-  await hand.up(PAD)
-  await page.waitForTimeout(120)
-  const settled = await state(page)
-  await page.waitForTimeout(320)
-  const later = await state(page)
-  check(
-    'and letting go stops dead, with no drift',
-    Math.abs(turnBetween(settled.angle, later.angle)) < 0.02,
-    `drifted ${turnBetween(settled.angle, later.angle).toFixed(4)} rad in 320ms after the lift`,
-  )
-
-  await freshRun(page)
-  const beforeLeft = await state(page)
-  await hand.down(PAD, left.x, left.y)
-  await page.waitForTimeout(420)
-  const heldLeft = await state(page)
-  await hand.up(PAD)
-  const leftTurn = turnBetween(beforeLeft.angle, heldLeft.angle)
-  check(
-    'the two sides turn opposite ways',
-    heldLeft.screen === 'run' && Math.sign(leftTurn) === -Math.sign(rightTurn) && Math.abs(leftTurn) > 0.4,
-    `right ${rightTurn.toFixed(2)}, left ${leftTurn.toFixed(2)}, screen=${heldLeft.screen}`,
-  )
-
-  // Rolling a thumb across the middle without lifting. This is the case the
-  // d-pad module existed for, and it is still the one that matters: a player
-  // correcting an overshoot slides across rather than lifting and re-pressing,
-  // and a control that only reads the press would keep turning the wrong way.
-  await freshRun(page)
-  await hand.down(PAD, right.x, right.y)
-  await page.waitForTimeout(320)
-  await hand.move(PAD, left.x, left.y)
-  // Again, both samples after the move has landed, for the same reason.
-  await page.waitForTimeout(120)
-  const rollStart = await state(page)
-  await page.waitForTimeout(320)
-  const rollEnd = await state(page)
-  await hand.up(PAD)
-  // "Toward the left side" is the direction a left-side hold turned above,
-  // not a sign written in here: #145 found the left of the screen had been
-  // sending the runner right, and a check that hard-coded -1 for left would
-  // have asserted the old mistake.
-  const rollTurn = turnBetween(rollStart.angle, rollEnd.angle)
-  check(
-    'rolling a thumb to the other side reverses the turn',
-    rollEnd.screen === 'run' && Math.sign(rollTurn) === Math.sign(leftTurn) && Math.abs(rollTurn) > 0.4,
-    `turned ${rollTurn.toFixed(2)} rad after crossing the middle, toward the left side's ${Math.sign(leftTurn) > 0 ? '+' : '-'}`,
-  )
-
-  // Two thumbs down at once: the newest side wins. Cancelling to zero would
-  // strand a player mid-turn at the moment they are trying to change their
-  // mind, which is the worst possible time to stop responding.
-  await freshRun(page)
-  await hand.down(PAD, right.x, right.y)
-  await page.waitForTimeout(200)
-  await hand.down(ACT, left.x, left.y)
-  await page.waitForTimeout(120)
-  const twoStart = await state(page)
-  await page.waitForTimeout(360)
-  const twoEnd = await state(page)
-  await hand.up(ACT)
-  await hand.up(PAD)
-  const twoTurn = turnBetween(twoStart.angle, twoEnd.angle)
-  check(
-    'a second thumb on the other side takes over',
-    twoEnd.screen === 'run' && Math.sign(twoTurn) === Math.sign(leftTurn) && Math.abs(twoTurn) > 0.3,
-    `turned ${twoTurn.toFixed(2)} rad once the second thumb landed`,
-  )
-
-  // ------------------------------- the runner moves, not the tube (#145)
+  // The scene is drawn, not just simulated.
   //
-  // Everything above measures the runner's *angle*, and all of it passed when
-  // the complaint was made: a left hold changed the angle, the camera followed
-  // the angle exactly, and the player saw the tube turn with the runner pinned
-  // in the middle. The angle cannot tell those apart. What the player sees can,
-  // so this reads the runner's position on the screen — projected through the
-  // camera by the game's QA handle — and requires a hold to carry them toward
-  // the side held, and a release to bring them back.
-  const onScreen = () => page.evaluate(() => window.__game.runnerScreen())
-  const leanFrom = async (side) => {
-    await freshRun(page)
-    const start = await onScreen()
-    await hand.down(PAD, side.x, side.y)
-    await page.waitForTimeout(600)
-    const held = await onScreen()
-    await hand.up(PAD)
-    await page.waitForTimeout(1200)
-    const released = await onScreen()
-    return { start, held, released }
-  }
-  const leftLean = await leanFrom(left)
-  const rightLean = await leanFrom(right)
-  check(
-    'a run starts with the runner in the middle of the screen',
-    Math.abs(leftLean.start.x) < 0.05 && Math.abs(rightLean.start.x) < 0.05,
-    `x ${leftLean.start.x.toFixed(2)}, ${rightLean.start.x.toFixed(2)}`,
-  )
-  check(
-    'holding the left side moves the runner left on the screen',
-    leftLean.held.x < -0.25,
-    `x ${leftLean.held.x.toFixed(2)} of the half-width`,
-  )
-  check(
-    'and holding the right side moves them right',
-    rightLean.held.x > 0.25,
-    `x ${rightLean.held.x.toFixed(2)}`,
-  )
-  check(
-    'and letting go brings them back to the middle',
-    Math.abs(leftLean.released.x) < 0.1 && Math.abs(rightLean.released.x) < 0.1,
-    `x ${leftLean.released.x.toFixed(2)}, ${rightLean.released.x.toFixed(2)} 1.2 s after the lift`,
-  )
-
-  // ------------------------------------------- the rate is not eased into
-  //
-  // #120's second note, checked rather than trusted. The generator's fairness
-  // bound assumes the player turns at `ROTATE_SPEED` from the moment they ask.
-
-  await freshRun(page)
-
-  // Rates are measured against the game's own clock, not the wall's.
-  //
-  // The loop integrates rotation in simulated seconds and clamps a long frame,
-  // so under a headless renderer that drops frames the angle advances less
-  // than wall time says it should — through no fault of the control. Measured
-  // against `performance.now()` that reads as a rate falling from 3.2 to 2.6,
-  // which is indistinguishable from the easing this exists to rule out. The
-  // game's clock is the denominator the game actually used.
-  const rates = await page.evaluate(async () => {
-    const g = window.__game
-    const { ROTATE_SPEED } = await import('/games/tube-runner/track.ts')
-    const samples = []
-    g.steer(1)
-    const start = performance.now()
-    let last = { t: g.clock(), a: g.angle() }
-    while (performance.now() - start < 900 && g.screen() === 'run') {
-      await new Promise((r) => requestAnimationFrame(r))
-      const clock = g.clock()
-      if (clock - last.t >= 0.2) {
-        samples.push(Math.abs(g.angle() - last.a) / (clock - last.t))
-        last = { t: clock, a: g.angle() }
+  // Every state check above passed on a build where the road, the runner and
+  // the lane dashes all sat below the tube's curved floor, hidden by its
+  // back-side wall: the frame was a featureless tunnel and the game was, by
+  // its own numbers, perfect. This is the check that sees the picture — the
+  // lesson `static/qa/README.md` and the DMG contrast rules already record.
+  const painted = await page.evaluate(() => {
+    const { data, width, height } = window.__game.stage.readPixels()
+    let mint = 0
+    let amber = 0
+    // Rows are bottom-up, so the lower part of the picture is the low rows.
+    for (let y = 0; y < Math.floor(height * 0.6); y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4
+        const r = data[i]
+        const g = data[i + 1]
+        const b = data[i + 2]
+        // The runner's mint, against the deck's blue. The lit faces reach
+        // (170, 240, 225) and the ambient-only body about (120, 190, 175), so
+        // the band has to take both; the deck is (130, 163, 178) and the wall
+        // darker still, both with blue at or above green.
+        if (g > 140 && g > b + 6 && r < 160) mint++
+        // The lane dashes' amber, against everything else on screen.
+        if (r > 200 && r > g + 25 && g > b + 20) amber++
       }
     }
-    g.steer(0)
-    return { samples, rotateSpeed: ROTATE_SPEED, screen: g.screen() }
+    return { mint, amber, width, height }
   })
   check(
-    'the rate was measured on a live run, with samples to compare',
-    rates.screen === 'run' && rates.samples.length >= 2,
-    `${rates.samples.length} samples, screen=${rates.screen}`,
-  )
-  const [firstRate, ...restRates] = rates.samples
-  check(
-    'the turn reaches full rate immediately, with no ramp',
-    firstRate !== undefined &&
-      restRates.every((r) => Math.abs(r - firstRate) / firstRate < 0.15),
-    rates.samples.map((r) => r.toFixed(2)).join(' '),
-  )
-  check(
-    'and that rate is the one the fairness bound assumes',
-    firstRate !== undefined && Math.abs(firstRate - rates.rotateSpeed) / rates.rotateSpeed < 0.12,
-    `${firstRate?.toFixed(2)} against ROTATE_SPEED ${rates.rotateSpeed}`,
+    'the deck and the runner are actually drawn',
+    painted.mint > 600 && painted.amber > 400,
+    `${painted.mint} mint runner pixels, ${painted.amber} amber lane pixels ` +
+      `in the lower 60% of ${painted.width}x${painted.height}`,
   )
 
-  // ----------------------------------------------- the tube, as rendered
-
-  // Retried, because `survive` steers toward each gap but the track gets
-  // faster and a run does eventually end. Measuring a crashed frame would put
-  // a ring across the whole viewport and flatter every number below.
-  let live = null
-  for (let attempt = 0; attempt < 4; attempt++) {
-    await freshRun(page)
-    await survive(page, 3500)
-    live = await state(page)
-    if (live.screen === 'run') break
-  }
-  check(
-    'the tone checks below are measuring a live run',
-    live?.screen === 'run',
-    `screen=${live?.screen}, ${live?.rings} rings`,
-  )
-
-  const tone = await tones(page)
-  // The defect CLAUDE.md counts six of, in the form this game can have it: the
-  // one thing that can end a run drawn at its background's value.
-  check(
-    'the brightest surface reaches the value the table gives a ring',
-    tone.p99 >= 0.85,
-    `${tone.p99.toFixed(3)} — the ring's lit face, which nothing else in the frame reaches`,
-  )
-  check(
-    'and the wall sits far below it',
-    tone.p99 - tone.p50 >= 0.25,
-    `wall ${tone.p50.toFixed(3)}, brightest ${tone.p99.toFixed(3)}`,
-  )
-  // The fogged far end. It used to fade to black, which against the wall this
-  // pass made blue read as a hole punched through the end of the tube; it now
-  // fades to the wall's own colour at `FOG_LUMA`. Both halves are needed. A
-  // tube that fogs to the wall's colour and one that does not fog at all both
-  // put a colour there, and only the second is wrong. The first check is the
-  // old one inverted: this was a floor proving the black was there, and it is
-  // a ceiling proving it is not.
-  check(
-    'the tube no longer fogs out to black in the distance',
-    tone.dark < 0.005 && tone.p01 > 0.12,
-    `${(tone.dark * 100).toFixed(2)}% of the frame below 0.12, ` +
-      `darkest 1% at ${tone.p01.toFixed(3)}`,
-  )
-  // Dim blue, not a second wall. The far end is the wall's own colour, so the
-  // margin between it and the lit wall is what keeps the tube receding; at zero
-  // the fog would be invisible and the tube would end flat against the camera's
-  // far plane.
-  check(
-    'and the far end still sits dimmer than the wall it is made of',
-    tone.p50 - tone.p01 >= 0.08,
-    `far end ${tone.p01.toFixed(3)}, wall ${tone.p50.toFixed(3)}`,
-  )
-
-  // -------------------------------------------------------- the rails, as drawn
+  // -------------------------------------------------------------- the lanes
   //
-  // #130. Retried like the tone checks above, and for the same reason: the
-  // measurement needs a run that stays alive for its whole window.
-  let rail = null
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await freshRun(page)
-    rail = await railPattern(page, 3)
-    if (rail.screen === 'run' && rail.frames >= 20) break
-  }
-  check(
-    'the rail measurement ran on a live run, with frames to work from',
-    rail?.screen === 'run' && rail.frames >= 20 && rail.travelled > 10,
-    `${rail?.frames} frames over ${rail?.travelled.toFixed(1)} units, screen=${rail?.screen}`,
-  )
-  // 2% of the radius is loose enough for the instance buffer's float32 and
-  // tight enough that a dash at the axis, or at a hoop's radius, misses it.
-  const offWall = (rail?.after ?? []).filter(
-    (d) => Math.abs(Math.hypot(d.x, d.y) - rail.radius) > rail.radius * 0.02,
-  )
-  check(
-    'every rail dash is drawn on the wall',
-    rail?.after.length === rail?.slots && offWall.length === 0,
-    `${rail?.after.length}/${rail?.slots} dashes at radius ${rail?.radius.toFixed(2)}, ` +
-      `${offWall.length} off the wall`,
-  )
-  // The defect the old rate check existed for: a pattern that scrolls with the
-  // camera instead of the world. A dash held in the world is either exactly
-  // where it was, or one pool span ahead because it was recycled behind the
-  // player. A camera-held wall moves every one of them.
-  // A thousandth, not an epsilon: the instance buffer is a Float32Array, so a
-  // dash that jumped 36 units reads back as 35.999998 rather than 36. The two
-  // values are a whole pool span apart, so nothing is hidden by the slack.
-  const drift = rail ? rail.after.map((d, i) => d.z - rail.before[i].z) : []
-  const held = drift.filter((d) => Math.abs(d) < 1e-3).length
-  const recycled = drift.filter((d) => Math.abs(d - (rail?.span ?? 0)) < 1e-3).length
-  check(
-    'and every dash stays in the world as the run advances',
-    drift.length > 0 && held + recycled === drift.length && (rail?.travelled ?? 0) > 10,
-    `${held} held, ${recycled} recycled, ${drift.length - held - recycled} drifted ` +
-      `over ${rail?.travelled.toFixed(1)} units`,
-  )
+  // A tap asks for one lane and the body walks to it at LANE_RATE; holding
+  // the side adds nothing. Each side gets a fresh run: these phases are short
+  // on purpose, because the first hurdle at 16 u must not end them.
 
-  // ------------------------------------------------- crashing and retrying
+  /** The lane's width, from the page's own rules. */
+  const laneWidth = await page.evaluate(async (path) => {
+    const m = await import(path)
+    return m.LANE_WIDTH
+  }, '/games/tube-runner/course.ts')
 
-  // Turn away from the gap and hold: the ring is solid everywhere else.
-  await page.evaluate(async () => {
-    const g = window.__game
-    const deadline = performance.now() + 20000
-    while (performance.now() < deadline && g.screen() === 'run') {
-      const gap = g.nextGapAngle()
-      if (gap !== null) {
-        let d = gap + Math.PI - g.angle()
-        while (d > Math.PI) d -= Math.PI * 2
-        while (d < -Math.PI) d += Math.PI * 2
-        g.steer(Math.abs(d) < 0.05 ? 0 : d > 0 ? 1 : -1)
+  /**
+   * Reads the runner after a lane request, on the game's clock.
+   *
+   * A lane takes 0.267 s of game time, and every CDP round trip spends some
+   * of the run: a wall wait long enough on a slow renderer is most of the
+   * 16 u to the first hurdle on a fast one. One wait in game time and one
+   * round trip keep each run on the opening straight.
+   */
+  const laneSettled = (seconds) =>
+    page.evaluate(async (d) => {
+      const g = window.__game
+      const deadline = g.clock() + d
+      while (g.clock() < deadline && g.screen() === 'run') {
+        await new Promise((r) => requestAnimationFrame(r))
       }
+      return {
+        screen: g.screen(),
+        distance: g.distance(),
+        lateral: g.lateral(),
+        lane: g.lane(),
+        x: g.runnerScreen().x,
+      }
+    }, seconds)
+
+  /** A fresh run, started from the title the way a player does. */
+  const laneRun = async () => {
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForSelector('#stage canvas')
+    await page.waitForTimeout(900)
+    await hand.tap(PAD, right.x, right.y)
+  }
+
+  // One run per lane question: the taps and round trips spend 5-7 u each,
+  // and the 16 u hurdle ends a run that tries to ask all three in one.
+  await laneRun()
+  await hand.tap(PAD, right.x, right.y)
+  const rightLane = await laneSettled(0.55)
+  check(
+    'a tap on the right side takes the next lane',
+    rightLane.screen === 'run' &&
+      rightLane.lane === 1 &&
+      Math.abs(rightLane.lateral - laneWidth) < 1e-6 &&
+      rightLane.x > 0.2,
+    `lane ${rightLane.lane}, ${rightLane.lateral.toFixed(2)} u across the deck, ` +
+      `x ${rightLane.x.toFixed(2)} of the half-width, ${rightLane.distance.toFixed(1)} u in`,
+  )
+  await laneRun()
+  await hand.tap(PAD, right.x, right.y)
+  await hand.tap(PAD, right.x, right.y)
+  const outer = await laneSettled(0.55)
+  check(
+    'and a second tap cannot leave the deck — the outside lane is the end',
+    outer.screen === 'run' && Math.abs(outer.lateral - laneWidth) < 1e-6,
+    `${outer.lateral.toFixed(3)} u, lane ${outer.lane}`,
+  )
+  const later = await laneSettled(0.3)
+  check(
+    'a lane stays where it was left',
+    Math.abs(later.lateral - outer.lateral) < 0.005,
+    `${outer.lateral.toFixed(3)} -> ${later.lateral.toFixed(3)} u`,
+  )
+
+  await laneRun()
+  const statsBefore = await drawStats(page)
+  await hand.tap(PAD, left.x, left.y)
+  await laneSettled(0.3)
+  await hand.tap(PAD, left.x, left.y)
+  const leftLane = await laneSettled(0.55)
+  check(
+    'two taps on the left reach the other lane',
+    leftLane.screen === 'run' &&
+      leftLane.lane === -1 &&
+      Math.abs(leftLane.lateral + laneWidth) < 1e-6 &&
+      leftLane.x < -0.2,
+    `lane ${leftLane.lane}, ${leftLane.lateral.toFixed(2)} u across the deck, ` +
+      `x ${leftLane.x.toFixed(2)} of the half-width`,
+  )
+
+  // ------------------------------------------- the rules drive the drawing
+
+  const statsAfter = await drawStats(page)
+  check(
+    'nothing is allocated while the road runs',
+    statsAfter.geometries === statsBefore.geometries &&
+      statsAfter.textures === statsBefore.textures,
+    `${statsBefore.geometries}/${statsBefore.textures} -> ` +
+      `${statsAfter.geometries}/${statsAfter.textures} (geometries/textures)`,
+  )
+  check(
+    'and the scene is being drawn',
+    statsAfter.calls > 0 && statsAfter.triangles > 0,
+    `${statsAfter.calls} draw calls, ${statsAfter.triangles} triangles`,
+  )
+
+  // --------------------------------------------------------- the jump
+  //
+  // A fresh run again: this one is allowed to reach the hurdles, and to end.
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(400)
+
+  const firstHurdle = await page.evaluate(
+    async (path) => (await import(path)).hurdleAt(0),
+    '/games/tube-runner/course.ts',
+  )
+  const secondHurdle = await page.evaluate(
+    async (path) => (await import(path)).hurdleAt(1),
+    '/games/tube-runner/course.ts',
+  )
+
+  // The jump, through the real keyboard. The other jumps in this suite call
+  // `game.jump()` in the page so they can be timed against the distance; this
+  // one presses Space through the browser, which is the control a desktop
+  // player has, and it is the only check that the key reaches `main.ts`'s
+  // handler and the handler reaches the game. The arc is polled for one
+  // second of game time: the jump lasts 0.467 s and the first hurdle is 16 u
+  // out, so the runner lands well before it.
+  await page.keyboard.press('Space')
+  const arc = await page.evaluate(async () => {
+    const g = window.__game
+    const started = g.clock()
+    let peak = 0
+    while (g.clock() - started < 1.0 && g.screen() === 'run') {
+      peak = Math.max(peak, g.height())
       await new Promise((r) => requestAnimationFrame(r))
     }
-    g.steer(0)
+    return { peak, height: g.height(), screen: g.screen(), distance: g.distance() }
   })
-  const over = await state(page)
-  check('hitting a ring ends the run', over.screen === 'over', `screen=${over.screen}`)
   check(
-    'the end panel reports the run',
-    await page.evaluate(() => document.querySelector('.tr-panel-body')?.textContent?.includes('rings')),
+    'a real Space press jumps and lands',
+    arc.screen === 'run' && arc.peak > 0.6 && arc.height === 0,
+    `peak ${arc.peak.toFixed(2)} u, back to ${arc.height} u at ${arc.distance.toFixed(1)} u`,
   )
 
-  await page.waitForTimeout(700)
+  // The two swipe verbs, each on a fresh run. A swipe is read on release, so
+  // an upward one must jump without also moving a lane.
+  const swipeFrom = await canvasPoint(page, 0.5, 0.6, '#stage canvas')
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(350)
+  await swipe(page, hand, swipeFrom, -120)
+  const swipedUp = await page.evaluate(async () => {
+    const g = window.__game
+    const deadline = g.clock() + 1.2
+    let left = false
+    let peak = 0
+    while (g.clock() < deadline && g.screen() === 'run') {
+      peak = Math.max(peak, g.height())
+      if (g.height() > 0) left = true
+      // Stop at the landing: the arc is what this checks, and on a fast
+      // renderer the 16 u hurdle can end the run a beat later.
+      if (left && g.height() === 0) break
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    return { left, peak, height: g.height(), screen: g.screen(), distance: g.distance() }
+  })
+  check(
+    'a swipe up jumps and lands',
+    swipedUp.left && swipedUp.screen === 'run' && swipedUp.peak > 0.6 && swipedUp.height === 0,
+    `peak ${swipedUp.peak.toFixed(2)} u, back to ${swipedUp.height} u at ${swipedUp.distance.toFixed(1)} u`,
+  )
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(350)
+  await swipe(page, hand, swipeFrom, 120)
+  await page.waitForTimeout(150)
+  const slid = await state(page)
+  check(
+    'a swipe down slides',
+    slid.screen === 'run' && slid.sliding,
+    `sliding ${slid.sliding} at ${slid.distance.toFixed(1)} u`,
+  )
+  const stood = await page.evaluate(async () => {
+    const g = window.__game
+    const started = g.clock()
+    while (g.sliding() && g.clock() - started < 1.5 && g.screen() === 'run') {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    return { sliding: g.sliding(), screen: g.screen(), distance: g.distance() }
+  })
+  check(
+    'and stands up when the slide ends',
+    !stood.sliding && stood.screen === 'run',
+    `sliding ${stood.sliding} at ${stood.distance.toFixed(1)} u`,
+  )
+
+  // The first hurdle at 7 u/s: take off 2.2 u before it, land past it.
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(350)
+  const firstJump = await jumpAt(page, firstHurdle - 2.2)
+  const afterFirst = await waitPast(page, firstHurdle + 1.5, 3)
+  check(
+    'a jump timed at the first hurdle clears it',
+    firstJump.ok && afterFirst.screen === 'run' && afterFirst.distance > firstHurdle,
+    `${firstJump.ok ? `took off at ${firstJump.at.toFixed(2)} u` : firstJump.why}, ` +
+      `screen=${afterFirst.screen} at ${afterFirst.distance.toFixed(1)} u, ` +
+      `speed ${afterFirst.speed.toFixed(2)} u/s`,
+  )
+
+  // The next hurdle, not jumped: it must end the run. The first bend in
+  // between (a left 30 at 30 u) is passed in the middle lane, which is one of
+  // the two the gate leaves open.
+  const crashed = await waitOver(page, 8)
+  check(
+    'a hurdle that is not jumped ends the run',
+    crashed.screen === 'over' && Math.abs(crashed.distance - secondHurdle) < 1,
+    `screen=${crashed.screen} at ${crashed.distance.toFixed(1)} u, ` +
+      `hurdle ${secondHurdle}`,
+  )
+  check(
+    'and the over panel says what happened',
+    crashed.title === 'Hit a hurdle' && crashed.body.includes(`${Math.floor(crashed.distance)} m`),
+    `"${crashed.title}" / "${crashed.body}"`,
+  )
+  check('with a button to run again', crashed.button === 'Again', `"${crashed.button}"`)
+
   await hand.tap(PAD, right.x, right.y)
   await page.waitForTimeout(400)
   const retried = await state(page)
-  check('a tap after it retries', retried.screen === 'run', `screen=${retried.screen}`)
-  check('and the retry starts from nothing', retried.rings === 0)
-  check('while the best is kept', retried.best === over.best, `best=${retried.best}`)
+  check(
+    'and pressing again starts a fresh run',
+    retried.screen === 'run' && retried.distance < 8,
+    `screen=${retried.screen}, ${retried.distance.toFixed(1)} u after ${crashed.distance.toFixed(1)} u`,
+  )
 
-  // -------------------------------------------------------- the save survives
+  // ------------------------------------------------------- the bend's gate
+  //
+  // The first bend is a left 30 at 30 u, with its gate on the outside (right)
+  // lane for its first 3 u. Two runs, identical except for the lane: the
+  // inside one takes the bend, the outside one hits the gate. The inside run
+  // is the outside one's control — same hurdle, same take-off, same distance,
+  // only the lane differs — and the straight-course control, the same offset
+  // where there is no bend, is in `bend_test.ts`.
+  const firstBend = await page.evaluate(
+    async (path) => (await import(path)).BENDS[0],
+    '/games/tube-runner/course.ts',
+  )
 
-  const saved = over.best
   await page.reload({ waitUntil: 'load' })
   await page.waitForSelector('#stage canvas')
-  await page.waitForTimeout(1200)
-  check('the best survives a reload', (await state(page)).best === saved, `${saved}`)
+  await page.waitForTimeout(900)
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(300)
+  await hand.tap(PAD, left.x, left.y)
+  const insideJump = await jumpAt(page, firstHurdle - 2.2)
+  const insideBend = await waitPast(page, firstBend.start + 4, 6)
+  const insideState = await state(page)
   check(
-    'and it is stored through shared/storage, envelope and all',
-    await page.evaluate(() => {
-      try {
-        const raw = JSON.parse(localStorage.getItem('tube_runner_save'))
-        return raw && raw.v === 1 && typeof raw.d?.best === 'number'
-      } catch {
-        return false
-      }
-    }),
+    'a run in the inside lane takes the first bend',
+    insideJump.ok &&
+      insideState.lane === -1 &&
+      insideBend.screen === 'run' &&
+      insideBend.distance > firstBend.start + 3,
+    `lane ${insideState.lane}, screen=${insideBend.screen} at ` +
+      `${insideBend.distance.toFixed(1)} u, gate ${firstBend.start}-${firstBend.start + 3}`,
+  )
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(300)
+  await hand.tap(PAD, right.x, right.y)
+  const outsideJump = await jumpAt(page, firstHurdle - 2.2)
+  const gateHit = await waitOver(page, 6)
+  check(
+    'and the same run in the outside lane hits the gate',
+    outsideJump.ok &&
+      gateHit.screen === 'over' &&
+      Math.abs(gateHit.distance - firstBend.start) < 1.5,
+    `screen=${gateHit.screen} at ${gateHit.distance.toFixed(1)} u, ` +
+      `gate ${firstBend.start}, outside lane ${firstBend.outside}`,
+  )
+  check(
+    'and the panel names the gate, not a hurdle',
+    gateHit.title === 'Clipped a gate' &&
+      gateHit.body.includes(`${Math.floor(gateHit.distance)} m`),
+    `"${gateHit.title}" / "${gateHit.body}"`,
+  )
+
+  // ------------------------------------------------------------- the arches
+  //
+  // The first arch is at 86 u, after both hurdles: the run jumps them, then
+  // swipes down. The swipe starts 5.5 u out: the game reads it on release,
+  // and this container's CDP round trip costs about 2-3 u at this speed, so
+  // the release lands inside the 0.1 s duck and the window (about 0.27 s at
+  // 10 u/s) rather than before it. The same run without the swipe is the
+  // control.
+  const firstArch = await page.evaluate(
+    async (path) => (await import(path)).archAt(0),
+    '/games/tube-runner/course.ts',
+  )
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(350)
+  const archJump1 = await jumpAt(page, firstHurdle - 2.2)
+  const archJump2 = await jumpAt(page, secondHurdle - 2.2)
+  const approach = await waitTo(page, firstArch - 5.5, 8)
+  await swipeQuick(hand, swipeFrom, 120)
+  const archPass = await waitPast(page, firstArch + 2.5, 4)
+  check(
+    'a swipe down slides under the first arch',
+    archJump1.ok &&
+      archJump2.ok &&
+      approach.screen === 'run' &&
+      archPass.screen === 'run' &&
+      archPass.distance > firstArch,
+    `${archJump1.ok ? `jumps ${archJump1.at.toFixed(0)}/${archJump2.at.toFixed(0)}` : 'missed a hurdle'}, ` +
+      `screen=${archPass.screen} at ${archPass.distance.toFixed(1)} u, arch ${firstArch}`,
+  )
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(350)
+  const controlJump1 = await jumpAt(page, firstHurdle - 2.2)
+  const controlJump2 = await jumpAt(page, secondHurdle - 2.2)
+  const archHit = await waitOver(page, 12)
+  check(
+    'and the same arch without a slide ends the run',
+    controlJump1.ok &&
+      controlJump2.ok &&
+      archHit.screen === 'over' &&
+      Math.abs(archHit.distance - firstArch) < 1 &&
+      archHit.title === 'Clipped an arch',
+    `screen=${archHit.screen} at ${archHit.distance.toFixed(1)} u, arch ${firstArch}, ` +
+      `"${archHit.title}"`,
+  )
+
+  // The arch control's over panel is up; this is the run the cap checks use,
+  // from the beginning and in the middle lane.
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(400)
+
+  // ------------------------------------------------------ the cap, 14 u/s
+  //
+  // The ramp ends at 192 u, and the next hurdle is the first at or after it.
+  // Every hurdle on the way is jumped, so the run arrives at the cap alive
+  // and the window is measured against the fastest the course gets. Every
+  // gate in between is taken in the middle lane, which is the lane the
+  // player who never steers is in.
+
+  const plan = await page.evaluate(async (path) => {
+    const m = await import(path)
+    const events = []
+    for (let i = 0; m.hurdleAt(i) < 300; i++) events.push({ s: m.hurdleAt(i), verb: 'jump' })
+    for (let i = 0; m.archAt(i) < 300; i++) events.push({ s: m.archAt(i), verb: 'slide' })
+    events.sort((a, b) => a.s - b.s)
+    return events
+  }, '/games/tube-runner/course.ts')
+  const capJumpIndex = plan.findIndex((e) => e.verb === 'jump' && e.s >= 192) // first at/after 192
+  const capDistance = plan[capJumpIndex].s
+  const capJumps = plan.filter((e) => e.verb === 'jump' && e.s <= capDistance).length
+  const cap = await runToCap(page, { events: plan, capIndex: capJumpIndex })
+  check(
+    'the run reaches the 14 u/s cap by jumping every hurdle and sliding every arch',
+    cap.screen === 'run' && cap.speed >= 13.99 && cap.jumps === capJumps,
+    `screen=${cap.screen}, speed ${cap.speed.toFixed(2)} u/s at ${cap.distance.toFixed(1)} u, ` +
+      `${cap.jumps} jumps and ${cap.slides} slides`,
+  )
+
+  const capAfter = await waitPast(page, capDistance + 1.5, 3)
+  check(
+    'and a jump timed at the cap clears the next hurdle',
+    capAfter.screen === 'run' && capAfter.distance > capDistance && capAfter.speed >= 13.99,
+    `screen=${capAfter.screen} at ${capAfter.distance.toFixed(1)} u, ` +
+      `hurdle ${capDistance}, speed ${capAfter.speed.toFixed(2)} u/s`,
+  )
+
+  // The first arch after the cap hurdle: a timed slide, the cap's answer to
+  // the slow arch the swipe check took.
+  const capArch = plan.find((e) => e.verb === 'slide' && e.s > capDistance)
+  await waitTo(page, capArch.s - 6, 8)
+  const capSlide = await slideAt(page, capArch.s - 4)
+  const capArchPass = await waitPast(page, capArch.s + 3, 4)
+  check(
+    'and a slide timed at the cap clears the next arch',
+    capSlide.ok &&
+      capArchPass.screen === 'run' &&
+      capArchPass.distance > capArch.s &&
+      capArchPass.speed >= 13.99,
+    `${capSlide.ok ? `slid at ${capSlide.at.toFixed(1)} u` : capSlide.why}, ` +
+      `screen=${capArchPass.screen} at ${capArchPass.distance.toFixed(1)} u, arch ${capArch.s}`,
   )
 
   // ------------------------------------------------------------- the sound
 
-  // Listened to rather than read off the label (#136). A tap starts or retries a
-  // run, and both play a blip — but only from the title or the end screen: a
-  // tap during a run steers, silently. This used to be four taps half a second
-  // apart, on the bet that one would land after a crash. Under load the run
-  // outlasted all four — the run's clock is clamped per frame, so a slow
-  // machine stretches it — and the check heard nothing (peak 0.0000, twice).
-  // So it waits for the run to end, waits out the end screen's input lock,
-  // and taps once: one blip, at any frame rate.
-  await checkSound({
-    page,
-    check,
-    selector: '.tr-sound',
-    play: async () => {
-      await page.waitForFunction(() => window.__game.screen() !== 'run', null, { timeout: 30_000 })
-      await page.waitForTimeout(700) // OVER_LOCK is 0.5 s, in real time
-      await hand.tap(PAD, right.x, right.y)
-      await page.waitForTimeout(400)
-    },
-  })
+  // Milestone 2's sounds are the start blip, the jump and the crash. The start
+  // blip is still the one under test: it is checked by muting *before* pressing
+  // Run, and unmuting is the control that the same call is audible when the
+  // toggle is off.
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+
+  const soundText = () => page.textContent('.tr-sound')
+  const onLabel = await soundText()
+  await page.evaluate(() => document.querySelector('.tr-sound').click())
+  const offLabel = await soundText()
+  check('the sound control reports it off', offLabel !== onLabel, `${onLabel} -> ${offLabel}`)
+
+  await resetAudio(page)
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(MUTE_SETTLE_MS)
+  const quiet = await audioPeak(page)
+  check(
+    'a blip while muted makes no sound',
+    !quiet.missing && quiet.peak < AUDIBLE,
+    quiet.missing
+      ? 'window.__audio is absent — the probe did not install'
+      : `peak ${quiet.peak.toExponential(2)} against floor ${AUDIBLE}`,
+  )
+
+  await resetAudio(page)
+  await page.evaluate(() => document.querySelector('.tr-sound').click())
+  await page.waitForTimeout(MUTE_SETTLE_MS)
+  const again = await audioPeak(page)
+  check(
+    'and unmuting is audible',
+    !again.missing && again.peak >= AUDIBLE,
+    again.missing ? 'window.__audio is absent' : `peak ${again.peak.toFixed(4)}`,
+  )
+  check('the control reports it back on', (await soundText()) === onLabel, onLabel)
 
   check(
     'there is a way back to the hub',
