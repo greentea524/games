@@ -21,10 +21,11 @@
 // arch too; a run that takes the fork's inside branch is stopped by its wall
 // with the fork's own name, and a run that stays in the middle lane falls
 // through the gap with the other one; both over panels say which branch was
-// open; and the frame at the entry holds the inside wall, the middle gap and
-// the lips, so a fork that is only simulated fails. The bounds themselves, and
-// their controls, are in `jump_test.ts`, `course_test.ts`, `bend_test.ts` and
-// `fork_test.ts`.
+// open; the frame at the entry holds the inside wall, the middle gap and the
+// lips, so a fork that is only simulated fails; and a seeded low best is drawn
+// as a band, labelled beside the score, and flashes and sounds when crossed.
+// The bounds themselves, and their controls, are in `jump_test.ts`,
+// `course_test.ts`, `bend_test.ts` and `fork_test.ts`.
 import {
   AUDIBLE,
   MUTE_SETTLE_MS,
@@ -558,6 +559,13 @@ async function run() {
   )
 
   await laneRun()
+  // The first frame of a run is the first time the best band and the obstacles
+  // are drawn — both are hidden on the title — and three.js registers a
+  // geometry on first draw. Let that frame land before the baseline: the check
+  // is that running allocates nothing after it, not that load does.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  )
   const statsBefore = await drawStats(page)
   await hand.tap(PAD, left.x, left.y)
   await laneSettled(0.3)
@@ -587,6 +595,116 @@ async function run() {
     'and the scene is being drawn',
     statsAfter.calls > 0 && statsAfter.triangles > 0,
     `${statsAfter.calls} draw calls, ${statsAfter.triangles} triangles`,
+  )
+
+  // ------------------------------------------------------ the saved best
+  //
+  // Seed a best a few metres out, so a normal run reaches it before the first
+  // hurdle at 16 u. The band is the only cool-white thing on the opening
+  // straight: the pit and fork lips are warm cream, the dashes amber and the
+  // runner mint. The start blip is reset out before the crossing, so the sound
+  // check is the best chime and not the button. Five metres keeps the band
+  // close enough that the fog has not washed it toward the tunnel colour.
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await page.evaluate(() => {
+    localStorage.setItem('tube_runner_save', JSON.stringify({ v: 2, d: { best: 5, runs: 1 } }))
+  })
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(120)
+  await resetAudio(page)
+
+  const savedBest = await page.evaluate(() => {
+    const { data, width, height } = window.__game.stage.readPixels()
+    let white = 0
+    let longest = 0
+    for (let y = 0; y < Math.floor(height * 0.8); y++) {
+      let row = 0
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4
+        // Cool white, not the warm cream of a hazard band: the band is fogged
+        // toward the tunnel's blue, so it is dimmer than its 0xf4fbff source.
+        if (data[i] > 150 && data[i + 1] > 180 && data[i + 2] > 185 && data[i + 2] >= data[i + 1]) {
+          row++
+        }
+      }
+      white += row
+      if (row > longest) longest = row
+    }
+    return {
+      best: window.__game.best(),
+      runs: window.__game.runs(),
+      distance: window.__game.distance(),
+      passed: window.__game.passedBest(),
+      label: document.querySelector('.tr-best')?.textContent ?? '',
+      shown: !document.querySelector('.tr-best')?.hidden,
+      white,
+      longest,
+      width,
+      height,
+    }
+  })
+  check(
+    'the saved best is shown beside the live distance',
+    savedBest.best === 5 &&
+      savedBest.runs === 1 &&
+      savedBest.shown &&
+      savedBest.label === 'best 5 m' &&
+      !savedBest.passed &&
+      savedBest.distance < 5,
+    `"${savedBest.label}", ${savedBest.distance.toFixed(1)} u in, passed ${savedBest.passed}`,
+  )
+  check(
+    'and a cool-white band is drawn across the deck at it',
+    savedBest.white > 80 && savedBest.longest > 20,
+    `${savedBest.white} band pixels, ${savedBest.longest} in the longest row, ` +
+      `at ${savedBest.width}x${savedBest.height}`,
+  )
+
+  const crossedBest = await page.evaluate(async (at) => {
+    const g = window.__game
+    const deadline = g.clock() + 8
+    while (g.screen() === 'run' && g.distance() < at && g.clock() < deadline) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    let flash = false
+    let score = false
+    const flashDeadline = g.clock() + 1
+    while (g.screen() === 'run' && (!flash || !score) && g.clock() < flashDeadline) {
+      flash = document.querySelector('.tr-flash')?.classList.contains('on') ?? false
+      score = document.querySelector('.tr-score')?.classList.contains('hit') ?? false
+      if (!flash || !score) await new Promise((r) => requestAnimationFrame(r))
+    }
+    // The chime starts with the frame, but the peak-held probe settles a beat
+    // later. Without this the check reads zero at the exact crossing.
+    await new Promise((r) => setTimeout(r, 200))
+    return {
+      passed: g.passedBest(),
+      distance: g.distance(),
+      screen: g.screen(),
+      flash,
+      score,
+      peak: window.__audio?.peak?.() ?? -1,
+    }
+  }, 5)
+  check(
+    'crossing it sets the run flag and flashes the HUD',
+    crossedBest.passed &&
+      crossedBest.screen === 'run' &&
+      crossedBest.flash &&
+      crossedBest.score,
+    `passed ${crossedBest.passed} at ${crossedBest.distance.toFixed(1)} u, ` +
+      `screen ${crossedBest.screen}, flash ${crossedBest.flash}, score ${crossedBest.score}`,
+  )
+  check(
+    'and the crossing makes a sound',
+    crossedBest.peak >= AUDIBLE,
+    `peak ${crossedBest.peak.toExponential(2)} against floor ${AUDIBLE}`,
   )
 
   // --------------------------------------------------------- the jump

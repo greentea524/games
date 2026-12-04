@@ -6,7 +6,9 @@ arches, the course proper — the pit, the barrel, an obstacle mix that escalate
 by period, a distance score saved as version 2 — and the fork: one bend per
 period splits into two branches, the outside one open and the inside one a
 dead end. Both branches' deaths are named on the over panel with a line of
-advice, and the hub card is the split itself. The ring/gap loop is replaced by a three-lane
+advice, and the hub card is the split itself. The saved best is a white band
+across the deck, shown beside the live distance, and reaching it flashes the
+HUD and plays a chime. The ring/gap loop is replaced by a three-lane
 obstacle course inside the tunnel: jump, take the bend, slide under, dodge the
 barrel, pick the open fork. The look and the fairness discipline stay.
 
@@ -280,6 +282,24 @@ holds the migration, including a v1 save being overwritten by the next run.
 `SAVE_KEY` and the `/games/tube-runner/` URL do not change unless the game is
 renamed, and renaming breaks both.
 
+While a run is going, the best travels with the live distance in the score
+pill, and a cool-white band crosses the deck at the saved best. The band is
+flat at `BEST_LINE_Y`, above the lane dashes and below the gap and pit planes,
+so a best that falls inside a fork or a pit is covered by the hole rather than
+drawn as a bridge over it; where the band would overlap a pit or the fork's
+gap it is omitted instead, because at the far end of the course the hole and
+band can fight for the same depth and the band reads as a line across the gap.
+It is hidden on the title and over panels and once the run has reached it. Reaching it sets a run flag and calls the crossing
+hook; the HUD turns that into a short full-frame tint, a pulse on the score
+pill and a white highlight on the label, and the game plays a two-note chime.
+The check sits after the collision, so a crossing that ends the run does not
+celebrate over the over panel. The phone pass found the first
+tint too close to the warm fog, so the score pill carries the state and the
+frame adds an edge glow; reduced motion keeps the pill ring and label change
+without the animation or tint. The touch suite seeds a low best and crosses
+it, holding the label, the band's pixels, the pill pulse, the tint class and
+the sound.
+
 ## Milestones
 
 0. **Ship the defects.** Fix the rail recycle; add pause (`P`/`Escape`, a HUD
@@ -313,6 +333,11 @@ renamed, and renaming breaks both.
    advice, and reads the first fork's frame for its inside wall, middle gap and
    lips; the hub card is recaptured at the split with `npm run thumbnail --
    tube-runner` and passes `src/thumbnails_test.ts` and `npm run qa:dist`.
+7. **The saved best on the road.** Built: the band, the score-pill label and
+   the crossing flash/chime. Acceptance: the touch suite seeds a v2 save at
+   5 m, crosses it before the first hurdle, and holds the label, the band's
+   cool-white pixels, the run flag, the pill pulse and label highlight, the
+   tint class and the measured sound.
 
 ## Open decisions
 

@@ -19,7 +19,8 @@
 // while the speed stays capped, so the course keeps teaching past the old
 // 32-ring wall. A fork is a bend that splits the deck into two branches around
 // the middle lane's gap; the outside branch is open, the inside one dead-ends.
-// The ring pool, the gap walk and the rails are gone.
+// The ring pool, the gap walk and the rails are gone. The saved best is a
+// band on the deck at that distance, placed from the path like everything else.
 import * as THREE from 'three'
 import {
   ARCH_CLEARANCE,
@@ -60,7 +61,7 @@ import { OUTLINE } from './constants'
 import { loadTubeSave, recordRun } from './save'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 import type { Screen } from './hud'
-import { playBlip, playCrash, playJump, ensureCtx } from './audio'
+import { playBest, playBlip, playCrash, playJump, ensureCtx } from './audio'
 import { prefersReducedMotion } from '../shared/motion'
 
 /**
@@ -124,6 +125,18 @@ const DECK_THICKNESS = 0.16
 
 /** One lane-dash cycle, in world units. */
 const DASH_CYCLE = 3
+
+/**
+ * The saved best's band, flat on the deck.
+ *
+ * It sits above the lane dashes (0.012) and below the gap and pit planes
+ * (0.02), so a band at a best inside a hole is covered by the hole instead of
+ * bridging it. Cool white is the one surface colour no hazard or marking uses:
+ * the creams are warning bands, the amber is the lane, and the runner is mint.
+ */
+const BEST_LINE_Y = 0.017
+const BEST_LINE_DEPTH = 0.12
+const BEST_LINE_COLOUR = 0xf4fbff
 
 /** The tube's radius, and the deck's width as a chord: 2 * asin(1.8 / 2.2). */
 const TUBE_RADIUS = 2.2
@@ -218,6 +231,8 @@ export interface TubeGame {
   runs(): number
   /** Whether the run just finished set the best. */
   lastRecord(): boolean
+  /** Whether this run has already reached the saved best. */
+  passedBest(): boolean
   /**
    * The run cycle's phase, in radians. Advances with distance rather than
    * with time, so it is also the check that the legs are driven by the run.
@@ -227,6 +242,8 @@ export interface TubeGame {
   clock(): number
   stage: Stage3D
   onChange(fn: () => void): void
+  /** Called once each run, when the runner reaches the saved best. */
+  onBestCrossed(fn: () => void): void
   /** Start or retry. */
   press(): void
   /** Jump, if the runner is on the deck and the run is going. */
@@ -333,6 +350,15 @@ export function createGame(parent: HTMLElement): TubeGame {
   const bandMaterial = new THREE.MeshBasicMaterial({ color: 0xf2e6c8 })
   /** The fork's gap: the pit's unlit near-black, so a hole does not catch the key. */
   const forkGapMaterial = new THREE.MeshBasicMaterial({ color: 0x05090e })
+
+  /** The saved best: a band across the deck, under the hole planes. */
+  const bestLine = new THREE.Mesh(
+    // The flat rotation is baked in, so placing it only needs the path's yaw.
+    new THREE.PlaneGeometry(DECK_HALF * 2 - 0.12, BEST_LINE_DEPTH).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: BEST_LINE_COLOUR }),
+  )
+  bestLine.visible = false
+  scene.add(bestLine)
 
   // -------------------------------------------------------------- geometry
   //
@@ -961,6 +987,48 @@ export function createGame(parent: HTMLElement): TubeGame {
     }
   }
 
+  /**
+   * Whether the band at `s` would overlap a pit or the fork's gap.
+   *
+   * The hole surfaces are only a few millimetres above the band, and at the
+   * far end of a run their depth order can put the band back on top: it then
+   * reads as a line across the gap. A band over a hole is not a deck marking,
+   * so it is omitted; the score label still gives the distance.
+   */
+  function bandOverHole(s: number): boolean {
+    const half = BEST_LINE_DEPTH / 2
+    for (let i = firstObstacleIndex(s - PIT_DEPTH / 2 - half); ; i++) {
+      const obstacle = obstacleAt(i)
+      if (obstacle.s > s + PIT_DEPTH / 2 + half) break
+      if (obstacle.kind === 'pit' && Math.abs(s - obstacle.s) < PIT_DEPTH / 2 + half) {
+        return true
+      }
+    }
+    for (const edge of [s - half + 1e-6, s + half - 1e-6]) {
+      const fork = forkAt(chunkAt(edge))
+      if (fork && edge >= fork.entry && edge <= fork.exit) return true
+    }
+    return false
+  }
+
+  /**
+   * Puts the saved best's band on the deck, once, at the start of a run.
+   *
+   * The band is static in the world; only its visibility changes, so it is not
+   * worth a `poseAt` every frame. It is placed from the same `poseAt` the chunk
+   * that carries it uses, so on a bend it is square to the road and meets the
+   * deck rather than floating over the join. `crash`, the crossing and the
+   * title hide it again.
+   */
+  function placeBestLine() {
+    bestLine.visible = false
+    if (best <= 0 || bandOverHole(best)) return
+    const pose = poseAt(best)
+    bestLine.position.set(pose.x, BEST_LINE_Y, pose.z)
+    bestLine.rotation.y = pose.heading
+    bestLine.visible = true
+  }
+
   // ----------------------------------------------------------------- runner
 
   const runner = new THREE.Group()
@@ -1080,11 +1148,14 @@ export function createGame(parent: HTMLElement): TubeGame {
   let best = saved.best
   let runs = saved.runs
   let lastRecord = false
+  /** Whether this run has already reached the saved best. */
+  let bestPassed = false
   /** Jump and slide requests from the input, consumed by the next frame. */
   let jumpQueued = false
   let slideQueued = false
 
   const listeners: (() => void)[] = []
+  const bestListeners: (() => void)[] = []
   /** Told when the screen changes — not every frame. */
   const notify = () => listeners.forEach((fn) => fn())
 
@@ -1096,17 +1167,20 @@ export function createGame(parent: HTMLElement): TubeGame {
     jumpQueued = false
     slideQueued = false
     lastRecord = false
+    bestPassed = false
   }
 
   function showTitle() {
     reset()
     screen = 'title'
+    bestLine.visible = false
     notify()
   }
 
   function startRun() {
     reset()
     screen = 'run'
+    placeBestLine()
     notify()
   }
 
@@ -1131,6 +1205,7 @@ export function createGame(parent: HTMLElement): TubeGame {
     if (screen !== 'run') return
     screen = 'over'
     cause = why
+    bestLine.visible = false
     const record = recordRun(player.s)
     best = record.best
     runs = record.runs
@@ -1182,6 +1257,16 @@ export function createGame(parent: HTMLElement): TubeGame {
       if (!hit && hitsGate(player)) hit = 'gate'
       if (!hit) hit = hitsFork(player)
       if (hit) crash(hit)
+      // Reached, not beaten: the saved best is whole metres, and the band is
+      // at that metre. Checked after the collision, so a crossing that ends
+      // the run does not flash or chime over the over panel; the flag keeps
+      // a live crossing to once per run.
+      if (screen === 'run' && best > 0 && !bestPassed && player.s >= best) {
+        bestPassed = true
+        bestLine.visible = false
+        bestListeners.forEach((fn) => fn())
+        playBest()
+      }
     }
 
     // The lean follows the body's own lane move, not the request: a lean
@@ -1247,11 +1332,15 @@ export function createGame(parent: HTMLElement): TubeGame {
     best: () => best,
     runs: () => runs,
     lastRecord: () => lastRecord,
+    passedBest: () => bestPassed,
     stridePhase: () => runPhase,
     clock: () => elapsed,
     stage,
     onChange(fn) {
       listeners.push(fn)
+    },
+    onBestCrossed(fn) {
+      bestListeners.push(fn)
     },
     press,
     jump,

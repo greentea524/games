@@ -5,7 +5,9 @@
 // run, so the over panel is where the distance is read and the cause named,
 // and it says when the run set a new best. The fork's two ways out also get a
 // line of advice: both end at the same bend, and the title alone says which
-// one happened, not what the branch was.
+// one happened, not what the branch was. In a run the saved best sits beside
+// the distance, and reaching it is the one celebration on the panel: a short
+// tint and a chime, keyed off the game's crossing callback.
 import type { CrashCause, TubeGame } from './game'
 
 export type Screen = 'title' | 'run' | 'over'
@@ -58,6 +60,11 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   // first so it sits *under* the HUD.
   overlay.append(el('div', 'tr-vignette'))
 
+  // The best-crossing flash. Appended here, under every control and the panel,
+  // so it tints the road rather than the text.
+  const flash = el('div', 'tr-flash')
+  overlay.append(flash)
+
   const back = el('a', 'stage3d-back', '← Games')
   back.href = `${import.meta.env.BASE_URL}`
   overlay.append(back)
@@ -72,7 +79,8 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
 
   const score = el('div', 'tr-score')
   const distance = el('span', 'tr-distance')
-  score.append(distance)
+  const bestLabel = el('span', 'tr-best')
+  score.append(distance, bestLabel)
   overlay.append(score)
 
   const panel = el('div', 'tr-panel')
@@ -92,6 +100,24 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   )
   overlay.append(hint)
 
+  let flashTimer = 0
+  // The game fires this at the crossing, so the flash does not wait for the
+  // 120 ms refresh or need a transition flag. The label shares the pill's
+  // class rather than being wired separately.
+  game.onBestCrossed(() => {
+    flash.classList.remove('on')
+    score.classList.remove('hit')
+    // Reflow, so a second crossing in the same page restarts the animation.
+    void flash.offsetWidth
+    flash.classList.add('on')
+    score.classList.add('hit')
+    window.clearTimeout(flashTimer)
+    flashTimer = window.setTimeout(() => {
+      flash.classList.remove('on')
+      score.classList.remove('hit')
+    }, 650)
+  })
+
   function refresh() {
     const screen = game.screen()
     sound.textContent = hooks.muted() ? '♪ off' : '♪ on'
@@ -99,6 +125,9 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
 
     score.hidden = screen !== 'run'
     distance.textContent = `${Math.floor(game.distance())} m`
+    const showBest = screen === 'run' && game.best() > 0
+    bestLabel.hidden = !showBest
+    bestLabel.textContent = showBest ? `best ${game.best()} m` : ''
     // Until the first arch at 86: the hint has to survive long enough to
     // teach the slide, as it survived to teach the gate at 30.
     hint.hidden = screen !== 'run' || game.distance() > 90

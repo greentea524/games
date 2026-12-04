@@ -33,11 +33,12 @@ function tone(
   durationMs: number,
   type: OscillatorType,
   gain: number,
+  delayMs = 0,
 ): void {
   if (muted) return
   const ac = ensureCtx()
   if (!ac) return
-  const now = ac.currentTime
+  const now = ac.currentTime + delayMs / 1000
   const dur = durationMs / 1000
   const osc = ac.createOscillator()
   const amp = ac.createGain()
@@ -74,4 +75,13 @@ export function playJump(): void {
 /** Menus. */
 export function playBlip(): void {
   tone(620, 880, 60, 'square', 0.12)
+}
+
+/**
+ * Reaching the saved best. Two rising triangle notes, the one fanfare in the
+ * game: higher and longer than the start blip, and unlike the crash's fall.
+ */
+export function playBest(): void {
+  tone(660, 880, 110, 'triangle', 0.1)
+  tone(990, 1320, 160, 'triangle', 0.09, 100)
 }
