@@ -41,6 +41,7 @@ import {
   requestLane,
   speedAt,
   stepPlayer,
+  type Track,
 } from './course'
 
 let ok = true
@@ -152,26 +153,6 @@ check(
     `${altFork?.entry.toFixed(3)} u against ${openingFork?.entry.toFixed(3)} u`,
   )
 
-  const altObstacles = Array.from({ length: OBSTACLES_PER_PERIOD }, (_, i) => alt.obstacleAt(i))
-  check(
-    'the alternate moves the obstacle slots to its own straights',
-    altObstacles.map((obstacle) => obstacle.s).join(',') === '12,52,89,130' &&
-      altObstacles[0].s < opening.obstacleAt(0).s,
-    altObstacles.map((obstacle) => `${obstacle.s}:${obstacle.kind}`).join(' '),
-  )
-  check(
-    'and every slot is clear of the bend at both ends',
-    altObstacles.every((obstacle) => {
-      const ref = alt.chunkAt(obstacle.s)
-      return (
-        ref.spec.kind === 'straight' &&
-        obstacle.s - ref.start >= 1 &&
-        ref.start + ref.spec.length - obstacle.s >= 1
-      )
-    }),
-    altObstacles.map((obstacle) => alt.chunkAt(obstacle.s).spec.kind).join(','),
-  )
-
   const demands = (course: ReturnType<typeof createCourse>) => {
     const out: { s: number; kind: string }[] = []
     for (let i = 0; course.obstacleAt(i).s < 2 * course.period; i++) {
@@ -187,31 +168,101 @@ check(
     out.sort((a, b) => a.s - b.s)
     return out.filter((demand, i) => i === 0 || Math.abs(demand.s - out[i - 1].s) > 1e-6)
   }
-  const altDemands = demands(alt)
-  const closest = altDemands.reduce(
-    (best, demand, i) =>
-      i === 0 ? best : Math.min(best, demand.s - altDemands[i - 1].s),
-    Infinity,
-  )
-  check(
-    'the alternate still leaves a beat between every two demands',
-    closest / SPEED_CAP >= BEAT,
-    `${closest.toFixed(2)} u = ${(closest / SPEED_CAP).toFixed(2)} s at the cap`,
-  )
-  check(
-    'and every bend exit is a beat ahead of the next demand',
-    alt.bends.every((bend) => {
+
+  /** Every track preset must pass these, not only the one being edited. */
+  const inspectPreset = (track: Track) => {
+    const course = createCourse(track)
+    const straightCount = course.layout.filter((chunk) => chunk.kind === 'straight').length
+    const placements = track.obstacleOffsets.map((offset) => {
+      const ref = course.chunkAt(offset)
+      const clearance = Math.min(offset - ref.start, ref.start + ref.spec.length - offset)
+      return {
+        offset,
+        kind: ref.spec.kind,
+        clear:
+          ref.spec.kind === 'straight' &&
+          offset >= 0 &&
+          offset < course.period &&
+          clearance >= 1,
+        index: ref.index,
+      }
+    })
+    const used = new Set(placements.filter((placement) => placement.clear).map((p) => p.index))
+    const slotsOk =
+      track.obstacleOffsets.length === straightCount &&
+      placements.every((placement) => placement.clear) &&
+      used.size === straightCount
+
+    const list = demands(course)
+    let closest = Infinity
+    let closestPair = ''
+    for (let i = 1; i < list.length; i++) {
+      const gap = list[i].s - list[i - 1].s
+      if (gap < closest) {
+        closest = gap
+        closestPair = `${list[i - 1].kind} ${list[i - 1].s.toFixed(1)} -> ${list[i].kind} ${list[i].s.toFixed(1)}`
+      }
+    }
+
+    const exits = course.bends.map((bend) => {
       const exit = bend.start + bend.length
-      const next = altDemands.find((demand) => demand.s > exit + 1e-9)
-      return next !== undefined && (next.s - exit) / SPEED_CAP >= BEAT
-    }),
-    alt.bends
-      .map((bend) => {
-        const exit = bend.start + bend.length
-        const next = altDemands.find((demand) => demand.s > exit + 1e-9)
-        return `${(next ? (next.s - exit) / SPEED_CAP : NaN).toFixed(2)} s`
-      })
-      .join(','),
+      const next = list.find((demand) => demand.s > exit + 1e-9)
+      return { exit, gap: next ? next.s - exit : -Infinity, next }
+    })
+    const tightest = exits.reduce((a, b) => (b.gap < a.gap ? b : a))
+
+    return {
+      slotsOk,
+      slotNote: placements
+        .map((placement) => `${placement.offset}:${placement.kind}${placement.clear ? '' : '!'}`)
+        .join(' '),
+      closest,
+      closestPair,
+      exitsOk: exits.every((entry) => entry.gap / SPEED_CAP >= BEAT),
+      exitNote:
+        `${(tightest.gap / SPEED_CAP).toFixed(2)} s at ${tightest.exit.toFixed(1)} u` +
+        ` before ${tightest.next?.kind ?? 'nothing'}`,
+    }
+  }
+
+  const checkPreset = (name: string, track: Track) => {
+    const report = inspectPreset(track)
+    check(
+      `${name}: one obstacle slot per straight, clear of both ends`,
+      report.slotsOk,
+      report.slotNote,
+    )
+    check(
+      `${name}: closest two demands keep a beat`,
+      report.closest / SPEED_CAP >= BEAT,
+      `${report.closest.toFixed(2)} u = ${(report.closest / SPEED_CAP).toFixed(2)} s, ${report.closestPair}`,
+    )
+    check(
+      `${name}: every bend exit keeps a beat before the next demand`,
+      report.exitsOk,
+      report.exitNote,
+    )
+  }
+
+  checkPreset('opening', OPENING)
+  checkPreset('alternate', ALT)
+
+  // The invariant has to reject a bad track, or it is only decoration.
+  const onBend = inspectPreset({ layout: OPENING.layout, obstacleOffsets: [16, 30, 86, 127] })
+  check(
+    'the preset invariant rejects a slot on a bend (control)',
+    !onBend.slotsOk &&
+      onBend.slotNote.includes('30:bend!') &&
+      onBend.closest / SPEED_CAP >= BEAT,
+    `${onBend.slotNote}; gaps still pass`,
+  )
+  const tooClose = inspectPreset({ layout: OPENING.layout, obstacleOffsets: [25, 50, 86, 127] })
+  check(
+    'and rejects a slot too close to the gate (control)',
+    tooClose.slotsOk &&
+      Math.abs(tooClose.closest - 5) < 1e-9 &&
+      tooClose.closestPair === 'hurdle 25.0 -> gate 30.0',
+    `${tooClose.closest.toFixed(2)} u, ${tooClose.closestPair}`,
   )
 }
 
