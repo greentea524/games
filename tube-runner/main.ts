@@ -13,6 +13,7 @@
 //
 // Off a run, a press anywhere is the button, as before.
 import { createGame, STEER_LEFT, STEER_RIGHT } from './game'
+import { ALT, OPENING } from './course'
 import { createHud } from './hud'
 import { exposeForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
@@ -23,7 +24,14 @@ import './style.css'
 const parent = document.getElementById('stage')
 if (!parent) throw new Error('#stage is missing from the page')
 
-const game = createGame(parent)
+// A dev-only layout switch, so the alternate track can be felt before any
+// stage picker or save work. Production builds always run the opening track.
+const track =
+  import.meta.env.DEV && new URLSearchParams(window.location.search).get('track') === 'alt'
+    ? ALT
+    : OPENING
+
+const game = createGame(parent, { track })
 exposeForQA(game)
 preventZoomGestures()
 createHud(game, {

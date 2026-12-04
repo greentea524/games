@@ -9,6 +9,7 @@
 // is that the rules at the seam — the deck's edge, the lane boundaries, the
 // rate, and the obstacle schedule — say what the generator will assume.
 import {
+  ALT,
   BARREL_HEIGHT,
   BARREL_REACH,
   BEAT,
@@ -22,11 +23,13 @@ import {
   LANE_WIDTH,
   OBSTACLE_FIRST,
   OBSTACLES_PER_PERIOD,
+  OPENING,
   PERIOD,
   PIT_DEPTH,
   PIT_REACH,
   SPEED_CAP,
   clampToDeck,
+  createCourse,
   createPlayer,
   firstObstacleIndex,
   hitsBarrel,
@@ -94,6 +97,123 @@ check(
   floorLane(LANE_WIDTH * 0.51) === 0,
   'a floor-based lane passes the old assertion and fails this one',
 )
+
+// ----------------------------------------------------------------- tracks
+
+{
+  const opening = createCourse(OPENING)
+  const alt = createCourse(ALT)
+
+  check(
+    'the alternate keeps the opening period',
+    Math.abs(alt.period - opening.period) < 1e-9,
+    `${alt.period.toFixed(3)} u`,
+  )
+  const altAngles = alt.bends.map((bend) => Math.round((bend.angle * 180) / Math.PI))
+  const openingAngles = opening.bends.map((bend) => Math.round((bend.angle * 180) / Math.PI))
+  const altStraights = alt.layout.filter((chunk) => chunk.kind === 'straight').map((chunk) => chunk.length)
+  const openingStraights = opening.layout
+    .filter((chunk) => chunk.kind === 'straight')
+    .map((chunk) => chunk.length)
+  check(
+    'the alternate changes the bend order, not just the sides',
+    altAngles.join(',') === '45,30,45,30' && openingAngles.join(',') === '30,30,45,45',
+    `${altAngles.join('/')} against the opening's ${openingAngles.join('/')}`,
+  )
+  check(
+    'and the straight lengths change with it',
+    altStraights.join(',') === '26,30,26,30' && openingStraights.join(',') === '30,26,30,26',
+    `${altStraights.join('/')} against the opening's ${openingStraights.join('/')}`,
+  )
+
+  const gateRunner = createPlayer()
+  gateRunner.s = alt.bends[0].start + 0.01
+  gateRunner.lane = alt.bends[0].outside
+  check(
+    'the alternate opens with a 45 degree left sweep, walling the right lane',
+    alt.bends[0].outside === 1 && alt.bends[0].angle > opening.bends[0].angle && alt.hitsGate(gateRunner),
+    `outside lane ${alt.bends[0].outside} at ${alt.bends[0].start.toFixed(1)} u`,
+  )
+  gateRunner.lane = -1
+  check('and the inside lane is clear there', !alt.hitsGate(gateRunner), 'lane -1')
+
+  const openingFork = opening.forkAt(
+    opening.chunkAt(opening.bends[0].start + opening.period + 1e-6),
+  )
+  const altFork = alt.forkAt(alt.chunkAt(alt.bends[0].start + alt.period + 1e-6))
+  check(
+    'the first fork still opens the right branch',
+    openingFork?.open === 1 && altFork?.open === 1,
+    `${openingFork?.open} against ${altFork?.open}`,
+  )
+  check(
+    'but arrives four metres earlier',
+    Boolean(openingFork && altFork && Math.abs(openingFork.entry - altFork.entry - 4) < 1e-9),
+    `${altFork?.entry.toFixed(3)} u against ${openingFork?.entry.toFixed(3)} u`,
+  )
+
+  const altObstacles = Array.from({ length: OBSTACLES_PER_PERIOD }, (_, i) => alt.obstacleAt(i))
+  check(
+    'the alternate moves the obstacle slots to its own straights',
+    altObstacles.map((obstacle) => obstacle.s).join(',') === '12,52,89,130' &&
+      altObstacles[0].s < opening.obstacleAt(0).s,
+    altObstacles.map((obstacle) => `${obstacle.s}:${obstacle.kind}`).join(' '),
+  )
+  check(
+    'and every slot is clear of the bend at both ends',
+    altObstacles.every((obstacle) => {
+      const ref = alt.chunkAt(obstacle.s)
+      return (
+        ref.spec.kind === 'straight' &&
+        obstacle.s - ref.start >= 1 &&
+        ref.start + ref.spec.length - obstacle.s >= 1
+      )
+    }),
+    altObstacles.map((obstacle) => alt.chunkAt(obstacle.s).spec.kind).join(','),
+  )
+
+  const demands = (course: ReturnType<typeof createCourse>) => {
+    const out: { s: number; kind: string }[] = []
+    for (let i = 0; course.obstacleAt(i).s < 2 * course.period; i++) {
+      const obstacle = course.obstacleAt(i)
+      out.push({ s: obstacle.s, kind: obstacle.kind })
+    }
+    for (let cycle = 0; cycle <= 1; cycle++) {
+      for (const bend of course.bends) {
+        const s = bend.start + cycle * course.period
+        out.push({ s, kind: course.forkAt(course.chunkAt(s)) ? 'fork' : 'gate' })
+      }
+    }
+    out.sort((a, b) => a.s - b.s)
+    return out.filter((demand, i) => i === 0 || Math.abs(demand.s - out[i - 1].s) > 1e-6)
+  }
+  const altDemands = demands(alt)
+  const closest = altDemands.reduce(
+    (best, demand, i) =>
+      i === 0 ? best : Math.min(best, demand.s - altDemands[i - 1].s),
+    Infinity,
+  )
+  check(
+    'the alternate still leaves a beat between every two demands',
+    closest / SPEED_CAP >= BEAT,
+    `${closest.toFixed(2)} u = ${(closest / SPEED_CAP).toFixed(2)} s at the cap`,
+  )
+  check(
+    'and every bend exit is a beat ahead of the next demand',
+    alt.bends.every((bend) => {
+      const exit = bend.start + bend.length
+      const next = altDemands.find((demand) => demand.s > exit + 1e-9)
+      return next !== undefined && (next.s - exit) / SPEED_CAP >= BEAT
+    }),
+    alt.bends
+      .map((bend) => {
+        const exit = bend.start + bend.length
+        const next = altDemands.find((demand) => demand.s > exit + 1e-9)
+        return `${(next ? (next.s - exit) / SPEED_CAP : NaN).toFixed(2)} s`
+      })
+      .join(','),
+  )
+}
 
 // ------------------------------------------------------------------ motion
 

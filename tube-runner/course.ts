@@ -139,12 +139,14 @@ export interface BendSpec extends ChunkSpec {
  * 14.3 after), and the turns cancel — 30 left, 30 right, 45 right, 45 left —
  * so the next period begins at the same heading.
  */
-const SOURCE: readonly {
+interface LayoutSource {
   kind: 'straight' | 'bend'
   length?: number
   side?: BendSide
   degrees?: number
-}[] = [
+}
+
+const OPENING_SOURCE: readonly LayoutSource[] = [
   { kind: 'straight', length: 30 },
   { kind: 'bend', side: -1, degrees: 30 },
   { kind: 'straight', length: 26 },
@@ -155,9 +157,28 @@ const SOURCE: readonly {
   { kind: 'bend', side: -1, degrees: 45 },
 ]
 
-function buildLayout(): ChunkSpec[] {
+/**
+ * The alternate track: a different rhythm, not a mirror.
+ *
+ * It opens with a 45 degree left sweep after 26 u, then alternates 30 and 45
+ * degree bends around 26 and 30 u straights. The opening instead builds from
+ * two 30s to two 45s, so this front-loads the sharp turns and shortens the
+ * opening straight. The turns cancel and the period is the same length.
+ */
+const ALT_SOURCE: readonly LayoutSource[] = [
+  { kind: 'straight', length: 26 },
+  { kind: 'bend', side: -1, degrees: 45 },
+  { kind: 'straight', length: 30 },
+  { kind: 'bend', side: 1, degrees: 30 },
+  { kind: 'straight', length: 26 },
+  { kind: 'bend', side: 1, degrees: 45 },
+  { kind: 'straight', length: 30 },
+  { kind: 'bend', side: -1, degrees: 30 },
+]
+
+function buildLayout(source: readonly LayoutSource[]): ChunkSpec[] {
   let start = 0
-  return SOURCE.map((raw) => {
+  return source.map((raw) => {
     const angle = ((raw.degrees ?? 0) * Math.PI) / 180
     const length = raw.kind === 'straight' ? (raw.length ?? 0) : angle * BEND_RADIUS
     const side: BendSide | 0 = raw.kind === 'bend' ? (raw.side ?? 1) : 0
@@ -174,7 +195,27 @@ function buildLayout(): ChunkSpec[] {
   })
 }
 
-export const LAYOUT: readonly ChunkSpec[] = buildLayout()
+/** A named layout that a course can walk. */
+export interface Track {
+  layout: readonly ChunkSpec[]
+  /** One obstacle slot per straight, as `s` within the period. */
+  obstacleOffsets: readonly number[]
+}
+
+/** The course the game shipped with; the default everywhere. */
+export const OPENING: Track = {
+  layout: buildLayout(OPENING_SOURCE),
+  obstacleOffsets: [16, 50, 86, 127],
+}
+
+/** The alternate dev track, reachable with `?track=alt` in development. */
+export const ALT: Track = {
+  layout: buildLayout(ALT_SOURCE),
+  obstacleOffsets: [12, 52, 89, 130],
+}
+
+/** The opening track's layout, kept as the module-level default. */
+export const LAYOUT: readonly ChunkSpec[] = OPENING.layout
 
 /** The period's length, in units of `s`. */
 export const PERIOD = LAYOUT.reduce((sum, chunk) => sum + chunk.length, 0)
@@ -197,12 +238,12 @@ export interface Pose {
   heading: number
 }
 
-function walk(rem: number): Pose {
+function walk(layout: readonly ChunkSpec[], rem: number): Pose {
   let x = 0
   let z = 0
   let heading = 0
   let left = rem
-  for (const chunk of LAYOUT) {
+  for (const chunk of layout) {
     const u = Math.min(Math.max(left, 0), chunk.length)
     if (u > 0) {
       if (chunk.kind === 'straight') {
@@ -225,23 +266,6 @@ function walk(rem: number): Pose {
   return { x, z, heading }
 }
 
-/**
- * How far one period moves the path.
- *
- * The turns cancel, so the period ends at heading 0 and the next one is this
- * displacement from it, not a rotation.
- */
-const PERIOD_OFFSET = walk(PERIOD)
-
-export function poseAt(s: number): Pose {
-  const cycle = Math.floor(s / PERIOD)
-  const pose = walk(s - cycle * PERIOD)
-  return {
-    x: pose.x + cycle * PERIOD_OFFSET.x,
-    z: pose.z + cycle * PERIOD_OFFSET.z,
-    heading: pose.heading,
-  }
-}
 
 /** A chunk placed at an absolute `s`: the spec, the cycle and its start. */
 export interface ChunkRef {
@@ -252,25 +276,6 @@ export interface ChunkRef {
   start: number
 }
 
-/** The chunk at a global index, including indices before the start. */
-export function chunkFrom(index: number): ChunkRef {
-  const cycle = Math.floor(index / LAYOUT.length)
-  const i = index - cycle * LAYOUT.length
-  const spec = LAYOUT[i]
-  return { index, cycle, spec, start: cycle * PERIOD + spec.start }
-}
-
-/** The chunk a distance `s` is inside. */
-export function chunkAt(s: number): ChunkRef {
-  const cycle = Math.floor(s / PERIOD)
-  let rem = s - cycle * PERIOD
-  let i = 0
-  while (i < LAYOUT.length - 1 && rem >= LAYOUT[i].length) {
-    rem -= LAYOUT[i].length
-    i++
-  }
-  return chunkFrom(cycle * LAYOUT.length + i)
-}
 
 /**
  * Whether `lane` is the lane a bend's gate walls off.
@@ -286,13 +291,7 @@ export function gateBlocks(spec: ChunkSpec, lane: Lane): boolean {
 
 /** Whether the runner is inside a bend's gate, in the lane it walls. */
 export function hitsGate(player: Player): boolean {
-  const ref = chunkAt(player.s)
-  if (ref.spec.kind !== 'bend') return false
-  // A fork replaces the gate with a choice between two branches; the outside
-  // lane is open past it, so there is no wall at the entry to hit.
-  if (forkAt(ref)) return false
-  if (player.s - ref.start >= BEND_GATE_LENGTH) return false
-  return player.lane === ref.spec.outside
+  return OPENING_COURSE.hitsGate(player)
 }
 
 // ------------------------------------------------------------------- fork
@@ -347,18 +346,7 @@ export function forkBendIndex(cycle: number): number {
 
 /** The fork on a chunk, or null if the chunk is not a bend the period forks. */
 export function forkAt(ref: ChunkRef): Fork | null {
-  if (ref.spec.kind !== 'bend') return null
-  const bendIndex = BENDS.findIndex((bend) => bend.start === ref.spec.start)
-  if (bendIndex !== forkBendIndex(ref.cycle)) return null
-  const bend = BENDS[bendIndex]
-  return {
-    bend: ref,
-    entry: ref.start,
-    exit: ref.start + bend.length,
-    wall: ref.start + bend.length - FORK_WALL_INSET,
-    open: bend.outside,
-    closed: (-bend.outside) as Lane,
-  }
+  return OPENING_COURSE.forkAt(ref)
 }
 
 /**
@@ -372,14 +360,8 @@ export function forkAt(ref: ChunkRef): Fork | null {
  */
 export type ForkHit = 'fork' | 'gap'
 
-export function hitsFork(
-  player: Player,
-  fork: Fork | null = forkAt(chunkAt(player.s)),
-): ForkHit | null {
-  if (!fork || player.s < fork.entry || player.s > fork.exit) return null
-  if (player.lane === 0) return 'gap'
-  if (player.lane === fork.closed && player.s >= fork.wall - FORK_WALL_REACH) return 'fork'
-  return null
+export function hitsFork(player: Player, fork?: Fork | null): ForkHit | null {
+  return OPENING_COURSE.hitsFork(player, fork)
 }
 
 // ----------------------------------------------------------------- hurdle
@@ -544,7 +526,7 @@ export type ObstacleKind = 'hurdle' | 'arch' | 'pit' | 'barrel'
  * on. Every gap between an obstacle and the bend gate after it is at least
  * 14 u, a beat at the 14 u/s cap.
  */
-const OBSTACLE_OFFSETS = [16, 50, 86, 127] as const
+const OBSTACLE_OFFSETS = OPENING.obstacleOffsets
 
 export const OBSTACLES_PER_PERIOD = OBSTACLE_OFFSETS.length
 
@@ -602,15 +584,7 @@ function barrelLane(cycle: number): Lane {
 
 /** The obstacle at a global index, including indices before the start. */
 export function obstacleAt(index: number): Obstacle {
-  const cycle = Math.floor(index / OBSTACLES_PER_PERIOD)
-  const slot = index - cycle * OBSTACLES_PER_PERIOD
-  const kind = mixFor(cycle)[slot]
-  return {
-    index,
-    s: cycle * PERIOD + OBSTACLE_OFFSETS[slot],
-    kind,
-    lane: kind === 'barrel' ? barrelLane(cycle) : 0,
-  }
+  return OPENING_COURSE.obstacleAt(index)
 }
 
 /**
@@ -621,9 +595,7 @@ export function obstacleAt(index: number): Obstacle {
  * the camera. It is also how a check walks the schedule.
  */
 export function firstObstacleIndex(s: number, behind = 0): number {
-  let index = Math.max(0, Math.floor((s - behind) / PERIOD) * OBSTACLES_PER_PERIOD)
-  while (obstacleAt(index).s < s - behind) index++
-  return index
+  return OPENING_COURSE.firstObstacleIndex(s, behind)
 }
 
 /** Whether the runner has hit `obstacle`, whatever kind it is. */
@@ -638,6 +610,157 @@ export function hitsObstacle(player: Player, obstacle: Obstacle): boolean {
     case 'barrel':
       return hitsBarrel(player, obstacle.s, obstacle.lane)
   }
+}
+
+// ----------------------------------------------------------------- course
+//
+// A `Track` is only a layout. `createCourse` binds the walk and the schedule
+// to it once, so a game can hand the rules a different shape without any of
+// them knowing which track they are on. The module-level exports below are
+// the opening track's, so the tests, the thumbnail and the title screen keep
+// the course they always had.
+
+/** Everything a game needs to walk one track. */
+export interface Course {
+  readonly layout: readonly ChunkSpec[]
+  readonly period: number
+  readonly bends: readonly BendSpec[]
+  poseAt(s: number): Pose
+  chunkAt(s: number): ChunkRef
+  chunkFrom(index: number): ChunkRef
+  forkAt(ref: ChunkRef): Fork | null
+  hitsGate(player: Player): boolean
+  hitsFork(player: Player, fork?: Fork | null): ForkHit | null
+  obstacleAt(index: number): Obstacle
+  firstObstacleIndex(s: number, behind?: number): number
+}
+
+/** Binds the path and the obstacle schedule to one track's layout. */
+export function createCourse(track: Track): Course {
+  const { layout } = track
+  const period = layout.reduce((sum, chunk) => sum + chunk.length, 0)
+  const bends = layout.filter((chunk): chunk is BendSpec => chunk.kind === 'bend')
+  // The turns cancel, so the period ends at heading 0 and the next one is this
+  // displacement from it, not a rotation.
+  const periodOffset = walk(layout, period)
+
+  function poseAt(s: number): Pose {
+    const cycle = Math.floor(s / period)
+    const pose = walk(layout, s - cycle * period)
+    return {
+      x: pose.x + cycle * periodOffset.x,
+      z: pose.z + cycle * periodOffset.z,
+      heading: pose.heading,
+    }
+  }
+
+  /** The chunk at a global index, including indices before the start. */
+  function chunkFrom(index: number): ChunkRef {
+    const cycle = Math.floor(index / layout.length)
+    const i = index - cycle * layout.length
+    const spec = layout[i]
+    return { index, cycle, spec, start: cycle * period + spec.start }
+  }
+
+  /** The chunk a distance `s` is inside. */
+  function chunkAt(s: number): ChunkRef {
+    const cycle = Math.floor(s / period)
+    let rem = s - cycle * period
+    let i = 0
+    while (i < layout.length - 1 && rem >= layout[i].length) {
+      rem -= layout[i].length
+      i++
+    }
+    return chunkFrom(cycle * layout.length + i)
+  }
+
+  function forkAt(ref: ChunkRef): Fork | null {
+    if (ref.spec.kind !== 'bend') return null
+    const bendIndex = bends.findIndex((bend) => bend.start === ref.spec.start)
+    const forkIndex = ref.cycle < 1 ? -1 : (ref.cycle - 1) % bends.length
+    if (bendIndex < 0 || bendIndex !== forkIndex) return null
+    const bend = bends[bendIndex]
+    return {
+      bend: ref,
+      entry: ref.start,
+      exit: ref.start + bend.length,
+      wall: ref.start + bend.length - FORK_WALL_INSET,
+      open: bend.outside,
+      closed: (-bend.outside) as Lane,
+    }
+  }
+
+  function hitsGate(player: Player): boolean {
+    const ref = chunkAt(player.s)
+    if (ref.spec.kind !== 'bend') return false
+    // A fork replaces the gate with a choice between two branches; the outside
+    // lane is open past it, so there is no wall at the entry to hit.
+    if (forkAt(ref)) return false
+    if (player.s - ref.start >= BEND_GATE_LENGTH) return false
+    return player.lane === ref.spec.outside
+  }
+
+  function hitsFork(
+    player: Player,
+    fork: Fork | null = forkAt(chunkAt(player.s)),
+  ): ForkHit | null {
+    if (!fork || player.s < fork.entry || player.s > fork.exit) return null
+    if (player.lane === 0) return 'gap'
+    if (player.lane === fork.closed && player.s >= fork.wall - FORK_WALL_REACH) return 'fork'
+    return null
+  }
+
+  const offsets = track.obstacleOffsets
+  const obstaclesPerPeriod = offsets.length
+
+  function obstacleAt(index: number): Obstacle {
+    const cycle = Math.floor(index / obstaclesPerPeriod)
+    const slot = index - cycle * obstaclesPerPeriod
+    const kind = mixFor(cycle)[slot]
+    return {
+      index,
+      s: cycle * period + offsets[slot],
+      kind,
+      lane: kind === 'barrel' ? barrelLane(cycle) : 0,
+    }
+  }
+
+  function firstObstacleIndex(s: number, behind = 0): number {
+    let index = Math.max(0, Math.floor((s - behind) / period) * obstaclesPerPeriod)
+    while (obstacleAt(index).s < s - behind) index++
+    return index
+  }
+
+  return {
+    layout,
+    period,
+    bends,
+    poseAt,
+    chunkAt,
+    chunkFrom,
+    forkAt,
+    hitsGate,
+    hitsFork,
+    obstacleAt,
+    firstObstacleIndex,
+  }
+}
+
+const OPENING_COURSE = createCourse(OPENING)
+
+/** The opening track's pose. */
+export function poseAt(s: number): Pose {
+  return OPENING_COURSE.poseAt(s)
+}
+
+/** The opening track's chunk at a global index. */
+export function chunkFrom(index: number): ChunkRef {
+  return OPENING_COURSE.chunkFrom(index)
+}
+
+/** The opening track's chunk at a distance `s`. */
+export function chunkAt(s: number): ChunkRef {
+  return OPENING_COURSE.chunkAt(s)
 }
 
 // ------------------------------------------------------------------ player

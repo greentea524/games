@@ -35,19 +35,12 @@ import {
   HURDLE_DEPTH,
   HURDLE_HEIGHT,
   LANE_WIDTH,
-  LAYOUT,
+  OPENING,
   PIT_DEPTH,
   SLIDE_DUCK,
-  chunkAt,
-  chunkFrom,
+  createCourse,
   createPlayer,
-  firstObstacleIndex,
-  forkAt,
-  hitsFork,
-  hitsGate,
   hitsObstacle,
-  obstacleAt,
-  poseAt,
   requestLane,
   speedAt,
   stepPlayer,
@@ -56,6 +49,7 @@ import {
   type Obstacle,
   type ObstacleKind,
   type Player,
+  type Track,
 } from './course'
 import { OUTLINE } from './constants'
 import { loadTubeSave, recordRun } from './save'
@@ -258,7 +252,8 @@ export interface TubeGame {
   runnerScreen(): { x: number; y: number }
 }
 
-export function createGame(parent: HTMLElement): TubeGame {
+export function createGame(parent: HTMLElement, options: { track?: Track } = {}): TubeGame {
+  const course = createCourse(options.track ?? OPENING)
   const stage = createStage3D({ parent })
 
   const scene = new THREE.Scene()
@@ -733,7 +728,7 @@ export function createGame(parent: HTMLElement): TubeGame {
    * and the fog reaches less than a period). Reused for ever.
    */
   const chunkPools = new Map<string, ChunkMesh[]>()
-  for (const spec of LAYOUT) {
+  for (const spec of course.layout) {
     const copies = spec.kind === 'straight' ? 2 : 1
     for (let i = 0; i < copies; i++) {
       const mesh =
@@ -759,23 +754,23 @@ export function createGame(parent: HTMLElement): TubeGame {
     for (const pool of chunkPools.values()) {
       for (const mesh of pool) mesh.group.visible = false
     }
-    const base = chunkAt(player.s).index
+    const base = course.chunkAt(player.s).index
     const used = new Map<string, number>()
     for (let index = base - 1; index <= base + 6; index++) {
-      const ref = chunkFrom(index)
+      const ref = course.chunkFrom(index)
       const key = chunkKey(ref.spec)
       const n = used.get(key) ?? 0
       used.set(key, n + 1)
       const mesh = chunkPools.get(key)?.[n]
       if (!mesh) continue
-      const pose = poseAt(ref.start)
+      const pose = course.poseAt(ref.start)
       mesh.group.position.set(pose.x, 0, pose.z)
       mesh.group.rotation.y = pose.heading
       mesh.group.visible = true
       // One bend per period is a fork: its normal gate is hidden and the gap
       // and dead branch take its place. The same mesh serves both roles, so
       // the pool and the allocation count do not grow.
-      const fork = ref.spec.kind === 'bend' ? forkAt(ref) : null
+      const fork = ref.spec.kind === 'bend' ? course.forkAt(ref) : null
       if (mesh.gate) mesh.gate.visible = !fork
       if (mesh.fork) mesh.fork.visible = Boolean(fork)
       // The dash pattern is fixed in the world: its phase is the chunk's own
@@ -964,13 +959,13 @@ export function createGame(parent: HTMLElement): TubeGame {
       for (const mesh of pool) mesh.visible = false
     }
     liveObstacles.length = 0
-    const first = firstObstacleIndex(player.s, 6)
+    const first = course.firstObstacleIndex(player.s, 6)
     const used: Record<ObstacleKind, number> = { hurdle: 0, arch: 0, pit: 0, barrel: 0 }
     for (let i = 0; i < OBSTACLE_POOL; i++) {
-      const obstacle = obstacleAt(first + i)
+      const obstacle = course.obstacleAt(first + i)
       const mesh = obstaclePool[obstacle.kind][used[obstacle.kind]++]
       if (!mesh) continue
-      const pose = poseAt(obstacle.s)
+      const pose = course.poseAt(obstacle.s)
       const lateral = obstacle.kind === 'barrel' ? obstacle.lane * LANE_WIDTH : 0
       mesh.position.set(
         pose.x + Math.cos(pose.heading) * lateral,
@@ -997,15 +992,15 @@ export function createGame(parent: HTMLElement): TubeGame {
    */
   function bandOverHole(s: number): boolean {
     const half = BEST_LINE_DEPTH / 2
-    for (let i = firstObstacleIndex(s - PIT_DEPTH / 2 - half); ; i++) {
-      const obstacle = obstacleAt(i)
+    for (let i = course.firstObstacleIndex(s - PIT_DEPTH / 2 - half); ; i++) {
+      const obstacle = course.obstacleAt(i)
       if (obstacle.s > s + PIT_DEPTH / 2 + half) break
       if (obstacle.kind === 'pit' && Math.abs(s - obstacle.s) < PIT_DEPTH / 2 + half) {
         return true
       }
     }
     for (const edge of [s - half + 1e-6, s + half - 1e-6]) {
-      const fork = forkAt(chunkAt(edge))
+      const fork = course.forkAt(course.chunkAt(edge))
       if (fork && edge >= fork.entry && edge <= fork.exit) return true
     }
     return false
@@ -1023,7 +1018,7 @@ export function createGame(parent: HTMLElement): TubeGame {
   function placeBestLine() {
     bestLine.visible = false
     if (best <= 0 || bandOverHole(best)) return
-    const pose = poseAt(best)
+    const pose = course.poseAt(best)
     bestLine.position.set(pose.x, BEST_LINE_Y, pose.z)
     bestLine.rotation.y = pose.heading
     bestLine.visible = true
@@ -1254,8 +1249,8 @@ export function createGame(parent: HTMLElement): TubeGame {
           break
         }
       }
-      if (!hit && hitsGate(player)) hit = 'gate'
-      if (!hit) hit = hitsFork(player)
+      if (!hit && course.hitsGate(player)) hit = 'gate'
+      if (!hit) hit = course.hitsFork(player)
       if (hit) crash(hit)
       // Reached, not beaten: the saved best is whole metres, and the band is
       // at that metre. Checked after the collision, so a crossing that ends
@@ -1273,12 +1268,12 @@ export function createGame(parent: HTMLElement): TubeGame {
     // before the runner has moved would be the camera disagreeing with them.
     const strafe = Math.sign(player.goal * LANE_WIDTH - player.x)
     lean += (strafe - lean) * (1 - Math.exp(-LEAN_RATE * dt))
-    const pose = poseAt(player.s)
+    const pose = course.poseAt(player.s)
     poseRunner(runPhase, reduced, pose)
 
     // The lamp hangs ahead of the runner along the path, so a bend does not
     // slide the light off the road the player is on.
-    const ahead = poseAt(player.s + 1.6)
+    const ahead = course.poseAt(player.s + 1.6)
     lamp.position.set(
       ahead.x + Math.cos(ahead.heading) * player.x * 0.45,
       player.y + 0.9,
@@ -1294,7 +1289,7 @@ export function createGame(parent: HTMLElement): TubeGame {
     // tangent) while the road ahead turns through the frame. Looking along the
     // camera's tangent threw them to the frame's edge on a 30 degree bend;
     // looking along theirs swung the view past the corner.
-    const back = poseAt(player.s - CAM_BACK)
+    const back = course.poseAt(player.s - CAM_BACK)
     const camX = back.x + Math.cos(back.heading) * player.x * CAM_LATERAL
     const camZ = back.z - Math.sin(back.heading) * player.x * CAM_LATERAL
     camera.position.set(camX, CAM_HEIGHT, camZ)
