@@ -1,10 +1,11 @@
 // Touch coverage for Tube Runner (#111, #189), on the standalone stage.
 //
-// Milestone 4 adds lanes, the swipe verbs and the arches. A tap asks for one
-// lane, a swipe up jumps and a swipe down slides; the first arch is at 86 u
-// and only a slide goes under it. A run ends at the first hurdle, arch or
-// bend gate it does not answer, so the suite is split into separate runs, and
-// every phase starts from the title the way a player does.
+// Milestone 5 adds the pit and the barrel and an obstacle schedule that
+// escalates its mix by period. A tap asks for one lane, a swipe up jumps and a
+// swipe down slides; the first arch is at 86 u, the first barrel at 127 and
+// the first pit at 169.9. A run ends at the first obstacle or bend gate it
+// does not answer, so the suite is split into separate runs, and every phase
+// starts from the title the way a player does.
 //
 // What is asserted: the deck and the runner are drawn; one tap takes the next
 // lane and a second tap cannot leave the deck; a real Space press jumps and
@@ -12,10 +13,12 @@
 // again; a jump timed at the first hurdle clears it; a missed hurdle ends the
 // run with a panel that names it; a run in a bend's inside lane takes it while
 // the same run in the outside lane hits its gate; a swipe down clears the
-// first arch and the same arch without one ends the run; the button restarts;
-// and a run that jumps every hurdle and slides every arch reaches the cap,
-// where a timed slide clears the next arch too. The bounds themselves, and
-// their controls, are in `jump_test.ts` and `bend_test.ts`.
+// first arch and the same arch without one ends the run; staying in the middle
+// hits the first barrel while moving left clears it, and the same run then
+// falls in the first pit; the button restarts; and a run that answers every
+// obstacle and gate reaches the cap, where a timed slide clears the next arch
+// too. The bounds themselves, and their controls, are in `jump_test.ts`,
+// `course_test.ts` and `bend_test.ts`.
 import {
   AUDIBLE,
   MUTE_SETTLE_MS,
@@ -131,6 +134,61 @@ const slideAt = (page, distance) =>
   }, distance)
 
 /**
+ * Slides a fixed fraction of a second before a distance.
+ *
+ * The duck takes 0.1 s and the low body lasts 0.35 s, so the arch has to fall
+ * inside that window at whatever speed the run has reached. A fixed distance
+ * before the arch does not: 3 u is 0.43 s at 7 u/s and 0.21 s at the cap, and
+ * the slow run stands up before it arrives.
+ */
+const slideBefore = (page, distance, seconds = 0.3) =>
+  page.evaluate(
+    async ({ at, lead }) => {
+      const g = window.__game
+      return await new Promise((resolve) => {
+        const tick = () => {
+          if (g.screen() !== 'run') {
+            resolve({ ok: false, why: g.screen(), distance: g.distance() })
+            return
+          }
+          if (g.distance() >= at - g.speed() * lead) {
+            g.slide()
+            resolve({ ok: true, at: g.distance(), sliding: g.sliding() })
+            return
+          }
+          requestAnimationFrame(tick)
+        }
+        tick()
+      })
+    },
+    { at: distance, lead: seconds },
+  )
+
+/** Moves one lane when the run comes within `lead` units of `distance`. */
+const moveAt = (page, distance, direction, lead = 6) =>
+  page.evaluate(
+    async ({ at, dir, ahead }) => {
+      const g = window.__game
+      return await new Promise((resolve) => {
+        const tick = () => {
+          if (g.screen() !== 'run') {
+            resolve({ ok: false, why: g.screen(), distance: g.distance() })
+            return
+          }
+          if (g.distance() >= at - ahead) {
+            g.move(dir)
+            resolve({ ok: true, at: g.distance(), lane: g.lane() })
+            return
+          }
+          requestAnimationFrame(tick)
+        }
+        tick()
+      })
+    },
+    { at: distance, dir: direction, ahead: lead },
+  )
+
+/**
  * A real swipe: down, four moves, up.
  *
  * The game reads a gesture on release, so the moves are what make it a swipe
@@ -174,6 +232,7 @@ const waitPast = (page, distance, seconds = 4) =>
         distance: g.distance(),
         speed: g.speed(),
         height: g.height(),
+        lane: g.lane(),
       }
     },
     { at: distance, limit: seconds },
@@ -197,35 +256,52 @@ const waitOver = (page, seconds = 8) =>
   }, seconds)
 
 /**
- * Runs to the speed cap, answering every hazard on the way.
+ * Runs to the speed cap, answering every demand on the way.
  *
- * The plan is the course's own lists in distance order: a jump 2.2 u before a
- * hurdle, a slide at 0.3 s before an arch (the duck takes 0.1 s, and a slide
- * started much earlier has ended before the beam arrives). The last jump it
- * takes is the cap hurdle itself, in the same loop: leaving it to a later
- * CDP call risks arriving after the window, which at 14 u/s closes 1.2 u
- * before the bar. The loop ends once the cap is reached *and* the cap hurdle
- * has been jumped.
+ * The plan is the course's own schedule in distance order. A jump is taken
+ * 2.2 u before its hurdle or pit (inside the clearance window at every speed);
+ * a slide 0.3 s before its arch (the duck takes 0.1 s and the low body lasts
+ * 0.35 s); a gate or a barrel is met in the middle lane — a gate walls one
+ * outside lane, and a middle barrel is left for the left lane. The run returns
+ * to the middle after any move, so the next gate is never taken in a lane it
+ * walls.
+ *
+ * The loop stops after the cap jump *and* the gate that follows it. Leaving
+ * that gate to a later CDP call would take it from whatever lane the barrel
+ * strategy had left the runner in, and at 14 u/s the next call is 2 u of
+ * reaction at best.
  */
-const runToCap = (page, { events, capIndex }) =>
+const runToCap = (page, { events, stopIndex }) =>
   page.evaluate(
     async (plan) => {
       const g = window.__game
       let next = 0
       let jumps = 0
       let slides = 0
-      const done = () => g.speed() >= 14 && next > plan.capIndex
+      let lanes = 0
+      const done = () => g.speed() >= 14 && next > plan.stopIndex
       while (g.screen() === 'run' && !done()) {
         const event = plan.events[next]
         if (event) {
-          const lead = event.verb === 'jump' ? 2.2 : g.speed() * 0.3
+          const lead =
+            event.verb === 'jump' ? 2.2 : event.verb === 'slide' ? g.speed() * 0.3 : 6
           if (g.distance() >= event.s - lead) {
             if (event.verb === 'jump') {
               g.jump()
               jumps++
-            } else {
+            } else if (event.verb === 'slide') {
               g.slide()
               slides++
+            } else {
+              const here = g.lane()
+              // The middle is safe for every gate, and a barrel in an outer
+              // lane leaves it open. A middle barrel is answered with the
+              // left lane, which is one tap from either other lane.
+              const target = event.verb === 'barrel' && event.lane === 0 ? -1 : 0
+              if (here !== target) {
+                g.move(Math.sign(target - here))
+                lanes++
+              }
             }
             next++
           }
@@ -238,9 +314,10 @@ const runToCap = (page, { events, capIndex }) =>
         distance: g.distance(),
         jumps,
         slides,
+        lanes,
       }
     },
-    { events, capIndex },
+    { events, stopIndex },
   )
 
 async function run() {
@@ -472,13 +549,19 @@ async function run() {
   await hand.tap(PAD, right.x, right.y)
   await page.waitForTimeout(400)
 
-  const firstHurdle = await page.evaluate(
-    async (path) => (await import(path)).hurdleAt(0),
+  const openingObstacles = await page.evaluate(
+    async (path) => {
+      const m = await import(path)
+      return [0, 1, 2].map((i) => m.obstacleAt(i))
+    },
     '/games/tube-runner/course.ts',
   )
-  const secondHurdle = await page.evaluate(
-    async (path) => (await import(path)).hurdleAt(1),
-    '/games/tube-runner/course.ts',
+  const firstHurdle = openingObstacles[0].s
+  const secondHurdle = openingObstacles[1].s
+  check(
+    'the opening two obstacles are the milestone 4 hurdles',
+    openingObstacles[0].kind === 'hurdle' && openingObstacles[1].kind === 'hurdle',
+    openingObstacles.map((o) => `${o.kind}@${o.s}`).join(' '),
   )
 
   // The jump, through the real keyboard. The other jumps in this suite call
@@ -667,9 +750,15 @@ async function run() {
   // the release lands inside the 0.1 s duck and the window (about 0.27 s at
   // 10 u/s) rather than before it. The same run without the swipe is the
   // control.
-  const firstArch = await page.evaluate(
-    async (path) => (await import(path)).archAt(0),
+  const firstArchObstacle = await page.evaluate(
+    async (path) => (await import(path)).obstacleAt(2),
     '/games/tube-runner/course.ts',
+  )
+  const firstArch = firstArchObstacle.s
+  check(
+    'the third obstacle is the first arch',
+    firstArchObstacle.kind === 'arch',
+    `${firstArchObstacle.kind} at ${firstArchObstacle.s} u`,
   )
 
   await page.reload({ waitUntil: 'load' })
@@ -712,8 +801,90 @@ async function run() {
       `"${archHit.title}"`,
   )
 
-  // The arch control's over panel is up; this is the run the cap checks use,
-  // from the beginning and in the middle lane.
+  // ------------------------------------------------------ barrels and pits
+  //
+  // The first barrel is at 127, in the middle lane, and the gate 14.4 u after
+  // it walls the right lane: moving left answers both. The control stays in
+  // the middle and must hit the barrel. The run that moves left goes on to the
+  // first pit at 169.9, the next period's opening slot, and — without a jump —
+  // must fall in it. Their bounds and controls are in `course_test.ts` and
+  // `jump_test.ts`.
+  const hazards = await page.evaluate(
+    async (path) => {
+      const m = await import(path)
+      return { barrel: m.obstacleAt(3), pit: m.obstacleAt(4) }
+    },
+    '/games/tube-runner/course.ts',
+  )
+  const firstBarrel = hazards.barrel
+  const firstPit = hazards.pit
+  check(
+    'the fourth obstacle is a middle-lane barrel and the fifth a pit',
+    firstBarrel.kind === 'barrel' && firstBarrel.lane === 0 && firstPit.kind === 'pit',
+    `${firstBarrel.kind}@${firstBarrel.s} lane ${firstBarrel.lane}, ${firstPit.kind}@${firstPit.s}`,
+  )
+
+  // The arch control's over panel is up; this run starts from it.
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(350)
+  const barrelJump1 = await jumpAt(page, firstHurdle - 2.2)
+  const barrelJump2 = await jumpAt(page, secondHurdle - 2.2)
+  const barrelSlide = await slideBefore(page, firstArch)
+  const barrelHit = await waitOver(page, 14)
+  check(
+    'staying in the middle ends the run at the first barrel',
+    barrelJump1.ok &&
+      barrelJump2.ok &&
+      barrelSlide.ok &&
+      barrelHit.screen === 'over' &&
+      Math.abs(barrelHit.distance - firstBarrel.s) < 1 &&
+      barrelHit.title === 'Hit a barrel',
+    `${barrelJump1.ok ? 'hurdles cleared' : 'missed a hurdle'}, ` +
+      `slide ${barrelSlide.ok ? 'cleared the arch' : 'missed the arch'}, ` +
+      `screen=${barrelHit.screen} at ${barrelHit.distance.toFixed(1)} u, ` +
+      `barrel ${firstBarrel.s}, "${barrelHit.title}"`,
+  )
+
+  // The same run, but leaving the middle before the barrel. The gate at 141.4
+  // walls the right lane, so the left lane is the one that answers both.
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(350)
+  const passJump1 = await jumpAt(page, firstHurdle - 2.2)
+  const passJump2 = await jumpAt(page, secondHurdle - 2.2)
+  const passSlide = await slideBefore(page, firstArch)
+  await moveAt(page, firstBarrel.s, -1)
+  const passBarrel = await waitPast(page, firstBarrel.s + 3, 5)
+  check(
+    'moving left before the barrel clears it and the gate after it',
+    passJump1.ok &&
+      passJump2.ok &&
+      passSlide.ok &&
+      passBarrel.screen === 'run' &&
+      passBarrel.lane === -1 &&
+      passBarrel.distance > firstBarrel.s + 2,
+    `lane ${passBarrel.lane}, screen=${passBarrel.screen} at ${passBarrel.distance.toFixed(1)} u, ` +
+      `barrel ${firstBarrel.s}`,
+  )
+  const pitHit = await waitOver(page, 12)
+  check(
+    'and the same run falls in the pit it does not jump',
+    pitHit.screen === 'over' &&
+      Math.abs(pitHit.distance - firstPit.s) < 1 &&
+      pitHit.title === 'Fell in a pit',
+    `screen=${pitHit.screen} at ${pitHit.distance.toFixed(1)} u, pit ${firstPit.s}, ` +
+      `"${pitHit.title}"`,
+  )
+  check(
+    'and the panel shows the distance with the best beside it',
+    pitHit.body.includes(`${Math.floor(pitHit.distance)} m`) && /Best|new best/.test(pitHit.body),
+    `"${pitHit.body}"`,
+  )
+
+  // The pit is a jump: the cap run below takes it. From this over panel, a
+  // fresh run for the cap.
   await hand.tap(PAD, right.x, right.y)
   await page.waitForTimeout(400)
 
@@ -728,20 +899,30 @@ async function run() {
   const plan = await page.evaluate(async (path) => {
     const m = await import(path)
     const events = []
-    for (let i = 0; m.hurdleAt(i) < 300; i++) events.push({ s: m.hurdleAt(i), verb: 'jump' })
-    for (let i = 0; m.archAt(i) < 300; i++) events.push({ s: m.archAt(i), verb: 'slide' })
+    for (let i = 0; m.obstacleAt(i).s < 320; i++) {
+      const o = m.obstacleAt(i)
+      const verb =
+        o.kind === 'hurdle' || o.kind === 'pit' ? 'jump' : o.kind === 'arch' ? 'slide' : 'barrel'
+      events.push({ s: o.s, verb, lane: o.lane, kind: o.kind })
+    }
+    for (let cycle = 0; cycle <= 2; cycle++) {
+      for (const bend of m.BENDS) {
+        events.push({ s: bend.start + cycle * m.PERIOD, verb: 'gate', lane: bend.outside, kind: 'gate' })
+      }
+    }
     events.sort((a, b) => a.s - b.s)
     return events
   }, '/games/tube-runner/course.ts')
   const capJumpIndex = plan.findIndex((e) => e.verb === 'jump' && e.s >= 192) // first at/after 192
   const capDistance = plan[capJumpIndex].s
   const capJumps = plan.filter((e) => e.verb === 'jump' && e.s <= capDistance).length
-  const cap = await runToCap(page, { events: plan, capIndex: capJumpIndex })
+  const capStopIndex = plan.findIndex((e) => e.verb === 'gate' && e.s > capDistance)
+  const cap = await runToCap(page, { events: plan, stopIndex: capStopIndex })
   check(
-    'the run reaches the 14 u/s cap by jumping every hurdle and sliding every arch',
-    cap.screen === 'run' && cap.speed >= 13.99 && cap.jumps === capJumps,
+    'the run reaches the 14 u/s cap by answering every obstacle on the way',
+    cap.screen === 'run' && cap.speed >= 13.99 && cap.jumps === capJumps && cap.lanes === 2,
     `screen=${cap.screen}, speed ${cap.speed.toFixed(2)} u/s at ${cap.distance.toFixed(1)} u, ` +
-      `${cap.jumps} jumps and ${cap.slides} slides`,
+      `${cap.jumps}/${capJumps} jumps, ${cap.slides} slides and ${cap.lanes} lane moves`,
   )
 
   const capAfter = await waitPast(page, capDistance + 1.5, 3)

@@ -2,29 +2,39 @@
 //
 //   npx tsx tube-runner/course_test.ts
 //
-// Milestones 1 to 4 are the split and the deck: distance, lateral movement, a
-// speed curve keyed on distance, the jump's parabola, the lanes and the arch
-// schedule. The bend's path and its gate are arithmetic too, and
-// `bend_test.ts` holds those; what is checkable here is that the rules at the
-// seam — the deck's edge, the lane boundaries, the rate, the hurdle and arch
-// schedules — say what the generator will assume.
+// Milestones 1 to 5 are the split and the deck: distance, lateral movement, a
+// speed curve keyed on distance, the jump's parabola, the lanes, the pit, the
+// barrel and the escalating obstacle schedule. The bend's path and its gate
+// are arithmetic too, and `bend_test.ts` holds those; what is checkable here
+// is that the rules at the seam — the deck's edge, the lane boundaries, the
+// rate, and the obstacle schedule — say what the generator will assume.
 import {
+  BARREL_HEIGHT,
+  BARREL_REACH,
   BEAT,
+  BENDS,
   DECK_HALF,
   EDGE_MARGIN,
-  HURDLE_FIRST,
+  GRAVITY,
   HURDLE_HEIGHT,
+  JUMP_V0,
   LANE_RATE,
   LANE_WIDTH,
+  OBSTACLE_FIRST,
+  OBSTACLES_PER_PERIOD,
   PERIOD,
+  PIT_DEPTH,
+  PIT_REACH,
   SPEED_CAP,
-  archAt,
   clampToDeck,
   createPlayer,
-  firstHurdleIndex,
-  hurdleAt,
+  firstObstacleIndex,
+  hitsBarrel,
   hitsHurdle,
+  hitsPit,
   laneAt,
+  obstacleAt,
+  pitWindow,
   requestLane,
   speedAt,
   stepPlayer,
@@ -168,32 +178,117 @@ check(
   )
 }
 
-// --------------------------------------------------------------- the hurdle
+// -------------------------------------------------------------- the mix
 
-check('the first hurdle is two seconds away at the opening speed', HURDLE_FIRST / speedAt(0) > 2, `${(HURDLE_FIRST / speedAt(0)).toFixed(2)} s`)
-const closestHurdles = Math.min(...[1, 2, 3].map((i) => hurdleAt(i) - hurdleAt(i - 1)))
+const schedule = Array.from({ length: OBSTACLES_PER_PERIOD * 4 }, (_, i) => obstacleAt(i))
+const kinds = (from: number, count: number) =>
+  schedule
+    .slice(from, from + count)
+    .map((o) => o.kind)
+    .join(',')
+
 check(
-  'and the closest pair is still more than a beat at the cap',
-  closestHurdles / SPEED_CAP >= BEAT,
-  `${(closestHurdles / SPEED_CAP).toFixed(2)} s against ${BEAT} s`,
+  'the first obstacle is two seconds away at the opening speed',
+  OBSTACLE_FIRST / speedAt(0) > 2,
+  `${(OBSTACLE_FIRST / speedAt(0)).toFixed(2)} s`,
 )
 check(
-  'the hurdles repeat with the period',
-  Math.abs(hurdleAt(2) - (hurdleAt(0) + PERIOD)) < 1e-9,
-  `${hurdleAt(2).toFixed(2)} against ${(hurdleAt(0) + PERIOD).toFixed(2)}`,
+  "the opening period is milestone 4's tutorial: two hurdles, an arch, a barrel",
+  kinds(0, 4) === 'hurdle,hurdle,arch,barrel',
+  kinds(0, 4),
+)
+check('the next period adds the pit', kinds(4, 4) === 'pit,hurdle,arch,barrel', kinds(4, 4))
+check(
+  'and every later period holds all four kinds',
+  [2, 3].every((cycle) => new Set(schedule.slice(cycle * 4, cycle * 4 + 4).map((o) => o.kind)).size === 4),
+  [2, 3].map((c) => kinds(c * 4, 4)).join(' | '),
 )
 check(
-  'the arches repeat with the period too',
-  Math.abs(archAt(2) - (archAt(0) + PERIOD)) < 1e-9,
-  `${archAt(2).toFixed(2)} against ${(archAt(0) + PERIOD).toFixed(2)}`,
+  'the obstacle slots repeat with the period',
+  schedule.every((o, i) => {
+    const next = obstacleAt(i + OBSTACLES_PER_PERIOD)
+    return Math.abs(next.s - (o.s + PERIOD)) < 1e-9
+  }),
+  `${obstacleAt(OBSTACLES_PER_PERIOD).s.toFixed(2)} against ${(OBSTACLE_FIRST + PERIOD).toFixed(2)}`,
 )
-check('the pool begins at the first hurdle', firstHurdleIndex(0, 6) === 0)
-check('and moves on once one is behind it', firstHurdleIndex(23, 6) === 1, `${firstHurdleIndex(23, 6)}`)
 check(
-  'and skips to the next period once the last hurdle is behind it',
-  firstHurdleIndex(PERIOD + 20, 6) === 2,
-  `${firstHurdleIndex(PERIOD + 20, 6)}`,
+  'and the mix repeats every three periods after the first',
+  [4, 5, 6, 7].every(
+    (i) => obstacleAt(i).kind === obstacleAt(i + 3 * OBSTACLES_PER_PERIOD).kind,
+  ),
+  [4, 5, 6, 7]
+    .map((i) => `${obstacleAt(i).kind}=${obstacleAt(i + 3 * OBSTACLES_PER_PERIOD).kind}`)
+    .join(' '),
 )
+
+{
+  let closest = Infinity
+  let pair = ''
+  for (let i = 1; i < schedule.length; i++) {
+    const gap = schedule[i].s - schedule[i - 1].s
+    if (gap < closest) {
+      closest = gap
+      pair = `${schedule[i - 1].kind} ${schedule[i - 1].s.toFixed(2)} -> ${schedule[i].kind} ${schedule[i].s.toFixed(2)}`
+    }
+  }
+  check(
+    'the closest two obstacles are still a beat apart at the cap (bound 2)',
+    closest / SPEED_CAP >= BEAT,
+    `${closest.toFixed(2)} u = ${(closest / SPEED_CAP).toFixed(2)} s, ${pair}`,
+  )
+}
+
+{
+  let closest = Infinity
+  let pair = ''
+  for (const obstacle of schedule) {
+    const cycle = Math.floor(obstacle.s / PERIOD)
+    const gate = Math.min(
+      ...BENDS.map((bend) => bend.start + cycle * PERIOD).filter((s) => s > obstacle.s),
+    )
+    const gap = gate - obstacle.s
+    if (gap < closest) {
+      closest = gap
+      pair = `${obstacle.kind} ${obstacle.s.toFixed(2)} -> gate ${gate.toFixed(2)}`
+    }
+  }
+  check(
+    'and the gate after every obstacle is a beat past it',
+    closest / SPEED_CAP >= BEAT,
+    `${closest.toFixed(2)} u = ${(closest / SPEED_CAP).toFixed(2)} s, ${pair}`,
+  )
+}
+
+const barrels = schedule.filter((o) => o.kind === 'barrel')
+check(
+  'the first barrel blocks the middle lane, so the first one is felt',
+  barrels[0]?.lane === 0,
+  `lane ${barrels[0]?.lane}`,
+)
+check(
+  'and the barrels rotate through all three lanes',
+  new Set(barrels.slice(0, 3).map((o) => o.lane)).size === 3,
+  barrels.slice(0, 3).map((o) => o.lane).join(' '),
+)
+check(
+  'no three obstacles in a row share a kind, so three of each pool is enough',
+  schedule.every(
+    (o, i) => i < 2 || o.kind !== schedule[i - 1].kind || o.kind !== schedule[i - 2].kind,
+  ),
+  schedule
+    .slice(0, 8)
+    .map((o) => o.kind)
+    .join(','),
+)
+check('the pool begins at the first obstacle', firstObstacleIndex(0, 6) === 0)
+check('and moves on once one is behind it', firstObstacleIndex(23, 6) === 1, `${firstObstacleIndex(23, 6)}`)
+check(
+  'and skips to the next period once the last is behind it',
+  firstObstacleIndex(PERIOD + 20, 6) === OBSTACLES_PER_PERIOD,
+  `${firstObstacleIndex(PERIOD + 20, 6)}`,
+)
+
+// ------------------------------------------------------------- the hurdle
 
 {
   const p = createPlayer()
@@ -204,6 +299,59 @@ check(
   p.y = 0
   p.s = 16.41
   check('and is clear just past the reach', !hitsHurdle(p, 16), `${p.s} u`)
+}
+
+// --------------------------------------------------------------- the pit
+
+{
+  const p = createPlayer()
+  p.s = 16
+  check('a runner on the deck over a pit falls', hitsPit(p, 16))
+  p.y = 0.1
+  check('and any height above the deck clears it', !hitsPit(p, 16), `${p.y} u`)
+  p.y = 0
+  p.s = 16 + PIT_REACH + 0.01
+  check('the far lip is past the reach', !hitsPit(p, 16), `${p.s.toFixed(2)} u`)
+
+  const speeds = [7, 8, 9, 10, 11, 12, 13, 14]
+  // `map(pitWindow)` would pass each index as the pit depth; the lambda is
+  // the check, not a style choice.
+  check(
+    'the pit leaves a take-off window of at least 150 ms at every speed',
+    speeds.every((v) => pitWindow(v) >= 0.15),
+    `${Math.min(...speeds.map((v) => pitWindow(v))).toFixed(3)} s narrowest`,
+  )
+  check(
+    'the window is the 267 ms at 7 u/s and 367 ms at the cap the arithmetic gives',
+    Math.abs(pitWindow(7) - 0.267) < 0.002 && Math.abs(pitWindow(14) - 0.367) < 0.002,
+    `${pitWindow(7).toFixed(3)} / ${pitWindow(14).toFixed(3)} s`,
+  )
+  check(
+    'bound-7 control: a 3.2 u pit fails the window at 7 u/s',
+    pitWindow(7, 3.2) < 0.15,
+    `${(pitWindow(7, 3.2) * 1000).toFixed(0)} ms, against ${PIT_DEPTH} u in the course`,
+  )
+}
+
+// ------------------------------------------------------------ the barrel
+
+{
+  const p = createPlayer()
+  p.s = 16
+  check('a barrel stops the runner in its lane', hitsBarrel(p, 16, 0))
+  p.lane = 1
+  check('and the next lane is clear', !hitsBarrel(p, 16, 0))
+  p.lane = 0
+  p.y = 0.8
+  const apex = (JUMP_V0 * JUMP_V0) / (2 * GRAVITY)
+  check(
+    'jumping does not clear it: the barrel is taller than the apex plus the body',
+    hitsBarrel(p, 16, 0) && BARREL_HEIGHT > apex + 0.5,
+    `${BARREL_HEIGHT} u barrel against a ${apex.toFixed(2)} u apex and a 0.5 u body`,
+  )
+  p.y = 0
+  p.s = 16 - BARREL_REACH - 0.01
+  check('the near lip is outside the reach', !hitsBarrel(p, 16, 0), `${p.s.toFixed(2)} u`)
 }
 
 console.log(ok ? '\nALL COURSE CHECKS PASS' : '\nFAILURES ABOVE')

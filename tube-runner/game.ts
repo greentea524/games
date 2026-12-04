@@ -13,13 +13,17 @@
 // own `s`, so they stay fixed in the world without the old counter-scrolling
 // single mesh.
 //
-// This is milestone 4: a straight, a bend that demands the inside lane, a
-// hurdle to jump and an arch to slide under. The ring pool, the gap walk and
-// the rails are gone.
+// This is milestone 5: a straight, a bend that demands the inside lane, a
+// hurdle to jump, an arch to slide under, a pit to jump and a barrel to go
+// round. The obstacle schedule escalates its mix by period (course.ts) while
+// the speed stays capped, so the course keeps teaching past the old 32-ring
+// wall. The ring pool, the gap walk and the rails are gone.
 import * as THREE from 'three'
 import {
   ARCH_CLEARANCE,
   ARCH_DEPTH,
+  BARREL_HEIGHT,
+  BARREL_RADIUS,
   BEND_GATE_LENGTH,
   BEND_RADIUS,
   DECK_HALF,
@@ -27,26 +31,27 @@ import {
   HURDLE_HEIGHT,
   LANE_WIDTH,
   LAYOUT,
+  PIT_DEPTH,
   SLIDE_DUCK,
-  archAt,
   chunkAt,
   chunkFrom,
   createPlayer,
-  firstArchIndex,
-  firstHurdleIndex,
-  hitsArch,
+  firstObstacleIndex,
   hitsGate,
-  hitsHurdle,
-  hurdleAt,
+  hitsObstacle,
+  obstacleAt,
   poseAt,
   requestLane,
   speedAt,
   stepPlayer,
   type ChunkSpec,
   type Lane,
+  type Obstacle,
+  type ObstacleKind,
   type Player,
 } from './course'
 import { OUTLINE } from './constants'
+import { loadTubeSave, recordRun } from './save'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 import type { Screen } from './hud'
 import { playBlip, playCrash, playJump, ensureCtx } from './audio'
@@ -74,13 +79,15 @@ import { prefersReducedMotion } from '../shared/motion'
  * purpose — it is the dark lip between the two, and a kerb brighter than the
  * deck would read as another lane.
  *
- * The hurdle and the gate are the one warm red in a blue, mint and amber
- * palette: the things that end the run should not be mistakable for the road
- * or the markings. Their front faces get only ambient, which is why their
+ * The hurdle, the gate and the barrel are the one warm red in a blue, mint and
+ * amber palette: the things that end the run should not be mistakable for the
+ * road or the markings. Their front faces get only ambient, which is why their
  * bases are the brightest reds on the stage — the face, not the top, is what
  * the player sees at a distance. A gate is a wall rather than a bar, so its
  * top edge is the part the key finds; the face is the dark red square it
- * shows the player who is in the wrong lane.
+ * shows the player who is in the wrong lane. The pit is deliberately not in
+ * this table: it is an unlit near-black, because a gap should not catch the
+ * key.
  *
  * The fill is off the axis so the tunnel's walls are not one flat value from
  * edge to edge. On a cylinder lit only from above, the whole upper wall has
@@ -182,7 +189,7 @@ const CADENCE = 1.15
 const LEAN_RATE = 14
 
 /** Why a run ended, for the over panel. */
-export type CrashCause = 'hurdle' | 'arch' | 'gate'
+export type CrashCause = 'hurdle' | 'arch' | 'pit' | 'barrel' | 'gate'
 
 /** The handle `exposeForQA` publishes. */
 export interface TubeGame {
@@ -199,6 +206,12 @@ export interface TubeGame {
   lane(): Lane
   /** What ended the last run, or null while it has not. */
   cause(): CrashCause | null
+  /** The saved best, in metres. */
+  best(): number
+  /** Runs finished, which tells "never played" from a genuine best of zero. */
+  runs(): number
+  /** Whether the run just finished set the best. */
+  lastRecord(): boolean
   /**
    * The run cycle's phase, in radians. Advances with distance rather than
    * with time, so it is also the check that the legs are driven by the run.
@@ -738,63 +751,126 @@ export function createGame(parent: HTMLElement): TubeGame {
   }
 
   /**
-   * Three hurdles live at a time, reassigned by index as the player passes
-   * one. Reassignment never pops: the set of positions changes only by one
-   * a few units behind the camera and one out in the fog. The pool is hidden
-   * on the title, where the deck drifts and there is nothing to jump.
+   * The pit: a dark rectangle across the deck with a pale lip on its near and
+   * far edges.
+   *
+   * It is drawn above the lane dashes (`y = 0.02`; the dashes are at 0.012),
+   * so the markings stop at the hole, which is most of what makes it read as
+   * one. The deck's geometry is not cut; this is the picture of a gap, and
+   * `hitsPit` is what makes it real.
    */
-  const HURDLE_POOL = 3
-  const hurdlePool: THREE.Group[] = []
-  const hurdleS: number[] = []
-  for (let i = 0; i < HURDLE_POOL; i++) {
-    const mesh = makeHurdle()
-    mesh.visible = false
-    scene.add(mesh)
-    hurdlePool.push(mesh)
-    hurdleS.push(0)
+  const pitMaterial = new THREE.MeshBasicMaterial({ color: 0x05090e })
+  const pitLipGeometry = new THREE.BoxGeometry(DECK_HALF * 2 - 0.08, 0.05, 0.08)
+
+  function makePit(): THREE.Group {
+    const group = new THREE.Group()
+    const hole = new THREE.Mesh(new THREE.PlaneGeometry(DECK_HALF * 2 - 0.08, PIT_DEPTH), pitMaterial)
+    hole.rotation.x = -Math.PI / 2
+    hole.position.y = 0.02
+    group.add(hole)
+    for (const side of [-1, 1]) {
+      const lip = new THREE.Mesh(pitLipGeometry, bandMaterial)
+      lip.position.set(0, 0.035, (side * (PIT_DEPTH - 0.08)) / 2)
+      group.add(lip)
+    }
+    return group
   }
 
-  function placeHurdles() {
-    const first = firstHurdleIndex(player.s, 6)
-    for (let i = 0; i < HURDLE_POOL; i++) {
-      const distance = hurdleAt(first + i)
-      hurdleS[i] = distance
-      const pose = poseAt(distance)
-      hurdlePool[i].position.set(pose.x, 0, pose.z)
-      hurdlePool[i].rotation.y = pose.heading
+  /**
+   * The barrel: one lane wide, and taller than a jump.
+   *
+   * Its height is the rule's: 1.4 u against the 1.32 u a jump reaches, so a
+   * player who tries to hop it is stopped by something they can see is too
+   * tall. The cream bands are a hazard's marking, the same material the arch
+   * and gate use.
+   */
+  const barrelBodyGeometry = new THREE.CylinderGeometry(
+    BARREL_RADIUS,
+    BARREL_RADIUS * 0.9,
+    BARREL_HEIGHT,
+    14,
+  )
+  const barrelBandGeometry = new THREE.CylinderGeometry(
+    BARREL_RADIUS + 0.015,
+    BARREL_RADIUS + 0.015,
+    0.08,
+    14,
+  )
+
+  function makeBarrel(): THREE.Group {
+    const group = new THREE.Group()
+    const body = new THREE.Mesh(barrelBodyGeometry, hurdleMaterial)
+    body.position.y = BARREL_HEIGHT / 2
+    body.add(new THREE.LineSegments(new THREE.EdgesGeometry(barrelBodyGeometry), hurdleOutline))
+    group.add(body)
+    for (const y of [0.32, 0.92]) {
+      const band = new THREE.Mesh(barrelBandGeometry, bandMaterial)
+      band.position.y = y
+      group.add(band)
+    }
+    return group
+  }
+
+  /**
+   * Three of each obstacle live at a time, reassigned by index as the player
+   * passes one. A window of three obstacle indices can hold two of a kind but
+   * never three, so three per kind is enough, and nothing is allocated after
+   * load.
+   *
+   * Barrels carry their lane in the mesh's world position rather than in a
+   * child, so the pool keeps no per-index state that could drift from the
+   * rules.
+   */
+  const OBSTACLE_POOL = 3
+  const obstaclePool: Record<ObstacleKind, THREE.Group[]> = {
+    hurdle: [],
+    arch: [],
+    pit: [],
+    barrel: [],
+  }
+  const obstacleMakers: Record<ObstacleKind, () => THREE.Group> = {
+    hurdle: makeHurdle,
+    arch: makeArch,
+    pit: makePit,
+    barrel: makeBarrel,
+  }
+  for (const kind of ['hurdle', 'arch', 'pit', 'barrel'] as const) {
+    for (let i = 0; i < OBSTACLE_POOL; i++) {
+      const mesh = obstacleMakers[kind]()
+      mesh.visible = false
+      scene.add(mesh)
+      obstaclePool[kind].push(mesh)
+    }
+  }
+
+  /** What is currently in front of the player, for the collision loop. */
+  const liveObstacles: Obstacle[] = []
+
+  function placeObstacles() {
+    for (const pool of Object.values(obstaclePool)) {
+      for (const mesh of pool) mesh.visible = false
+    }
+    liveObstacles.length = 0
+    const first = firstObstacleIndex(player.s, 6)
+    const used: Record<ObstacleKind, number> = { hurdle: 0, arch: 0, pit: 0, barrel: 0 }
+    for (let i = 0; i < OBSTACLE_POOL; i++) {
+      const obstacle = obstacleAt(first + i)
+      const mesh = obstaclePool[obstacle.kind][used[obstacle.kind]++]
+      if (!mesh) continue
+      const pose = poseAt(obstacle.s)
+      const lateral = obstacle.kind === 'barrel' ? obstacle.lane * LANE_WIDTH : 0
+      mesh.position.set(
+        pose.x + Math.cos(pose.heading) * lateral,
+        0,
+        pose.z - Math.sin(pose.heading) * lateral,
+      )
+      mesh.rotation.y = pose.heading
       // Hidden on the title, and once it is under the runner's trailing edge.
       // There it is still four units in front of the camera, and a bar that
       // close fills the bottom of the frame with a slab of vermilion as the
       // player passes over it — a flash, not a cleared hurdle.
-      hurdlePool[i].visible = screen !== 'title' && distance > player.s - 1.6
-    }
-  }
-
-  /**
-   * Three arches live at a time, reassigned by index as the player passes
-   * one, for the same reason the hurdles are pooled: nothing is allocated and
-   * nothing pops.
-   */
-  const ARCH_POOL = 3
-  const archPool: THREE.Group[] = []
-  const archS: number[] = []
-  for (let i = 0; i < ARCH_POOL; i++) {
-    const mesh = makeArch()
-    mesh.visible = false
-    scene.add(mesh)
-    archPool.push(mesh)
-    archS.push(0)
-  }
-
-  function placeArches() {
-    const first = firstArchIndex(player.s, 6)
-    for (let i = 0; i < ARCH_POOL; i++) {
-      const distance = archAt(first + i)
-      archS[i] = distance
-      const pose = poseAt(distance)
-      archPool[i].position.set(pose.x, 0, pose.z)
-      archPool[i].rotation.y = pose.heading
-      archPool[i].visible = screen !== 'title' && distance > player.s - 1.6
+      mesh.visible = screen !== 'title' && obstacle.s > player.s - 1.6
+      liveObstacles.push(obstacle)
     }
   }
 
@@ -911,6 +987,12 @@ export function createGame(parent: HTMLElement): TubeGame {
   let lean = 0
   let elapsed = 0
   let runPhase = 0
+  // The record is loaded once and kept in step by `recordRun`; the HUD reads
+  // it every 120 ms, and a localStorage read on that timer would be silly.
+  const saved = loadTubeSave()
+  let best = saved.best
+  let runs = saved.runs
+  let lastRecord = false
   /** Jump and slide requests from the input, consumed by the next frame. */
   let jumpQueued = false
   let slideQueued = false
@@ -926,6 +1008,7 @@ export function createGame(parent: HTMLElement): TubeGame {
     runPhase = 0
     jumpQueued = false
     slideQueued = false
+    lastRecord = false
   }
 
   function showTitle() {
@@ -961,6 +1044,10 @@ export function createGame(parent: HTMLElement): TubeGame {
     if (screen !== 'run') return
     screen = 'over'
     cause = why
+    const record = recordRun(player.s)
+    best = record.best
+    runs = record.runs
+    lastRecord = record.isRecord
     playCrash()
     notify()
   }
@@ -992,26 +1079,17 @@ export function createGame(parent: HTMLElement): TubeGame {
       runPhase += speedAt(0) * CADENCE * dt * 0.45
     }
 
-    // The chunks and the hurdles follow the player; the collision is then
+    // The chunks and the obstacles follow the player; the collision is then
     // tested against what is actually in front of them, not a second copy of
     // the schedule. The gate is read from the chunk the player is inside.
     placeChunks()
-    placeHurdles()
-    placeArches()
+    placeObstacles()
     if (screen === 'run') {
       let hit: CrashCause | null = null
-      for (const distance of hurdleS) {
-        if (hitsHurdle(player, distance)) {
-          hit = 'hurdle'
+      for (const obstacle of liveObstacles) {
+        if (hitsObstacle(player, obstacle)) {
+          hit = obstacle.kind
           break
-        }
-      }
-      if (!hit) {
-        for (const distance of archS) {
-          if (hitsArch(player, distance)) {
-            hit = 'arch'
-            break
-          }
         }
       }
       if (!hit && hitsGate(player)) hit = 'gate'
@@ -1078,6 +1156,9 @@ export function createGame(parent: HTMLElement): TubeGame {
     height: () => player.y,
     lane: () => player.lane,
     cause: () => cause,
+    best: () => best,
+    runs: () => runs,
+    lastRecord: () => lastRecord,
     stridePhase: () => runPhase,
     clock: () => elapsed,
     stage,

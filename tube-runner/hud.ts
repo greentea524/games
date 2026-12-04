@@ -1,10 +1,10 @@
 // Tube Runner's HUD (#111, #120, #189), as DOM over the canvas.
 //
-// The score is distance now. The old best counted rings, and the save returns
-// with the score in milestone 5, versioned, rather than showing a ring count
-// against a run that no longer measures rings. A hurdle or a bend's gate ends
-// a run, so the over panel is where the distance is read and the cause named.
-import type { TubeGame } from './game'
+// The score is distance. The best is distance too, under save version 2; a v1
+// best counted rings and is not shown. Every obstacle and a bend's gate ends a
+// run, so the over panel is where the distance is read and the cause named,
+// and it says when the run set a new best.
+import type { CrashCause, TubeGame } from './game'
 
 export type Screen = 'title' | 'run' | 'over'
 
@@ -22,6 +22,15 @@ function el<K extends keyof HTMLElementTagNameMap>(
 export interface HudHooks {
   muted(): boolean
   setMuted(muted: boolean): void
+}
+
+/** The over panel's headline for each way a run can end. */
+const CAUSE_TITLE: Record<CrashCause, string> = {
+  hurdle: 'Hit a hurdle',
+  arch: 'Clipped an arch',
+  pit: 'Fell in a pit',
+  barrel: 'Hit a barrel',
+  gate: 'Clipped a gate',
 }
 
 export function createHud(game: TubeGame, hooks: HudHooks): void {
@@ -79,16 +88,18 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     panel.hidden = screen === 'run'
     if (screen === 'title') {
       panelTitle.textContent = 'Tube Runner'
-      panelBody.textContent = 'Run the deck. Jump the hurdles, slide the arches, take the bends.'
+      const best = game.runs() > 0 ? ` Best ${game.best()} m.` : ''
+      panelBody.textContent = `Run the deck. Jump hurdles and pits, slide arches, dodge barrels, take the bends.${best}`
       panelBtn.textContent = 'Run'
     } else if (screen === 'over') {
-      panelTitle.textContent =
-        game.cause() === 'gate'
-          ? 'Clipped a gate'
-          : game.cause() === 'arch'
-            ? 'Clipped an arch'
-            : 'Hit a hurdle'
-      panelBody.textContent = `You ran ${Math.floor(game.distance())} m.`
+      const cause = game.cause()
+      panelTitle.textContent = cause ? CAUSE_TITLE[cause] : 'Run over'
+      const best = game.lastRecord()
+        ? ' A new best!'
+        : game.best() > 0
+          ? ` Best ${game.best()} m.`
+          : ''
+      panelBody.textContent = `You ran ${Math.floor(game.distance())} m.${best}`
       panelBtn.textContent = 'Again'
     }
   }

@@ -17,7 +17,6 @@
 // turns away from the player, is the defect this file exists for.
 import {
   BEAT,
-  archAt,
   requestLane,
   BENDS,
   BEND_GATE_LENGTH,
@@ -26,6 +25,7 @@ import {
   LANE_TIME,
   LAYOUT,
   LANE_WIDTH,
+  OBSTACLES_PER_PERIOD,
   PERIOD,
   REACTION,
   SPEED_CAP,
@@ -33,10 +33,11 @@ import {
   createPlayer,
   gateBlocks,
   hitsGate,
-  hurdleAt,
   laneAt,
+  obstacleAt,
   poseAt,
   stepPlayer,
+  type ObstacleKind,
 } from './course'
 
 let ok = true
@@ -140,14 +141,13 @@ check(
 
 interface Demand {
   s: number
-  kind: 'hurdle' | 'arch' | 'gate'
+  kind: ObstacleKind | 'gate'
 }
 
-/** Every demand of two periods: the hurdles, the arches and the four gates. */
+/** Every demand of two periods: the obstacles and the four gates. */
 function demands(): Demand[] {
   const out: Demand[] = []
-  for (let i = 0; hurdleAt(i) < 2 * PERIOD; i++) out.push({ s: hurdleAt(i), kind: 'hurdle' })
-  for (let i = 0; archAt(i) < 2 * PERIOD; i++) out.push({ s: archAt(i), kind: 'arch' })
+  for (let i = 0; obstacleAt(i).s < 2 * PERIOD; i++) out.push({ s: obstacleAt(i).s, kind: obstacleAt(i).kind })
   for (let cycle = 0; cycle <= 1; cycle++) {
     for (const bend of bends) out.push({ s: bend.start + cycle * PERIOD, kind: 'gate' })
   }
@@ -211,18 +211,28 @@ check(
 {
   let clear = true
   const detail: string[] = []
-  for (let i = 0; hurdleAt(i) < 2 * PERIOD; i++) {
-    const h = hurdleAt(i)
-    const ref = chunkAt(h)
-    const fromStart = h - ref.start
-    const fromEnd = ref.start + ref.spec.length - h
+  for (let i = 0; obstacleAt(i).s < 2 * PERIOD; i++) {
+    const obstacle = obstacleAt(i)
+    const ref = chunkAt(obstacle.s)
+    const fromStart = obstacle.s - ref.start
+    const fromEnd = ref.start + ref.spec.length - obstacle.s
     if (ref.spec.kind !== 'straight' || fromStart < 1 || fromEnd < 1) {
       clear = false
-      detail.push(`${h.toFixed(1)} on ${ref.spec.kind}`)
+      detail.push(`${obstacle.kind} ${obstacle.s.toFixed(1)} on ${ref.spec.kind}`)
     }
   }
-  check('every hurdle stands on a straight, clear of the bends', clear, detail.join(', ') || 'all eight')
+  check(
+    'every obstacle stands on a straight, clear of the bends',
+    clear,
+    detail.join(', ') || `all ${OBSTACLES_PER_PERIOD * 2}`,
+  )
 }
+
+check(
+  'two periods hold all four obstacle kinds',
+  new Set(schedule.filter((d) => d.kind !== 'gate').map((d) => d.kind)).size === 4,
+  [...new Set(schedule.filter((d) => d.kind !== 'gate').map((d) => d.kind))].join(' '),
+)
 
 // ------------------------------------------------------- bound 4: the gate
 

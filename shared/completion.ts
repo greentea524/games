@@ -123,19 +123,31 @@ function towerStackerStatus(): GameStatus {
 }
 
 /**
- * Tube Runner: endless, so the rings cleared in the best run is the record.
+ * Tube Runner: endless, so the best distance is the record.
+ *
+ * Read through version 2 of its envelope. Version 1 counted rings, and a ring
+ * best on a distance score is a number nobody can now beat — the same reason
+ * Minigolf's badge ignores a best from another course (#141).
  *
  * `completed` is never true, for the same reason as Tower Stacker's: there is
  * no finish to badge, and inventing a threshold would claim an ending the game
  * does not have.
  */
 function tubeRunnerStatus(): GameStatus {
-  const d = readPayload('tube_runner_save')
+  const d = loadSave<Record<string, unknown> | null>(
+    'tube_runner_save',
+    2,
+    null,
+    (payload, storedVersion) =>
+      storedVersion === 2 && typeof payload === 'object' && payload !== null
+        ? (payload as Record<string, unknown>)
+        : null,
+  )
   if (!d) return NONE
   const best = typeof d.best === 'number' ? d.best : 0
   const runs = typeof d.runs === 'number' ? d.runs : 0
   if (runs === 0) return NONE
-  return { completed: false, progress: `Best ${best}` }
+  return { completed: false, progress: `Best ${best} m` }
 }
 
 /**

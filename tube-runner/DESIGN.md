@@ -1,11 +1,12 @@
 # Tube Runner — Course Repurpose (draft)
 
-Status: **in progress**. Milestones 1–4 are built: the straight deck, the
-jump over a hurdle, the bends with their gate, and the lanes with tap and
-swipe controls and the arches, at the opening speed and at the cap. The
-course mix, scoring and the recaptured card are still proposals. The ring/gap
-loop is replaced by a three-lane obstacle course inside the tunnel: jump,
-take the bend, slide under. The look and the fairness discipline stay.
+Status: **in progress**. Milestones 1–5 are built: the straight deck, the jump
+over a hurdle, the bends with their gate, the lanes with tap and swipe controls
+and the arches, and the course proper — the pit, the barrel, an obstacle mix
+that escalates by period, a distance score saved as version 2, and a
+recaptured hub card. Milestone 6 (forks) is still a proposal. The ring/gap loop
+is replaced by a three-lane obstacle course inside the tunnel: jump, take the
+bend, slide under, dodge the barrel. The look and the fairness discipline stay.
 
 ## Why
 
@@ -60,6 +61,9 @@ allocation.
 | `HURDLE_DEPTH` | 0.6 u | a beat, not a wall |
 | `RUNNER_DEPTH` | 0.2 u | the box body |
 | `SLIDE_TIME` | 0.45 s | body 0.5 → 0.25 u, 0.1 s to duck |
+| `PIT_DEPTH` | 1.2 u | 0.267 s take-off window at 7 u/s |
+| `BARREL_HEIGHT` | 1.4 u | above the 0.82 u apex plus the 0.5 u body |
+| `BARREL_DEPTH` | 0.6 u | a lane's width of trouble |
 | `BEAT` | 0.8 s | one demand per beat, at most |
 | `BEND_RADIUS` | 16 u | 45° of arc is 12.6 u, 0.9 s at the cap |
 
@@ -130,6 +134,52 @@ After a bend, hazards may be hidden until the corner is turned — that is the
 point — but never closer than one beat past the exit. **Test:** `bend_test.ts` asserts the first demand after a bend is ≥ `BEAT`
 after the path's exit `s`.
 
+### 7. A jump clears a pit
+
+The pit is 1.2 u deep and the body is 0.2, so it is under the runner for
+`(1.2 + 0.2) / v`: 0.2 s at the opening speed and 0.1 s at the cap. The airtime
+is 0.467 s, so the take-off window is 0.267 s at 7 u/s and 0.367 s at 14. Any
+height clears; landing inside is the hit, which is why the rule reads the deck
+rather than a clearance height.
+
+**Test:** `jump_test.ts` steps the parabola over a real pit at 240, 60 and
+20 Hz — 20 is the slowest the game's clamped loop can step. **Control:** a
+3.2 u pit fails the 150 ms window at 7 u/s.
+
+### 8. A barrel asks for a lane, and the gate after it leaves one
+
+The barrel blocks one lane and stands 1.4 u, above the 1.32 u a jump reaches
+(apex 0.82 plus the body 0.5), so neither jump nor slide answers it. The gate
+after each barrel walls one outside lane, so two are open and at least one is
+never the barrel's lane. The first barrel is in the middle, where the player
+who never steers is, so the first one is felt.
+
+**Test:** `course_test.ts` holds the barrel's height above the apex plus body,
+the lane rule, the middle-lane first barrel and the rotation through all three
+lanes, and the gate after every obstacle a beat away; `bend_test.ts` holds the
+demand spacing with the new kinds. **Control:** the hurdle is the same test's
+counter-example — the same jump clears a 0.35 u bar and does not clear the
+barrel.
+
+## The escalating mix
+
+Each period still holds four obstacle slots, one in each straight, so no gap
+falls under a beat. What changes is which four:
+
+| Period | 16 u | 50 u | 86 u | 127 u |
+|---|---|---|---|---|
+| 0 | hurdle | hurdle | arch | barrel |
+| 1 | pit | hurdle | arch | barrel |
+| 2 | barrel | pit | arch | hurdle |
+| 3 | pit | barrel | arch | hurdle |
+| 4+ | period 1 onward, repeating | | | |
+
+The first period is the milestone-4 tutorial plus the first barrel. From the
+second period the pit joins and the pit and barrel trade places, so all four
+kinds are met every period after 154 u. The speed caps at 192 u (the old
+game's 32nd ring); this table is what the course does after that instead of
+repeating one loop for ever.
+
 ## What is kept, and what goes
 
 | | Fate |
@@ -155,10 +205,14 @@ chunk, phased by the chunk's own `s`.
 
 ## Score and save
 
-Score is distance, not rings. `SAVE_VERSION` goes to 2 and a v1 best is treated
-as never played, as Minigolf's course change did — an old 40-ring best must not
-sit unbeatably on a distance score. `SAVE_KEY` and the `/games/tube-runner/`
-URL do not change unless the game is renamed, and renaming breaks both.
+Score is distance, not rings. `SAVE_VERSION` is 2 and a v1 best is treated as
+never played, as Minigolf's course change did — an old 40-ring best must not
+sit unbeatably on a distance score. The HUD shows the best in metres on the
+title and the over panel, and says when a run set a new one; the hub badge
+reads version 2 only, so a ring best cannot appear there either. `save_test.ts`
+holds the migration, including a v1 save being overwritten by the next run.
+`SAVE_KEY` and the `/games/tube-runner/` URL do not change unless the game is
+renamed, and renaming breaks both.
 
 ## Milestones
 
@@ -177,14 +231,19 @@ URL do not change unless the game is renamed, and renaming breaks both.
 4. **Lanes, swipe jump/slide, arches.** Acceptance: one demand per beat is
    playable by thumb, slide clears an arch at both speeds, and the old ring
    checks are deleted rather than left passing.
-5. **The course proper.** Obstacle mix (hurdle, arch, pit, bend wall, barrel),
-   escalation past the old 32-ring wall by *unlocking hazard types*, scoring,
-   `SAVE_VERSION` 2, recaptured card.
+5. **The course proper.** Built: the obstacle mix (hurdle, arch, pit, bend
+   wall, barrel), escalation past the old 32-ring wall by unlocking hazard
+   types, distance scoring, `SAVE_VERSION` 2 and the recaptured card.
+   Acceptance: `course_test.ts`, `jump_test.ts`, `bend_test.ts` and
+   `save_test.ts` hold the new bounds and their controls; the touch suite
+   clears the barrel, falls in the pit, and reaches the cap answering every
+   demand kind; a v1 save is not shown.
 6. **Forks**, only if 1–5 hold: a Y chunk, both branches bounded, and a check
    that the wrong branch is fatal rather than silent.
 
 ## Open decisions
 
-Three lanes or free lateral? One hit or three hearts? Bend-as-gate (cheap,
-recommended) or forks? Keep a ring arch as scenery or drop the motif? Keep the
-name — the tunnel is still the world — or rename and retire the URL?
+The course settled these as it was built: three lanes with tap, swipe and
+keyboard steering; one hit; bend-as-gate; no ring motif; the name and URL kept.
+The remaining question is milestone 6: forks, and whether their two branches
+can be bounded without breaking bound 2 or 6.

@@ -5,9 +5,13 @@
 // moved the game onto `shared/stage3d.ts`, so none of it survives. The save
 // key does, because it names data already on players' machines.
 
-/** Storage key and envelope version for the saved best. */
+/**
+ * Storage key and envelope version for the saved best.
+ *
+ * 2 is the distance score: 1 counted rings, and is deliberately not migrated.
+ */
 export const SAVE_KEY = 'tube_runner_save'
-export const SAVE_VERSION = 1
+export const SAVE_VERSION = 2
 
 /**
  * The line drawn around the runner's limbs.

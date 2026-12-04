@@ -22,6 +22,7 @@ import {
   BODY_HEIGHT,
   GRAVITY,
   HURDLE_DEPTH,
+  PIT_DEPTH,
   RUNNER_DEPTH,
   SLIDE_HEIGHT,
   SLIDE_TIME,
@@ -30,6 +31,8 @@ import {
   createPlayer,
   hitsArch,
   hitsHurdle,
+  hitsPit,
+  pitWindow,
   slideWindow,
   stepPlayer,
 } from './course'
@@ -177,6 +180,94 @@ for (const hz of RATES) {
     hit,
     `take-off at ${(takeoff * dt * speed).toFixed(2)} u, hurdle ${hurdle}`,
   )
+}
+
+// ------------------------------------------------------------------- the pit
+//
+// DESIGN.md bound 7: the jump clears a 1.2 u pit at every speed. The pit is
+// the deck missing, so the feet only have to be off it; the take-off window is
+// the airtime less the time the body spends over the gap: 267 ms at 7 u/s and
+// 367 ms at the cap. The play-out uses the rates the game can actually step —
+// 240, 60 and the loop's 20 Hz floor.
+const pitWindows = SPEEDS.map((v) => ({ v, window: pitWindow(v) }))
+const narrowestPit = pitWindows.reduce((a, b) => (b.window < a.window ? b : a))
+check(
+  'every speed from 7 to 14 leaves a pit jump window of at least 150 ms',
+  narrowestPit.window >= MIN_WINDOW,
+  `narrowest ${narrowestPit.window.toFixed(3)} s at ${narrowestPit.v} u/s`,
+)
+check(
+  'the pit window is the 267 ms at the opening speed and 367 ms at the cap',
+  Math.abs(pitWindow(7) - 0.267) < 0.002 && Math.abs(pitWindow(14) - 0.367) < 0.002,
+  `${pitWindow(7).toFixed(3)} / ${pitWindow(14).toFixed(3)} s`,
+)
+
+const pitControl = pitWindow(7, 3.2)
+check(
+  'bound-7 control: a 3.2 u pit fails the 150 ms window at 7 u/s',
+  pitControl < MIN_WINDOW,
+  `${(pitControl * 1000).toFixed(1)} ms against ${(MIN_WINDOW * 1000).toFixed(0)} ms, ` +
+    `the course's pit is ${PIT_DEPTH} u`,
+)
+
+interface PitClearing {
+  /** Take-off frames that clear, times the step: the window at this rate. */
+  window: number
+  /** The runner lands again in every clearing run. */
+  landed: boolean
+}
+
+function clearingPit(speed: number, dt: number, pitS: number): PitClearing {
+  const last = Math.ceil((pitS + 1) / (speed * dt))
+  let frames = 0
+  let landed = true
+  for (let takeoff = 0; takeoff <= last; takeoff++) {
+    const p = createPlayer()
+    let hit = false
+    let frame = 0
+    while (p.s < pitS + 8 && frame < 200000) {
+      stepPlayer(p, speed, dt, frame === takeoff)
+      if (hitsPit(p, pitS)) hit = true
+      frame++
+    }
+    if (hit) continue
+    if (p.airborne || p.y !== 0) {
+      landed = false
+      continue
+    }
+    frames++
+  }
+  return { window: frames * dt, landed }
+}
+
+for (const hz of [240, 60, 20]) {
+  const dt = 1 / hz
+  let window = Infinity
+  let at = { speed: 0, pit: 0 }
+  let allLanded = true
+  for (const speed of [7, 8, 9, 10, 11, 12, 13, 14]) {
+    for (const pit of SCHEDULE) {
+      const run = clearingPit(speed, dt, pit)
+      if (!run.landed) allLanded = false
+      if (run.window < window) {
+        window = run.window
+        at = { speed, pit }
+      }
+    }
+  }
+  check(
+    `played at ${hz} Hz, every speed clears the pit and lands`,
+    allLanded && window >= MIN_WINDOW,
+    `narrowest ${window.toFixed(3)} s at ${at.speed} u/s, pit ${at.pit}`,
+  )
+}
+
+{
+  const p = createPlayer()
+  p.s = 16
+  check('a runner at the pit with their feet down falls in', hitsPit(p, 16))
+  p.y = 0.05
+  check('and a jump taken over it clears', !hitsPit(p, 16), `${p.y} u`)
 }
 
 // ----------------------------------------------------------------- the slide

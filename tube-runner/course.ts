@@ -9,7 +9,8 @@
 //
 // The old ring game's rules and their check are deleted (milestone 4); the
 // course bounds in DESIGN.md replace them. The jump arrived in milestone 2,
-// the bend gate in milestone 3, and the slide and its arches in milestone 4.
+// the bend gate in milestone 3, the slide and its arches in milestone 4, and
+// the pit, the barrel and the escalating obstacle mix in milestone 5.
 
 /**
  * Half the deck's width.
@@ -327,43 +328,10 @@ export function clearanceWindow(speed: number, takeoffSpeed = JUMP_V0): number {
  * The least time the course leaves between one demand and the next.
  *
  * DESIGN.md bound 2: one demand per beat, and a beat has to fit the longest
- * recovery — airtime plus reaction. With one hazard the spacing can be a
- * distance, provided it is at least this many seconds at the cap.
+ * recovery — airtime plus reaction. The spacing can be a distance, provided
+ * it is at least this many seconds at the cap.
  */
 export const BEAT = 0.8
-
-/**
- * Where the hurdles stand within one period.
- *
- * 16 units is 2.3 s at the opening speed: time to see the first one and learn
- * the jump. The second is 14 u before the right 30's gate, the minimum a beat
- * at the cap leaves. The hurdles at 86 and 127 became arches in milestone 4,
- * so the pattern repeats with a second hurdle 16 u into the next period.
- */
-const HURDLE_OFFSETS = [16, 50] as const
-
-/** The `s` of the first hurdle of the run. */
-export const HURDLE_FIRST = HURDLE_OFFSETS[0]
-
-/** The `s` of hurdle `index`; index 0 is the first one of the run. */
-export function hurdleAt(index: number): number {
-  const cycle = Math.floor(index / HURDLE_OFFSETS.length)
-  const i = index - cycle * HURDLE_OFFSETS.length
-  return cycle * PERIOD + HURDLE_OFFSETS[i]
-}
-
-/**
- * The first hurdle index still at or ahead of `s - behind`.
- *
- * The presentation pools a few hurdle meshes and reassigns them by index; this
- * keeps the oldest one out of the picture instead of popping in front of the
- * camera.
- */
-export function firstHurdleIndex(s: number, behind = 0): number {
-  let index = Math.max(0, Math.floor((s - behind) / PERIOD) * HURDLE_OFFSETS.length)
-  while (hurdleAt(index) < s - behind) index++
-  return index
-}
 
 /** Whether the runner, standing at `y`, is inside the hurdle's reach. */
 export function hitsHurdle(player: Player, hurdleS: number): boolean {
@@ -418,32 +386,165 @@ export function hitsArch(player: Player, archS: number): boolean {
   return player.y + bodyHeight(player) > ARCH_CLEARANCE
 }
 
+// -------------------------------------------------------------------- pit
+
 /**
- * Where the arches stand within one period.
+ * A gap in the deck, answered by the jump.
  *
- * They took the two later hurdles' places so that no gap in the course fell
- * under a beat: at 86 an arch is 13.2 u after the right 30's exit and 16.8 u
- * before the right 45's gate; at 127 it is 11.7 u after the right 45's exit
- * and 14.3 u before the left 45's gate. Every gap between a hurdle, an arch
- * and a gate is at least 14 u, a beat at the 14 u/s cap.
+ * It is 1.2 u deep — twice the hurdle — so the take-off window is
+ * `AIR_TIME - (PIT_DEPTH + RUNNER_DEPTH) / speed`: 267 ms at the opening
+ * speed and 367 ms at the cap. Any positive height clears it; landing inside
+ * is the hit, which is why `hitsPit` tests the deck rather than a height.
  */
-const ARCH_OFFSETS = [86, 127] as const
+export const PIT_DEPTH = 1.2
+/** Half the span over which the pit and the runner overlap in `s`. */
+export const PIT_REACH = (PIT_DEPTH + RUNNER_DEPTH) / 2
 
-/** The `s` of the first arch of the run. */
-export const ARCH_FIRST = ARCH_OFFSETS[0]
-
-/** The `s` of arch `index`; index 0 is the first one of the run. */
-export function archAt(index: number): number {
-  const cycle = Math.floor(index / ARCH_OFFSETS.length)
-  const i = index - cycle * ARCH_OFFSETS.length
-  return cycle * PERIOD + ARCH_OFFSETS[i]
+/** The window of take-off times that clears a pit at `speed`. */
+export function pitWindow(speed: number, pitDepth = PIT_DEPTH): number {
+  if (speed <= 0) return -Infinity
+  return AIR_TIME - (pitDepth + RUNNER_DEPTH) / speed
 }
 
-/** The first arch index still at or ahead of `s - behind`. */
-export function firstArchIndex(s: number, behind = 0): number {
-  let index = Math.max(0, Math.floor((s - behind) / PERIOD) * ARCH_OFFSETS.length)
-  while (archAt(index) < s - behind) index++
+/** Whether the runner is over the pit with their feet on the deck. */
+export function hitsPit(player: Player, pitS: number): boolean {
+  return Math.abs(player.s - pitS) < PIT_REACH && player.y <= 0
+}
+
+// ----------------------------------------------------------------- barrel
+
+/**
+ * A barrel in one lane, answered by leaving it.
+ *
+ * It stands taller than a jump can carry the body: the apex 0.82 plus the
+ * 0.5 u body is 1.32, under the barrel's 1.4. So neither jump nor slide is an
+ * answer, and the collision ignores `y` on purpose. The body is a lane, as
+ * the gate is, so a mid-move runner is judged by the lane their centre has
+ * reached.
+ */
+export const BARREL_HEIGHT = 1.4
+export const BARREL_DEPTH = 0.6
+export const BARREL_RADIUS = 0.42
+/** Half the span over which the barrel and the runner overlap in `s`. */
+export const BARREL_REACH = (BARREL_DEPTH + RUNNER_DEPTH) / 2
+
+/** Whether the runner is in the barrel's lane at its reach. */
+export function hitsBarrel(player: Player, barrelS: number, lane: Lane): boolean {
+  return Math.abs(player.s - barrelS) < BARREL_REACH && player.lane === lane
+}
+
+// -------------------------------------------------------------- obstacles
+//
+// Milestone 5's mix: the hurdle and the arch, plus a pit to jump and a barrel
+// to go round. Each period still holds four obstacle slots, one in each
+// straight, so no obstacle is closer than a beat to the next demand
+// (DESIGN.md bound 2). What changes with distance is *which* obstacles fill
+// them.
+
+export type ObstacleKind = 'hurdle' | 'arch' | 'pit' | 'barrel'
+
+/**
+ * The four obstacle slots in one period, as `s` from the period's start.
+ *
+ * One per straight, in the same places milestone 4 put its two hurdles and
+ * two arches: 16 u into the opening straight, 11.6 u into the next, and so
+ * on. Every gap between an obstacle and the bend gate after it is at least
+ * 14 u, a beat at the 14 u/s cap.
+ */
+const OBSTACLE_OFFSETS = [16, 50, 86, 127] as const
+
+export const OBSTACLES_PER_PERIOD = OBSTACLE_OFFSETS.length
+
+/** The `s` of the first obstacle of the run. */
+export const OBSTACLE_FIRST = OBSTACLE_OFFSETS[0]
+
+/**
+ * What fills the four slots, by period.
+ *
+ * The first period is the tutorial milestone 4 built: two hurdles to learn
+ * the jump, an arch to learn the slide, and at 127 the first barrel — the
+ * course's first demand answered by *leaving* a lane. From the second period
+ * the pit joins, and the pit and the barrel trade places each period, so the
+ * four obstacle kinds are not in the same order twice.
+ *
+ * The old game stopped teaching anything at 192 u (its 32nd ring) and then
+ * repeated one four-second loop for ever. This table is what takes over
+ * there: the speed is capped, but the hazard mix is not.
+ */
+const MIXES: readonly (readonly ObstacleKind[])[] = [
+  ['hurdle', 'hurdle', 'arch', 'barrel'],
+  ['pit', 'hurdle', 'arch', 'barrel'],
+  ['barrel', 'pit', 'arch', 'hurdle'],
+  ['pit', 'barrel', 'arch', 'hurdle'],
+]
+
+/**
+ * Which lane a barrel blocks, by period.
+ *
+ * Rotating matters: a barrel in the middle asks the player who never steers
+ * to pick a side, and one in an outer lane asks anyone already there to move.
+ * The first barrel is in the middle, so the first one is felt.
+ */
+const BARREL_LANES: readonly Lane[] = [0, -1, 1]
+
+export interface Obstacle {
+  /** A global index; the layout repeats every period. */
+  index: number
+  /** Absolute `s`. */
+  s: number
+  kind: ObstacleKind
+  /** The lane a barrel blocks; 0 for the obstacles that span the deck. */
+  lane: Lane
+}
+
+function mixFor(cycle: number): readonly ObstacleKind[] {
+  if (cycle <= 0) return MIXES[0]
+  return MIXES[1 + ((cycle - 1) % (MIXES.length - 1))]
+}
+
+function barrelLane(cycle: number): Lane {
+  const n = BARREL_LANES.length
+  return BARREL_LANES[((cycle % n) + n) % n]
+}
+
+/** The obstacle at a global index, including indices before the start. */
+export function obstacleAt(index: number): Obstacle {
+  const cycle = Math.floor(index / OBSTACLES_PER_PERIOD)
+  const slot = index - cycle * OBSTACLES_PER_PERIOD
+  const kind = mixFor(cycle)[slot]
+  return {
+    index,
+    s: cycle * PERIOD + OBSTACLE_OFFSETS[slot],
+    kind,
+    lane: kind === 'barrel' ? barrelLane(cycle) : 0,
+  }
+}
+
+/**
+ * The first obstacle index still at or ahead of `s - behind`.
+ *
+ * The presentation pools a few obstacle meshes and reassigns them by index;
+ * this keeps the oldest one out of the picture instead of popping in front of
+ * the camera. It is also how a check walks the schedule.
+ */
+export function firstObstacleIndex(s: number, behind = 0): number {
+  let index = Math.max(0, Math.floor((s - behind) / PERIOD) * OBSTACLES_PER_PERIOD)
+  while (obstacleAt(index).s < s - behind) index++
   return index
+}
+
+/** Whether the runner has hit `obstacle`, whatever kind it is. */
+export function hitsObstacle(player: Player, obstacle: Obstacle): boolean {
+  switch (obstacle.kind) {
+    case 'hurdle':
+      return hitsHurdle(player, obstacle.s)
+    case 'arch':
+      return hitsArch(player, obstacle.s)
+    case 'pit':
+      return hitsPit(player, obstacle.s)
+    case 'barrel':
+      return hitsBarrel(player, obstacle.s, obstacle.lane)
+  }
 }
 
 // ------------------------------------------------------------------ player

@@ -20,11 +20,19 @@ export async function pose(page) {
       await new Promise((r) => requestAnimationFrame(r))
     }
     g.jump()
-    // Shoot at the top of the arc: 0.23 s of game time, with the hurdle under
-    // the runner rather than already behind them.
+    // 0.12 s up: the runner is 0.6 u off the deck and the hurdle is still a
+    // unit in front of them, so the card shows what is being jumped. At the
+    // 0.23 s apex the bar is under the body and the camera looks past it.
     const started = g.clock()
-    while (g.clock() - started < 0.23 && g.screen() === 'run') {
+    while (g.clock() - started < 0.12 && g.screen() === 'run') {
       await new Promise((r) => requestAnimationFrame(r))
     }
+    // Freeze the frame. The tool returns from `pose` and only then
+    // screenshots, which is several frames of game time later; a 0.467 s
+    // jump can be over by then, and the first capture of this pose caught the
+    // runner landed with the hurdle behind them. Replacing rAF lets the frame
+    // already queued render, then stops the loop. The screenshot composites
+    // what is left on the screen.
+    window.requestAnimationFrame = () => 0
   })
 }
