@@ -49,12 +49,14 @@ import {
   requestLane,
   speedAt,
   stepPlayer,
+  TRACKS,
   type ChunkSpec,
   type Lane,
+  type NamedTrack,
   type Obstacle,
   type ObstacleKind,
   type Player,
-  type Track,
+  type TrackId,
 } from './course'
 import { OUTLINE } from './constants'
 import { loadTubeSave, recordRun } from './save'
@@ -223,6 +225,10 @@ export type CrashCause = 'hurdle' | 'arch' | 'pit' | 'barrel' | 'gate' | 'fork' 
 /** The handle `exposeForQA` publishes. */
 export interface TubeGame {
   screen(): Screen
+  /** The track the title's picker has selected. */
+  track(): TrackId
+  /** Switch tracks from the title or the over panel; refused during a run. */
+  setTrack(id: TrackId): void
   /** Metres down the deck: the furthest this run has reached. The score. */
   distance(): number
   /** Where the runner is on the deck, which a respawn moves backwards. */
@@ -276,8 +282,12 @@ export interface TubeGame {
   runnerScreen(): { x: number; y: number }
 }
 
-export function createGame(parent: HTMLElement, options: { track?: Track } = {}): TubeGame {
-  const course = createCourse(options.track ?? OPENING)
+export function createGame(
+  parent: HTMLElement,
+  options: { track?: NamedTrack } = {},
+): TubeGame {
+  let currentTrack = options.track ?? OPENING
+  let course = createCourse(currentTrack)
   const stage = createStage3D({ parent })
 
   const scene = new THREE.Scene()
@@ -747,22 +757,30 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
       : `b${spec.side}:${spec.angle.toFixed(4)}`
 
   /**
-   * Eight chunks, matched to the period: two of each straight (a run can see
-   * both of a length at once) and one of each bend (a period has each once,
-   * and the fog reaches less than a period). Reused for ever.
+   * One pool for every track the title can switch between: two of each
+   * straight (a run can see both of a length at once) and one of each bend (a
+   * period has each once, and the fog reaches less than a period). The tracks
+   * share their shapes, so a switch only re-places these; nothing is allocated
+   * after load. A shape only one track uses is still made once, for that track.
    */
   const chunkPools = new Map<string, ChunkMesh[]>()
-  for (const spec of course.layout) {
-    const copies = spec.kind === 'straight' ? 2 : 1
-    for (let i = 0; i < copies; i++) {
-      const mesh =
-        spec.kind === 'straight'
-          ? makeStraight(spec.length)
-          : makeBend(spec.side as Side, spec.angle)
-      scene.add(mesh.group)
-      const pool = chunkPools.get(chunkKey(spec)) ?? []
-      pool.push(mesh)
-      chunkPools.set(chunkKey(spec), pool)
+  const chunkSeen = new Set<string>()
+  for (const track of [currentTrack, ...TRACKS]) {
+    for (const spec of track.layout) {
+      const key = chunkKey(spec)
+      if (chunkSeen.has(key)) continue
+      chunkSeen.add(key)
+      const copies = spec.kind === 'straight' ? 2 : 1
+      for (let i = 0; i < copies; i++) {
+        const mesh =
+          spec.kind === 'straight'
+            ? makeStraight(spec.length)
+            : makeBend(spec.side as Side, spec.angle)
+        scene.add(mesh.group)
+        const pool = chunkPools.get(key) ?? []
+        pool.push(mesh)
+        chunkPools.set(key, pool)
+      }
     }
   }
 
@@ -1242,12 +1260,13 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
   let lean = 0
   let elapsed = 0
   let runPhase = 0
-  // The record is loaded once and kept in step by `recordRun`; the HUD reads
-  // it every 120 ms, and a localStorage read on that timer would be silly.
+  // The active track's record is loaded once and kept in step by `recordRun`
+  // or a switch; the HUD reads it every 120 ms, and a localStorage read on
+  // that timer would be silly.
   const saved = loadTubeSave()
-  let best = saved.best
-  let bestCoins = saved.bestCoins
-  let runs = saved.runs
+  let best = saved.tracks[currentTrack.id].best
+  let bestCoins = saved.tracks[currentTrack.id].bestCoins
+  let runs = saved.tracks[currentTrack.id].runs
   let lastRecord = false
   /** Whether this run has already reached the saved best. */
   let bestPassed = false
@@ -1289,6 +1308,28 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
     screen = 'run'
     placeBestLine()
     notify()
+  }
+
+  /**
+   * Switches the title's track and re-reads that track's record.
+   *
+   * Only the title and the over panel offer the picker, and a switch during a
+   * run is refused rather than throwing the run away without recording it.
+   * Both tracks share the pooled chunk shapes, so this only replaces the
+   * course; the next frame re-places the deck. The band belongs to the old
+   * layout, so `showTitle` hides it and `startRun` places it from the new one.
+   */
+  function setTrack(id: TrackId) {
+    if (screen === 'run' || id === currentTrack.id) return
+    const next = TRACKS.find((track) => track.id === id)
+    if (!next) return
+    currentTrack = next
+    course = createCourse(next)
+    const record = loadTubeSave().tracks[id]
+    best = record.best
+    bestCoins = record.bestCoins
+    runs = record.runs
+    showTitle()
   }
 
   function press() {
@@ -1363,7 +1404,7 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
     cause = why
     bestLine.visible = false
     // The run's distance is what it reached, not where the last life ended.
-    const record = recordRun(furthest, coins)
+    const record = recordRun(currentTrack.id, furthest, coins)
     best = record.best
     bestCoins = record.bestCoins
     runs = record.runs
@@ -1487,6 +1528,8 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
 
   return {
     screen: () => screen,
+    track: () => currentTrack.id,
+    setTrack,
     distance: () => furthest,
     position: () => player.s,
     lives: () => lives,

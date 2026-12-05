@@ -1,60 +1,97 @@
-// Tube Runner's save: a distance record and a coin haul, through
-// shared/storage (#111, milestone 5).
+// Tube Runner's save: a distance record and a coin haul per track, through
+// shared/storage (#189, milestone 8).
 //
 // Endless, like Tower Stacker, so this is a record rather than a resume point
 // and a corrupt value costs a personal best instead of a position in a
 // campaign.
 //
-// The score changed from rings to distance in milestone 5, so SAVE_VERSION is
-// 2. A v1 best counted rings and cannot sit on a distance score — the same
-// shape as Minigolf's best from another course (#141) — so it is treated as no
-// save at all rather than converted, which would invent a number.
-//
-// The best coin haul was added under the same version: a v2 save written
-// before it has no field, and that reads as zero. It is a second independent
-// record, not the haul of the best-distance run.
+// A best is only a best on the layout it was set on, the same shape as
+// Minigolf's course-change guard (#141), so version 3 keeps one record per
+// track. Version 2 held a single distance record and a best coin haul, from
+// before the alternate track was selectable; that record belongs to the
+// opening track and is moved there. Version 1 counted rings, which is not a
+// distance, and is still discarded rather than converted.
 import { loadSave, saveSave } from '../shared/storage'
 import { SAVE_KEY, SAVE_VERSION } from './constants'
+import type { TrackId } from './course'
 
-export interface TubeSave {
-  /** Farthest run, in metres. */
+/** The bests for one track. */
+export interface TrackRecord {
+  /** Farthest run on this track, in metres. */
   best: number
-  /** Most coins taken in one run. */
+  /** Most coins taken in one run on this track. */
   bestCoins: number
-  /** Runs finished. Tells "never played" from a genuine best of zero. */
+  /** Runs finished on this track. Tells "never played" from a best of zero. */
   runs: number
 }
 
-const EMPTY: TubeSave = { best: 0, bestCoins: 0, runs: 0 }
+export interface TubeSave {
+  tracks: Record<TrackId, TrackRecord>
+}
+
+const emptyRecord = (): TrackRecord => ({ best: 0, bestCoins: 0, runs: 0 })
+
+const EMPTY: TubeSave = {
+  tracks: { opening: emptyRecord(), alt: emptyRecord() },
+}
+
+/** Reads one record, accepting only whole non-negative numbers. */
+function readRecord(value: unknown): TrackRecord {
+  if (typeof value !== 'object' || value === null) return emptyRecord()
+  const d = value as Record<string, unknown>
+  const num = (v: unknown) =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0
+  return { best: num(d.best), bestCoins: num(d.bestCoins), runs: num(d.runs) }
+}
 
 export function loadTubeSave(): TubeSave {
   return loadSave<TubeSave>(SAVE_KEY, SAVE_VERSION, EMPTY, (payload, storedVersion) => {
-    // The version is read, not just the payload: `loadSave` hands a reviver a
-    // payload from any envelope, and a v1 best is not a distance.
-    if (storedVersion !== SAVE_VERSION) return null
     if (typeof payload !== 'object' || payload === null) return null
     const d = payload as Record<string, unknown>
-    const num = (v: unknown) =>
-      typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0
-    // `bestCoins` is absent in a v2 save written before the haul existed;
-    // `num(undefined)` makes it zero without a version bump.
-    return { best: num(d.best), bestCoins: num(d.bestCoins), runs: num(d.runs) }
+    // A v2 save predates the picker: its one record is the opening track's.
+    // A missing `bestCoins` there is zero, which `readRecord` already does.
+    if (storedVersion === 2) {
+      return { tracks: { opening: readRecord(d), alt: emptyRecord() } }
+    }
+    if (storedVersion !== SAVE_VERSION) return null
+    // A v3 payload keys its records by track. A missing track is empty, so a
+    // half-written or partially migrated save cannot lend one track's record
+    // to the other.
+    const tracks = d.tracks
+    if (typeof tracks !== 'object' || tracks === null) return null
+    const byTrack = tracks as Record<string, unknown>
+    return {
+      tracks: {
+        opening: readRecord(byTrack.opening),
+        alt: readRecord(byTrack.alt),
+      },
+    }
   })
 }
 
-/** Records a finished run, and says whether it beat the distance record. */
-export function recordRun(distance: number, coins: number): TubeSave & { isRecord: boolean } {
+/**
+ * Records a finished run on `track`, and says whether it beat that track's
+ * distance record.
+ *
+ * The haul is its own record on the same track: a shorter run can still set
+ * it, and a longer one does not have to. A best on one track never competes
+ * with a best on the other, including for `isRecord`.
+ */
+export function recordRun(
+  track: TrackId,
+  distance: number,
+  coins: number,
+): TrackRecord & { isRecord: boolean } {
   const prev = loadTubeSave()
+  const before = prev.tracks[track]
   const metres = Number.isFinite(distance) ? Math.max(0, Math.floor(distance)) : 0
   const haul = Number.isFinite(coins) ? Math.max(0, Math.floor(coins)) : 0
-  const isRecord = metres > prev.best
-  const next: TubeSave = {
-    best: Math.max(prev.best, metres),
-    // The haul is its own record: a shorter run can still set it, and a
-    // longer one does not have to.
-    bestCoins: Math.max(prev.bestCoins, haul),
-    runs: prev.runs + 1,
+  const isRecord = metres > before.best
+  const record: TrackRecord = {
+    best: Math.max(before.best, metres),
+    bestCoins: Math.max(before.bestCoins, haul),
+    runs: before.runs + 1,
   }
-  saveSave(SAVE_KEY, SAVE_VERSION, next)
-  return { ...next, isRecord }
+  saveSave(SAVE_KEY, SAVE_VERSION, { tracks: { ...prev.tracks, [track]: record } })
+  return { ...record, isRecord }
 }

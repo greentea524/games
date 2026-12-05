@@ -339,9 +339,9 @@ const source = stripComments(readFileSync(new URL('./game.ts', import.meta.url),
 
 function scoreTouchesCoins(src: string): string {
   for (const line of src.split('\n')) {
-    // `recordRun` banks the distance and the haul side by side at the end of a
-    // run; that is the save boundary, not a score calculation. Its two
-    // arguments are held apart by the checks below instead.
+    // `recordRun` banks the track, the distance and the haul side by side at
+    // the end of a run; that is the save boundary, not a score calculation.
+    // Its three arguments are held apart by the checks below instead.
     const score = /\b(furthest|skipped)\b/.test(line)
     const haul = /\bcoins\b/.test(line)
     if (score && haul && !/\brecordRun\(/.test(line)) {
@@ -355,25 +355,27 @@ check('the score never touches the coins', !scoreTouchesCoins(source), scoreTouc
 check('control: a score line that takes coins is caught', scoreTouchesCoins('furthest += coins') !== '')
 check(
   'control: the record call is not a score line',
-  scoreTouchesCoins('recordRun(furthest, coins)') === '',
+  scoreTouchesCoins("recordRun('opening', furthest, coins)") === '',
 )
 check(
   'the record is still the distance',
-  /recordRun\(furthest\s*,/.test(source),
+  /recordRun\([^,]+,\s*furthest\s*,/.test(source),
   source.match(/recordRun\([^)]*\)/)?.[0] ?? 'no recordRun call',
 )
 check(
   'and saves the haul beside it',
-  /recordRun\(furthest\s*,\s*coins\s*\)/.test(source),
+  /recordRun\([^,]+,\s*furthest\s*,\s*coins\s*\)/.test(source),
   source.match(/recordRun\([^)]*\)/)?.[0] ?? 'no recordRun call',
 )
 check(
   'control: a record that passes coins as the distance is caught',
-  !/recordRun\(furthest\s*,/.test('recordRun(coins, furthest)'),
+  !/recordRun\([^,]+,\s*furthest\s*,/.test("recordRun('opening', coins, furthest)"),
 )
 check(
   'control: a record without the haul is caught',
-  !/recordRun\(furthest\s*,\s*coins\s*\)/.test('recordRun(furthest, 0)'),
+  !/recordRun\([^,]+,\s*furthest\s*,\s*coins\s*\)/.test(
+    "recordRun('opening', furthest, 0)",
+  ),
 )
 
 function collectionBeforeCrash(src: string): boolean {

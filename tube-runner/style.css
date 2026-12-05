@@ -159,6 +159,36 @@
 .tr-btn-primary { background: #ffb15c; border-color: #ffb15c; color: #241202; }
 .tr-btn-primary:hover, .tr-btn-primary:focus-visible { background: #ffc687; }
 
+/* The track picker, under the result and above the panel's button. Two small
+   choices, with the active one carrying the panel's amber; the primary action
+   below stays the thing the eye lands on. */
+.tr-tracks {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+.tr-track-label {
+  margin-right: 2px;
+  color: #8fa6c0;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.tr-track {
+  padding: 6px 14px;
+  font-size: 0.78rem;
+  border-color: rgba(206, 224, 245, 0.18);
+  background: rgba(206, 224, 245, 0.06);
+  color: #b9c9dd;
+}
+.tr-track[aria-pressed="true"] {
+  border-color: rgba(255, 177, 92, 0.7);
+  background: rgba(255, 177, 92, 0.16);
+  color: #ffcf99;
+}
+
 .tr-hint {
   position: absolute;
   left: 50%;

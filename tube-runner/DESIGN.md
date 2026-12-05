@@ -1,6 +1,6 @@
 # Tube Runner — Course Repurpose (draft)
 
-Status: **milestones 1–6 built**. The straight deck, the jump over a hurdle,
+Status: **milestones 1–8 built**. The straight deck, the jump over a hurdle,
 the bends with their gate, the lanes with tap and swipe controls and the
 arches, the course proper — the pit, the barrel, an obstacle mix that escalates
 by period, a distance score saved as version 2 — and the fork: one bend per
@@ -10,7 +10,10 @@ advice, and the hub card is the split itself. The saved best is a white band
 across the deck, shown beside the live distance, and reaching it flashes the
 HUD and plays a chime. The ring/gap loop is replaced by a three-lane
 obstacle course inside the tunnel: jump, take the bend, slide under, dodge the
-barrel, pick the open fork. The look and the fairness discipline stay.
+barrel, pick the open fork. The look and the fairness discipline stay. Both
+tracks are selectable from the title, and each keeps its own best distance,
+best coin haul and run count; a v2 save moves its one record to the opening
+track.
 
 ## Why
 
@@ -338,6 +341,13 @@ the sound.
    5 m, crosses it before the first hurdle, and holds the label, the band's
    cool-white pixels, the run flag, the pill pulse and label highlight, the
    tint class and the measured sound.
+8. **A second track, with its own record.** Shipped: the alternate layout is
+   selectable from the title and by `?track=alt`; each track keeps its own
+   best distance, best coin haul and run count, so a best from one layout is
+   never shown as the best on the other. A v2 save's single record migrates
+   to the opening track. Acceptance: `save_test.ts` holds the migration, the
+   cross-track records and the hub badge; `course_test.ts` still holds both
+   presets' slots and gaps.
 
 ## Open decisions
 

@@ -229,24 +229,46 @@ function buildLayout(source: readonly LayoutSource[]): ChunkSpec[] {
   })
 }
 
-/** A named layout that a course can walk. */
+/**
+ * A track's stable id, and the key its records are stored under.
+ *
+ * A best belongs to the layout it was set on, so a new layout gets a new id
+ * rather than inheriting an old record it cannot be compared with.
+ */
+export type TrackId = 'opening' | 'alt'
+
+/** A layout and its obstacle slots: everything `createCourse` needs. */
 export interface Track {
   layout: readonly ChunkSpec[]
   /** One obstacle slot per straight, as `s` within the period. */
   obstacleOffsets: readonly number[]
 }
 
+/** A track the title can offer, and the save can key records by. */
+export interface NamedTrack extends Track {
+  id: TrackId
+  /** What the title's picker calls it. */
+  label: string
+}
+
 /** The course the game shipped with; the default everywhere. */
-export const OPENING: Track = {
+export const OPENING: NamedTrack = {
+  id: 'opening',
+  label: 'Opening',
   layout: buildLayout(OPENING_SOURCE),
   obstacleOffsets: [16, 50, 86, 127],
 }
 
-/** The alternate dev track, reachable with `?track=alt` in development. */
-export const ALT: Track = {
+/** The rhythm-changing alternate, selectable from the title. */
+export const ALT: NamedTrack = {
+  id: 'alt',
+  label: 'Alternate',
   layout: buildLayout(ALT_SOURCE),
   obstacleOffsets: [15, 56, 90, 132],
 }
+
+/** Every track the title's picker offers, in the order it offers them. */
+export const TRACKS: readonly NamedTrack[] = [OPENING, ALT]
 
 /** The opening track's layout, kept as the module-level default. */
 export const LAYOUT: readonly ChunkSpec[] = OPENING.layout

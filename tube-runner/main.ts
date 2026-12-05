@@ -25,12 +25,11 @@ import './style.css'
 const parent = document.getElementById('stage')
 if (!parent) throw new Error('#stage is missing from the page')
 
-// A dev-only layout switch, so the alternate track can be felt before any
-// stage picker or save work. Production builds always run the opening track.
-const track =
-  import.meta.env.DEV && new URLSearchParams(window.location.search).get('track') === 'alt'
-    ? ALT
-    : OPENING
+// `?track=alt` opens the alternate. The title's picker switches in place and
+// mirrors the choice into the URL, so a reload or a shared link lands on the
+// track the player was on.
+const requested = new URLSearchParams(window.location.search).get('track')
+const track = requested === ALT.id ? ALT : OPENING
 
 const game = createGame(parent, { track })
 exposeForQA(game)
@@ -40,6 +39,21 @@ createHud(game, {
   setMuted(next) {
     setMuted(next)
     if (!next) playBlip()
+  },
+  setTrack(id) {
+    // The picker is only offered off a run; refuse here too rather than
+    // rewriting the URL for a switch the game did not make.
+    if (game.screen() === 'run') return
+    game.setTrack(id)
+    const url = new URL(window.location.href)
+    if (id === OPENING.id) url.searchParams.delete('track')
+    else url.searchParams.set('track', id)
+    try {
+      window.history.replaceState(null, '', url.href)
+    } catch {
+      // A history this browser will not rewrite is not worth a failed switch;
+      // the game has already moved to the chosen track.
+    }
   },
 })
 
@@ -136,6 +150,13 @@ const CONFIRM = new Set(['KeyZ', 'KeyX', 'Space', 'Enter', 'NumpadEnter'])
 const keys = new Set<string>()
 
 window.addEventListener('keydown', (e) => {
+  // A focused button or link owns Space and Enter. Without this, choosing a
+  // track with the keyboard would also start a run on the same press, and the
+  // picker could never be used.
+  const onControl = e.target instanceof HTMLElement && e.target.closest('button, a') !== null
+  // Only Space and Enter activate a control; Z and X stay the game's keys.
+  const controlKey =
+    e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter'
   if (game.screen() === 'run' && JUMP.has(e.code)) {
     e.preventDefault()
     if (keys.has(e.code)) return
@@ -160,7 +181,7 @@ window.addEventListener('keydown', (e) => {
     game.move(LEFT.has(e.code) ? -1 : 1)
     return
   }
-  if (CONFIRM.has(e.code)) {
+  if (CONFIRM.has(e.code) && !(onControl && controlKey)) {
     e.preventDefault()
     if (keys.has(e.code)) return
     keys.add(e.code)
@@ -170,7 +191,10 @@ window.addEventListener('keydown', (e) => {
   }
   // An arrow on the title or the over panel is still the game's key: it has
   // no job there, but the page must not scroll under the tunnel either.
-  if (JUMP.has(e.code) || SLIDE.has(e.code) || LEFT.has(e.code) || RIGHT.has(e.code)) {
+  if (
+    !(onControl && controlKey) &&
+    (JUMP.has(e.code) || SLIDE.has(e.code) || LEFT.has(e.code) || RIGHT.has(e.code))
+  ) {
     e.preventDefault()
   }
 })

@@ -6,12 +6,15 @@
 // key does, because it names data already on players' machines.
 
 /**
- * Storage key and envelope version for the saved best.
+ * Storage key and envelope version for the per-track records.
  *
- * 2 is the distance score: 1 counted rings, and is deliberately not migrated.
+ * 3 keys a best by the track it was set on, so a distance from one layout
+ * cannot appear as the best on the other. 2 held one distance record and its
+ * best coin haul, and is migrated to the opening track. 1 counted rings and
+ * is still deliberately not migrated.
  */
 export const SAVE_KEY = 'tube_runner_save'
-export const SAVE_VERSION = 2
+export const SAVE_VERSION = 3
 
 /**
  * The line drawn around the runner's limbs.

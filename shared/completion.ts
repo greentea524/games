@@ -9,6 +9,7 @@
 import { COURSE_KEY } from '../minigolf/holes'
 import { LEVELS, LEVELS_KEY } from '../potion-sort/levels'
 import { SCORE_UNIT } from '../voxel-digger/dig'
+import { loadTubeSave } from '../tube-runner/save'
 import { loadSave } from './storage'
 
 export interface GameStatus {
@@ -123,31 +124,27 @@ function towerStackerStatus(): GameStatus {
 }
 
 /**
- * Tube Runner: endless, so the best distance is the record.
- *
- * Read through version 2 of its envelope. Version 1 counted rings, and a ring
- * best on a distance score is a number nobody can now beat — the same reason
- * Minigolf's badge ignores a best from another course (#141).
+ * Tube Runner: endless, and two tracks now, so the record shown names the
+ * track it came from. A best on one layout is not a best on the other (#141),
+ * and the hub cannot know which one the player will open. The opening track is
+ * preferred when both have runs, because it is the card's own capture.
  *
  * `completed` is never true, for the same reason as Tower Stacker's: there is
  * no finish to badge, and inventing a threshold would claim an ending the game
  * does not have.
  */
 function tubeRunnerStatus(): GameStatus {
-  const d = loadSave<Record<string, unknown> | null>(
-    'tube_runner_save',
-    2,
-    null,
-    (payload, storedVersion) =>
-      storedVersion === 2 && typeof payload === 'object' && payload !== null
-        ? (payload as Record<string, unknown>)
-        : null,
-  )
-  if (!d) return NONE
-  const best = typeof d.best === 'number' ? d.best : 0
-  const runs = typeof d.runs === 'number' ? d.runs : 0
-  if (runs === 0) return NONE
-  return { completed: false, progress: `Best ${best} m` }
+  const save = loadTubeSave()
+  const opening = save.tracks.opening
+  const alt = save.tracks.alt
+  const played =
+    opening.runs > 0
+      ? { record: opening, label: 'Opening' }
+      : alt.runs > 0
+        ? { record: alt, label: 'Alternate' }
+        : null
+  if (!played) return NONE
+  return { completed: false, progress: `Best ${played.record.best} m · ${played.label}` }
 }
 
 /**

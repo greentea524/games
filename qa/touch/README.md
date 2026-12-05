@@ -246,6 +246,23 @@ the check exists to rule out. Against `clock()` it is 3.60 every sample.
 The rules — the reachability bound that keeps a generated track fair — are in
 `tube-runner/track_test.ts` under `npm run qa:units`, not here.
 
+### The track picker (#189)
+
+Tube Runner's two tracks share one deck, and a record belongs to the track it
+was set on. The suite seeds the opening at 120 m with a 7-coin haul and the
+alternate at 300 with 40 — numbers no run in the phase can reach — then taps
+Alternate on the title. The title, a run's over panel, and the switch back to
+the opening are each held to their own track's numbers. The numbers are the
+check and not a label: a picker that showed one shared record would read 120
+while the alternate is selected and 300 back on the opening, and each of those
+fails its own check.
+
+The two buttons are also held to the phone's screen, by their rects and by
+`elementFromPoint` at each centre, because a button that overflows the viewport
+or sits under another control still has a box. The tap is a thumb on the DOM
+button, so it meets `shared/noZoom.ts`'s 300 ms window: a second tap inside it
+has its `touchend` cancelled, and the synthesised `click` goes with it.
+
 Its tone checks are the `qa:contrast` stand-in for this game. In four tones
 the claim was "obstacle rings hold `lightest` and nothing else does". In full
 colour it is the same claim in luminance: the brightest surface on screen

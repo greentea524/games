@@ -11,6 +11,7 @@
 // the distance, and reaching it is the one celebration on the panel: a short
 // tint and a chime, keyed off the game's crossing callback.
 import { LIVES, type CrashCause, type TubeGame } from './game'
+import { TRACKS, type TrackId } from './course'
 
 export type Screen = 'title' | 'run' | 'over'
 
@@ -28,6 +29,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
 export interface HudHooks {
   muted(): boolean
   setMuted(muted: boolean): void
+  setTrack(id: TrackId): void
 }
 
 /** The over panel's headline for each way a run can end. */
@@ -112,7 +114,31 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   const panelBtn = el('button', 'tr-btn tr-btn-primary')
   panelBtn.type = 'button'
   panelBtn.onclick = () => game.press()
-  panel.append(panelTitle, panelBody, panelHint, panelBtn)
+
+  // The track picker. Buttons, not links: a switch keeps the page and the
+  // scene, and only re-reads the chosen track's record. `aria-pressed` is the
+  // selected state; the caller mirrors the choice into the URL.
+  const tracks = el('div', 'tr-tracks')
+  tracks.setAttribute('role', 'group')
+  tracks.setAttribute('aria-label', 'Track')
+  const trackLabel = el('span', 'tr-track-label', 'Track')
+  trackLabel.setAttribute('aria-hidden', 'true')
+  tracks.append(trackLabel)
+  const trackButtons = TRACKS.map((track) => {
+    const button = el('button', 'tr-btn tr-track', track.label)
+    button.type = 'button'
+    button.onclick = (e) => {
+      hooks.setTrack(track.id)
+      // A pointer click should not leave the button focused: Space starts a
+      // run, and on a focused track button it would only choose the track
+      // again. A keyboard activation keeps focus, for Tab users.
+      if (e.detail > 0) button.blur()
+    }
+    tracks.append(button)
+    return { id: track.id, button }
+  })
+
+  panel.append(panelTitle, panelBody, panelHint, tracks, panelBtn)
   overlay.append(panel)
 
   const hint = el(
@@ -169,6 +195,10 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     hint.hidden = screen !== 'run' || game.distance() > 90
 
     panel.hidden = screen === 'run'
+    const track = game.track()
+    for (const { id, button } of trackButtons) {
+      button.setAttribute('aria-pressed', String(id === track))
+    }
     if (screen === 'title') {
       panelTitle.textContent = 'Tube Runner'
       const best =
@@ -176,8 +206,8 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
           ? ` Best ${game.best()} m · best haul ${coinsLabel(game.bestCoins())}.`
           : ''
       panelBody.textContent = `Run the deck. Jump hurdles and pits, slide arches, dodge barrels, take the bends and pick the open fork.${best}`
-      // A run can only reach the title by loading the page, but the advice is
-      // written by the last crash and this panel is the same node.
+      // The title is also reached by switching tracks from the over panel;
+      // `showTitle` clears the last crash's advice, and this is the same node.
       panelHint.hidden = true
       panelHint.textContent = ''
       panelBtn.textContent = 'Run'
