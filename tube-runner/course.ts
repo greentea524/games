@@ -63,6 +63,19 @@ export function speedAt(distance: number): number {
   return SPEED_BASE + (d / RAMP_DISTANCE) * SPEED_GAIN
 }
 
+/**
+ * Seconds a run takes to reach `distance`, under the ramp above.
+ *
+ * The integral of `1 / speedAt`. Whether a first hazard comes early enough to
+ * be read is a matter of *when* it arrives, not how far out it sits: 12 u is
+ * 1.66 s and 15 u is 2.06 s, which a distance alone cannot say.
+ */
+export function timeToDistance(distance: number): number {
+  const d = Math.max(distance, 0)
+  const ramp = (RAMP_DISTANCE / SPEED_GAIN) * Math.log1p(Math.min(d, RAMP_DISTANCE) / RAMP_DISTANCE)
+  return d <= RAMP_DISTANCE ? ramp : ramp + (d - RAMP_DISTANCE) / SPEED_CAP
+}
+
 // ------------------------------------------------------------------- jump
 
 /**
@@ -160,15 +173,21 @@ const OPENING_SOURCE: readonly LayoutSource[] = [
 /**
  * The alternate track: a different rhythm, not a mirror.
  *
- * It opens with a 45 degree left sweep after 26 u, then alternates 30 and 45
- * degree bends around 26 and 30 u straights. The opening instead builds from
- * two 30s to two 45s, so this front-loads the sharp turns and shortens the
- * opening straight. The turns cancel and the period is the same length.
+ * It opens with a 45 degree left sweep after 30 u, then runs both of its 26 u
+ * straights before a last 30 u one. The opening instead alternates 30 and 26
+ * and builds from two 30 degree bends to two 45s, so this front-loads the
+ * sharp turns without mirroring them.
+ *
+ * The opening straight is as long as the opening track's for a reason: a first
+ * hurdle two seconds in sits 15 u out, which leaves 15 u to a gate at 30. At
+ * 26 u the two were 0.82 s apart, the tightest pair on the track.
+ *
+ * The turns cancel and the period is the same length.
  */
 const ALT_SOURCE: readonly LayoutSource[] = [
-  { kind: 'straight', length: 26 },
-  { kind: 'bend', side: -1, degrees: 45 },
   { kind: 'straight', length: 30 },
+  { kind: 'bend', side: -1, degrees: 45 },
+  { kind: 'straight', length: 26 },
   { kind: 'bend', side: 1, degrees: 30 },
   { kind: 'straight', length: 26 },
   { kind: 'bend', side: 1, degrees: 45 },
@@ -211,7 +230,7 @@ export const OPENING: Track = {
 /** The alternate dev track, reachable with `?track=alt` in development. */
 export const ALT: Track = {
   layout: buildLayout(ALT_SOURCE),
-  obstacleOffsets: [12, 52, 89, 130],
+  obstacleOffsets: [15, 56, 90, 132],
 }
 
 /** The opening track's layout, kept as the module-level default. */
@@ -407,6 +426,16 @@ export function clearanceWindow(speed: number, takeoffSpeed = JUMP_V0): number {
  * it is at least this many seconds at the cap.
  */
 export const BEAT = 0.8
+
+/**
+ * How long a run may go before its first hazard arrives.
+ *
+ * `BEAT` bounds the gap between one demand and the next; it says nothing about
+ * the start, where the speed is still climbing. The opening's first hurdle is
+ * 16 u out, 2.19 s in. The alternate's was 12 u, 1.66 s: a beat clear of its
+ * gate, past every placement and gap check, and still too soon to read.
+ */
+export const FIRST_HAZARD_LEAD = 2
 
 /** Whether the runner, standing at `y`, is inside the hurdle's reach. */
 export function hitsHurdle(player: Player, hurdleS: number): boolean {

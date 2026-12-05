@@ -16,6 +16,7 @@ import {
   BENDS,
   DECK_HALF,
   EDGE_MARGIN,
+  FIRST_HAZARD_LEAD,
   GRAVITY,
   HURDLE_HEIGHT,
   JUMP_V0,
@@ -41,6 +42,7 @@ import {
   requestLane,
   speedAt,
   stepPlayer,
+  timeToDistance,
   type Track,
 } from './course'
 
@@ -123,7 +125,7 @@ check(
   )
   check(
     'and the straight lengths change with it',
-    altStraights.join(',') === '26,30,26,30' && openingStraights.join(',') === '30,26,30,26',
+    altStraights.join(',') === '30,26,26,30' && openingStraights.join(',') === '30,26,30,26',
     `${altStraights.join('/')} against the opening's ${openingStraights.join('/')}`,
   )
 
@@ -147,9 +149,12 @@ check(
     openingFork?.open === 1 && altFork?.open === 1,
     `${openingFork?.open} against ${altFork?.open}`,
   )
+  // Both presets now open with a 30 u straight, because a first hazard two
+  // seconds in needs the room before its gate. The alternate's variety is the
+  // sharper bend order and the two 26s after it, not an earlier fork.
   check(
-    'but arrives four metres earlier',
-    Boolean(openingFork && altFork && Math.abs(openingFork.entry - altFork.entry - 4) < 1e-9),
+    "the first fork arrives where the opening's does",
+    Boolean(openingFork && altFork && Math.abs(openingFork.entry - altFork.entry) < 1e-9),
     `${altFork?.entry.toFixed(3)} u against ${openingFork?.entry.toFixed(3)} u`,
   )
 
@@ -211,6 +216,14 @@ check(
     })
     const tightest = exits.reduce((a, b) => (b.gap < a.gap ? b : a))
 
+    // The lead-in is a time, so it is the ramp's integral to the first slot,
+    // not the slot's distance over the opening speed.
+    const firstOffset = Math.min(...track.obstacleOffsets)
+    const lead = timeToDistance(firstOffset)
+    const firstGate =
+      course.bends.find((bend) => bend.start > firstOffset)?.start ??
+      course.bends[0].start + course.period
+
     return {
       slotsOk,
       slotNote: placements
@@ -222,6 +235,10 @@ check(
       exitNote:
         `${(tightest.gap / SPEED_CAP).toFixed(2)} s at ${tightest.exit.toFixed(1)} u` +
         ` before ${tightest.next?.kind ?? 'nothing'}`,
+      firstOffset,
+      lead,
+      leadOk: lead >= FIRST_HAZARD_LEAD,
+      firstPair: firstGate - firstOffset,
     }
   }
 
@@ -242,10 +259,22 @@ check(
       report.exitsOk,
       report.exitNote,
     )
+    check(
+      `${name}: the first hazard arrives ${FIRST_HAZARD_LEAD} s in`,
+      report.leadOk,
+      `${report.firstOffset} u = ${report.lead.toFixed(2)} s at the ramp`,
+    )
+    return report
   }
 
   checkPreset('opening', OPENING)
-  checkPreset('alternate', ALT)
+  const altReport = checkPreset('alternate', ALT)
+  check(
+    "the alternate's first gate is not its tightest pair",
+    altReport.firstPair > altReport.closest + 1e-9,
+    `${altReport.firstPair.toFixed(2)} u = ${(altReport.firstPair / SPEED_CAP).toFixed(2)} s` +
+      ` to the gate, against its tightest ${altReport.closest.toFixed(2)} u`,
+  )
 
   // The invariant has to reject a bad track, or it is only decoration.
   const onBend = inspectPreset({ layout: OPENING.layout, obstacleOffsets: [16, 30, 86, 127] })
@@ -263,6 +292,12 @@ check(
       Math.abs(tooClose.closest - 5) < 1e-9 &&
       tooClose.closestPair === 'hurdle 25.0 -> gate 30.0',
     `${tooClose.closest.toFixed(2)} u, ${tooClose.closestPair}`,
+  )
+  const tooSoon = inspectPreset({ layout: OPENING.layout, obstacleOffsets: [12, 50, 86, 127] })
+  check(
+    'and rejects a first hazard under two seconds out (control)',
+    tooSoon.slotsOk && !tooSoon.leadOk,
+    `${tooSoon.firstOffset} u = ${tooSoon.lead.toFixed(2)} s, placement still passes`,
   )
 }
 
@@ -359,9 +394,9 @@ const kinds = (from: number, count: number) =>
     .join(',')
 
 check(
-  'the first obstacle is two seconds away at the opening speed',
-  OBSTACLE_FIRST / speedAt(0) > 2,
-  `${(OBSTACLE_FIRST / speedAt(0)).toFixed(2)} s`,
+  'the opening hazard is two seconds in, by the ramp\'s own clock',
+  timeToDistance(OBSTACLE_FIRST) > 2,
+  `${timeToDistance(OBSTACLE_FIRST).toFixed(2)} s at ${OBSTACLE_FIRST} u`,
 )
 check(
   "the opening period is milestone 4's tutorial: two hurdles, an arch, a barrel",
