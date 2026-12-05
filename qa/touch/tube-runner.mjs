@@ -22,10 +22,14 @@
 // with the fork's own name, and a run that stays in the middle lane falls
 // through the gap with the other one; both over panels say which branch was
 // open; the frame at the entry holds the inside wall, the middle gap and the
-// lips, so a fork that is only simulated fails; and a seeded low best is drawn
-// as a band, labelled beside the score, and flashes and sounds when crossed.
+// lips, so a fork that is only simulated fails; a seeded low best is drawn as a
+// band, labelled beside the score, and flashes and sounds when crossed; and the
+// coin pill counts the middle-lane coins the run takes, the over panel reports
+// the run's total, the count comes through both respawns at one hurdle —
+// including the 'past' one that skips ground without running it — and the
+// pickup itself is heard through the audio probe, alone and silenced by mute.
 // The bounds themselves, and their controls, are in `jump_test.ts`,
-// `course_test.ts`, `bend_test.ts` and `fork_test.ts`.
+// `course_test.ts`, `bend_test.ts`, `fork_test.ts` and `coin_test.ts`.
 import {
   AUDIBLE,
   MUTE_SETTLE_MS,
@@ -44,6 +48,7 @@ const state = (page) =>
   page.evaluate(() => ({
     screen: window.__game.screen(),
     distance: window.__game.distance(),
+    position: window.__game.position(),
     speed: window.__game.speed(),
     lateral: window.__game.lateral(),
     lane: window.__game.lane(),
@@ -79,11 +84,13 @@ const drawStats = (page) =>
 /**
  * Jumps in the page when the run reaches a distance.
  *
- * Timed against the game's own `distance()` in a rAF loop, not against wall
+ * Timed against the game's own `position()` in a rAF loop, not against wall
  * time or a CDP round trip: the clearance window is 239 ms at the opening
  * speed and this container runs game time at about half wall time, so a late
  * call is a missed hurdle. 2.2 u before the hurdle is inside the window at
- * every speed from 7 to 14 (`jump_test.ts` measures the ends).
+ * every speed from 7 to 14 (`jump_test.ts` measures the ends). `position()`,
+ * not `distance()`: the score is the furthest point of the run now that a
+ * respawn moves the runner backwards.
  */
 const jumpAt = (page, distance) =>
   page.evaluate(async (at) => {
@@ -94,9 +101,9 @@ const jumpAt = (page, distance) =>
           resolve({ ok: false, why: g.screen(), distance: g.distance() })
           return
         }
-        if (g.distance() >= at) {
+        if (g.position() >= at) {
           g.jump()
-          resolve({ ok: true, at: g.distance(), height: g.height() })
+          resolve({ ok: true, at: g.position(), height: g.height() })
           return
         }
         requestAnimationFrame(tick)
@@ -111,7 +118,7 @@ const waitTo = (page, distance, seconds = 6) =>
     async ({ at, limit }) => {
       const g = window.__game
       const deadline = g.clock() + limit
-      while (g.screen() === 'run' && g.distance() < at && g.clock() < deadline) {
+      while (g.screen() === 'run' && g.position() < at && g.clock() < deadline) {
         await new Promise((r) => requestAnimationFrame(r))
       }
       return { screen: g.screen(), distance: g.distance(), speed: g.speed() }
@@ -129,9 +136,9 @@ const slideAt = (page, distance) =>
           resolve({ ok: false, why: g.screen(), distance: g.distance() })
           return
         }
-        if (g.distance() >= at) {
+        if (g.position() >= at) {
           g.slide()
-          resolve({ ok: true, at: g.distance(), sliding: g.sliding() })
+          resolve({ ok: true, at: g.position(), sliding: g.sliding() })
           return
         }
         requestAnimationFrame(tick)
@@ -158,9 +165,9 @@ const slideBefore = (page, distance, seconds = 0.3) =>
             resolve({ ok: false, why: g.screen(), distance: g.distance() })
             return
           }
-          if (g.distance() >= at - g.speed() * lead) {
+          if (g.position() >= at - g.speed() * lead) {
             g.slide()
-            resolve({ ok: true, at: g.distance(), sliding: g.sliding() })
+            resolve({ ok: true, at: g.position(), sliding: g.sliding() })
             return
           }
           requestAnimationFrame(tick)
@@ -182,9 +189,9 @@ const moveAt = (page, distance, direction, lead = 6) =>
             resolve({ ok: false, why: g.screen(), distance: g.distance() })
             return
           }
-          if (g.distance() >= at - ahead) {
+          if (g.position() >= at - ahead) {
             g.move(dir)
-            resolve({ ok: true, at: g.distance(), lane: g.lane() })
+            resolve({ ok: true, at: g.position(), lane: g.lane() })
             return
           }
           requestAnimationFrame(tick)
@@ -231,7 +238,7 @@ const waitPast = (page, distance, seconds = 4) =>
     async ({ at, limit }) => {
       const g = window.__game
       const deadline = g.clock() + limit
-      while (g.screen() === 'run' && g.distance() < at && g.clock() < deadline) {
+      while (g.screen() === 'run' && g.position() < at && g.clock() < deadline) {
         await new Promise((r) => requestAnimationFrame(r))
       }
       return {
@@ -245,7 +252,14 @@ const waitPast = (page, distance, seconds = 4) =>
     { at: distance, limit: seconds },
   )
 
-/** Holds the page until the run ends, then reads the over panel. */
+/**
+ * Holds the page until the run ends, then reads the over panel.
+ *
+ * A run carries three lives, and a respawn puts the runner back in front of
+ * the demand that killed them, so an unanswered demand ends the run on its
+ * third hit rather than its first. The windows cover all three, on a software
+ * renderer.
+ */
 const waitOver = (page, seconds = 8) =>
   page.evaluate(async (limit) => {
     const g = window.__game
@@ -325,7 +339,7 @@ const runToCap = (page, { events, stopIndex }) =>
                 : event.verb === 'fork'
                   ? 10
                   : 6
-          if (g.distance() >= event.s - lead) {
+          if (g.position() >= event.s - lead) {
             if (event.verb === 'jump') {
               g.jump()
               jumps++
@@ -355,7 +369,7 @@ const runToCap = (page, { events, stopIndex }) =>
             next++
           }
         }
-        if (forkEntry >= 0 && !forkPixels && g.distance() >= forkEntry) forkPixels = countFork()
+        if (forkEntry >= 0 && !forkPixels && g.position() >= forkEntry) forkPixels = countFork()
         await new Promise((r) => requestAnimationFrame(r))
       }
       return {
@@ -707,6 +721,82 @@ async function run() {
     `peak ${crossedBest.peak.toExponential(2)} against floor ${AUDIBLE}`,
   )
 
+  // ---------------------------------------------- the saved best coin haul
+  //
+  // The haul is a record of its own, not the coins of the best-distance run,
+  // and the title and the over panel are the only two places that show it.
+  // Both saves below are seeded high enough that no run in this phase can
+  // beat either number: what the panel must report is the save's haul, not
+  // the coins the run happened to take. The second save is the migration — a
+  // v2 save written before the field existed, which has to read as zero.
+
+  const seedSave = async (save) => {
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForSelector('#stage canvas')
+    await page.waitForTimeout(900)
+    await page.evaluate((d) => {
+      localStorage.setItem('tube_runner_save', JSON.stringify(d))
+    }, save)
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForSelector('#stage canvas')
+    await page.waitForTimeout(900)
+    return page.evaluate(() => ({
+      screen: window.__game.screen(),
+      best: window.__game.best(),
+      bestCoins: window.__game.bestCoins(),
+      runs: window.__game.runs(),
+      title: document.querySelector('.tr-panel-title')?.textContent ?? '',
+      body: document.querySelector('.tr-panel-body')?.textContent ?? '',
+    }))
+  }
+
+  const haulSave = await seedSave({ v: 2, d: { best: 200, bestCoins: 40, runs: 3 } })
+  check(
+    'the title shows the saved best coin haul beside the best distance',
+    haulSave.screen === 'title' &&
+      haulSave.best === 200 &&
+      haulSave.bestCoins === 40 &&
+      haulSave.title === 'Tube Runner' &&
+      haulSave.body.includes('Best 200 m · best haul 40 coins.'),
+    `best ${haulSave.best} m / haul ${haulSave.bestCoins}, "${haulSave.body}"`,
+  )
+
+  // The same save, played to a real end. The run takes coins before it is
+  // over, and the panel still has to report the save's 40: a panel that
+  // printed the run's total would be short of it.
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(350)
+  const haulOver = await waitOver(page, 24)
+  const haulRun = await page.evaluate(() => ({
+    coins: window.__game.coins(),
+    best: window.__game.best(),
+    bestCoins: window.__game.bestCoins(),
+    record: window.__game.lastRecord(),
+  }))
+  check(
+    'and the over panel shows the saved haul beside the same distance',
+    haulOver.screen === 'over' &&
+      haulOver.body.includes('Best 200 m · best haul 40 coins.') &&
+      !haulRun.record &&
+      haulRun.best === 200 &&
+      haulRun.bestCoins === 40 &&
+      haulRun.coins > 0 &&
+      haulRun.coins < 40,
+    `"${haulOver.body}", the run took ${haulRun.coins} coins, ` +
+      `best ${haulRun.best} m / haul ${haulRun.bestCoins}, record ${haulRun.record}`,
+  )
+
+  const legacySave = await seedSave({ v: 2, d: { best: 200, runs: 3 } })
+  check(
+    'a v2 save with no bestCoins reads as zero and says so on the title',
+    legacySave.screen === 'title' &&
+      legacySave.best === 200 &&
+      legacySave.bestCoins === 0 &&
+      Number.isFinite(legacySave.bestCoins) &&
+      legacySave.body.includes('Best 200 m · best haul 0 coins.'),
+    `best ${legacySave.best} m / haul ${legacySave.bestCoins}, "${legacySave.body}"`,
+  )
+
   // --------------------------------------------------------- the jump
   //
   // A fresh run again: this one is allowed to reach the hurdles, and to end.
@@ -832,7 +922,7 @@ async function run() {
   // The next hurdle, not jumped: it must end the run. The first bend in
   // between (a left 30 at 30 u) is passed in the middle lane, which is one of
   // the two the gate leaves open.
-  const crashed = await waitOver(page, 8)
+  const crashed = await waitOver(page, 14)
   check(
     'a hurdle that is not jumped ends the run',
     crashed.screen === 'over' && Math.abs(crashed.distance - secondHurdle) < 1,
@@ -853,6 +943,308 @@ async function run() {
     'and pressing again starts a fresh run',
     retried.screen === 'run' && retried.distance < 8,
     `screen=${retried.screen}, ${retried.distance.toFixed(1)} u after ${crashed.distance.toFixed(1)} u`,
+  )
+
+  // Three lives. The run above is fresh at the start and nothing jumps the
+  // first hurdle, so the hurdle takes one life and the run goes on. The over
+  // panel waits for the third; the checks on either side of this one are the
+  // run that did end.
+  const firstLife = await page.evaluate(async () => {
+    const g = window.__game
+    const before = g.lives()
+    const deadline = g.clock() + 12
+    while (g.lives() === before && g.clock() < deadline) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    return { before, after: g.lives(), screen: g.screen(), distance: g.distance() }
+  })
+  check(
+    'a crash costs one of three lives and the run carries on',
+    firstLife.before === 3 && firstLife.after === 2 && firstLife.screen === 'run',
+    `${firstLife.before} -> ${firstLife.after} lives, screen=${firstLife.screen} ` +
+      `at ${firstLife.distance.toFixed(1)} u`,
+  )
+
+  // ------------------------------------------------------------- the coins
+  //
+  // Coins hang in the clear window after a demand, in the middle lane only and
+  // at most three to a run. The opening run meets two runs before the second
+  // hurdle — three coins at 18.8-21.2 u and three at 35.2-37.6 u — and the
+  // runner is already in the middle for the first bend's gate on the way. The
+  // second hurdle at 50 u is then left unjumped: the first death puts the
+  // runner back in front of it, the second moves them *past* it, and the third
+  // life goes at the arch at 86 u. The pill has to count 0, 3 and 6 as those
+  // coins land; the count has to be the same either side of both respawns,
+  // because a respawn is not a reset and the skipped ground was never run; and
+  // the over panel has to report the run's final total, not the count the
+  // respawn interrupted. Bounds and controls are in `coin_test.ts`.
+  //
+  // Each reading is staged so it can fail: a pill that hardcodes its text
+  // never reaches 3 or 6, a `respawn` that zeroed `coins` drops the retry and
+  // past readings, and an over panel that reports the interrupted count
+  // fails because the run takes six more coins before the arch. The 6 is
+  // written down, not merely compared with the game, so a run that collected
+  // nothing cannot pass by agreeing with itself.
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(300)
+
+  const coinRun = await page.evaluate(async (plan) => {
+    const g = window.__game
+    const pill = () => {
+      const box = document.querySelector('.tr-coins')
+      const rect = box?.getBoundingClientRect()
+      return {
+        count: document.querySelector('.tr-coin-count')?.textContent ?? '',
+        label: box?.getAttribute('aria-label') ?? '',
+        hidden: box?.hidden ?? true,
+        width: rect?.width ?? 0,
+        height: rect?.height ?? 0,
+      }
+    }
+    // The HUD refreshes on a 120 ms timer, so a milestone is read a beat after
+    // the game reaches it. The next coin is at least 14 u away at both reads,
+    // so the run cannot take another one in that beat.
+    const settle = () => new Promise((r) => setTimeout(r, 300))
+    const start = { screen: g.screen(), coins: g.coins(), pill: pill() }
+    let jumped = false
+    let at3 = null
+    let at6 = null
+    let retry = null
+    let past = null
+    let over = null
+    let lives = g.lives()
+    const deadline = g.clock() + 120
+    while (g.clock() < deadline) {
+      if (g.screen() === 'over') {
+        over = {
+          coins: g.coins(),
+          distance: g.distance(),
+          body: document.querySelector('.tr-panel-body')?.textContent ?? '',
+          pill: pill(),
+        }
+        break
+      }
+      if (g.screen() !== 'run') break
+      if (!jumped && g.position() >= plan.hurdle - 2.2) {
+        g.jump()
+        jumped = true
+      }
+      if (!at3 && g.coins() >= 3) {
+        await settle()
+        at3 = { coins: g.coins(), position: g.position(), pill: pill() }
+      }
+      if (!at6 && g.coins() >= 6) {
+        await settle()
+        at6 = { coins: g.coins(), position: g.position(), pill: pill() }
+      }
+      const now = g.lives()
+      if (lives === 3 && now === 2) {
+        retry = { coins: g.coins(), position: g.position(), pill: pill() }
+      }
+      if (lives === 2 && now === 1) {
+        past = { coins: g.coins(), position: g.position(), pill: pill() }
+      }
+      lives = now
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    return { start, jumped, at3, at6, retry, past, over, screen: g.screen() }
+  }, { hurdle: firstHurdle })
+
+  check(
+    'the coin pill is shown with the run, counting from zero',
+    coinRun.start.screen === 'run' &&
+      coinRun.start.coins === 0 &&
+      coinRun.start.pill.count === '0' &&
+      coinRun.start.pill.label === '0 coins' &&
+      !coinRun.start.pill.hidden &&
+      coinRun.start.pill.width > 0 &&
+      coinRun.start.pill.height > 0,
+    `"${coinRun.start.pill.count}" / "${coinRun.start.pill.label}", ` +
+      `${coinRun.start.pill.width.toFixed(0)}x${coinRun.start.pill.height.toFixed(0)} px, ` +
+      `hidden ${coinRun.start.pill.hidden}`,
+  )
+  check(
+    'the pill counts the coins the run has taken, and keeps up',
+    coinRun.at3 !== null &&
+      coinRun.at6 !== null &&
+      coinRun.at3.coins === 3 &&
+      coinRun.at3.pill.count === '3' &&
+      coinRun.at3.pill.label === '3 coins' &&
+      coinRun.at6.coins === 6 &&
+      coinRun.at6.pill.count === '6' &&
+      coinRun.at6.pill.label === '6 coins',
+    `${coinRun.at3?.pill.count} at ${coinRun.at3?.coins} coins ` +
+      `(${coinRun.at3?.position.toFixed(1)} u), ` +
+      `${coinRun.at6?.pill.count} at ${coinRun.at6?.coins} coins ` +
+      `(${coinRun.at6?.position.toFixed(1)} u)`,
+  )
+  check(
+    'a crash puts the runner back in front of the hurdle with the coins already taken',
+    coinRun.retry !== null &&
+      coinRun.retry.position < secondHurdle &&
+      coinRun.retry.coins === 6,
+    coinRun.retry
+      ? `${coinRun.retry.position.toFixed(2)} u against the hurdle at ${secondHurdle} u, ` +
+        `${coinRun.retry.coins} coins`
+      : 'no retry respawn was seen',
+  )
+  check(
+    "and a second crash at the same hurdle is a 'past' respawn with the count intact",
+    coinRun.past !== null &&
+      coinRun.past.position > secondHurdle &&
+      coinRun.past.coins === coinRun.retry?.coins &&
+      coinRun.past.coins === 6 &&
+      coinRun.past.pill.count === String(coinRun.past.coins),
+    coinRun.past
+      ? `${coinRun.past.position.toFixed(2)} u past the hurdle at ${secondHurdle} u, ` +
+        `${coinRun.past.coins} coins, pill "${coinRun.past.pill.count}"`
+      : 'no past respawn was seen',
+  )
+  check(
+    'the over panel says how many coins the run took',
+    coinRun.over !== null &&
+      coinRun.past !== null &&
+      coinRun.over.body.includes(`ran ${Math.floor(coinRun.over.distance)} m`) &&
+      coinRun.over.body.includes(
+        `and took ${coinRun.over.coins} ${coinRun.over.coins === 1 ? 'coin' : 'coins'}.`,
+      ) &&
+      coinRun.over.coins > (coinRun.past?.coins ?? 0) &&
+      coinRun.over.pill.hidden,
+    coinRun.over
+      ? `"${coinRun.over.body}", ${coinRun.over.coins} coins at ` +
+        `${coinRun.over.distance.toFixed(1)} u, pill hidden ${coinRun.over.pill.hidden}`
+      : 'the run did not end',
+  )
+
+  // ------------------------------------------------------ the coin's sound
+  //
+  // The checks above read the count; not one of them listens. A `playCoin`
+  // wired to nothing, a note at a gain of zero, or a pickup reachable past the
+  // mute would pass every one of them — the blind spot #144 found in Cart &
+  // Crate, where effects that had never made a sound kept a whole suite green.
+  //
+  // The first coin run follows the first hurdle, and the deck makes no sound
+  // between the jump's note and the coins: that gap is where the listen
+  // starts, and the silence read in it is what makes "on its own" a claim
+  // rather than a hope. A second fresh run takes the same three coins under
+  // mute, as the control. They cannot share a run: the coin runs are 14 u
+  // apart with a bend between, so setting up for one can arrive at the next.
+  const firstCoins = await page.evaluate(async (path) => {
+    const m = await import(path)
+    const run = m.coinRunAt(0)
+    return { start: run.coins[0]?.s ?? null, count: run.coins.length }
+  }, '/games/tube-runner/course.ts')
+
+  /**
+   * Runs the page on until the run has taken `target` coins, jumping the first
+   * hurdle when asked. Timed against the game's own `position()` in a rAF loop,
+   * like `jumpAt`: a CDP round trip per hurdle is most of the opening speed.
+   */
+  const runToCoins = (target, hurdle = null) =>
+    page.evaluate(
+      async ({ at, jumpAt: hurdleAt }) => {
+        const g = window.__game
+        let jumped = false
+        const deadline = g.clock() + 20
+        while (g.screen() === 'run' && g.coins() < at && g.clock() < deadline) {
+          if (!jumped && hurdleAt !== null && g.position() >= hurdleAt - 2.2) {
+            g.jump()
+            jumped = true
+          }
+          await new Promise((r) => requestAnimationFrame(r))
+        }
+        return { coins: g.coins(), screen: g.screen(), position: g.position(), lives: g.lives() }
+      },
+      { at: target, jumpAt: hurdle },
+    )
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await hand.tap(PAD, right.x, right.y)
+  // The press's own start blip, then settle.
+  await page.waitForTimeout(500)
+
+  const audibleJump = await jumpAt(page, firstHurdle - 2.2)
+  // Past the jump's note (100 ms, from take-off) and short of the first coin.
+  const pastNote = await waitPast(page, firstHurdle - 1, 4)
+  await resetAudio(page)
+  await page.waitForTimeout(200)
+  const bed = await audioPeak(page)
+  const before = await page.evaluate(() => ({
+    coins: window.__game.coins(),
+    position: window.__game.position(),
+  }))
+  check(
+    'the deck between the jump and the coins is silent, so the listen is the coins alone',
+    audibleJump.ok &&
+      pastNote.screen === 'run' &&
+      bed.peak < AUDIBLE &&
+      before.coins === 0 &&
+      before.position < firstCoins.start,
+    `jump ${audibleJump.ok ? 'cleared' : 'missed'}, peak ` +
+      `${bed.peak.toExponential(2)} at ${before.position.toFixed(1)} u with ` +
+      `${before.coins} coins, first coin ${firstCoins.start}, floor ${AUDIBLE}`,
+  )
+
+  const heard = await runToCoins(firstCoins.count)
+  // The coins are 1.2 u apart — about 160 ms at the opening speed — and each
+  // tone is 45 ms, so the last one is over before this reading.
+  await page.waitForTimeout(250)
+  const alone = await audioPeak(page)
+  check(
+    'the coin pickup is audible on its own',
+    !alone.missing &&
+      alone.peak >= AUDIBLE &&
+      firstCoins.count === 3 &&
+      heard.coins === 3 &&
+      heard.coins > before.coins &&
+      heard.screen === 'run' &&
+      // A crash in the window would be a different sound at this peak.
+      heard.lives === 3,
+    alone.missing
+      ? 'window.__audio is absent'
+      : `peak ${alone.peak.toFixed(4)} at ${heard.coins} coins ` +
+        `(${heard.position.toFixed(1)} u), ${heard.lives} lives left, ` +
+        `nothing else playing, floor ${AUDIBLE}`,
+  )
+
+  // The same three coins, muted from the title, so neither the start blip nor
+  // the jump can be mistaken for the pickup.
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  const soundLabel = () => page.textContent('.tr-sound')
+  const coinOnLabel = await soundLabel()
+  await page.evaluate(() => document.querySelector('.tr-sound').click())
+  const coinOffLabel = await soundLabel()
+  check(
+    'the sound control reports it off for the coin',
+    coinOffLabel !== coinOnLabel,
+    `${coinOnLabel} -> ${coinOffLabel}`,
+  )
+
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(400)
+  await resetAudio(page)
+  const muted = await runToCoins(3, firstHurdle)
+  // The same beat the audible run gets.
+  await page.waitForTimeout(250)
+  const coinQuiet = await audioPeak(page)
+  check(
+    'a coin pickup while muted makes no sound',
+    !coinQuiet.missing &&
+      coinQuiet.peak < AUDIBLE &&
+      muted.coins === 3 &&
+      muted.screen === 'run',
+    coinQuiet.missing
+      ? 'window.__audio is absent — the probe did not install'
+      : `peak ${coinQuiet.peak.toExponential(2)} against floor ${AUDIBLE}, ` +
+        `${muted.coins} coins taken by ${muted.position.toFixed(1)} u`,
   )
 
   // ------------------------------------------------------- the bend's gate
@@ -894,7 +1286,7 @@ async function run() {
   await page.waitForTimeout(300)
   await hand.tap(PAD, right.x, right.y)
   const outsideJump = await jumpAt(page, firstHurdle - 2.2)
-  const gateHit = await waitOver(page, 6)
+  const gateHit = await waitOver(page, 12)
   check(
     'and the same run in the outside lane hits the gate',
     outsideJump.ok &&
@@ -957,7 +1349,7 @@ async function run() {
   await page.waitForTimeout(350)
   const controlJump1 = await jumpAt(page, firstHurdle - 2.2)
   const controlJump2 = await jumpAt(page, secondHurdle - 2.2)
-  const archHit = await waitOver(page, 12)
+  const archHit = await waitOver(page, 20)
   check(
     'and the same arch without a slide ends the run',
     controlJump1.ok &&
@@ -998,7 +1390,7 @@ async function run() {
   const barrelJump1 = await jumpAt(page, firstHurdle - 2.2)
   const barrelJump2 = await jumpAt(page, secondHurdle - 2.2)
   const barrelSlide = await slideBefore(page, firstArch)
-  const barrelHit = await waitOver(page, 14)
+  const barrelHit = await waitOver(page, 22)
   check(
     'staying in the middle ends the run at the first barrel',
     barrelJump1.ok &&
@@ -1036,7 +1428,7 @@ async function run() {
     `lane ${passBarrel.lane}, screen=${passBarrel.screen} at ${passBarrel.distance.toFixed(1)} u, ` +
       `barrel ${firstBarrel.s}`,
   )
-  const pitHit = await waitOver(page, 12)
+  const pitHit = await waitOver(page, 20)
   check(
     'and the same run falls in the pit it does not jump',
     pitHit.screen === 'over' &&
@@ -1161,7 +1553,7 @@ async function run() {
     events: wrongPlan,
     stopIndex: wrongPlan.indexOf(wrongFork),
   })
-  const wrong = await waitOver(page, 6)
+  const wrong = await waitOver(page, 12)
   check(
     'and the inside branch is fatal rather than silent',
     wrongRun.screen === 'over' &&
@@ -1193,7 +1585,7 @@ async function run() {
     events: gapPlan,
     stopIndex: gapPlan.indexOf(gapFork),
   })
-  const gap = await waitOver(page, 6)
+  const gap = await waitOver(page, 12)
   check(
     'and the middle lane is the split, named on the panel',
     gapRun.screen === 'over' &&

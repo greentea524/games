@@ -1,11 +1,12 @@
 // Tube Runner's controls (#111, #120, #189, milestone 4).
 //
-// A tap on either side of the canvas asks for one lane that way; a swipe up
-// jumps and a swipe down slides. The gesture is read on release, because a
-// swipe begins as a press: acting on the press would move a lane before the
-// player had a chance to commit to the vertical. The lane move is 0.267 s of
-// walking at LANE_RATE — the rate the lane bound is written in — so the
-// screen shows what the rule does.
+// A tap on either side of the canvas asks for one lane that way, and so does a
+// sideways swipe, toward the side it travelled; a swipe up jumps and a swipe
+// down slides. The gesture is read on release, because a swipe begins as a
+// press: acting on the press would move a lane before the player had a chance
+// to commit to the vertical. The lane move is 0.267 s of walking at LANE_RATE —
+// the rate the lane bound is written in — so the screen shows what the rule
+// does.
 //
 // The keyboard keeps the same verbs: the arrow keys (or A/D) change lane,
 // Space or Up jumps, Down or S slides. A lane key acts once per press, so
@@ -54,7 +55,7 @@ const sideOf = (clientX: number): -1 | 1 => {
   return clientX - rect.left < rect.width / 2 ? STEER_LEFT : STEER_RIGHT
 }
 
-/** How far a press must travel vertically, in CSS pixels, to be a swipe. */
+/** How far a press must travel, in CSS pixels, before it is a swipe. */
 const SWIPE = 26
 
 interface Press {
@@ -67,8 +68,8 @@ interface Press {
  * Every pointer currently down, and where it started.
  *
  * A press is only a gesture once it ends: the same touch is a tap if it stays
- * put, a lane move, and a swipe if it goes up or down. Recording the start
- * also means a thumb that slides across the middle of the screen is read by
+ * put, a lane move, and a swipe if it goes up, down or to a side. Recording
+ * the start also means a thumb that moves too little to be a swipe is read by
  * where it began, not by where it happened to lift.
  */
 const presses = new Map<number, Press>()
@@ -83,6 +84,16 @@ function finishPress(e: PointerEvent, clientX: number, clientY: number) {
   if (Math.abs(dy) >= SWIPE && Math.abs(dy) > Math.abs(dx)) {
     if (dy < 0) game.jump()
     else game.slide()
+    return
+  }
+  // A sideways swipe asks for the lane it travelled toward, not the one the
+  // finger started over. Falling through to the tap below read a rightward
+  // swipe begun on the left half as a move *left* — the same handedness trap
+  // `STEER_LEFT` records for the halves. A drag over the threshold both ways
+  // counts as the longer one; the vertical test above took the more vertical
+  // of those already.
+  if (Math.abs(dx) >= SWIPE) {
+    game.move(dx > 0 ? STEER_RIGHT : STEER_LEFT)
     return
   }
   game.move(start.side)

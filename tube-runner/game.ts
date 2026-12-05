@@ -29,6 +29,8 @@ import {
   BARREL_RADIUS,
   BEND_GATE_LENGTH,
   BEND_RADIUS,
+  COIN_HEIGHT,
+  COIN_RADIUS,
   DECK_HALF,
   FORK_WALL_DEPTH,
   FORK_WALL_INSET,
@@ -38,7 +40,10 @@ import {
   OPENING,
   PIT_DEPTH,
   SLIDE_DUCK,
+  coinAngle,
+  coinsCrossed,
   createCourse,
+  runsBetween,
   createPlayer,
   hitsObstacle,
   requestLane,
@@ -55,7 +60,7 @@ import { OUTLINE } from './constants'
 import { loadTubeSave, recordRun } from './save'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 import type { Screen } from './hud'
-import { playBest, playBlip, playCrash, playJump, ensureCtx } from './audio'
+import { playBest, playBlip, playCoin, playCrash, playJump, ensureCtx } from './audio'
 import { prefersReducedMotion } from '../shared/motion'
 
 /**
@@ -201,14 +206,31 @@ const CADENCE = 1.15
 /** How quickly the runner leans into and out of a strafe, per second. */
 const LEAN_RATE = 14
 
+/**
+ * Crashes a run survives, the last one included.
+ *
+ * The course asks for one demand per beat and one mistake ends a run, which
+ * on a phone is a lot of endings for one thumb. Three is the smallest number
+ * that lets a player learn a demand they have only just met without turning
+ * the run into a walk: every respawn puts them back in front of the thing
+ * that killed them, so nothing is skipped.
+ */
+export const LIVES = 3
+
 /** Why a run ended, for the over panel. */
 export type CrashCause = 'hurdle' | 'arch' | 'pit' | 'barrel' | 'gate' | 'fork' | 'gap'
 
 /** The handle `exposeForQA` publishes. */
 export interface TubeGame {
   screen(): Screen
-  /** Metres down the deck. */
+  /** Metres down the deck: the furthest this run has reached. The score. */
   distance(): number
+  /** Where the runner is on the deck, which a respawn moves backwards. */
+  position(): number
+  /** Lives left in this run, the one being played included. */
+  lives(): number
+  /** Coins taken this run. They never touch the distance score or best distance. */
+  coins(): number
   /** Forward speed, units per second. */
   speed(): number
   /** Lateral offset from the deck's centre, positive to the right. */
@@ -219,8 +241,10 @@ export interface TubeGame {
   lane(): Lane
   /** What ended the last run, or null while it has not. */
   cause(): CrashCause | null
-  /** The saved best, in metres. */
+  /** The saved best distance, in metres. */
   best(): number
+  /** The most coins one run has taken, saved beside the best distance. */
+  bestCoins(): number
   /** Runs finished, which tells "never played" from a genuine best of zero. */
   runs(): number
   /** Whether the run just finished set the best. */
@@ -951,6 +975,36 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
     }
   }
 
+  /**
+   * The coins: three runs ahead, three coins each, recycled by index.
+   *
+   * A run is at most 2.4 u and runs are separated by a demand, so three
+   * chunks' worth is more than the camera's sixteen units. Nine meshes is the
+   * whole pool; nothing is allocated after load. A taken coin is hidden for
+   * the rest of the run, which is why visibility reads `takenCoins` rather
+   * than the pool hiding it.
+   */
+  const COIN_POOL = 9
+  const coinGeometry = new THREE.CylinderGeometry(
+    COIN_RADIUS,
+    COIN_RADIUS,
+    0.05,
+    16,
+  ).rotateX(Math.PI / 2)
+  const coinMaterial = new THREE.MeshLambertMaterial({
+    color: 0xffc94d,
+    emissive: 0x2e1d00,
+    flatShading: true,
+  })
+  const coinPool: THREE.Mesh[] = []
+  for (let i = 0; i < COIN_POOL; i++) {
+    const mesh = new THREE.Mesh(coinGeometry, coinMaterial)
+    mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(coinGeometry), hurdleOutline))
+    mesh.visible = false
+    scene.add(mesh)
+    coinPool.push(mesh)
+  }
+
   /** What is currently in front of the player, for the collision loop. */
   const liveObstacles: Obstacle[] = []
 
@@ -979,6 +1033,32 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
       // player passes over it — a flash, not a cleared hurdle.
       mesh.visible = screen !== 'title' && obstacle.s > player.s - 1.6
       liveObstacles.push(obstacle)
+    }
+  }
+
+  /**
+   * Places the next three runs, hiding the coins already taken.
+   *
+   * Runs are read by index from the chunk the window hangs off, exactly as the
+   * obstacle pool reads its schedule. A run is placed along the path, so a
+   * bend carries its coins round the corner; the middle lane is no offset.
+   */
+  function placeCoins(reduced: boolean): void {
+    for (const mesh of coinPool) mesh.visible = false
+    const first = course.firstCoinRunIndex(player.s, 6)
+    let used = 0
+    for (let i = 0; i < 3; i++) {
+      const run = course.coinRunAt(first + i)
+      for (const coin of run.coins) {
+        const mesh = coinPool[used]
+        if (!mesh) return
+        const pose = course.poseAt(coin.s)
+        mesh.position.set(pose.x, COIN_HEIGHT, pose.z)
+        mesh.rotation.y = coinAngle(elapsed, reduced, used * 0.7)
+        mesh.visible =
+          screen !== 'title' && coin.s > player.s - 1.6 && !takenCoins.has(coin.s)
+        used++
+      }
     }
   }
 
@@ -1134,6 +1214,31 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
   let screen: Screen = 'title'
   let cause: CrashCause | null = null
   let player: Player = createPlayer()
+  let lives = LIVES
+  /** Coins taken this run, and the ones already credited. */
+  let coins = 0
+  const takenCoins = new Set<number>()
+  /**
+   * The furthest this run has reached: the score.
+   *
+   * A death puts the runner back down the deck, so `player.s` is not the
+   * distance any more — a run that gets to 300 and dies twice still ran 300.
+   */
+  let furthest = 0
+  /**
+   * The demand that killed the last life, so a second death at the same one
+   * can move the runner past it instead of handing them the same wall again.
+   */
+  let lastCrash: { start: number; end: number } | null = null
+  /**
+   * Ground a 'past' respawn moved the runner over without running it.
+   *
+   * The score is the furthest point reached, so a placement ahead of the crash
+   * would otherwise hand out free metres — and a death could set a best. The
+   * credit is the position less this, so the skipped ground has to be run
+   * before it counts.
+   */
+  let skipped = 0
   let lean = 0
   let elapsed = 0
   let runPhase = 0
@@ -1141,6 +1246,7 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
   // it every 120 ms, and a localStorage read on that timer would be silly.
   const saved = loadTubeSave()
   let best = saved.best
+  let bestCoins = saved.bestCoins
   let runs = saved.runs
   let lastRecord = false
   /** Whether this run has already reached the saved best. */
@@ -1156,6 +1262,12 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
 
   function reset() {
     player = createPlayer()
+    lives = LIVES
+    coins = 0
+    takenCoins.clear()
+    furthest = 0
+    lastCrash = null
+    skipped = 0
     cause = null
     lean = 0
     runPhase = 0
@@ -1196,16 +1308,66 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
     slideQueued = true
   }
 
+  /**
+   * Puts the runner back for another go, in the lane they died in.
+   *
+   * The point comes from the course, which measures it in seconds before the
+   * next demand, so it is clear of everything at any speed. A first death
+   * comes back in front of what killed them; a second at the same demand
+   * comes back past it, so one hazard cannot take every life.
+   */
+  function respawn(past: boolean) {
+    const lane = player.lane
+    const s = course.respawnAt(player.s, past ? 'past' : 'retry')
+    skipped = Math.max(skipped, s - furthest)
+    player = { ...createPlayer(), s, x: lane * LANE_WIDTH, lane, goal: lane }
+    jumpQueued = false
+    slideQueued = false
+  }
+
+  /**
+   * Credits the coins this frame crossed, before a crash can respawn.
+   *
+   * Called with the distance the frame started at, so a respawn later in the
+   * same frame cannot credit a run it skipped — the `skipped` rule, applied to
+   * pickups. `takenCoins` keeps a run's coins to one credit each, and a step
+   * that does not move (a respawn frame) takes nothing.
+   */
+  function collectCoins(from: number, to: number, lane: Lane): void {
+    for (const run of runsBetween(course, from, to)) {
+      for (const coin of coinsCrossed(run.coins, from, to, lane, takenCoins)) {
+        takenCoins.add(coin.s)
+        coins++
+        playCoin(run.coins.indexOf(coin))
+      }
+    }
+  }
+
   function crash(why: CrashCause) {
     if (screen !== 'run') return
+    playCrash()
+    // A second death at the same demand comes back past it. Otherwise a
+    // player who does not read one hazard spends all three lives on it, which
+    // is worse than the single life it replaced.
+    const here = course.demandAt(player.s)
+    const again = here !== null && lastCrash !== null && Math.abs(here.start - lastCrash.start) < 1e-9
+    lastCrash = here
+    if (lives > 1) {
+      lives--
+      respawn(again)
+      notify()
+      return
+    }
+    lives = 0
     screen = 'over'
     cause = why
     bestLine.visible = false
-    const record = recordRun(player.s)
+    // The run's distance is what it reached, not where the last life ended.
+    const record = recordRun(furthest, coins)
     best = record.best
+    bestCoins = record.bestCoins
     runs = record.runs
     lastRecord = record.isRecord
-    playCrash()
     notify()
   }
 
@@ -1225,7 +1387,13 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
     const speed = speedAt(player.s)
 
     if (screen === 'run') {
+      const before = player.s
       stepPlayer(player, speed, dt, jumpQueued, slideQueued)
+      // Before the collision: a crash can respawn this same frame, and a
+      // pickup must not credit the ground the respawn skipped.
+      collectCoins(before, player.s, player.lane)
+      const credit = player.s - skipped
+      if (credit > furthest) furthest = credit
       jumpQueued = false
       slideQueued = false
       runPhase += speed * CADENCE * dt
@@ -1241,6 +1409,7 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
     // the schedule. The gate is read from the chunk the player is inside.
     placeChunks()
     placeObstacles()
+    placeCoins(reduced)
     if (screen === 'run') {
       let hit: CrashCause | null = null
       for (const obstacle of liveObstacles) {
@@ -1256,7 +1425,7 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
       // at that metre. Checked after the collision, so a crossing that ends
       // the run does not flash or chime over the over panel; the flag keeps
       // a live crossing to once per run.
-      if (screen === 'run' && best > 0 && !bestPassed && player.s >= best) {
+      if (screen === 'run' && best > 0 && !bestPassed && furthest >= best) {
         bestPassed = true
         bestLine.visible = false
         bestListeners.forEach((fn) => fn())
@@ -1318,13 +1487,17 @@ export function createGame(parent: HTMLElement, options: { track?: Track } = {})
 
   return {
     screen: () => screen,
-    distance: () => player.s,
+    distance: () => furthest,
+    position: () => player.s,
+    lives: () => lives,
+    coins: () => coins,
     speed: () => speedAt(player.s),
     lateral: () => player.x,
     height: () => player.y,
     lane: () => player.lane,
     cause: () => cause,
     best: () => best,
+    bestCoins: () => bestCoins,
     runs: () => runs,
     lastRecord: () => lastRecord,
     passedBest: () => bestPassed,

@@ -76,6 +76,21 @@ export function timeToDistance(distance: number): number {
   return d <= RAMP_DISTANCE ? ramp : ramp + (d - RAMP_DISTANCE) / SPEED_CAP
 }
 
+/**
+ * The inverse of `timeToDistance`: how far a run gets in `seconds`.
+ *
+ * A respawn is asked for in time — "a second of clear road before the thing
+ * that killed me" is what a player needs — and the course is laid out in
+ * distance, so the placement is worked out on the ramp's clock and turned
+ * back into a distance here.
+ */
+export function distanceAtTime(seconds: number): number {
+  const t = Math.max(seconds, 0)
+  const rampTime = (RAMP_DISTANCE / SPEED_GAIN) * Math.LN2
+  if (t <= rampTime) return RAMP_DISTANCE * (Math.exp((t * SPEED_GAIN) / RAMP_DISTANCE) - 1)
+  return RAMP_DISTANCE + (t - rampTime) * SPEED_CAP
+}
+
 // ------------------------------------------------------------------- jump
 
 /**
@@ -437,6 +452,27 @@ export const BEAT = 0.8
  */
 export const FIRST_HAZARD_LEAD = 2
 
+/**
+ * How much clear road a respawn point is given before the next demand.
+ *
+ * A respawn is a cold look at a hazard, the same problem the run's first
+ * hazard has, so it gets the course's own minimum instead of a beat picked by
+ * feel: `BEAT` is the least time between two demands anywhere on the course,
+ * and `REACTION` is the turn-around every bound already keeps out of its
+ * numbers.
+ *
+ * A hazard that needs a new lane spends `LANE_TIME` of it, and 1.05 - 0.267 is
+ * 0.78 s, which is still above the beat — the same argument the course makes
+ * for every gap between two demands, applied to the first one after a death.
+ */
+export const RESPAWN_LEAD = BEAT + REACTION
+
+/** How far past a demand a second death at it puts the runner, in `s`. */
+export const RESPAWN_GAP = 0.5
+
+/** Half the span of `s` a demand occupies, for the respawn placement. */
+const DEMAND_REACH = 0.8
+
 /** Whether the runner, standing at `y`, is inside the hurdle's reach. */
 export function hitsHurdle(player: Player, hurdleS: number): boolean {
   return Math.abs(player.s - hurdleS) < HURDLE_REACH && player.y < HURDLE_HEIGHT
@@ -649,6 +685,137 @@ export function hitsObstacle(player: Player, obstacle: Obstacle): boolean {
 // the opening track's, so the tests, the thumbnail and the title screen keep
 // the course they always had.
 
+/** A demand's span of `s`, for placing a respawn clear of it. */
+export interface DemandSpan {
+  start: number
+  end: number
+}
+
+/**
+ * Which way a respawn places the runner.
+ *
+ * 'retry' puts them in front of the demand that killed them, to try again;
+ * 'past' puts them beyond it, for a second death at the same one.
+ */
+export type RespawnMode = 'retry' | 'past'
+
+// -------------------------------------------------------------------- coins
+//
+// Coins are optional pickups, not demands: they cost no input and cannot be
+// failed, so they do not spend a beat. A run hangs off a demand — one per
+// chunk — and sits in the clear window after it, in the middle lane only. The
+// middle is the one lane from which every demand (a gate's inside lanes, a
+// barrel's two, a fork's single open branch) is one lane move away, so one
+// bound covers every next demand: LANE_TIME + REACTION, the course's own lane
+// bound. An outer-lane coin before a fork would need two moves.
+
+/** The lane every coin sits in. */
+export const COIN_LANE: Lane = 0
+
+/** The gap between the coins of one run: one lane width. */
+export const COIN_SPACING = 1.2
+
+/** The most coins one run holds; a tight window gets fewer. */
+export const COIN_MAX = 3
+
+/**
+ * How much clear road a coin run leaves after the demand before it.
+ *
+ * Reachability, not fairness: a coin the player cannot get to is decoration.
+ * `LANE_TIME` is one lane move from wherever the previous demand left them.
+ */
+export const COIN_GAP = LANE_TIME
+
+/**
+ * How much clear road a coin run leaves before the next demand.
+ *
+ * A player who takes a middle coin is one lane from every answer the next
+ * demand can ask for, so this is the lane bound the course already uses
+ * (DESIGN.md bound 3): a move plus a reaction.
+ */
+export const COIN_LEAD = LANE_TIME + REACTION
+
+/** Presentation: a coin's radius, height and spin, in world units. */
+export const COIN_RADIUS = 0.18
+export const COIN_HEIGHT = 0.45
+export const COIN_SPIN = 2.4
+
+/** One coin: where it is on the deck, and the lane it rewards. */
+export interface Coin {
+  /** Absolute `s`. */
+  s: number
+  lane: Lane
+}
+
+/** What the next demand asks for, so a coin run can refuse the middle. */
+export type CoinNextKind = 'hurdle' | 'arch' | 'pit' | 'barrel' | 'gate' | 'fork'
+
+/**
+ * The window after one demand, and the run in it.
+ *
+ * `coins` is empty when the window is too tight for even one coin, before a
+ * fork (the middle is the gap) or before a barrel in the middle lane. The
+ * fields are still filled in so a check can see why.
+ */
+export interface CoinRun {
+  /** The chunk of the demand the window follows. */
+  index: number
+  prev: DemandSpan
+  next: DemandSpan
+  nextKind: CoinNextKind
+  /** The lane the next demand blocks (a barrel's lane); 0 for the others. */
+  nextLane: Lane
+  coins: readonly Coin[]
+}
+
+/**
+ * The angle a coin is turned to.
+ *
+ * Under reduced motion the spin stops, but at three-quarters face rather than
+ * edge-on: a flat disc seen from the edge is a line, which is how this repo
+ * has shipped invisible art before.
+ */
+export function coinAngle(elapsed: number, reduced: boolean, phase: number): number {
+  return reduced ? 0.35 : elapsed * COIN_SPIN + phase
+}
+
+/**
+ * The coins a step from `from` to `to` crosses.
+ *
+ * A crossing, not a proximity: a respawn can put the runner down next to a
+ * coin it skipped, and a pickup radius would take it. `from` is exclusive and
+ * `to` inclusive, so a runner standing exactly on a coin has not crossed it,
+ * and a step backwards takes nothing.
+ */
+export function coinsCrossed(
+  coins: readonly Coin[],
+  from: number,
+  to: number,
+  lane: Lane,
+  taken?: ReadonlySet<number>,
+): Coin[] {
+  if (to <= from) return []
+  return coins.filter(
+    (coin) => coin.lane === lane && coin.s > from && coin.s <= to && !taken?.has(coin.s),
+  )
+}
+
+/**
+ * Every run whose window can hold a coin crossed by a step.
+ *
+ * A run hangs off the chunk *before* its window, so the walk starts one chunk
+ * back: a coin just past a gate is in the next chunk's `s` range but in the
+ * previous chunk's run. Getting this wrong loses a run at every boundary.
+ */
+export function runsBetween(course: Course, from: number, to: number): CoinRun[] {
+  if (to <= from) return []
+  const first = Math.max(0, course.chunkAt(from).index - 1)
+  const last = course.chunkAt(to).index
+  const runs: CoinRun[] = []
+  for (let index = first; index <= last; index++) runs.push(course.coinRunAt(index))
+  return runs
+}
+
 /** Everything a game needs to walk one track. */
 export interface Course {
   readonly layout: readonly ChunkSpec[]
@@ -662,6 +829,20 @@ export interface Course {
   hitsFork(player: Player, fork?: Fork | null): ForkHit | null
   obstacleAt(index: number): Obstacle
   firstObstacleIndex(s: number, behind?: number): number
+  /** The window after `index`'s demand, and the coins in it. */
+  coinRunAt(index: number): CoinRun
+  /** The first chunk whose window is still ahead of (or just behind) `s`. */
+  firstCoinRunIndex(s: number, behind?: number): number
+  /** The demand whose span contains `at`, or null between demands. */
+  demandAt(at: number): DemandSpan | null
+  /**
+   * The distance to come back to after a crash at `at`.
+   *
+   * `RESPAWN_LEAD` seconds of clear road before the next demand, and never
+   * inside one. In 'past' mode the demand at `at` is left behind instead —
+   * see `respawnAt` inside `createCourse`.
+   */
+  respawnAt(at: number, mode?: RespawnMode): number
 }
 
 /** Binds the path and the obstacle schedule to one track's layout. */
@@ -760,6 +941,171 @@ export function createCourse(track: Track): Course {
     return index
   }
 
+  // ---------------------------------------------------------------- coins
+
+  /** The demand one chunk owns: its obstacle's span, or its gate/fork. */
+  function demandSpanOf(ref: ChunkRef): DemandSpan {
+    if (ref.spec.kind === 'bend') {
+      const fork = forkAt(ref)
+      return {
+        start: ref.start,
+        end: ref.start + (fork ? ref.spec.length : BEND_GATE_LENGTH),
+      }
+    }
+    const slot = slotOf(ref)
+    if (slot === null) return { start: ref.start, end: ref.start }
+    const s = ref.cycle * period + offsets[slot]
+    return { start: s - DEMAND_REACH, end: s + DEMAND_REACH }
+  }
+
+  /** What a chunk asks for; a coin run reads the demand after it. */
+  function nextDemandOf(ref: ChunkRef): { span: DemandSpan; kind: CoinNextKind; lane: Lane } {
+    const span = demandSpanOf(ref)
+    if (ref.spec.kind === 'bend') {
+      return { span, kind: forkAt(ref) ? 'fork' : 'gate', lane: 0 }
+    }
+    const slot = slotOf(ref) ?? 0
+    const obstacle = obstacleAt(ref.cycle * obstaclesPerPeriod + slot)
+    return { span, kind: obstacle.kind, lane: obstacle.lane }
+  }
+
+  function coinRunAt(index: number): CoinRun {
+    const prev = demandSpanOf(chunkFrom(index))
+    const next = nextDemandOf(chunkFrom(index + 1))
+    const run: CoinRun = {
+      index,
+      prev,
+      next: next.span,
+      nextKind: next.kind,
+      nextLane: next.lane,
+      coins: [],
+    }
+    // There is no window before the run's first demand, and the middle lane is
+    // a demand's answer at neither a fork (it is the gap) nor a middle barrel.
+    if (index < 0) return run
+    if (next.kind === 'fork') return run
+    if (next.kind === 'barrel' && next.lane === COIN_LANE) return run
+    // Earliest placement: the outbound lead is the safety-critical one, so the
+    // run takes the first legal start and gives the rest of the window away.
+    const earliest = distanceAtTime(timeToDistance(prev.end) + COIN_GAP)
+    const latest = distanceAtTime(timeToDistance(next.span.start) - COIN_LEAD)
+    if (latest < earliest) return run
+    const count = Math.min(
+      COIN_MAX,
+      Math.floor((latest - earliest) / COIN_SPACING + 1e-9) + 1,
+    )
+    return {
+      ...run,
+      coins: Array.from({ length: count }, (_, i) => ({
+        s: earliest + i * COIN_SPACING,
+        lane: COIN_LANE,
+      })),
+    }
+  }
+
+  function firstCoinRunIndex(s: number, behind = 0): number {
+    return Math.max(0, chunkAt(Math.max(0, s - behind)).index)
+  }
+
+  // -------------------------------------------------------------- respawn
+  //
+  // Where a life puts the runner back. A demand is a span of `s`: an
+  // obstacle's body, a bend's gate for its first three units, and a fork for
+  // its whole bend (the middle lane is a hole the length of it). The respawn
+  // goes `RESPAWN_LEAD` seconds before the next demand on the ramp's own
+  // clock, so the lead is the same at 7 u/s and at the cap, and it never lands
+  // inside a demand — the runner comes back in front of the thing that killed
+  // them, not behind it.
+
+  /** Which obstacle slot a straight holds, or null for a bend. */
+  function slotOf(ref: ChunkRef): number | null {
+    const i = ref.index - ref.cycle * layout.length
+    if (layout[i].kind !== 'straight') return null
+    let slot = 0
+    for (let k = 0; k < i; k++) if (layout[k].kind === 'straight') slot++
+    return slot
+  }
+
+  /** Every demand whose span falls in the window `[from, to]`. */
+  function demandsNear(from: number, to: number): DemandSpan[] {
+    const spans: DemandSpan[] = []
+    const last = chunkAt(to).index
+    for (let index = chunkAt(from).index; index <= last; index++) {
+      const ref = chunkFrom(index)
+      if (ref.spec.kind === 'bend') {
+        const fork = forkAt(ref)
+        spans.push({
+          start: ref.start,
+          end: ref.start + (fork ? ref.spec.length : BEND_GATE_LENGTH),
+        })
+        continue
+      }
+      const slot = slotOf(ref)
+      if (slot === null || slot >= offsets.length) continue
+      const s = ref.cycle * period + offsets[slot]
+      spans.push({ start: s - DEMAND_REACH, end: s + DEMAND_REACH })
+    }
+    return spans.sort((a, b) => a.start - b.start)
+  }
+
+  function demandAt(at: number): DemandSpan | null {
+    const spans = demandsNear(Math.max(0, at - period), at + period)
+    return spans.find((span) => at >= span.start && at <= span.end) ?? null
+  }
+
+  /**
+   * The distance a life comes back to.
+   *
+   * 'retry' is the normal placement: `RESPAWN_LEAD` seconds before the demand
+   * that killed them, never forward and never inside one.
+   *
+   * 'past' is for a second death at the same demand: the runner comes back
+   * before the first later demand that can still be given the full lead, so
+   * what they have already failed is behind them. Without it a player who
+   * does not understand one hazard spends every life on it — three lives,
+   * three crashes, all at the same barrel.
+   */
+  function respawnAt(at: number, mode: RespawnMode = 'retry'): number {
+    if (at <= 0) return 0
+    const spans = demandsNear(Math.max(0, at - 2 * period), at + 3 * period)
+    if (mode === 'past') {
+      const killer = spans.find((span) => at >= span.start && at <= span.end)
+      if (killer) {
+        // Normally just past the demand: a life moves the runner on, it does
+        // not carry them through the course. Where the next demand is closer
+        // than a beat — the gap after a fork's exit is the only one — that one
+        // is stepped over too, and no further: the score does not take the
+        // ground either move covers.
+        let p = killer.end + RESPAWN_GAP
+        for (let step = 0; step < 8; step++) {
+          const next = spans.find((span) => span.start >= p - 1e-9)
+          if (!next) return p
+          if (timeToDistance(next.start) - timeToDistance(p) >= BEAT - 1e-9) return p
+          p = next.end + RESPAWN_GAP
+        }
+        return p
+      }
+    }
+    // The demand that killed them, or the next one they would have met.
+    let target = spans.find((span) => span.end > at)?.start
+    for (let guard = 0; guard < 24 && target !== undefined; guard++) {
+      // Never forward: a crash before the first demand would otherwise be
+      // given the lead and come back past where it died, skipping ground.
+      const p = Math.min(at, Math.max(0, distanceAtTime(timeToDistance(target) - RESPAWN_LEAD)))
+      // If that point sits inside an earlier demand, that demand is the one
+      // the runner meets first, so the lead is measured from it instead.
+      let earlier: DemandSpan | null = null
+      for (const span of spans) {
+        if (span.start >= target) break
+        if (span.end <= p) continue
+        if (!earlier || span.start > earlier.start) earlier = span
+      }
+      if (!earlier) return p
+      target = earlier.start
+    }
+    return 0
+  }
+
   return {
     layout,
     period,
@@ -772,6 +1118,10 @@ export function createCourse(track: Track): Course {
     hitsFork,
     obstacleAt,
     firstObstacleIndex,
+    coinRunAt,
+    firstCoinRunIndex,
+    demandAt,
+    respawnAt,
   }
 }
 
@@ -790,6 +1140,16 @@ export function chunkFrom(index: number): ChunkRef {
 /** The opening track's chunk at a distance `s`. */
 export function chunkAt(s: number): ChunkRef {
   return OPENING_COURSE.chunkAt(s)
+}
+
+/** The opening track's coin run after a demand. */
+export function coinRunAt(index: number): CoinRun {
+  return OPENING_COURSE.coinRunAt(index)
+}
+
+/** The opening track's first coin window at or behind `s`. */
+export function firstCoinRunIndex(s: number, behind = 0): number {
+  return OPENING_COURSE.firstCoinRunIndex(s, behind)
 }
 
 // ------------------------------------------------------------------ player

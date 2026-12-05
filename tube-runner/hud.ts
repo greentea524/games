@@ -1,14 +1,16 @@
 // Tube Runner's HUD (#111, #120, #189), as DOM over the canvas.
 //
 // The score is distance. The best is distance too, under save version 2; a v1
-// best counted rings and is not shown. Every obstacle and a bend's gate ends a
-// run, so the over panel is where the distance is read and the cause named,
-// and it says when the run set a new best. The fork's two ways out also get a
+// best counted rings and is not shown. The saved best carries its own coin
+// haul beside it, which is a second record rather than the haul of the
+// best-distance run. Every obstacle and a bend's gate ends a run, so the over
+// panel is where the distance is read and the cause named, and it says when the
+// run set a new best. The fork's two ways out also get a
 // line of advice: both end at the same bend, and the title alone says which
 // one happened, not what the branch was. In a run the saved best sits beside
 // the distance, and reaching it is the one celebration on the panel: a short
 // tint and a chime, keyed off the game's crossing callback.
-import type { CrashCause, TubeGame } from './game'
+import { LIVES, type CrashCause, type TubeGame } from './game'
 
 export type Screen = 'title' | 'run' | 'over'
 
@@ -52,6 +54,9 @@ const CAUSE_HINT: Partial<Record<CrashCause, string>> = {
   gap: 'The middle lane is the split. Keep to an outer branch.',
 }
 
+/** "1 coin" / "3 coins", for the best haul and the run's total. */
+const coinsLabel = (count: number): string => `${count} coin${count === 1 ? '' : 's'}`
+
 export function createHud(game: TubeGame, hooks: HudHooks): void {
   const overlay = game.stage.overlay
 
@@ -80,8 +85,25 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   const score = el('div', 'tr-score')
   const distance = el('span', 'tr-distance')
   const bestLabel = el('span', 'tr-best')
-  score.append(distance, bestLabel)
+  // The run's coins, after the best. The disc is decoration; the container's
+  // label is the count, set only when it changes. Not a live region: a pickup
+  // happens every few metres and would chatter at a screen reader.
+  const coins = el('span', 'tr-coins')
+  const coinDot = el('span', 'tr-coin-dot')
+  coinDot.setAttribute('aria-hidden', 'true')
+  const coinCount = el('span', 'tr-coin-count')
+  coins.append(coinDot, coinCount)
+  score.append(distance, bestLabel, coins)
   overlay.append(score)
+
+  // Lives, under the score: one pip each, the spent ones dimmed. The over
+  // panel is the only place a run's end is explained, so during a run the pips
+  // are how a player knows a crash cost something.
+  const lives = el('div', 'tr-lives')
+  lives.setAttribute('role', 'status')
+  const pips = Array.from({ length: LIVES }, () => el('span', 'tr-pip'))
+  lives.append(...pips)
+  overlay.append(lives)
 
   const panel = el('div', 'tr-panel')
   const panelTitle = el('h1', 'tr-panel-title')
@@ -125,9 +147,23 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
 
     score.hidden = screen !== 'run'
     distance.textContent = `${Math.floor(game.distance())} m`
+    const left = game.lives()
+    lives.hidden = screen !== 'run'
+    pips.forEach((pip, i) => pip.classList.toggle('spent', i >= left))
+    // Only when it changes: this refresh runs every 120 ms, and a live region
+    // relabelled that often chatters at a screen reader.
+    const label = `${left} of ${LIVES} lives left`
+    if (lives.getAttribute('aria-label') !== label) lives.setAttribute('aria-label', label)
     const showBest = screen === 'run' && game.best() > 0
     bestLabel.hidden = !showBest
     bestLabel.textContent = showBest ? `best ${game.best()} m` : ''
+    const taken = game.coins()
+    coins.hidden = screen !== 'run'
+    coinCount.textContent = String(taken)
+    const coinLabel = `${taken} coin${taken === 1 ? '' : 's'}`
+    if (coins.getAttribute('aria-label') !== coinLabel) {
+      coins.setAttribute('aria-label', coinLabel)
+    }
     // Until the first arch at 86: the hint has to survive long enough to
     // teach the slide, as it survived to teach the gate at 30.
     hint.hidden = screen !== 'run' || game.distance() > 90
@@ -135,7 +171,10 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     panel.hidden = screen === 'run'
     if (screen === 'title') {
       panelTitle.textContent = 'Tube Runner'
-      const best = game.runs() > 0 ? ` Best ${game.best()} m.` : ''
+      const best =
+        game.runs() > 0
+          ? ` Best ${game.best()} m · best haul ${coinsLabel(game.bestCoins())}.`
+          : ''
       panelBody.textContent = `Run the deck. Jump hurdles and pits, slide arches, dodge barrels, take the bends and pick the open fork.${best}`
       // A run can only reach the title by loading the page, but the advice is
       // written by the last crash and this panel is the same node.
@@ -146,11 +185,12 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
       const cause = game.cause()
       panelTitle.textContent = cause ? CAUSE_TITLE[cause] : 'Run over'
       const best = game.lastRecord()
-        ? ' A new best!'
+        ? ` A new best! Best ${game.best()} m · best haul ${coinsLabel(game.bestCoins())}.`
         : game.best() > 0
-          ? ` Best ${game.best()} m.`
+          ? ` Best ${game.best()} m · best haul ${coinsLabel(game.bestCoins())}.`
           : ''
-      panelBody.textContent = `You ran ${Math.floor(game.distance())} m.${best}`
+      const took = coinsLabel(game.coins())
+      panelBody.textContent = `You ran ${Math.floor(game.distance())} m and took ${took}.${best}`
       const advice = cause ? CAUSE_HINT[cause] : undefined
       panelHint.hidden = !advice
       panelHint.textContent = advice ?? ''

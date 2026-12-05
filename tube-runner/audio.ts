@@ -78,6 +78,17 @@ export function playBlip(): void {
 }
 
 /**
+ * Taking a coin. One short, rising note per coin, stepped across a run so a
+ * full three reads as an arpeggio rather than the same blip three times. It is
+ * quieter than the jump; a coin is not a demand.
+ */
+export function playCoin(step: number): void {
+  const semitones = [0, 4, 7][step % 3]
+  const freq = 660 * Math.pow(2, semitones / 12)
+  tone(freq, freq * 1.4, 45, 'square', 0.08)
+}
+
+/**
  * Reaching the saved best. Two rising triangle notes, the one fanfare in the
  * game: higher and longer than the start blip, and unlike the crash's fall.
  */
