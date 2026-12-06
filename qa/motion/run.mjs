@@ -20,6 +20,14 @@
 // load, because two of the four read it during `create()` and a preference
 // applied later would arrive after the decision.
 //
+// ## Tube Runner's first two entries were written for the ring game
+//
+// The lane course has no `nextGapAngle`, `angle` or `steer`, and the suite
+// called all three. It aborted on its first check, so nothing after it ran
+// either — the whole file was one stale entry away from measuring nothing.
+// They read the current game now: the coins' spin and the runner's bob are
+// game objects, and the saved-best pulse is CSS, which only the DOM can see.
+//
 // ## The four games that do not call it are correct
 //
 // #138 asked whether Minigolf, Tilt Maze, Anomaly Room and Voxel Digger were
@@ -51,74 +59,106 @@ const { check, finish } = checker()
 const GAMES = [
   {
     game: 'tube-runner',
-    what: 'the score pulses as a ring is cleared',
-    async measure({ page, hand }) {
+    what: 'the coins spin above the deck',
+    async measure({ page }) {
       await page.waitForSelector('#stage canvas')
       await page.waitForTimeout(1200)
-      const right = await canvasPoint(page, 0.78, 0.5, '#stage canvas')
-      await hand.tap(PAD, right.x, right.y)
-      // The pulse is a class the HUD adds while `clearFlash` is high, so it has
-      // to be caught mid-run rather than read afterwards.
-      let pulses = 0
-      const deadline = Date.now() + 9000
-      while (Date.now() < deadline) {
-        await page.evaluate(async () => {
-          const g = window.__game
-          for (let i = 0; i < 12; i++) {
-            const gap = g.nextGapAngle()
-            if (gap !== null) {
-              let d = gap - g.angle()
-              while (d > Math.PI) d -= Math.PI * 2
-              while (d < -Math.PI) d += Math.PI * 2
-              g.steer(Math.abs(d) < 0.05 ? 0 : d > 0 ? 1 : -1)
-            }
-            await new Promise((r) => requestAnimationFrame(r))
-          }
-        })
-        if (await page.evaluate(() => Boolean(document.querySelector('.tr-pulse')))) pulses++
+      // Coins are hidden on the title, so a run has to be going.
+      await page.evaluate(() => window.__game.press())
+      const out = await page.evaluate(async () => {
+        const g = window.__game
+        let spins = 0
+        let bobs = 0
+        let coins = 0
+        let last = g.motionSample()
+        const t0 = performance.now()
+        while (performance.now() - t0 < 900) {
+          await new Promise((r) => requestAnimationFrame(r))
+          const now = g.motionSample()
+          // Exact comparisons: each is a number the frame writes, and under
+          // the preference each is a constant (the coin 0.35 rad, the bob 0).
+          if (now.coin !== last.coin) spins++
+          if (now.bob !== last.bob) bobs++
+          coins = Math.max(coins, now.coins)
+          last = now
+        }
+        return { spins, bobs, coins, screen: g.screen(), distance: g.distance() }
+      })
+      return {
+        value: out.spins,
+        note: `${out.spins} spin changes over ${out.coins} coin(s), run ${out.screen} at ${out.distance.toFixed(1)} m`,
+        // The coins on the deck are the denominator: zero spins is a held coin
+        // only if there was one on the deck to see.
+        busy: out.coins,
+        bobs: out.bobs,
       }
-      // Rings cleared is the *denominator*: it says the run was equally busy
-      // both ways, so zero pulses means the pulse was suppressed and not that
-      // the run never got going.
-      const rings = await page.evaluate(() => window.__game.rings())
-      return { value: pulses, note: `${pulses} pulse(s) over ${rings} ring(s) cleared`, busy: rings }
+    },
+    also(moving, still) {
+      return [
+        ['tube-runner: the runner bobs as they run', moving.bobs > 0, `${moving.bobs} bob changes`],
+        [
+          'tube-runner: and stands still under the preference',
+          still.busy > 0 && still.bobs === 0,
+          `${still.bobs} changes over ${still.busy} coin(s)`,
+        ],
+      ]
     },
   },
   {
+    // The saved-best crossing is the HUD's one celebration, and its motion is
+    // CSS: the score pill pulses and a tint crosses the frame. The stylesheet
+    // swaps both for a static ring under the preference, so this is a pair the
+    // game's own objects cannot show. A save is read at load, so seeding one
+    // means a reload.
     game: 'tube-runner',
-    what: 'the camera trails the runner through a turn',
-    // #145: the runner swings across the screen as they steer and the camera
-    // eases round after them. That swing is camera motion the player did not
-    // have before, so under the preference the camera stays locked behind the
-    // runner, as it always was — and the runner never leaves the middle.
-    async measure({ page, hand }) {
+    what: 'the score pill pulses when the saved best is crossed',
+    async measure({ page }) {
       await page.waitForSelector('#stage canvas')
-      await page.waitForTimeout(1200)
-      const left = await canvasPoint(page, 0.22, 0.5, '#stage canvas')
-      const right = await canvasPoint(page, 0.78, 0.5, '#stage canvas')
-      await hand.tap(PAD, right.x, right.y)
-      await page.waitForTimeout(300)
-      const before = await page.evaluate(() => window.__game.angle())
-      await hand.down(PAD, left.x, left.y)
-      let most = 0
-      for (let i = 0; i < 6; i++) {
-        await page.waitForTimeout(100)
-        most = Math.max(most, await page.evaluate(() => Math.abs(window.__game.runnerScreen().x)))
-      }
-      const after = await page.evaluate(() => window.__game.angle())
-      await hand.up(PAD)
-      // Thousandths of the half-width: a locked camera projects the runner at
-      // 1e-16 or so, which is the same as nothing and is not the same as 0.
-      const value = Math.round(most * 1000) / 1000
-      let turned = Math.abs(after - before)
-      if (turned > Math.PI) turned = Math.PI * 2 - turned
-      // The turn is the denominator: it says the hold steered the runner both
-      // times, so a still camera means the camera was held, not the input lost.
+      await page.evaluate(() => {
+        localStorage.setItem('tube_runner_save', JSON.stringify({ v: 2, d: { best: 5, runs: 1 } }))
+      })
+      await page.reload()
+      await page.waitForSelector('#stage canvas')
+      await page.waitForTimeout(900)
+      await page.evaluate(() => window.__game.press())
+      const out = await page.evaluate(async () => {
+        let pulsing = 0
+        let crossed = 0
+        let tint = null
+        const t0 = performance.now()
+        // The crossing lands at 5 m, inside the first second of the run, and
+        // the class stays for 650 ms afterwards.
+        while (performance.now() - t0 < 4000) {
+          await new Promise((r) => requestAnimationFrame(r))
+          const score = document.querySelector('.tr-score')
+          const flash = document.querySelector('.tr-flash')
+          if (score?.classList.contains('hit')) {
+            crossed++
+            if (getComputedStyle(score).animationName.includes('tr-score-hit')) pulsing++
+          }
+          if (tint === null && flash?.classList.contains('on')) {
+            tint = getComputedStyle(flash).display !== 'none'
+          }
+        }
+        return { pulsing, crossed, tint, best: window.__game.best() }
+      })
       return {
-        value,
-        note: `runner up to ${value.toFixed(3)} of the half-width from centre, over a ${turned.toFixed(2)} rad turn`,
-        busy: Math.round(turned * 100) / 100,
+        value: out.pulsing,
+        note: `${out.pulsing} pulsing frame(s) over a ${out.best} m best`,
+        // The class alone is the denominator: it is set either way, so a
+        // crossing that never happened cannot pass the second half.
+        busy: out.crossed,
+        tint: out.tint,
       }
+    },
+    also(moving, still) {
+      return [
+        [
+          'tube-runner: and the full-frame tint is skipped under the preference',
+          moving.tint === true && still.tint === false,
+          `tint shown ${moving.tint} vs ${still.tint}`,
+        ],
+      ]
     },
   },
   {
@@ -199,6 +239,112 @@ const GAMES = [
         }
         return { value: changed.size, note: `${changed.size} of ${before.length} gear(s) turned`, busy: before.length }
       })
+    },
+  },
+  {
+    // Impact feedback . A landing squashes the toy , which is motion
+    // added for how it feels and not for anything it tells the player, so the
+    // preference has to remove it. The jump is the denominator: the toy has to
+    // leave the ground both times, or a still toy would pass the second half
+    // for the wrong reason.
+    game: 'windup',
+    what: 'a landing squashes the toy',
+    advance: 2,
+    async measure({ page, hand }) {
+      const c = await controls(page)
+      await page.waitForTimeout(1200)
+      await hand.tap(ACT, c.A.x, c.A.y, 140)
+      const out = await page.evaluate(async () => {
+        const scene = window.__game.scene.getScene('platformer')
+        let most = 0
+        let airborne = false
+        const t0 = performance.now()
+        while (performance.now() - t0 < 2600) {
+          await new Promise((r) => requestAnimationFrame(r))
+          most = Math.max(most, scene.squash())
+          if (!scene.player.body.blocked.down) airborne = true
+        }
+        return { most, airborne }
+      })
+      return {
+        value: Math.round(out.most * 1000) / 1000,
+        note: `peak squash ${out.most.toFixed(3)}`,
+        busy: out.airborne ? 1 : 0,
+      }
+    },
+  },
+  {
+    // The other half of Windup's impact work: the landing squash is above,
+    // and the spike is here. Hit-stop, jolt and flash, and only the flash
+    // survives the preference.
+    game: 'windup',
+    what: 'a spike holds the world and jolts the camera',
+    advance: 2,
+    async measure({ page }) {
+      await page.waitForTimeout(600)
+      const out = await page.evaluate(() => {
+        const scene = window.__game.scene.getScene('platformer')
+        if (!scene?.scene.isActive()) return null
+        return scene.takeHitForQA()
+      })
+      if (!out) return { value: 0, note: 'the platformer is not running', busy: 0 }
+      return {
+        value: out.hold + Math.round(out.shake * 1000),
+        note: `a ${out.hold} ms hit-stop and a shake of ${out.shake.toFixed(3)}`,
+        busy: out.flash,
+      }
+    },
+  },
+  {
+    // The same effect in the other platformer, because they are separate
+    // implementations of the same landing — one being gated says nothing about
+    // the other, which is how the four BRDF bugs happened.
+    game: 'lantern-keeper',
+    what: 'a landing squashes the keeper',
+    advance: 3,
+    async measure({ page, hand }) {
+      const c = await controls(page)
+      await page.waitForTimeout(1200)
+      await hand.tap(ACT, c.A.x, c.A.y, 140)
+      const out = await page.evaluate(async () => {
+        const scene = window.__game.scene.getScene('play')
+        let most = 0
+        let airborne = false
+        const t0 = performance.now()
+        while (performance.now() - t0 < 2600) {
+          await new Promise((r) => requestAnimationFrame(r))
+          most = Math.max(most, scene.squash())
+          if (!scene.player.body.blocked.down) airborne = true
+        }
+        return { most, airborne }
+      })
+      return {
+        value: Math.round(out.most * 1000) / 1000,
+        note: `peak squash ${out.most.toFixed(3)}`,
+        busy: out.airborne ? 1 : 0,
+      }
+    },
+  },
+  {
+    // The keeper's only damage is the dark, and a respawn is the whole of
+    // what a death does. The landing squash above says nothing about this
+    // path, which is a shake and a hold of its own.
+    game: 'lantern-keeper',
+    what: 'a fall into the dark holds the world and jolts the camera',
+    advance: 3,
+    async measure({ page }) {
+      await page.waitForTimeout(600)
+      const out = await page.evaluate(() => {
+        const scene = window.__game.scene.getScene('play')
+        if (!scene?.scene.isActive()) return null
+        return scene.takeRespawnForQA()
+      })
+      if (!out) return { value: 0, note: 'the play scene is not running', busy: 0 }
+      return {
+        value: out.hold + Math.round(out.shake * 1000),
+        note: `a ${out.hold} ms hit-stop and a shake of ${out.shake.toFixed(3)}`,
+        busy: out.flash,
+      }
     },
   },
   {
@@ -293,32 +439,67 @@ const GAMES = [
     },
   },
   {
-    game: 'potion-sort',
-    what: 'a selected flask gently bobs',
+    // Impact feedback in a turn-based game: a blow is resolved on one frame,
+    // so the hit-stop, the jolt and the flash are the whole of it. All three
+    // live in `tookDamage`, which the scene hands out as `takeDamageForQA`
+    // because a check cannot take a turn.
+    game: 'pocket-dungeon',
+    what: 'a blow holds the turn and jolts the camera',
+    advance: 1,
     async measure({ page }) {
-      await page.waitForSelector('#stage canvas')
       await page.waitForTimeout(1200)
-      await page.evaluate(() => window.__game.selectOrPour(0))
-      const peak = await page.evaluate(async () => {
-        let most = 0
-        for (let i = 0; i < 30; i++) {
-          await new Promise((r) => requestAnimationFrame(r))
-          most = Math.max(most, Math.abs(window.__game.decorativeOffset()))
-        }
-        return most
+      const out = await page.evaluate(() => {
+        const scene = window.__game.scene.getScene('dungeon')
+        if (!scene?.scene.isActive() || !scene.player) return null
+        return scene.takeDamageForQA()
       })
-      await page.evaluate(async () => {
-        window.__game.selectOrPour(3)
-        const deadline = performance.now() + 4000
-        while (window.__game.isAnimating() && performance.now() < deadline) {
-          await new Promise((r) => requestAnimationFrame(r))
-        }
-      })
-      const moves = await page.evaluate(() => window.__game.state().moves)
+      if (!out) return { value: 0, note: 'the dungeon is not running', busy: 0 }
+      return {
+        value: out.hold + Math.round(out.shake * 1000),
+        note: `a ${out.hold} ms hit-stop and a shake of ${out.shake.toFixed(3)}`,
+        // The flash is colour and is never gated, so it proves the blow landed
+        // both times even when nothing moved.
+        busy: out.flash,
+      }
+    },
+  },
+  {
+    // Cart & Crate's one impact: a crate coming down on its target. Level 1
+    // starts with the crate three tiles from its pad, so three moves dock it.
+    // The moves are the board's own, not held arrows: this reads `isDown`, so
+    // a held key repeats once a frame and on a slow renderer pushes the crate
+    // past its pad between two samples.
+    game: 'cart-crate',
+    what: 'a crate docking jolts the camera',
+    advance: 2,
+    async measure({ page }) {
+      await page.waitForTimeout(900)
+      let peak = 0
+      let docked = 0
+      for (let move = 0; move < 4; move++) {
+        const out = await page.evaluate(async () => {
+          const scene = window.__game.scene.getScene('board')
+          if (!scene?.scene.isActive()) return { most: 0, docked: 0 }
+          scene.tryMovePlayer(1, 0)
+          let most = 0
+          // The jolt is fired when the crate's 140 ms slide ends, so the
+          // window covers the tween and the 110 ms shake behind it.
+          const end = performance.now() + 500
+          while (performance.now() < end) {
+            await new Promise((r) => requestAnimationFrame(r))
+            const shake = scene.cameras.main.shakeEffect
+            if (shake.isRunning) most = Math.max(most, shake.intensity.x)
+          }
+          return { most, docked: scene.crates.filter((c) => !c.destroyed && c.docked).length }
+        })
+        peak = Math.max(peak, out.most)
+        docked = out.docked
+        if (docked > 0) break
+      }
       return {
         value: peak,
-        note: `peak bob ${peak.toFixed(4)} across ${moves} pour(s)`,
-        busy: moves,
+        note: `peak shake ${peak.toFixed(4)} with ${docked} crate(s) docked`,
+        busy: docked,
       }
     },
   },

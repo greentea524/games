@@ -27,6 +27,7 @@ import {
 import { zoomInset } from '../../shared/darkness'
 import { KEEPER_BODY, worldSize } from '../sprites'
 import { prefersReducedMotion } from '../../shared/motion'
+import { JUICE, hitStopMs, shakeFor, squashAt } from '../../shared/juice'
 import { loadProgress, saveProgress } from '../progress'
 import { showRunSummary, formatRunTime } from '../../shared/runSummary'
 import type { HudScene, HudToast } from './HudScene'
@@ -105,6 +106,14 @@ export class PlayScene extends Phaser.Scene {
   private dashBufferedUntil = 0
   private airDashUsed = false
   private respawnPoint = { ...SPAWN_POINT }
+  /** When the keeper last landed hard enough to squash, in scene time. */
+  private landedAt = -Infinity
+  /** Fastest the keeper has fallen since leaving the ground, px/s. */
+  private fallSpeed = 0
+  /** Whether the keeper was on the ground last frame. */
+  private wasGrounded = true
+  /** 1 at rest, below 1 mid-squash. */
+  private squashNow = 1
   /**
    * Lantern fuel remaining, in ms (#70). Drains on a timer rather than on
    * movement, so standing still is not a way to conserve it.
@@ -925,6 +934,71 @@ export class PlayScene extends Phaser.Scene {
     }
   }
 
+  /**
+   * Turns a landing into a squash.
+   *
+   * `blocked.down` is set on the frame the collider resolves, and by then the
+   * velocity is gone — so the speed is kept from the frames still in the air.
+   * A step down a single tile does not reach `landSpeed` and gets no squash.
+   */
+  private trackLanding(time: number, body: Phaser.Physics.Arcade.Body) {
+    if (body.blocked.down) {
+      if (!this.wasGrounded && this.fallSpeed >= JUICE.landSpeed) this.landedAt = time
+      this.fallSpeed = 0
+    } else {
+      this.fallSpeed = Math.max(this.fallSpeed, body.velocity.y)
+    }
+    this.wasGrounded = body.blocked.down
+  }
+
+  /**
+   * Holds the world still for `ms`. The arcade world is paused rather than the
+   * scene, because the scene's clock is what releases it again.
+   */
+  private freeze(ms: number) {
+    if (ms <= 0) return
+    this.physics.world.pause()
+    this.time.delayedCall(ms, () => {
+      if (this.physics.world.isPaused) this.physics.world.resume()
+    })
+  }
+
+  /**
+   * The keeper blinks to the brightest thing in the forest that is not a
+   * light of its own, so the flash stays inside the palette.
+   */
+  private flash() {
+    this.player.setTintFill(this.forest.mossLight)
+    this.time.delayedCall(JUICE.flashMs, () => {
+      if (this.player.active) this.player.clearTint()
+    })
+  }
+
+  /** How far the keeper is squashed, 0 at rest. Read by `qa:motion`. */
+  squash(): number {
+    return Math.round((1 - this.squashNow) * 1000) / 1000
+  }
+
+  /**
+   * A fall into the dark, as `qa:motion` reads it: the hold, the jolt and the
+   * flash.
+   *
+   * `respawn()` is the whole of what a death does, and falling off a ledge on
+   * purpose is not something a check can stage, so it takes the path directly.
+   * The flash is colour and plays under the preference; the hold and the jolt
+   * do not, which is the pair the check asserts.
+   */
+  takeRespawnForQA(): { hold: number; shake: number; flash: number } {
+    const reduced = prefersReducedMotion()
+    this.respawn()
+    const shake = this.cameras.main.shakeEffect
+    return {
+      hold: hitStopMs(reduced),
+      shake: shake.isRunning ? shake.intensity.x : 0,
+      flash: this.player.isTinted ? 1 : 0,
+    }
+  }
+
   private toast(message: string, duration = 2000, atTop = false): HudToast {
     // Away from the keeper: on the ground floor of a level they stand in the
     // bottom of the screen, which is where the message used to go over them.
@@ -941,6 +1015,15 @@ export class PlayScene extends Phaser.Scene {
 
   private respawn() {
     this.deaths++
+    // Falling into the dark is the game's only damage : hold, jolt, and
+    // light the keeper up before the respawn is read as a teleport. The hold
+    // and the jolt are motion and stop under the preference; the flash is
+    // colour and stays.
+    const reduced = prefersReducedMotion()
+    const shake = shakeFor('hard', reduced)
+    if (shake.duration > 0) this.cameras.main.shake(shake.duration, shake.intensity)
+    this.freeze(hitStopMs(reduced))
+    this.flash()
     this.player.setPosition(this.respawnPoint.x, this.respawnPoint.y)
     this.player.setVelocity(0, 0)
     // Respawning puts you back at a lantern, so the tank comes back with you.
@@ -982,6 +1065,12 @@ export class PlayScene extends Phaser.Scene {
 
     const body = this.player.body
 
+    // A landing compresses the keeper and lets them spring back . The
+    // sprite's feet are the body's bottom, so the box shrinks upward and
+    // stays on the floor; the squash never lifts them off it.
+    this.trackLanding(time, body)
+    this.squashNow = squashAt(time - this.landedAt, prefersReducedMotion())
+    this.player.setScale(ART, ART * this.squashNow)
 
     const tileInside = this.groundLayer.getTileAtWorldXY(body.center.x, body.center.y, true)
     const tileBelow = this.groundLayer.getTileAtWorldXY(body.center.x, body.bottom - 1, true)

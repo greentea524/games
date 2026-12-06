@@ -11,6 +11,7 @@ import { MoveCommand } from '../commands'
 import type { StepRecord } from '../commands'
 import type { UIScene } from './UIScene'
 import { showRunSummary } from '../../shared/runSummary'
+import { shakeFor } from '../../shared/juice'
 
 
 export interface CrateInstance {
@@ -798,7 +799,8 @@ export class BoardScene extends Phaser.Scene {
         onComplete: () => {
           if (crateFell) {
             import('../audio').then(a => a.playFall())
-            this.cameras.main.shake(150, 0.01)
+            const fallShake = shakeFor('hit', this.reducedMotion())
+            if (fallShake.duration > 0) this.cameras.main.shake(fallShake.duration, fallShake.intensity)
             this.tweens.add({
               targets: crateAtTarget.sprite,
               scale: 0,
@@ -813,6 +815,12 @@ export class BoardScene extends Phaser.Scene {
           } else {
             if (crateAtTarget.docked) {
               import('../audio').then(a => a.playDock())
+              // A crate coming down on its target is the closest thing this
+              // puzzle has to an impact: the pop below already says so in
+              // scale, and the jolt says it in the camera . Gated, since
+              // it is movement the player did not ask for.
+              const dockShake = shakeFor('hit', this.reducedMotion())
+              if (dockShake.duration > 0) this.cameras.main.shake(dockShake.duration, dockShake.intensity)
               const totalTargets = this.floorGrid.flat().filter((t) => t === 'T').length
               const dockedCount = this.crates.filter((c) => !c.destroyed && c.docked).length
               const isWin = totalTargets > 0 && dockedCount === totalTargets

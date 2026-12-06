@@ -7,6 +7,7 @@ import { LEVELS } from '../levels'
 import { sfx, music } from '../audio'
 import { showRunSummary, formatRunTime } from '../../shared/runSummary'
 import { prefersReducedMotion } from '../../shared/motion'
+import { JUICE, hitStopMs, shakeFor, squashAt } from '../../shared/juice'
 import { POSES, ROBOT_BODY, keyRate, type Pose } from '../sprites'
 import { BLEED, MID, LAVA_FRAMES, PALETTES, UP, RIGHT, DOWN, LEFT, stoneFrame } from '../factory'
 
@@ -160,6 +161,14 @@ export class PlatformerScene extends Phaser.Scene {
    * double the configured rate — 100 energy in a second instead of 45.
    */
   private lavaDrainedAt = -1
+  /** When the toy last landed hard enough to squash, in scene time. */
+  private landedAt = -Infinity
+  /** Fastest the toy has fallen since it left the ground, px/s. */
+  private fallSpeed = 0
+  /** Whether the toy was on the ground last frame, so a landing is a change. */
+  private wasGrounded = true
+  /** 1 at rest, below 1 mid-squash. `squash()` reports it to `qa:motion`. */
+  private squashNow = 1
 
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys
   private wasd!: Record<string, Phaser.Input.Keyboard.Key>
@@ -529,6 +538,7 @@ export class PlatformerScene extends Phaser.Scene {
     this.updateArcs(time)
 
     const isGrounded = this.player.body.blocked.down
+    this.trackLanding(time, isGrounded)
     const isWalledLeft = this.player.body.blocked.left
     const isWalledRight = this.player.body.blocked.right
     const isWalled = !isGrounded && (isWalledLeft || isWalledRight)
@@ -729,6 +739,15 @@ export class PlatformerScene extends Phaser.Scene {
     // next frame; this reuses the wall-jump lockout for the same reason.
     this.wallJumpTimer = this.time.now + 200
     sfx.hit()
+    // Impact, in the order the player feels it: the world holds still, the
+    // camera jolts, the toy lights up, then the knockback plays out when the
+    // hold releases. All three of the moving parts are off under reduced
+    // motion; the flash is colour and stays.
+    const reduced = prefersReducedMotion()
+    const shake = shakeFor('hard', reduced)
+    if (shake.duration > 0) this.cameras.main.shake(shake.duration, shake.intensity)
+    this.freeze(hitStopMs(reduced))
+    this.flash()
     this.tweens.add({
       targets: this.player,
       alpha: 0.3,
@@ -737,6 +756,79 @@ export class PlatformerScene extends Phaser.Scene {
       repeat: 4,
       onComplete: () => this.player.setAlpha(1),
     })
+  }
+
+  /**
+   * Turns a landing into a squash.
+   *
+   * The speed has to be caught while the toy is still falling: by the frame
+   * `blocked.down` is set the collider has already zeroed the velocity, so
+   * reading it there would see a landing at 0 px/s every time. A step off a
+   * kerb is below `landSpeed` and passes through without a squash.
+   */
+  private trackLanding(time: number, grounded: boolean) {
+    const vy = this.player.body.velocity.y
+    if (grounded) {
+      if (!this.wasGrounded && this.fallSpeed >= JUICE.landSpeed) this.landedAt = time
+      this.fallSpeed = 0
+    } else {
+      this.fallSpeed = Math.max(this.fallSpeed, vy)
+    }
+    this.wasGrounded = grounded
+  }
+
+  /**
+   * Holds the world still for `ms`, so a hit is an event rather than a frame.
+   *
+   * The arcade world is paused, not the scene: the scene's clock is what
+   * releases it a moment later, and a paused clock would never fire.
+   */
+  private freeze(ms: number) {
+    if (ms <= 0) return
+    this.physics.world.pause()
+    this.time.delayedCall(ms, () => {
+      if (this.physics.world.isPaused) this.physics.world.resume()
+    })
+  }
+
+  /**
+   * The toy blinks to the brightest tone there is.
+   *
+   * `setTintFill` rather than a tint: a tint multiplies the artwork and a red
+   * one on the green screen is a colour that mode does not have. Filling with
+   * the palette's own lightest keeps the flash inside the four tones.
+   */
+  private flash() {
+    const pal = GameState.paletteMode === 'dmg' ? PAL.lightest : 0xffffff
+    this.player.setTintFill(pal)
+    this.time.delayedCall(JUICE.flashMs, () => {
+      if (this.player.active) this.player.clearTint()
+    })
+  }
+
+  /** How far the toy is squashed, 0 at rest. Read by `qa:motion`. */
+  squash(): number {
+    return Math.round((1 - this.squashNow) * 1000) / 1000
+  }
+
+  /**
+   * A spike, as `qa:motion` reads it: the hold, the jolt and the flash.
+   *
+   * `hitHazard` is private and reached only by running into one, so the check
+   * takes the same path directly. The flash is colour and plays under the
+   * preference; the hold and the jolt do not, which is the pair it asserts.
+   */
+  takeHitForQA(): { hold: number; shake: number; flash: number } {
+    // A fresh hit: the overlap guards on the i-frames from the last one.
+    this.invulnUntil = 0
+    const reduced = prefersReducedMotion()
+    this.hitHazard(HAZARD.spikeCost)
+    const shake = this.cameras.main.shakeEffect
+    return {
+      hold: hitStopMs(reduced),
+      shake: shake.isRunning ? shake.intensity.x : 0,
+      flash: this.player.isTinted ? 1 : 0,
+    }
   }
 
   /**
@@ -832,6 +924,13 @@ export class PlatformerScene extends Phaser.Scene {
     if (sliding) pose = 'slide'
     else if (!grounded) pose = vy < 0 ? 'jump' : 'fall'
     else if (moveX !== 0) pose = Math.floor(time / TOY.strideMs) % 2 ? 'runB' : 'runA'
+    // A landing compresses the toy and lets it spring back . The body
+    // follows the sprite's scale, but its feet are the anchor: the box's
+    // bottom stays on the floor while it shrinks, so nothing falls through
+    // and `blocked.down` stays true for the whole squash.
+    const base = 1 / VIEW_ZOOM
+    this.squashNow = squashAt(time - this.landedAt, prefersReducedMotion())
+    this.player.setScale(base, base * this.squashNow)
     this.player.setFrame(POSES.indexOf(pose))
     const left = this.facing === 'left'
     this.player.setFlipX(left)

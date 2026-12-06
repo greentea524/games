@@ -280,6 +280,17 @@ export interface TubeGame {
   sliding(): boolean
   /** Where the runner is on screen, in normalised device coordinates. */
   runnerScreen(): { x: number; y: number }
+  /**
+   * Everything drawn here that is decoration, as `qa:motion` reads it: the
+   * spin on the first visible coin, the runner's bob, and how many coins are
+   * on the deck to be seen spinning at all.
+   *
+   * The three are read off the scene's own objects rather than through a
+   * second copy of the maths, and they are the parts `prefersReducedMotion()`
+   * removes — the run cycle, the jump and the slide stay whatever the
+   * preference, because the player reads them.
+   */
+  motionSample(): { coin: number; bob: number; coins: number }
 }
 
 export function createGame(
@@ -1566,6 +1577,14 @@ export function createGame(
       camera.updateMatrixWorld()
       const p = runner.position.clone().project(camera)
       return { x: p.x, y: p.y }
+    },
+    motionSample() {
+      const shown = coinPool.filter((mesh) => mesh.visible)
+      return {
+        coin: shown[0]?.rotation.y ?? 0,
+        bob: runner.position.y,
+        coins: shown.length,
+      }
     },
   }
 }

@@ -55,6 +55,8 @@ import { chooseAction, type AutoWorld } from '../autoplay'
  */
 const AUTO_TURN_MS = 180
 import type { BossState } from '../boss'
+import { prefersReducedMotion } from '../../shared/motion'
+import { JUICE, hitStopMs, shakeFor } from '../../shared/juice'
 import { rollFloorItems, ITEMS } from '../items'
 import { rollChests, rollChestLoot, keysForFloor, type ChestTier } from '../chests'
 import {
@@ -707,6 +709,7 @@ export class DungeonScene extends Phaser.Scene {
     const targetY = enemy.sprite.y
 
     this.showDamageText(targetX, targetY - sx(6), `-${damage}`, '#ff4444')
+    this.struck(enemy)
 
     this.tweens.add({
       targets: this.player,
@@ -861,12 +864,13 @@ export class DungeonScene extends Phaser.Scene {
           )
           GameState.playerHp = Math.max(0, GameState.playerHp - dmg)
           this.showDamageText(this.player.x, this.player.y - sx(6), `-${dmg}`, '#ffcc00')
+          const hold = this.tookDamage()
           this.tweens.add({
             targets: enemy.sprite,
             x: enemy.sprite.x + (this.player.x - enemy.sprite.x) * 0.3,
             y: enemy.sprite.y + (this.player.y - enemy.sprite.y) * 0.3,
             duration: 60, yoyo: true,
-            onComplete: finishOne,
+            onComplete: () => this.holdThen(hold, finishOne),
           })
           return
         }
@@ -920,25 +924,27 @@ export class DungeonScene extends Phaser.Scene {
         sfx.hit()
         GameState.playerHp = Math.max(0, GameState.playerHp - this.scaleDamage(enemy.atk))
         this.showDamageText(this.player.x, this.player.y - sx(6), `-${this.scaleDamage(enemy.atk)}`, '#ffcc00')
+        const hold = this.tookDamage()
         this.tweens.add({
           targets: enemy.sprite,
           x: enemy.sprite.x + (this.player.x - enemy.sprite.x) * 0.3,
           y: enemy.sprite.y + (this.player.y - enemy.sprite.y) * 0.3,
           duration: 60, yoyo: true,
-          onComplete: finishOne,
+          onComplete: () => this.holdThen(hold, finishOne),
         })
       } else if (result.action === 'shoot') {
         // Ranged attack: deal damage from distance
         sfx.hit()
         GameState.playerHp = Math.max(0, GameState.playerHp - this.scaleDamage(enemy.atk))
         this.showDamageText(this.player.x, this.player.y - sx(6), `-${this.scaleDamage(enemy.atk)}`, '#ff8800')
+        const hold = this.tookDamage()
         // Flash enemy to indicate shot
         this.tweens.add({
           targets: enemy.sprite,
           alpha: 0.3,
           duration: 80,
           yoyo: true,
-          onComplete: finishOne,
+          onComplete: () => this.holdThen(hold, finishOne),
         })
       } else if (result.action === 'idle') {
         // Sleeper idle - pulse alpha to hint it can wake
@@ -971,6 +977,72 @@ export class DungeonScene extends Phaser.Scene {
         finishOne()
       }
     })
+  }
+
+  /**
+   * What a blow the player takes does to the screen .
+   *
+   * Turn-based, so nothing here is a frame of animation being stretched: the
+   * shake and the flash are the only signs a hit landed until the damage text
+   * is read, and the hit-stop is the beat between the blow and the next turn
+   * starting. It returns the hold so the caller can schedule its own next
+   * step behind it — attacking is what moves the turn on, and a turn that
+   * advances before the hit has been seen is the flatness this replaces.
+   */
+  private tookDamage(): number {
+    const reduced = prefersReducedMotion()
+    const shake = shakeFor('hard', reduced)
+    if (shake.duration > 0) this.cameras.main.shake(shake.duration, shake.intensity)
+    // `text` is the palette's bright tone in both modes, so the flash is the
+    // lightest tone on the green screen rather than a colour it cannot show.
+    this.player.setTintFill(THEME[GameState.paletteMode].text)
+    this.time.delayedCall(JUICE.flashMs, () => {
+      if (this.player.active) this.player.clearTint()
+    })
+    return hitStopMs(reduced)
+  }
+
+  /**
+   * A blow the player takes, as `qa:motion` reads it.
+   *
+   * The hit-stop, the jolt and the flash all happen inside a turn an automated
+   * check cannot easily take, so they are handed out together: the hold the
+   * caller would schedule behind the blow, the camera's shake intensity while
+   * it is running, and whether the player flashed. The flash is colour and
+   * plays under the preference; the other two are motion and do not, which is
+   * the pair the check asserts.
+   */
+  takeDamageForQA(): { hold: number; shake: number; flash: number } {
+    const hold = this.tookDamage()
+    const shake = this.cameras.main.shakeEffect
+    return {
+      hold,
+      shake: shake.isRunning ? shake.intensity.x : 0,
+      flash: this.player.isTinted ? 1 : 0,
+    }
+  }
+
+  /** A blow the player landed: a smaller jolt, and the enemy flinches. */
+  private struck(enemy: EnemyInstance) {
+    const reduced = prefersReducedMotion()
+    const shake = shakeFor('hit', reduced)
+    if (shake.duration > 0) this.cameras.main.shake(shake.duration, shake.intensity)
+    enemy.sprite.setTintFill(THEME[GameState.paletteMode].text)
+    this.time.delayedCall(JUICE.flashMs, () => {
+      if (enemy.sprite.active) enemy.sprite.clearTint()
+    })
+    // The flinch is motion and is what the preference removes; the flash is
+    // colour and stays, or a player who asked for less movement would lose
+    // the only sign their blow landed.
+    if (!reduced) {
+      this.tweens.add({ targets: enemy.sprite, scaleY: 0.75, duration: 45, yoyo: true })
+    }
+  }
+
+  /** Runs `next` after a hit-stop, so the blow reads before the turn moves on. */
+  private holdThen(ms: number, next: () => void) {
+    if (ms <= 0) next()
+    else this.time.delayedCall(ms, next)
   }
 
   private spawnBossMinion(boss: EnemyInstance) {
@@ -1593,7 +1665,8 @@ export class DungeonScene extends Phaser.Scene {
           enemy.sprite.setVisible(false)
         }
       }
-      this.cameras.main.shake(180, 0.006)
+      const shake = shakeFor('hit', prefersReducedMotion())
+      if (shake.duration > 0) this.cameras.main.shake(shake.duration, shake.intensity)
       return
     }
 
