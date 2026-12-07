@@ -1,5 +1,5 @@
 /**
- * Framing tests for Potion Sort (#190).
+ * Framing tests for Potion Sort (#190, #199).
  *
  *   npx tsx potion-sort/framing_test.ts
  */
@@ -11,6 +11,7 @@ import {
   lookAtTarget,
   project,
 } from './framing'
+import { MAX_EXTRA_FLASKS } from './puzzle'
 
 let failed = 0
 const check = (name: string, ok: boolean, detail = '') => {
@@ -20,7 +21,12 @@ const check = (name: string, ok: boolean, detail = '') => {
 
 console.log('\n### potion sort framing ###\n')
 
-const COUNTS = [5, 6, 7, 8, 9, 10, 11]
+/**
+ * Five to twelve flasks: the fewest any level starts with, up to nine colors
+ * and two empty flasks plus the one + Flask adds (#199).
+ */
+const MAX_FLASKS = 11 + MAX_EXTRA_FLASKS
+const COUNTS = [5, 6, 7, 8, 9, 10, 11, 12]
 const SCREENS: Array<[string, number, number]> = [
   ['phone upright', 390, 844],
   ['phone landscape', 844, 390],
@@ -38,7 +44,7 @@ for (const [label, w, h] of SCREENS) {
     if (fits(count, d * 0.97, w, h)) tight.push(count)
   }
   check(
-    `${label} (${w}×${h}): all flask counts (5–11) fit inside HUD margins`,
+    `${label} (${w}×${h}): all flask counts (5–${MAX_FLASKS}) fit inside HUD margins`,
     loose.length === 0,
     loose.length ? `failed counts: ${loose.join(', ')}` : `${COUNTS.length} counts`,
   )
@@ -46,6 +52,59 @@ for (const [label, w, h] of SCREENS) {
     `${label}: and none is framed further back than needed`,
     tight.length === 0,
     tight.length ? `too loose: ${tight.join(', ')}` : 'tight fit',
+  )
+}
+
+/**
+ * The narrowest gap between the centres of two neighbouring flasks in a row,
+ * in CSS pixels, with the camera fitted to the screen. This is the width a
+ * finger has to pick one flask and not the next.
+ */
+function tapPitch(count: number, w: number, h: number): number {
+  const aspect = w / h
+  const d = fitDistance(count, w, h)
+  const target = lookAtTarget(count, aspect)
+  const slots = layoutFlasks(count, aspect)
+  let pitch = Infinity
+  for (const a of slots) {
+    const b = slots.find((s) => s.row === a.row && s.col === a.col + 1)
+    if (!b) continue
+    const pa = project({ x: a.x, y: a.y + 1, z: a.z }, d, aspect, target)
+    const pb = project({ x: b.x, y: b.y + 1, z: b.z }, d, aspect, target)
+    pitch = Math.min(pitch, (Math.abs(pb.x - pa.x) / 2) * w)
+  }
+  return pitch
+}
+
+/** The smallest touch target the platform guidelines recommend, in CSS px. */
+const MIN_TAP = 44
+
+{
+  const wide = SCREENS.flatMap(([label, w, h]) =>
+    COUNTS.filter((count) => {
+      const slots = layoutFlasks(count, w / h)
+      return Math.max(...[0, 1].map((r) => slots.filter((s) => s.row === r).length)) > 6
+    }).map((count) => `${label} ${count}`),
+  )
+  check(
+    `no row is more than six flasks wide, up to ${MAX_FLASKS} flasks`,
+    wide.length === 0,
+    wide.length ? wide.join(', ') : `${SCREENS.length} screens`,
+  )
+
+  const pitches = SCREENS.map(([label, w, h]) => ({ label, px: tapPitch(MAX_FLASKS, w, h) }))
+  check(
+    `${MAX_FLASKS} flasks leave at least ${MIN_TAP} px between neighbours on every screen`,
+    pitches.every((p) => p.px >= MIN_TAP),
+    pitches.map((p) => `${p.label} ${p.px.toFixed(0)}`).join(', '),
+  )
+
+  // Control: fourteen flasks, rows of seven, are too tight on the small phone.
+  const crowded = tapPitch(14, 360, 640)
+  check(
+    `control: rows of seven fall under ${MIN_TAP} px on a 360×640 phone`,
+    crowded < MIN_TAP,
+    `${crowded.toFixed(1)} px`,
   )
 }
 
@@ -88,7 +147,7 @@ for (const [label, w, h] of SCREENS) {
 
   let worstGap = Infinity
   for (const aspect of [390 / 844, 1280 / 800]) {
-    for (const count of [6, 7, 8, 9, 10, 11]) {
+    for (const count of COUNTS.filter((c) => c >= 6)) {
       const slots = layoutFlasks(count, aspect)
       const back = slots.filter((s) => s.row === 0).map((s) => s.x)
       const front = slots.filter((s) => s.row === 1).map((s) => s.x)

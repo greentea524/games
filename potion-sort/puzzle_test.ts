@@ -1,15 +1,23 @@
 /**
  * Pure-logic unit tests, campaign solvability proof, and control tests
- * for Potion Sort (#189).
+ * for Potion Sort (#189, #196, #199).
  *
  *   npx tsx potion-sort/puzzle_test.ts
  */
-import { LEVELS, LEVELS_KEY } from './levels'
+import {
+  CHAPTERS,
+  LEVELS,
+  LEVELS_KEY,
+  SOLVE_BUDGET,
+  chapterOf,
+} from './levels'
 import {
   FLASK_CAPACITY,
   MAX_EXTRA_FLASKS,
   POTION_COLORS,
+  TIER_BANDS,
   addExtraFlask,
+  boardShape,
   applyPour,
   canAddExtraFlask,
   canPour,
@@ -23,11 +31,13 @@ import {
   legalMoves,
   pourCount,
   restart,
+  sameBoard,
   solvePuzzle,
   topColor,
   topRunLength,
   undo,
   validateLayout,
+  type Difficulty,
   type Flask,
   type PotionColor,
 } from './puzzle'
@@ -174,22 +184,52 @@ const check = (name: string, pass: boolean, note?: string) => {
 
 // --- 4. Campaign integrity & solvability proof ------------------------------
 
-check('campaign contains 15 levels', LEVELS.length === 15, `${LEVELS.length} levels`)
+/** The most flasks a level may start with: nine colors and two empty. */
+const MAX_BASE_FLASKS = 11
+
+check('campaign contains 100 levels', LEVELS.length === 100, `${LEVELS.length} levels`)
 check('LEVELS_KEY is non-empty', LEVELS_KEY.length > 0)
 check(
-  'all 15 level names are unique',
+  'all 100 level names are unique',
   new Set(LEVELS.map((l) => l.name)).size === LEVELS.length,
 )
 
 {
-  let prevColors = 0
+  const expected: Array<[string, number, number]> = [
+    ['Apprentice Bench', 1, 15],
+    ["Alchemist's Shelf", 16, 35],
+    ['Grand Distillery', 36, 60],
+    ['Master Apothecary', 61, 85],
+    ["Philosopher's Vault", 86, 100],
+  ]
+  const actual = CHAPTERS.map((c): [string, number, number] => [
+    c.name,
+    c.start + 1,
+    c.start + c.count,
+  ])
+  const contiguous = CHAPTERS.every(
+    (c, i) => c.start === (i === 0 ? 0 : CHAPTERS[i - 1].start + CHAPTERS[i - 1].count),
+  )
+  check(
+    'five chapters cover levels 1–100 in order, with no gap or overlap',
+    JSON.stringify(actual) === JSON.stringify(expected) &&
+      contiguous &&
+      LEVELS.every((l, i) => l.chapter === chapterOf(i)),
+    actual.map(([n, a, b]) => `${n} ${a}–${b}`).join(', '),
+  )
+}
+
+{
   let totalExplored = 0
+  let worstExplored = 0
+  const failures: string[] = []
+  const unsolved: string[] = []
 
   for (let i = 0; i < LEVELS.length; i++) {
     const level = LEVELS[i]
     const label = `L${i + 1} (${level.name})`
     const err = validateLayout(level.flasks, FLASK_CAPACITY)
-    check(`${label}: passes validateLayout`, err === null, err ?? undefined)
+    if (err !== null) failures.push(`${label}: ${err}`)
 
     const counts = new Map<PotionColor, number>()
     for (const f of level.flasks) {
@@ -201,21 +241,19 @@ check(
     const exactCounts =
       counts.size === level.colors &&
       expectedColors.every((c) => counts.get(c) === FLASK_CAPACITY)
+    const emptiesOk =
+      emptyCount === 2 || (level.difficulty === 'hard' && emptyCount === 1)
 
-    check(
-      `${label}: ${level.colors} colors x4 + ${emptyCount} empty [${level.difficulty}], 0 pre-solved, monotonic color ramp`,
-      exactCounts &&
-        (emptyCount === 2 || (level.difficulty === 'hard' && emptyCount === 1)) &&
-        preSolved === 0 &&
-        level.colors >= prevColors &&
-        (i === 0 ? level.colors === 3 : true) &&
-        (i === LEVELS.length - 1 ? level.colors === 8 : true),
-      `${level.colors} colors, ${level.flasks.length} flasks`,
-    )
-    prevColors = level.colors
+    if (!exactCounts) failures.push(`${label}: not ${level.colors} colors x4`)
+    if (!emptiesOk) failures.push(`${label}: ${emptyCount} empty [${level.difficulty}]`)
+    if (preSolved > 0) failures.push(`${label}: ${preSolved} flask(s) already solved`)
+    if (level.flasks.length > MAX_BASE_FLASKS) {
+      failures.push(`${label}: ${level.flasks.length} flasks`)
+    }
 
-    const res = solvePuzzle(level.flasks)
+    const res = solvePuzzle(level.flasks, { maxStates: SOLVE_BUDGET })
     totalExplored += res.explored
+    worstExplored = Math.max(worstExplored, res.explored)
 
     // Replay every move returned by the solver through the public rule engine.
     let sim = createPuzzle(level.flasks)
@@ -236,14 +274,94 @@ check(
       }
       sim = next.state
     }
-
-    check(
-      `${label}: solvable and replays cleanly to solved`,
-      res.solvable && legalReplay && isSolved(sim),
-      `${res.moves.length} moves, ${res.explored} states`,
-    )
+    if (!(res.solvable && legalReplay && isSolved(sim))) unsolved.push(label)
   }
-  console.log(`  info total states explored across 15 levels: ${totalExplored}`)
+
+  check(
+    'every level is balanced, colors x4 from the first N, 2 empty (1 on a hard), none pre-solved',
+    failures.length === 0,
+    failures.length ? failures.slice(0, 6).join('; ') : `${LEVELS.length} levels`,
+  )
+  check(
+    `every level is solved from its start within ${SOLVE_BUDGET} states and replays legally`,
+    unsolved.length === 0,
+    unsolved.length
+      ? `unsolved: ${unsolved.join(', ')}`
+      : `${totalExplored} states in all, ${worstExplored} at most`,
+  )
+  check(
+    `no level starts with more than ${MAX_BASE_FLASKS} flasks, so + Flask makes at most ${MAX_BASE_FLASKS + 1}`,
+    LEVELS.every((l) => l.flasks.length <= MAX_BASE_FLASKS) &&
+      Math.max(...LEVELS.map((l) => l.flasks.length)) === MAX_BASE_FLASKS,
+    `largest ${Math.max(...LEVELS.map((l) => l.flasks.length))}`,
+  )
+}
+
+{
+  // The handwritten chapter climbs one color at a time; later chapters step
+  // back a color or two for a breather, but never below their own floor.
+  const first = LEVELS.slice(0, CHAPTERS[0].count)
+  const rampOk = first.every((l, i) => i === 0 || l.colors >= first[i - 1].colors)
+  const chapterMax = CHAPTERS.map((c) =>
+    Math.max(...LEVELS.slice(c.start, c.start + c.count).map((l) => l.colors)),
+  )
+  const firstIndigo = LEVELS.findIndex((l) => l.colors === POTION_COLORS.length)
+  check(
+    'colors open at 3, climb through chapter 1, and each chapter reaches as many as the last',
+    LEVELS[0].colors === 3 &&
+      rampOk &&
+      chapterMax.every((m, i) => i === 0 || m >= chapterMax[i - 1]) &&
+      LEVELS[LEVELS.length - 1].colors === POTION_COLORS.length,
+    `chapter maxima ${chapterMax.join(', ')}`,
+  )
+  check(
+    'the ninth color, indigo, first appears on an easy breather',
+    firstIndigo >= 0 && LEVELS[firstIndigo].difficulty === 'easy',
+    firstIndigo >= 0
+      ? `L${firstIndigo + 1} ${LEVELS[firstIndigo].name} [${LEVELS[firstIndigo].difficulty}]`
+      : 'never',
+  )
+}
+
+/** Pairs of levels that are one puzzle with flasks moved or colors renamed. */
+function duplicateBoards(levels: readonly { name: string; flasks: readonly Flask[] }[]): string[] {
+  const byShape = new Map<string, number[]>()
+  const dupes: string[] = []
+  levels.forEach((level, i) => {
+    const shape = boardShape(level.flasks)
+    const same = byShape.get(shape) ?? []
+    for (const j of same) {
+      if (sameBoard(level.flasks, levels[j].flasks)) {
+        dupes.push(`${levels[j].name}=${level.name}`)
+      }
+    }
+    byShape.set(shape, [...same, i])
+  })
+  return dupes
+}
+
+{
+  const dupes = duplicateBoards(LEVELS)
+  check(
+    'no two levels are the same board, even with flasks moved or colors renamed',
+    dupes.length === 0,
+    dupes.length ? dupes.join(', ') : `${LEVELS.length} distinct boards`,
+  )
+
+  // Control: L8 with its flasks reversed and two colors swapped is caught.
+  const swap: Partial<Record<PotionColor, PotionColor>> = {
+    crimson: 'azure',
+    azure: 'crimson',
+  }
+  const disguised = [...LEVELS[7].flasks]
+    .reverse()
+    .map((f) => f.map((c) => swap[c] ?? c))
+  const caught = duplicateBoards([...LEVELS, { name: 'Disguised Vial', flasks: disguised }])
+  check(
+    'control: a level with its flasks reversed and colors swapped is caught as a duplicate',
+    caught.length === 1 && caught[0] === 'Vial=Disguised Vial',
+    caught.join(', '),
+  )
 }
 
 // --- 5. Control tests (proving checks can fail) -----------------------------
@@ -382,7 +500,33 @@ console.log('\n6. Hint solver & +1 Extra Flask')
   )
 }
 
-// --- 7. Wave-paced difficulty curve (#196) ----------------------------------
+// --- 7. Wave-paced difficulty curve (#196, #199) ---------------------------
+
+/**
+ * Where the wave pacing breaks in a run of tiers. No two hards in a row; and
+ * after a hard comes an easy breather, except in chapter 1, which was
+ * handwritten for #196 with Catalyst stepping down to a medium and is kept as
+ * it shipped.
+ */
+function pacingBreaks(tiers: readonly Difficulty[]): string[] {
+  const breaks: string[] = []
+  for (let i = 0; i < tiers.length - 1; i++) {
+    if (tiers[i] !== 'hard') continue
+    const next = tiers[i + 1]
+    if (next === 'hard') breaks.push(`L${i + 1}→L${i + 2} hard twice`)
+    else if (next !== 'easy' && chapterOf(i + 1) > 0) {
+      breaks.push(`L${i + 1}→L${i + 2} hard then ${next}`)
+    }
+  }
+  return breaks
+}
+
+function chapterAverages(scores: readonly number[]): number[] {
+  return CHAPTERS.map((c) => {
+    const slice = scores.slice(c.start, c.start + c.count)
+    return slice.reduce((a, b) => a + b, 0) / slice.length
+  })
+}
 
 console.log('\n7. Wave-paced difficulty curve')
 {
@@ -391,52 +535,60 @@ console.log('\n7. Wave-paced difficulty curve')
     m: evaluateDifficulty(level.flasks),
   }))
 
-  const easyScores = metrics
-    .filter((x) => x.level.difficulty === 'easy')
-    .map((x) => x.m)
-  const medScores = metrics
-    .filter((x) => x.level.difficulty === 'medium')
-    .map((x) => x.m)
-  const hardScores = metrics
-    .filter((x) => x.level.difficulty === 'hard')
-    .map((x) => x.m)
-  const oneEmptyHard = metrics.filter(
-    (x) => x.level.difficulty === 'hard' && x.m.emptyFlasks === 1,
-  ).length
-
+  const inChapter = (c: number) => metrics.filter((x) => x.level.chapter === c)
+  const mixes = CHAPTERS.map((_, c) => {
+    const xs = inChapter(c)
+    const n = (d: Difficulty) => xs.filter((x) => x.level.difficulty === d).length
+    const milestones = xs.filter(
+      (x) => x.level.difficulty === 'hard' && x.m.emptyFlasks === 1,
+    ).length
+    return { easy: n('easy'), medium: n('medium'), hard: n('hard'), milestones }
+  })
   check(
-    'campaign includes balanced easy/medium/hard mix with 1-empty-flask hard milestones',
-    easyScores.length >= 4 &&
-      medScores.length >= 4 &&
-      hardScores.length >= 3 &&
-      oneEmptyHard >= 1,
-    `easy=${easyScores.length}, medium=${medScores.length}, hard=${hardScores.length} (${oneEmptyHard} single-empty)`,
-  )
-
-  let backToBackHard = false
-  let badRecovery = false
-  for (let i = 0; i < LEVELS.length - 1; i++) {
-    if (LEVELS[i].difficulty === 'hard') {
-      if (LEVELS[i + 1].difficulty === 'hard') backToBackHard = true
-      if (LEVELS[i + 1].difficulty !== 'easy' && LEVELS[i + 1].difficulty !== 'medium') {
-        badRecovery = true
-      }
-    }
-  }
-  check(
-    'wave pacing avoids consecutive hard levels and steps down after each hard spike',
-    !backToBackHard && !badRecovery,
-  )
-
-  const easyClean = easyScores.every((m) => m.score <= 36 && m.deadlockRate <= 0.1)
-  const medClean = medScores.every((m) => m.score >= 44 && m.score <= 85)
-  const hardClean = hardScores.every((m) => m.score >= 100 && m.deadlockRate >= 0.8)
-  check(
-    'objective difficulty metrics separate Easy, Medium, and Hard tiers cleanly',
-    easyClean && medClean && hardClean,
-    metrics
-      .map((x) => `${x.level.name}:${x.level.difficulty}=${x.m.score}`)
+    'every chapter mixes easy, medium and hard, with a 1-empty-flask hard milestone',
+    mixes.every((x) => x.easy >= 3 && x.medium >= 3 && x.hard >= 3 && x.milestones >= 1),
+    mixes
+      .map((x, c) => `ch${c + 1} ${x.easy}/${x.medium}/${x.hard} (${x.milestones} single-empty)`)
       .join(', '),
+  )
+
+  const breaks = pacingBreaks(LEVELS.map((l) => l.difficulty))
+  check(
+    'no two hards in a row, and an easy breather after every hard spike',
+    breaks.length === 0,
+    breaks.length ? breaks.join(', ') : `${mixes.reduce((a, x) => a + x.hard, 0)} hard spikes`,
+  )
+  check(
+    'control: a hard followed by a medium in chapter 2 breaks the pacing',
+    pacingBreaks(
+      LEVELS.map((l, i) => (i === 19 ? 'medium' : l.difficulty)),
+    ).some((b) => b.startsWith('L19→L20')),
+  )
+
+  const { easy, medium, hard } = TIER_BANDS
+  check(
+    'the tier bands do not overlap',
+    easy.max < medium.min && medium.max < hard.min,
+    `easy ≤${easy.max}, medium ${medium.min}–${medium.max}, hard ≥${hard.min}`,
+  )
+
+  const outOfBand = metrics.filter(({ level, m }) => {
+    const band = TIER_BANDS[level.difficulty]
+    return (
+      m.score < band.min ||
+      m.score > band.max ||
+      m.deadlockRate < band.minDeadlock ||
+      m.deadlockRate > band.maxDeadlock
+    )
+  })
+  check(
+    'every level scores inside its tier’s band, so Easy, Medium and Hard separate cleanly',
+    outOfBand.length === 0,
+    outOfBand.length
+      ? outOfBand
+          .map((x) => `${x.level.name}:${x.level.difficulty}=${x.m.score} dl ${x.m.deadlockRate}`)
+          .join(', ')
+      : `${metrics.length} levels`,
   )
 
   const avg = (from: number, to: number) =>
@@ -445,9 +597,24 @@ console.log('\n7. Wave-paced difficulty curve')
   const midAvg = avg(5, 10)
   const lateAvg = avg(10, 15)
   check(
-    'overall difficulty climbs across campaign acts (Early < Mid < Late)',
+    'chapter 1 climbs across its three acts (Early < Mid < Late)',
     earlyAvg < midAvg && midAvg < lateAvg,
     `early=${earlyAvg.toFixed(1)}, mid=${midAvg.toFixed(1)}, late=${lateAvg.toFixed(1)}`,
+  )
+
+  const scores = metrics.map((x) => x.m.score)
+  const averages = chapterAverages(scores)
+  check(
+    'each chapter is harder on average than the one before',
+    averages.every((a, i) => i === 0 || a > averages[i - 1]),
+    averages.map((a, i) => `ch${i + 1}=${a.toFixed(1)}`).join(', '),
+  )
+  // Control: the same hundred levels played from the end no longer climb.
+  const backwards = chapterAverages([...scores].reverse())
+  check(
+    'control: the campaign played backwards fails the climb',
+    !backwards.every((a, i) => i === 0 || a > backwards[i - 1]),
+    backwards.map((a, i) => `ch${i + 1}=${a.toFixed(1)}`).join(', '),
   )
 
   // Control test: a trivially pre-grouped 8-color board fails the Hard tier threshold.

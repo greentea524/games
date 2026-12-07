@@ -95,11 +95,12 @@ async function run() {
 
   // ------------------------------------------------ framing across all levels
 
+  const levelCount = await page.evaluate(() => window.__game.levelCount())
   const checkAllLevelsFit = async () =>
     page.evaluate(() => {
       const g = window.__game
       const bad = []
-      for (let i = 0; i < 15; i++) {
+      for (let i = 0; i < g.levelCount(); i++) {
         g.goTo(i)
         if (!g.flaskBoundsOnScreen()) bad.push(g.levelName())
       }
@@ -110,7 +111,7 @@ async function run() {
   check(
     'upright (390x844): every level frames all flasks on screen',
     badUpright.length === 0,
-    badUpright.length ? `cropped: ${badUpright.join(', ')}` : '15 levels',
+    badUpright.length ? `cropped: ${badUpright.join(', ')}` : `${levelCount} levels`,
   )
 
   const posBefore = await page.evaluate(() => {
@@ -122,12 +123,46 @@ async function run() {
   const posAfter = await page.evaluate(() => window.__game.flaskScreenPos(0))
   const badLandscape = await checkAllLevelsFit()
   check(
-    'landscape (844x390): board reframes on resize and all 15 levels fit',
+    `landscape (844x390): board reframes on resize and all ${levelCount} levels fit`,
     badLandscape.length === 0 &&
       (Math.abs(posBefore.x - posAfter.x) > 1 ||
         Math.abs(posBefore.y - posAfter.y) > 1),
-    badLandscape.length ? `cropped: ${badLandscape.join(', ')}` : '15 levels',
+    badLandscape.length ? `cropped: ${badLandscape.join(', ')}` : `${levelCount} levels`,
   )
+
+  // The top HUD grows on a phone, where the label takes two lines (#199). On
+  // a narrow window that is also short the board is framed by its height,
+  // and the camera must keep it under the HUD's lowest row.
+  const underHud = async () =>
+    page.evaluate(() => {
+      const g = window.__game
+      const hudBottom = Math.max(
+        ...['.stage3d-back', '.ps-status', '.ps-help-btn', '.ps-actions', '.ps-mode-toggle'].map(
+          (sel) => document.querySelector(sel).getBoundingClientRect().bottom,
+        ),
+      )
+      const under = []
+      let closest = Infinity
+      for (let i = 0; i < g.levelCount(); i++) {
+        g.goTo(i)
+        const gap = g.flaskTopOnScreen() - hudBottom
+        closest = Math.min(closest, gap)
+        if (gap < 0) under.push(g.levelName())
+      }
+      return { under, closest, hudBottom }
+    })
+  for (const [w, h] of [[390, 844], [470, 600]]) {
+    await page.setViewportSize({ width: w, height: h })
+    await page.waitForTimeout(400)
+    const r = await underHud()
+    check(
+      `${w}x${h}: no flask, lifted, reaches up under the HUD`,
+      r.under.length === 0,
+      r.under.length
+        ? `under the HUD: ${r.under.slice(0, 5).join(', ')}`
+        : `HUD ends at ${r.hudBottom.toFixed(0)}px, closest flask ${r.closest.toFixed(0)}px below`,
+    )
+  }
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(400)
@@ -276,7 +311,22 @@ async function run() {
     afterHintPour.moves === 1 && afterHintPour.hint === null,
   )
 
-  await page.evaluate(() => window.__game.goTo(14))
+  // The largest board: nine colors and two empty flasks, twelve with + Flask.
+  const largest = await page.evaluate(() => {
+    const g = window.__game
+    let best = 0
+    let bestCount = 0
+    for (let i = 0; i < g.levelCount(); i++) {
+      g.goTo(i)
+      const n = g.state().flasks.length
+      if (n > bestCount) {
+        best = i
+        bestCount = n
+      }
+    }
+    g.goTo(best)
+    return { index: best, count: bestCount, name: g.levelName() }
+  })
   await page.waitForTimeout(350)
   const addFlaskCenter = await centreOf(page, '.ps-add-flask-btn')
   await hand.tap(PAD, addFlaskCenter.x, addFlaskCenter.y)
@@ -290,14 +340,68 @@ async function run() {
     fits: window.__game.flaskBoundsOnScreen(),
   }))
   check(
-    '+ Flask expands Level 15 to 11 flasks, fits on 390x844, and caps at +1',
-    afterAddFlask.count === 11 &&
+    `+ Flask grows the largest level (L${largest.index + 1} ${largest.name}) to 12 flasks, framed on 390x844, and caps at +1`,
+    largest.count === 11 &&
+      afterAddFlask.count === 12 &&
       afterAddFlask.used === 1 &&
       !afterAddFlask.canAdd &&
       afterAddFlask.btnDisabled &&
       afterAddFlask.btnText.includes('(0)') &&
       afterAddFlask.fits,
     `count=${afterAddFlask.count}, btn=${afterAddFlask.btnText}`,
+  )
+
+  // On the most crowded board a tap still finds the flask under it: pour the
+  // back row's first flask into the added one, last in the front row.
+  await page.waitForTimeout(350)
+  await tapFlask(page, hand, 0)
+  await tapFlask(page, hand, 11)
+  await waitIdle(page)
+  const crowdedPour = await state(page)
+  check(
+    'and on those 12 flasks, tapping a back flask then the new front one pours between them',
+    crowdedPour.moves === 1 &&
+      crowdedPour.lengths[0] < 4 &&
+      crowdedPour.lengths[11] > 0,
+    `moves=${crowdedPour.moves}, lengths=${crowdedPour.lengths.join(',')}`,
+  )
+
+  // Every flask on every board takes a tap on its own middle. The front row
+  // used to take the back row's outer flasks, from the first two-row board.
+  const missedPicks = await page.evaluate(async (largestIndex) => {
+    const g = window.__game
+    const frames = async (n) => {
+      for (let k = 0; k < n; k++) await new Promise((r) => requestAnimationFrame(r))
+    }
+    const rect = g.stage.renderer.domElement.getBoundingClientRect()
+    const firstOfSize = new Map()
+    for (let i = 0; i < g.levelCount(); i++) {
+      g.goTo(i)
+      const n = g.state().flasks.length
+      if (!firstOfSize.has(n)) firstOfSize.set(n, i)
+    }
+    const missed = []
+    for (const [n, i] of firstOfSize) {
+      for (const extra of [false, true]) {
+        g.goTo(i)
+        if (extra) g.addExtraFlask()
+        await frames(2)
+        for (let f = 0; f < g.state().flasks.length; f++) {
+          const p = g.flaskScreenPos(f)
+          const hit = g.pickAtClientPoint(p.x + rect.left, p.y + rect.top)
+          if (hit !== f) missed.push(`${n + (extra ? 1 : 0)} flasks: ${f} took ${hit}`)
+        }
+      }
+    }
+    // Leave the largest level as the restart check below expects it: grown.
+    g.goTo(largestIndex)
+    g.addExtraFlask()
+    return missed
+  }, largest.index)
+  check(
+    "on every board size, a tap on a flask's middle picks that flask",
+    missedPicks.length === 0,
+    missedPicks.length ? missedPicks.slice(0, 6).join('; ') : '5 to 12 flasks',
   )
 
   await page.evaluate(() => window.__game.restart())
@@ -309,7 +413,7 @@ async function run() {
   }))
   check(
     'restarting after + Flask restores the original flask count and allowance',
-    afterExtraRestart.count === 10 &&
+    afterExtraRestart.count === 11 &&
       afterExtraRestart.used === 0 &&
       afterExtraRestart.canAdd,
   )
@@ -330,17 +434,45 @@ async function run() {
     const l6 = { ...readBadge(), count: g.state().flasks.length }
     g.goTo(14)
     const l15 = readBadge()
+    g.goTo(g.levelCount() - 1)
+    const last = readBadge()
+
+    // Every level's label, with a three-digit move count written in as the
+    // widest the line gets, must stay clear of the way back. On a phone the
+    // label is a line of its own with tier and moves under it (#199); none
+    // may wrap further than Level 1's does.
     const backRect = document.querySelector('.stage3d-back').getBoundingClientRect()
-    const statusRect = document.querySelector('.ps-status').getBoundingClientRect()
-    return {
-      l1,
-      l6,
-      l15,
-      clearOfBack: statusRect.left > backRect.right,
+    const status = document.querySelector('.ps-status')
+    const moves = document.querySelector('.ps-moves')
+    const measure = (i) => {
+      g.goTo(i)
+      moves.textContent = 'Moves 135'
+      return status.getBoundingClientRect()
     }
+    const oneLine = measure(0).height
+    const crowded = []
+    let tightest = Infinity
+    for (let i = 0; i < g.levelCount(); i++) {
+      const rect = measure(i)
+      const gap = rect.left - backRect.right
+      tightest = Math.min(tightest, gap)
+      if (gap <= 0 || rect.height > oneLine + 2) crowded.push(g.levelName())
+    }
+    g.goTo(g.levelCount() - 1)
+    const label = document.querySelector('.ps-level')
+    const lastLabel = label.textContent
+    // Control: a 36-letter name, where the longest is 11, crowds the way back
+    // even on a line of its own.
+    measure(g.levelCount() - 1)
+    label.textContent = lastLabel.replace(/·.*$/, '· Quintessence of the Philosophers Stone')
+    const tooLong = status.getBoundingClientRect()
+    const controlCrowded =
+      tooLong.left - backRect.right <= 0 || tooLong.height > oneLine + 2
+    g.goTo(0)
+    return { l1, l6, l15, last, lastLabel, crowded, tightest, controlCrowded }
   })
   check(
-    'HUD difficulty pill updates across wave tiers and stays clear of Back on 390x844',
+    'HUD difficulty pill updates across wave tiers',
     !diffUi.l1.hidden &&
       diffUi.l1.text === 'Easy' &&
       diffUi.l1.tier === 'easy' &&
@@ -350,8 +482,19 @@ async function run() {
       diffUi.l6.count === 6 &&
       !diffUi.l15.hidden &&
       diffUi.l15.text === 'Hard' &&
-      diffUi.clearOfBack,
-    `L1=${diffUi.l1.text}, L6=${diffUi.l6.text}(${diffUi.l6.count}), L15=${diffUi.l15.text}`,
+      diffUi.last.text === 'Hard',
+    `L1=${diffUi.l1.text}, L6=${diffUi.l6.text}(${diffUi.l6.count}), L15=${diffUi.l15.text}, last=${diffUi.last.text}`,
+  )
+  check(
+    `every level's label, at ${levelCount} levels and 135 moves, fits without wrapping and clear of Back on 390x844`,
+    diffUi.crowded.length === 0 && diffUi.lastLabel.startsWith(`Level ${levelCount}/${levelCount} · `),
+    diffUi.crowded.length
+      ? `crowded: ${diffUi.crowded.join(', ')}`
+      : `${diffUi.lastLabel}; tightest gap ${diffUi.tightest.toFixed(0)} px`,
+  )
+  check(
+    'control: a 36-letter level name would crowd Back',
+    diffUi.controlCrowded,
   )
 
   // ---------------------------------------------------------- sound control

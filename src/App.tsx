@@ -169,7 +169,7 @@ const GAME_SECTIONS: GameSection[] = [
         image: thumbPotionSort,
         href: `${import.meta.env.BASE_URL}potion-sort/`,
         description:
-          "Sort layered colored potions across glass flasks until every vial holds one pure color. Fifteen levels, touch or keyboard.",
+          "Sort layered colored potions across glass flasks until every vial holds one pure color. A hundred levels in five chapters, touch or keyboard.",
       },
     ],
   },

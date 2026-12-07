@@ -111,9 +111,12 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
 
   const status = el('div', 'ps-status')
   const levelLabel = el('span', 'ps-level')
+  // Tier and moves travel together, so a phone can put them on a second line.
+  const meta = el('span', 'ps-meta')
   const diffBadge = el('span', 'ps-diff')
   const movesLabel = el('span', 'ps-moves')
-  status.append(levelLabel, diffBadge, movesLabel)
+  meta.append(diffBadge, movesLabel)
+  status.append(levelLabel, meta)
   overlay.append(status)
 
   const actions = el('div', 'ps-actions')

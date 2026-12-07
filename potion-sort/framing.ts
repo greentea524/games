@@ -2,7 +2,7 @@
  * Responsive 3D layout and camera framing for Potion Sort (#190).
  *
  * Pure arithmetic with zero `three` or DOM imports so `framing_test.ts` can
- * hold all flask counts (5–11) across portrait phone, tablet, and desktop
+ * hold all flask counts (5–12) across portrait phone, tablet, and desktop
  * viewports under `tsx`.
  */
 
@@ -20,6 +20,18 @@ export const FOV = 42
 
 /** Screen margins in CSS pixels reserved for the HUD toggle/bars and bottom hint. */
 export const CLEAR = { top: 116, bottom: 96, side: 18 }
+
+/**
+ * The margins at a screen `width`, in step with `style.css`. Below 640px the
+ * mode toggle drops to a third row, ending at 122px; below 480px the level
+ * label takes two lines and pushes the rows under it down to 140px (#199).
+ * Each top is that bottom plus 8.
+ */
+export function clearFor(width: number): typeof CLEAR {
+  if (width < 480) return { ...CLEAR, top: 148 }
+  if (width < 640) return { ...CLEAR, top: 130 }
+  return CLEAR
+}
 
 export interface Vec3 {
   readonly x: number
@@ -172,7 +184,7 @@ export function project(
 export function screenRoom(
   width: number,
   height: number,
-  clear = CLEAR,
+  clear = clearFor(width),
 ): { left: number; right: number; bottom: number; top: number } {
   return {
     left: -1 + (2 * clear.side) / width,
@@ -188,7 +200,7 @@ export function fits(
   distance: number,
   width: number,
   height: number,
-  clear = CLEAR,
+  clear = clearFor(width),
 ): boolean {
   const aspect = width / height
   const target = lookAtTarget(count, aspect)
@@ -211,7 +223,7 @@ export function fitDistance(
   count: number,
   width: number,
   height: number,
-  clear = CLEAR,
+  clear = clearFor(width),
 ): number {
   let near = 1
   let far = 200

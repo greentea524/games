@@ -957,6 +957,32 @@ box. And every screenshot taken for #155 to #163 was clipped to that box, on
 a desktop viewport. Screenshot the page at phone size, bezel included, before
 calling a layout done.
 
+**Potion Sort's levels 16–100 are generated, and levels 1–15 must not
+change (#199).** `potion-sort/scripts/generate_levels.ts` deals each board
+from a seed by level number, to a plan of name, tier, colors and empty flasks,
+and writes them between the markers in `levels.ts`; `--check` fails if the
+file is not what it would write. `puzzle_test.ts` checks every level again
+without trusting the script. The tier bands in `TIER_BANDS` have gaps between
+them, and each chapter is harder on average than the last. Levels 1–15 are
+the 15-level campaign as it shipped. A save keyed to that campaign carries
+over because its `levelsKey` is a prefix of today's (`savedCampaignLength`).
+The game's save and the hub's badge both read it through `reviveProgress`, so
+they agree. `progress_test.ts` pins the old key by hash. A check rebuilt from
+today's levels would agree with itself whatever they became.
+
+Going to 100 levels found two things wrong in the phone layout, and neither
+could be fixed by renaming levels:
+
+- **The label ran under ← Games.** `Level 15/100 · Philosopher` already
+  touched it, and Level 15 cannot be renamed without breaking those saves.
+  Below 480px the label has its own line, and tier and moves go under it. The
+  framing's top margin follows the same breakpoints through `clearFor`.
+- **The front row took taps meant for the back row.** Each flask's tap
+  cylinder is 1.15 times its rim. On every two-row board, from 6 flasks, the
+  middle of a back row's outer flask went to the front flask beside it. A tap
+  now tries the glass first, then the wider cylinder. No check had tapped a
+  back-row flask before.
+
 **Make a check prove it can fail.** Several checks in this repo passed for the
 wrong reason when first written — asserting a fall speed was capped, against a
 player standing still on the ground. Where the defect is known, reintroduce it

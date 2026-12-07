@@ -7,7 +7,8 @@
 // Kept out of App.tsx because the interesting part is not the rendering, it is
 // deciding what "progress" means per game, and that is worth testing.
 import { COURSE_KEY } from '../minigolf/holes'
-import { LEVELS, LEVELS_KEY } from '../potion-sort/levels'
+import { LEVELS } from '../potion-sort/levels'
+import { reviveProgress } from '../potion-sort/progress'
 import { SCORE_UNIT } from '../voxel-digger/dig'
 import { loadTubeSave } from '../tube-runner/save'
 import { loadSave } from './storage'
@@ -214,12 +215,15 @@ function voxelDiggerStatus(): GameStatus {
   return { completed: true, progress: `Best ${best}` }
 }
 
-/** Potion Sort: level progress out of the 15-level campaign, guarded by `LEVELS_KEY`. */
+/**
+ * Potion Sort: level progress out of the campaign. A save from the 15-level
+ * campaign before #199 reads as progress through this one, as it does in the
+ * game, through the same `reviveProgress`.
+ */
 function potionSortStatus(): GameStatus {
   const d = readPayload('potion_sort_save')
-  if (!d || d.levelsKey !== LEVELS_KEY) return NONE
-  const completed = d.completed === true
-  const reached = typeof d.reached === 'number' ? d.reached : 0
+  if (!d) return NONE
+  const { reached, completed } = reviveProgress(d)
   if (!completed && reached <= 0) return NONE
   return {
     completed,

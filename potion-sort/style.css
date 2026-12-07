@@ -21,6 +21,12 @@
   font-weight: 600;
 }
 
+.ps-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
 .ps-diff {
   padding: 2px 7px;
   border-radius: 999px;
@@ -331,5 +337,27 @@
   .ps-panel,
   .ps-help {
     backdrop-filter: none;
+  }
+}
+
+/* At 100 levels the label no longer fits beside the way back on a phone:
+   "Level 15/100 · Philosopher" touches it, and "Level 100/100 · Magnum Opus"
+   runs 32px under it (#199). Below 480px the label takes a line of its own,
+   the tier and moves go under it, and the rows below step down to match. */
+@media (max-width: 479px) {
+  .ps-status {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 3px;
+    border-radius: 16px;
+  }
+
+  .ps-help-btn,
+  .ps-actions {
+    top: 70px;
+  }
+
+  .ps-mode-toggle {
+    top: 108px;
   }
 }

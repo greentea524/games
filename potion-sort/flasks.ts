@@ -6,35 +6,10 @@
  */
 import * as THREE from 'three'
 import { FLASK_HEIGHT, FLASK_RADIUS, FLASK_RIM_RADIUS } from './framing'
+import { POTION_PALETTE, type PaletteEntry } from './palette'
 import { FLASK_CAPACITY, POTION_COLORS, type Flask, type PotionColor } from './puzzle'
 
-type PatternKind =
-  | 'bands'
-  | 'diagonal'
-  | 'dots'
-  | 'waves'
-  | 'diamonds'
-  | 'vertical'
-  | 'cross'
-  | 'stars'
-
-interface PaletteEntry {
-  readonly base: string
-  readonly accent: string
-  readonly hex: number
-  readonly pattern: PatternKind
-}
-
-export const POTION_PALETTE: Record<PotionColor, PaletteEntry> = {
-  crimson: { base: '#d93644', accent: '#ffb3ba', hex: 0xd93644, pattern: 'bands' },
-  azure: { base: '#2584f4', accent: '#a8d8ff', hex: 0x2584f4, pattern: 'diagonal' },
-  amber: { base: '#eab324', accent: '#fff4b8', hex: 0xeab324, pattern: 'dots' },
-  emerald: { base: '#20bf55', accent: '#b7f7cc', hex: 0x20bf55, pattern: 'waves' },
-  violet: { base: '#9d4edd', accent: '#e7c6ff', hex: 0x9d4edd, pattern: 'diamonds' },
-  coral: { base: '#f76b35', accent: '#ffd0ba', hex: 0xf76b35, pattern: 'vertical' },
-  teal: { base: '#12b5a6', accent: '#a3f7ed', hex: 0x12b5a6, pattern: 'cross' },
-  rose: { base: '#e84393', accent: '#ffc7e3', hex: 0xe84393, pattern: 'stars' },
-}
+export { POTION_PALETTE }
 
 export const LIQUID_BASE_Y = 0.16
 export const LIQUID_INNER_RADIUS = FLASK_RADIUS * 0.84
@@ -132,6 +107,19 @@ function drawPatternTexture(entry: PaletteEntry): THREE.CanvasTexture {
           ctx.fillRect(cx - 2, cy - 8, 4, 16)
         }
         break
+      case 'chevron':
+        // A tight row of sharp upward points: dense and angular where the
+        // emerald's waves are two gentle curves.
+        ctx.lineWidth = 5
+        ctx.lineJoin = 'miter'
+        ctx.beginPath()
+        for (let x = 0; x <= size; x += 8) {
+          const y = x % 16 === 0 ? 42 : 22
+          if (x === 0) ctx.moveTo(x, y)
+          else ctx.lineTo(x, y)
+        }
+        ctx.stroke()
+        break
     }
   }
   const tex = new THREE.CanvasTexture(canvas)
@@ -152,6 +140,7 @@ export interface FlaskAssets {
   readonly corkGeo: THREE.CylinderGeometry
   readonly ringGeo: THREE.RingGeometry
   readonly hitGeo: THREE.CylinderGeometry
+  readonly glassHitGeo: THREE.CylinderGeometry
   readonly glassMat: THREE.MeshPhongMaterial
   readonly glassRimMat: THREE.MeshPhongMaterial
   readonly glintMat: THREE.MeshBasicMaterial
@@ -231,6 +220,17 @@ export function createFlaskAssets(): FlaskAssets {
   )
   hitGeo.translate(0, (FLASK_HEIGHT + 0.35) / 2, 0)
 
+  // The glass itself, rim to base. A tap is matched against this first, so a
+  // back-row flask showing beside a front one is not taken by the front
+  // one's wider `hitGeo` (#199). `hitGeo` still catches a near miss.
+  const glassHitGeo = new THREE.CylinderGeometry(
+    FLASK_RIM_RADIUS,
+    FLASK_RIM_RADIUS,
+    FLASK_HEIGHT,
+    16,
+  )
+  glassHitGeo.translate(0, FLASK_HEIGHT / 2, 0)
+
   const glassMat = new THREE.MeshPhongMaterial({
     color: 0xdceeff,
     transparent: true,
@@ -299,6 +299,7 @@ export function createFlaskAssets(): FlaskAssets {
     corkGeo,
     ringGeo,
     hitGeo,
+    glassHitGeo,
     glassMat,
     glassRimMat,
     glintMat,
@@ -321,6 +322,7 @@ export function createFlaskAssets(): FlaskAssets {
       corkGeo.dispose()
       ringGeo.dispose()
       hitGeo.dispose()
+      glassHitGeo.dispose()
       glassMat.dispose()
       glassRimMat.dispose()
       glintMat.dispose()
@@ -344,6 +346,8 @@ export interface FlaskRig {
   readonly group: THREE.Group
   readonly bodyGroup: THREE.Group
   readonly hitMesh: THREE.Mesh
+  /** The glass's own outline, matched before `hitMesh`'s wider one. */
+  readonly glassHitMesh: THREE.Mesh
   readonly selectRing: THREE.Mesh
   readonly focusRing: THREE.Mesh
   readonly hintFromRing: THREE.Mesh
@@ -431,11 +435,16 @@ export function createFlaskRig(index: number, assets: FlaskAssets): FlaskRig {
   hitMesh.userData.flaskIndex = index
   group.add(hitMesh)
 
+  const glassHitMesh = new THREE.Mesh(assets.glassHitGeo, assets.hitMat)
+  glassHitMesh.userData.flaskIndex = index
+  group.add(glassHitMesh)
+
   return {
     index,
     group,
     bodyGroup,
     hitMesh,
+    glassHitMesh,
     selectRing,
     focusRing,
     hintFromRing,

@@ -9,6 +9,7 @@ import {
   type DailyProgress,
 } from './daily'
 import { LEVELS, LEVELS_KEY } from './levels'
+import { reviveProgress } from './progress'
 
 const KEY = 'potion_sort_save'
 const VERSION = 1
@@ -53,28 +54,9 @@ export function loadPotionSave(): PotionSortSave {
     const d = payload as Record<string, unknown>
     const daily = parseDaily(d.daily)
 
-    if (d.levelsKey !== LEVELS_KEY) {
-      return {
-        ...EMPTY,
-        daily,
-      }
-    }
-
-    const rawReached =
-      typeof d.reached === 'number' && Number.isFinite(d.reached)
-        ? Math.floor(d.reached)
-        : 0
-    const reached = Math.max(0, Math.min(LEVELS.length - 1, rawReached))
-    const completed = d.completed === true
-
-    const bestMoves: Record<string, number> = {}
-    if (typeof d.bestMoves === 'object' && d.bestMoves !== null) {
-      for (const [k, v] of Object.entries(d.bestMoves)) {
-        if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
-          bestMoves[k] = Math.floor(v)
-        }
-      }
-    }
+    // Read against today's campaign, carrying over a shorter one it begins
+    // with (#199). Written back under today's key on the next clear.
+    const { reached, completed, bestMoves } = reviveProgress(d)
 
     return {
       reached,

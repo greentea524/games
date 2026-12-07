@@ -86,6 +86,8 @@ export interface PotionSortGame {
   dailyDate(): string
   dailyLabel(): string
   level(): number
+  /** How many levels the campaign has, so a check need not know. */
+  levelCount(): number
   levelName(): string
   levelDifficulty(): Difficulty
   state(): PuzzleState
@@ -116,6 +118,8 @@ export interface PotionSortGame {
   pickAtClientPoint(clientX: number, clientY: number): number | null
   flaskScreenPos(index: number): { x: number; y: number } | null
   flaskBoundsOnScreen(): boolean
+  /** The highest point any flask reaches, lifted, in CSS px from the top. */
+  flaskTopOnScreen(): number
   onChange(listener: () => void): () => void
   dispose(): void
 }
@@ -747,6 +751,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     dailyDate: () => activeDaily?.date ?? localDateKey(),
     dailyLabel: () => activeDaily?.label ?? '',
     level: () => levelIdx,
+    levelCount: () => LEVELS.length,
     levelName: () => LEVELS[levelIdx].name,
     levelDifficulty: () => LEVELS[levelIdx].difficulty,
     state: () => puzzleState,
@@ -864,10 +869,21 @@ export function createGame(parent: HTMLElement): PotionSortGame {
       pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1
       pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1
       raycaster.setFromCamera(pointerNdc, camera)
-      const hits = raycaster.intersectObjects(
-        rigs.map((r) => r.hitMesh),
+      // The glass under the finger first, nearest wins; only a tap that
+      // touches no glass falls back to the wider outlines. Taking the nearest
+      // wide outline alone let a front flask take taps on the back flask
+      // showing beside it, on every two-row board (#199).
+      const glassHits = raycaster.intersectObjects(
+        rigs.map((r) => r.glassHitMesh),
         false,
       )
+      const hits =
+        glassHits.length > 0
+          ? glassHits
+          : raycaster.intersectObjects(
+              rigs.map((r) => r.hitMesh),
+              false,
+            )
       if (hits.length === 0) return null
       const idx = hits[0].object.userData.flaskIndex
       return typeof idx === 'number' ? idx : null
@@ -885,6 +901,22 @@ export function createGame(parent: HTMLElement): PotionSortGame {
         x: ((p.x + 1) / 2) * width,
         y: ((1 - p.y) / 2) * height,
       }
+    },
+    flaskTopOnScreen(): number {
+      camera.updateMatrixWorld()
+      const { height } = stage.size()
+      const v = new THREE.Vector3()
+      let top = Infinity
+      for (const slot of slots) {
+        for (const dx of [-FLASK_RIM_RADIUS, FLASK_RIM_RADIUS]) {
+          for (const dz of [-FLASK_RIM_RADIUS, FLASK_RIM_RADIUS]) {
+            v.set(slot.x + dx, slot.y + FLASK_HEIGHT + FLASK_LIFT, slot.z + dz)
+            v.project(camera)
+            top = Math.min(top, ((1 - v.y) / 2) * height)
+          }
+        }
+      }
+      return top
     },
     flaskBoundsOnScreen(): boolean {
       camera.updateMatrixWorld()

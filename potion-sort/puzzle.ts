@@ -19,6 +19,7 @@ export const POTION_COLORS = [
   'coral',
   'teal',
   'rose',
+  'indigo',
 ] as const
 
 export type PotionColor = (typeof POTION_COLORS)[number]
@@ -259,6 +260,75 @@ export function validateLayout(
     }
   }
   return null
+}
+
+// --- Duplicate boards (#199) ------------------------------------------------
+
+/**
+ * A summary two boards share if they are the same puzzle. Each flask is
+ * written by the order its colours first appear (`RRBY` and `BBGR` are both
+ * `0012`), and the flasks are sorted. Boards with different shapes are
+ * different puzzles; boards with the same shape need `sameBoard`.
+ */
+export function boardShape(flasks: readonly Flask[]): string {
+  return flasks
+    .map((flask) => {
+      const seen = new Map<PotionColor, number>()
+      return flask
+        .map((c) => {
+          if (!seen.has(c)) seen.set(c, seen.size)
+          return seen.get(c)
+        })
+        .join('')
+    })
+    .sort()
+    .join('|')
+}
+
+/**
+ * True when `b` is `a` with its flasks reordered and its colours renamed: the
+ * same puzzle to a player, whatever it looks like.
+ */
+export function sameBoard(a: readonly Flask[], b: readonly Flask[]): boolean {
+  if (a.length !== b.length) return false
+  const used = new Array<boolean>(b.length).fill(false)
+  const forward = new Map<PotionColor, PotionColor>()
+  const backward = new Map<PotionColor, PotionColor>()
+
+  const match = (i: number): boolean => {
+    if (i === a.length) return true
+    const src = a[i]
+    for (let j = 0; j < b.length; j++) {
+      const dst = b[j]
+      if (used[j] || dst.length !== src.length) continue
+      const added: PotionColor[] = []
+      let fits = true
+      for (let k = 0; k < src.length && fits; k++) {
+        const mapped = forward.get(src[k])
+        if (mapped === undefined) {
+          if (backward.has(dst[k])) fits = false
+          else {
+            forward.set(src[k], dst[k])
+            backward.set(dst[k], src[k])
+            added.push(src[k])
+          }
+        } else if (mapped !== dst[k]) {
+          fits = false
+        }
+      }
+      if (fits) {
+        used[j] = true
+        if (match(i + 1)) return true
+        used[j] = false
+      }
+      for (const c of added) {
+        backward.delete(forward.get(c)!)
+        forward.delete(c)
+      }
+    }
+    return false
+  }
+  return match(0)
 }
 
 // --- Bounded weighted A* solvability solver ---------------------------------
@@ -513,6 +583,25 @@ export function getHint(
 // --- Objective puzzle difficulty scoring (#196) -----------------------------
 
 export type Difficulty = 'easy' | 'medium' | 'hard'
+
+export interface TierBand {
+  readonly min: number
+  readonly max: number
+  readonly minDeadlock: number
+  readonly maxDeadlock: number
+}
+
+/**
+ * The `evaluateDifficulty` score and deadlock rate each tier must land in
+ * (#196, #199). The bands leave gaps between them, so no level's tier is a
+ * matter of a point or two: an easy level sits at least 8 below any medium,
+ * and a medium 15 below any hard.
+ */
+export const TIER_BANDS: Readonly<Record<Difficulty, TierBand>> = {
+  easy: { min: 0, max: 36, minDeadlock: 0, maxDeadlock: 0.1 },
+  medium: { min: 44, max: 85, minDeadlock: 0, maxDeadlock: 1 },
+  hard: { min: 100, max: Infinity, minDeadlock: 0.8, maxDeadlock: 1 },
+}
 
 export interface DifficultyMetrics {
   readonly colors: number
