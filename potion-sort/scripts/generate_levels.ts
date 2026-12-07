@@ -332,7 +332,11 @@ const END = '  // END GENERATED LEVELS'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const target = path.join(here, '..', 'levels.ts')
-const source = fs.readFileSync(target, 'utf8')
+// A Windows checkout with core.autocrlf has this file in CRLF. Work in LF and
+// write the file back in the ending it came in, so --check compares content.
+const raw = fs.readFileSync(target, 'utf8')
+const eol = raw.includes('\r\n') ? '\r\n' : '\n'
+const source = raw.replace(/\r\n/g, '\n')
 const start = source.indexOf(BEGIN)
 const stop = source.indexOf(END)
 if (start < 0 || stop < start) throw new Error('levels.ts has lost its generated-level markers')
@@ -347,7 +351,7 @@ if (process.argv.includes('--check')) {
   }
   console.log('\nlevels.ts matches the generator')
 } else {
-  fs.writeFileSync(target, next)
+  fs.writeFileSync(target, next.replace(/\n/g, eol))
   console.log(`\nwrote ${found_count(body)} levels to ${path.relative(process.cwd(), target)}`)
 }
 
