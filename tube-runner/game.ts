@@ -60,6 +60,19 @@ import {
 } from './course'
 import { OUTLINE } from './constants'
 import { loadTubeSave, recordRun } from './save'
+import { createScenery } from './scenery'
+import {
+  HAZARD_COLOUR,
+  MARK_COLOUR,
+  WALL_LUMA,
+  ZONES,
+  zoneDeck,
+  zoneIndexAt,
+  zoneKerb,
+  zoneTransitionAt,
+  zoneWall,
+  type Rgb,
+} from './zones'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 import type { Screen } from './hud'
 import { playBest, playBlip, playCoin, playCrash, playJump, ensureCtx } from './audio'
@@ -105,11 +118,6 @@ import { prefersReducedMotion } from '../shared/motion'
 const AMBIENT = 0.45
 const KEY = 0.9
 const FILL = 0.34
-const WALL_LUMA = 0.24
-const DECK_LUMA = 0.3
-const KERB_LUMA = 0.14
-const MARK_LUMA = 0.52
-const HURDLE_LUMA = 0.5
 
 /** Where the fog starts and ends, in units ahead of the camera. */
 const FOG_NEAR = 4
@@ -336,53 +344,46 @@ export function createGame(
   scene.add(lamp)
 
   /**
-   * Surface colours: a hue per surface, normalised to the luminance above.
+   * The zone table's colours, and the two fixed ones.
    *
-   * Hue is decoration; the luminance ordering is the information and has to
-   * survive whatever hues are chosen.
+   * A zone changes the wall, the deck and the kerb. The lane dashes and the
+   * hazard red are built from constants and are never assigned a zone colour:
+   * the marking is information, and the hazard is the thing a run is read by.
+   * The table itself lives in `zones.ts`, where the tests can measure it.
    */
-  function surfaceColour(kind: 'wall' | 'deck' | 'kerb' | 'mark' | 'hurdle'): THREE.Color {
-    const luma =
-      kind === 'wall'
-        ? WALL_LUMA
-        : kind === 'deck'
-          ? DECK_LUMA
-          : kind === 'kerb'
-            ? KERB_LUMA
-            : kind === 'hurdle'
-              ? HURDLE_LUMA
-              : MARK_LUMA
-    const hue = kind === 'mark' ? 0.09 : kind === 'deck' ? 0.58 : kind === 'hurdle' ? 0.02 : 0.56
-    const c = new THREE.Color().setHSL(hue, kind === 'hurdle' ? 0.82 : 0.45, 0.55)
-    const l = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b
-    return c.multiplyScalar(luma / Math.max(l, 1e-4))
-  }
+  const threeColour = (c: Rgb): THREE.Color => new THREE.Color(c.r, c.g, c.b)
+  const wallColours = ZONES.map((zone) => threeColour(zoneWall(zone)))
+  const deckColours = ZONES.map((zone) => threeColour(zoneDeck(zone)))
+  const kerbColours = ZONES.map((zone) => threeColour(zoneKerb(zone)))
+  const hazardColour = threeColour(HAZARD_COLOUR)
+  const markColour = threeColour(MARK_COLOUR)
 
   // The fog is the wall's own colour, dimmed — see `FOG_LUMA`.
-  const fogColour = surfaceColour('wall').multiplyScalar(FOG_LUMA / WALL_LUMA)
+  const fogColour = wallColours[0].clone().multiplyScalar(FOG_LUMA / WALL_LUMA)
+  const fog = new THREE.Fog(fogColour, FOG_NEAR, FOG_FAR)
   scene.background = fogColour
-  scene.fog = new THREE.Fog(fogColour, FOG_NEAR, FOG_FAR)
+  scene.fog = fog
   stage.renderer.setClearColor(fogColour, 1)
 
   // --------------------------------------------------------------- material
 
   const wallMaterial = new THREE.MeshLambertMaterial({
-    color: surfaceColour('wall'),
+    color: wallColours[0],
     side: THREE.BackSide,
     // Smooth: 32 flat facets read as wedges radiating from the vanishing
     // point, which is more polygonal than the wall it draws.
     flatShading: false,
   })
   const deckMaterial = new THREE.MeshLambertMaterial({
-    color: surfaceColour('deck'),
+    color: deckColours[0],
     flatShading: true,
   })
   const kerbMaterial = new THREE.MeshLambertMaterial({
-    color: surfaceColour('kerb'),
+    color: kerbColours[0],
     flatShading: true,
   })
   const hurdleMaterial = new THREE.MeshLambertMaterial({
-    color: surfaceColour('hurdle'),
+    color: hazardColour,
     flatShading: true,
   })
   const hurdleOutline = new THREE.LineBasicMaterial({ color: OUTLINE })
@@ -390,6 +391,48 @@ export function createGame(
   const bandMaterial = new THREE.MeshBasicMaterial({ color: 0xf2e6c8 })
   /** The fork's gap: the pit's unlit near-black, so a hole does not catch the key. */
   const forkGapMaterial = new THREE.MeshBasicMaterial({ color: 0x05090e })
+
+  /**
+   * Paints the tunnel for a zone, with the crossfade's `t` toward the next.
+   *
+   * Only the wall, the deck, the kerb and the fog move. The dashes and the
+   * hazards are deliberately absent: a zone may change the place, never what
+   * the run is read by. The fog is recomputed from the mixed wall colour at
+   * the same ratio the road's first fog used, so the far end always belongs to
+   * the wall around it.
+   */
+  let appliedZone = -1
+  let appliedT = -1
+  const mixedWall = new THREE.Color()
+  const mixedDeck = new THREE.Color()
+  const mixedKerb = new THREE.Color()
+  const mixedFog = new THREE.Color()
+
+  function applyZone(index: number, t: number): void {
+    if (index === appliedZone && Math.abs(t - appliedT) < 1e-4) return
+    appliedZone = index
+    appliedT = t
+    const next = (index + 1) % ZONES.length
+    mixedWall.copy(wallColours[index]).lerp(wallColours[next], t)
+    mixedDeck.copy(deckColours[index]).lerp(deckColours[next], t)
+    mixedKerb.copy(kerbColours[index]).lerp(kerbColours[next], t)
+    wallMaterial.color.copy(mixedWall)
+    deckMaterial.color.copy(mixedDeck)
+    kerbMaterial.color.copy(mixedKerb)
+    mixedFog.copy(mixedWall).multiplyScalar(FOG_LUMA / WALL_LUMA)
+    fog.color.copy(mixedFog)
+    scene.background = mixedFog
+    stage.renderer.setClearColor(mixedFog, 1)
+  }
+
+  applyZone(0, 0)
+
+  /**
+   * The wall scenery, pooled and placed along the course's own path. It only
+   * reads the player's distance; the zone at each prop's `s` decides what it
+   * is, so the next place's structures arrive as the road reaches them.
+   */
+  const scenery = createScenery(scene, (s) => course.poseAt(s))
 
   /** The saved best: a band across the deck, under the hole planes. */
   const bestLine = new THREE.Mesh(
@@ -563,7 +606,7 @@ export function createGame(
 
   function markMaterial(texture: THREE.Texture): THREE.MeshLambertMaterial {
     return new THREE.MeshLambertMaterial({
-      color: surfaceColour('mark'),
+      color: markColour,
       map: texture,
       // Hard-edged dashes: discard the gaps instead of blending them, so the
       // road shows through without the sorting a transparent material needs.
@@ -1305,6 +1348,8 @@ export function createGame(
     slideQueued = false
     lastRecord = false
     bestPassed = false
+    applyZone(0, 0)
+    scenery.reset()
   }
 
   function showTitle() {
@@ -1455,6 +1500,12 @@ export function createGame(
       player.s += drift
       runPhase += speedAt(0) * CADENCE * dt * 0.45
     }
+
+    // The palette follows the runner's own place on the road, including the
+    // title's slow drift. A respawn can take them back into the previous zone,
+    // and the wall follows them: the world is where they are, not the score.
+    applyZone(zoneIndexAt(player.s), zoneTransitionAt(player.s))
+    scenery.update(player.s)
 
     // The chunks and the obstacles follow the player; the collision is then
     // tested against what is actually in front of them, not a second copy of

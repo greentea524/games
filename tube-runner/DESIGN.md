@@ -1,4 +1,7 @@
-# Tube Runner — Course Repurpose (draft)
+# Deck Runner — Course Repurpose (draft)
+
+> Renamed from Tube Runner. The folder, URL and save key keep the original
+> `tube-runner` slug, so existing best distances survive the name change.
 
 Status: **milestones 1–8 built**. The straight deck, the jump over a hurdle,
 the bends with their gate, the lanes with tap and swipe controls and the

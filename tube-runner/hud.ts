@@ -1,4 +1,4 @@
-// Tube Runner's HUD (#111, #120, #189), as DOM over the canvas.
+// Deck Runner's HUD (#111, #120, #189), as DOM over the canvas.
 //
 // The score is distance. The best is distance too, under save version 2; a v1
 // best counted rings and is not shown. The saved best carries its own coin
@@ -12,6 +12,14 @@
 // tint and a chime, keyed off the game's crossing callback.
 import { LIVES, type CrashCause, type TubeGame } from './game'
 import { TRACKS, type TrackId } from './course'
+import { ZONES, ZONE_LENGTH, zoneAt, zoneIndexAt } from './zones'
+
+/** One full five-place route, in metres. */
+const ROUTE_LENGTH = ZONES.length * ZONE_LENGTH
+
+/** Where a distance sits on the route, as a CSS percentage. */
+const routePercent = (distance: number): string =>
+  `${(Math.min(distance, ROUTE_LENGTH) / ROUTE_LENGTH) * 100}%`
 
 export type Screen = 'title' | 'run' | 'over'
 
@@ -58,6 +66,14 @@ const CAUSE_HINT: Partial<Record<CrashCause, string>> = {
 
 /** "1 coin" / "3 coins", for the best haul and the run's total. */
 const coinsLabel = (count: number): string => `${count} coin${count === 1 ? '' : 's'}`
+
+/** One coloured segment per place, for the route strip and the map. */
+const zoneSegments = (className: string): HTMLSpanElement[] =>
+  ZONES.map((zone) => {
+    const segment = el('span', className)
+    segment.style.background = zone.map
+    return segment
+  })
 
 export function createHud(game: TubeGame, hooks: HudHooks): void {
   const overlay = game.stage.overlay
@@ -107,6 +123,37 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   lives.append(...pips)
   overlay.append(lives)
 
+  // The route strip, under the lives: the five places as one journey, with
+  // the run's marker and the saved best's tick. It is a progressbar rather
+  // than decoration, so the place and the distance are also spoken. The
+  // marker clamps at the end of the route: after Deep Orbit the road loops,
+  // and the strip is the shape of the journey, not an odometer.
+  const route = el('div', 'tr-route')
+  route.setAttribute('role', 'progressbar')
+  route.setAttribute('aria-label', 'Route')
+  route.setAttribute('aria-valuemin', '0')
+  route.setAttribute('aria-valuemax', String(ROUTE_LENGTH))
+  const routeTrack = el('div', 'tr-route-track')
+  routeTrack.setAttribute('aria-hidden', 'true')
+  const routeMarker = el('span', 'tr-route-marker')
+  const routeBest = el('span', 'tr-route-best')
+  routeTrack.append(...zoneSegments('tr-route-segment'), routeBest, routeMarker)
+  const routeText = el('div', 'tr-route-text')
+  const routeZone = el('span', 'tr-route-zone')
+  const routeNext = el('span', 'tr-route-next')
+  routeText.append(routeZone, routeNext)
+  route.append(routeTrack, routeText)
+  overlay.append(route)
+
+  // Announced once when a run reaches a new place. Polite rather than
+  // assertive: the road ahead is the emergency, the name of the place is not.
+  const banner = el('div', 'tr-zone-banner')
+  banner.setAttribute('role', 'status')
+  const bannerName = el('span', 'tr-zone-name')
+  const bannerPlace = el('span', 'tr-zone-place')
+  banner.append(bannerName, bannerPlace)
+  overlay.append(banner)
+
   const panel = el('div', 'tr-panel')
   const panelTitle = el('h1', 'tr-panel-title')
   const panelBody = el('p', 'tr-panel-body')
@@ -138,7 +185,29 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     return { id: track.id, button }
   })
 
-  panel.append(panelTitle, panelBody, panelHint, tracks, panelBtn)
+  // The journey map on the title and over panels. The run's marker is shown
+  // on the over panel; the best is a tick on both. The labels are the five
+  // places with their thresholds, so the map says what lies past the next
+  // boundary rather than only how far the run got.
+  const map = el('div', 'tr-map')
+  const mapTrack = el('div', 'tr-map-track')
+  mapTrack.setAttribute('aria-hidden', 'true')
+  const mapMarker = el('span', 'tr-map-marker')
+  const mapBest = el('span', 'tr-map-best')
+  mapTrack.append(...zoneSegments('tr-map-segment'), mapBest, mapMarker)
+  const mapLabels = el('div', 'tr-map-labels')
+  mapLabels.setAttribute('aria-hidden', 'true')
+  for (const [i, zone] of ZONES.entries()) {
+    const label = el('span', 'tr-map-label')
+    const name = el('span', 'tr-map-name', zone.name)
+    const start = el('span', 'tr-map-start', `${i * ZONE_LENGTH} m`)
+    label.append(name, start)
+    mapLabels.append(label)
+  }
+  const mapNote = el('p', 'tr-map-note')
+  map.append(mapTrack, mapLabels, mapNote)
+
+  panel.append(panelTitle, panelBody, map, panelHint, tracks, panelBtn)
   overlay.append(panel)
 
   const hint = el(
@@ -149,6 +218,8 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   overlay.append(hint)
 
   let flashTimer = 0
+  let bannerTimer = 0
+  let shownZone = -1
   // The game fires this at the crossing, so the flash does not wait for the
   // 120 ms refresh or need a transition flag. The label shares the pill's
   // class rather than being wired separately.
@@ -168,11 +239,15 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
 
   function refresh() {
     const screen = game.screen()
+    const travelled = game.distance()
+    const bestDistance = game.best()
+    const place = zoneAt(travelled)
+    const placeIndex = zoneIndexAt(travelled)
     sound.textContent = hooks.muted() ? '♪ off' : '♪ on'
     sound.setAttribute('aria-pressed', String(hooks.muted()))
 
     score.hidden = screen !== 'run'
-    distance.textContent = `${Math.floor(game.distance())} m`
+    distance.textContent = `${Math.floor(travelled)} m`
     const left = game.lives()
     lives.hidden = screen !== 'run'
     pips.forEach((pip, i) => pip.classList.toggle('spent', i >= left))
@@ -180,9 +255,9 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     // relabelled that often chatters at a screen reader.
     const label = `${left} of ${LIVES} lives left`
     if (lives.getAttribute('aria-label') !== label) lives.setAttribute('aria-label', label)
-    const showBest = screen === 'run' && game.best() > 0
+    const showBest = screen === 'run' && bestDistance > 0
     bestLabel.hidden = !showBest
-    bestLabel.textContent = showBest ? `best ${game.best()} m` : ''
+    bestLabel.textContent = showBest ? `best ${bestDistance} m` : ''
     const taken = game.coins()
     coins.hidden = screen !== 'run'
     coinCount.textContent = String(taken)
@@ -192,7 +267,58 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     }
     // Until the first arch at 86: the hint has to survive long enough to
     // teach the slide, as it survived to teach the gate at 30.
-    hint.hidden = screen !== 'run' || game.distance() > 90
+    hint.hidden = screen !== 'run' || travelled > 90
+
+    // The route only exists while a run does. Its marker is the run's own
+    // furthest metre, and the saved best is the same kind of tick as on the
+    // map, so a player can see a record coming before the flash.
+    route.hidden = screen !== 'run'
+    if (screen === 'run') {
+      routeMarker.style.left = routePercent(travelled)
+      routeBest.hidden = bestDistance <= 0
+      routeBest.style.left = routePercent(bestDistance)
+      routeZone.textContent = place.name
+      const next = ZONES[(placeIndex + 1) % ZONES.length]
+      routeNext.textContent =
+        travelled >= ROUTE_LENGTH
+          ? 'the route loops'
+          : `next ${next.name} · ${(placeIndex + 1) * ZONE_LENGTH} m`
+      route.setAttribute('aria-valuenow', String(Math.floor(Math.min(travelled, ROUTE_LENGTH))))
+      route.setAttribute('aria-valuetext', `${place.name}, ${Math.floor(travelled)} metres`)
+
+      // The banner follows the furthest place the run has reached, so a
+      // respawn back down the deck does not announce the previous zone again.
+      if (placeIndex !== shownZone) {
+        shownZone = placeIndex
+        bannerName.textContent = ZONES[placeIndex].name
+        bannerPlace.textContent = `Zone ${placeIndex + 1} of ${ZONES.length}`
+        banner.classList.remove('on')
+        void banner.offsetWidth
+        banner.classList.add('on')
+        window.clearTimeout(bannerTimer)
+        bannerTimer = window.setTimeout(() => banner.classList.remove('on'), 2200)
+      }
+    } else {
+      banner.classList.remove('on')
+    }
+
+    // The title and over panels carry the whole journey. The over panel adds
+    // the marker at the distance the run reached; the title has no marker,
+    // because no run is being shown.
+    if (screen !== 'run') {
+      mapBest.hidden = bestDistance <= 0
+      mapBest.style.left = routePercent(bestDistance)
+      mapMarker.hidden = screen !== 'over'
+      if (screen === 'over') {
+        mapMarker.style.left = routePercent(travelled)
+        mapNote.textContent = `${Math.floor(travelled)} m · ${place.name}${bestDistance > 0 ? ` · best ${bestDistance} m` : ''}`
+      } else {
+        mapNote.textContent =
+          bestDistance > 0
+            ? `Five places, every ${ZONE_LENGTH} m. The amber tick is this track's best.`
+            : `Five places, every ${ZONE_LENGTH} m.`
+      }
+    }
 
     panel.hidden = screen === 'run'
     const track = game.track()
@@ -200,10 +326,10 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
       button.setAttribute('aria-pressed', String(id === track))
     }
     if (screen === 'title') {
-      panelTitle.textContent = 'Tube Runner'
+      panelTitle.textContent = 'Deck Runner'
       const best =
         game.runs() > 0
-          ? ` Best ${game.best()} m · best haul ${coinsLabel(game.bestCoins())}.`
+          ? ` Best ${bestDistance} m · best haul ${coinsLabel(game.bestCoins())}.`
           : ''
       panelBody.textContent = `Run the deck. Jump hurdles and pits, slide arches, dodge barrels, take the bends and pick the open fork.${best}`
       // The title is also reached by switching tracks from the over panel;
@@ -215,12 +341,12 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
       const cause = game.cause()
       panelTitle.textContent = cause ? CAUSE_TITLE[cause] : 'Run over'
       const best = game.lastRecord()
-        ? ` A new best! Best ${game.best()} m · best haul ${coinsLabel(game.bestCoins())}.`
-        : game.best() > 0
-          ? ` Best ${game.best()} m · best haul ${coinsLabel(game.bestCoins())}.`
+        ? ` A new best! Best ${bestDistance} m · best haul ${coinsLabel(game.bestCoins())}.`
+        : bestDistance > 0
+          ? ` Best ${bestDistance} m · best haul ${coinsLabel(game.bestCoins())}.`
           : ''
       const took = coinsLabel(game.coins())
-      panelBody.textContent = `You ran ${Math.floor(game.distance())} m and took ${took}.${best}`
+      panelBody.textContent = `You ran ${Math.floor(travelled)} m and took ${took}.${best}`
       const advice = cause ? CAUSE_HINT[cause] : undefined
       panelHint.hidden = !advice
       panelHint.textContent = advice ?? ''

@@ -1,4 +1,4 @@
-/* Tube Runner's HUD. Real DOM over the canvas — see tube-runner/hud.ts. */
+/* Deck Runner's HUD. Real DOM over the canvas — see tube-runner/hud.ts. */
 
 /* The tunnel fills the frame and its corners are the part of it with the
    least to say. A vignette pulls the eye to the road without touching the
@@ -108,6 +108,115 @@
 .tr-pip.spent {
   background: rgba(206, 224, 245, 0.18);
   box-shadow: none;
+}
+
+/* The route strip, under the lives. Five equal places, so a zone boundary is
+   a fixed fifth of the bar and the marker can be placed with one percentage.
+   The bar is wider than the score pill so the last place is not a sliver. */
+.tr-route {
+  position: absolute;
+  top: 74px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: min(86vw, 420px);
+  pointer-events: none;
+}
+.tr-route[hidden] { display: none; }
+.tr-route-track {
+  position: relative;
+  display: flex;
+  gap: 3px;
+  height: 6px;
+}
+.tr-route-segment {
+  flex: 1 1 0;
+  border-radius: 2px;
+  opacity: 0.82;
+}
+.tr-route-marker {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #07111c;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 9px rgba(255, 255, 255, 0.8);
+}
+.tr-route-best {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  border-radius: 1px;
+  background: #ffcf99;
+  transform: translateX(-50%);
+  box-shadow: 0 0 6px rgba(255, 207, 153, 0.8);
+}
+.tr-route-best[hidden] { display: none; }
+.tr-route-text {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.66rem;
+  line-height: 1.2;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+.tr-route-zone {
+  color: #e8eff8;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.tr-route-next {
+  color: #a9bdd4;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The zone name arrives on its own, under the route, with a readable backing:
+   it is over the tunnel's brightest band and must not depend on the wall it
+   happens to be passing. It leaves after a couple of seconds; reduced motion
+   removes the fade but keeps the message. */
+.tr-zone-banner {
+  position: absolute;
+  top: 112px;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 7px 18px 8px;
+  border-radius: 12px;
+  border: 1px solid rgba(206, 224, 245, 0.16);
+  background: rgba(4, 6, 10, 0.62);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -5px);
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+.tr-zone-banner.on {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.tr-zone-name {
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.tr-zone-place {
+  color: #8fa6c0;
+  font-size: 0.6rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
 }
 @keyframes tr-best-hit {
   0% { color: #fff8e8; text-shadow: 0 0 12px rgba(255, 244, 214, 0.95); }
@@ -226,6 +335,80 @@
 }
 .tr-panel-title { margin: 0; font-size: clamp(1.5rem, 6vw, 2.2rem); font-weight: 700; }
 .tr-panel-body { margin: 0 0 4px; color: #8fa6c0; font-size: 0.9rem; }
+
+/* The journey map. The same five places as the route strip, but at panel
+   size and with their thresholds, so the title says what the run is heading
+   into and the over panel says where it stopped. The run's marker is a white
+   disc; the best is a thin amber tick, because the two can be in the same
+   place and a tick over a disc is still readable. */
+.tr-map {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(88vw, 460px);
+  margin: 2px 0 4px;
+}
+.tr-map-track {
+  position: relative;
+  display: flex;
+  gap: 3px;
+  height: 10px;
+}
+.tr-map-segment {
+  flex: 1 1 0;
+  border-radius: 3px;
+  opacity: 0.92;
+}
+.tr-map-marker {
+  position: absolute;
+  top: 50%;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #07111c;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.85);
+}
+.tr-map-marker[hidden] { display: none; }
+.tr-map-best {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  border-radius: 1px;
+  background: #ffcf99;
+  transform: translateX(-50%);
+  box-shadow: 0 0 7px rgba(255, 207, 153, 0.85);
+}
+.tr-map-best[hidden] { display: none; }
+.tr-map-labels { display: flex; gap: 3px; }
+.tr-map-label {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  align-items: flex-start;
+}
+.tr-map-label:last-child { align-items: flex-end; text-align: right; }
+.tr-map-name {
+  color: #b9c9dd;
+  font-size: 0.58rem;
+  line-height: 1.15;
+}
+.tr-map-start {
+  color: #6f849b;
+  font-size: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.tr-map-note {
+  margin: 0;
+  color: #8fa6c0;
+  font-size: 0.72rem;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
 /* The fork's advice, under the result. Amber like the primary button so it
    reads as the way on rather than as more result text; it is held to a
    readable measure on a phone instead of one long line. */
@@ -251,4 +434,7 @@
     border-color: rgba(255, 236, 190, 0.95);
     box-shadow: 0 0 0 2px rgba(255, 236, 190, 0.3);
   }
+  /* The zone name still appears and disappears; it just does not slide or
+     fade in. */
+  .tr-zone-banner { transition: none; }
 }

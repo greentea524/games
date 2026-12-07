@@ -156,7 +156,7 @@ const GAME_SECTIONS: GameSection[] = [
           "Lean the whole board and roll a marble to the goal, past holes that will happily swallow it. Eight boards, drag or arrow keys.",
       },
       {
-        title: "Tube Runner",
+        title: "Deck Runner",
         id: 'tube-runner',
         image: thumbTubeRunner,
         href: `${import.meta.env.BASE_URL}tube-runner/`,

@@ -1,4 +1,4 @@
-// Touch coverage for Tube Runner (#111, #189), on the standalone stage.
+// Touch coverage for Deck Runner (#111, #189), on the standalone stage.
 //
 // Milestone 6 adds the fork: the second period's first bend splits the deck
 // around its middle lane, and the outside branch is the only way through. A
@@ -417,7 +417,7 @@ async function run() {
   check(
     'the title panel names the game',
     await page.evaluate(
-      () => document.querySelector('.tr-panel-title')?.textContent === 'Tube Runner',
+      () => document.querySelector('.tr-panel-title')?.textContent === 'Deck Runner',
     ),
   )
 
@@ -781,7 +781,7 @@ async function run() {
     haulSave.screen === 'title' &&
       haulSave.best === 200 &&
       haulSave.bestCoins === 40 &&
-      haulSave.title === 'Tube Runner' &&
+      haulSave.title === 'Deck Runner' &&
       haulSave.body.includes('Best 200 m · best haul 40 coins.'),
     `best ${haulSave.best} m / haul ${haulSave.bestCoins}, "${haulSave.body}"`,
   )
