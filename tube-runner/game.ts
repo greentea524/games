@@ -1347,14 +1347,31 @@ export function createGame(
     const low = player.slideTime >= SLIDE_DUCK
     const swing = Math.sin(phase) * STRIDE
     // A stride in mid-air reads as floating, so the jump has its own pose:
-    // one knee up, one leg trailing, arms away from the body. A slide is the
-    // same idea low: one leg out, the arms back, the body squashed. Both snap
-    // at take-off and landing, which at this frame rate is a beat, not a
-    // glitch.
-    legLeft.rotation.x = airborne ? 0.85 : low ? 0.95 : swing
-    legRight.rotation.x = airborne ? -0.4 : low ? 0.15 : -swing
-    armLeft.rotation.x = airborne ? -0.75 : low ? 0.55 : -swing * 0.75
-    armRight.rotation.x = airborne ? 0.75 : low ? 0.55 : swing * 0.75
+    // one knee up, one leg trailing, arms away from the body. Both snap at
+    // take-off and landing, which at this frame rate is a beat, not a glitch.
+    //
+    // The slide is the hard one: the body is squashed to half its height, so
+    // a limb still hanging straight down is inside the blob, and two arms
+    // swept the same way read as one bar. Everything about it is built to
+    // survive the squash — the arms drag back past the hips and splay at two
+    // different angles, and the left leg trails out behind and to the side,
+    // so the low silhouette still has three limbs on it.
+    if (low) {
+      legLeft.rotation.set(-0.6, 0, -1.15)
+      legRight.rotation.set(0.7, 0, 0.5)
+      armLeft.rotation.set(-1.25, 0, -0.3)
+      armRight.rotation.set(-0.85, 0, 1.05)
+    } else if (airborne) {
+      legLeft.rotation.set(0.85, 0, 0)
+      legRight.rotation.set(-0.4, 0, 0)
+      armLeft.rotation.set(-0.75, 0, 0)
+      armRight.rotation.set(0.75, 0, 0)
+    } else {
+      legLeft.rotation.set(swing, 0, 0)
+      legRight.rotation.set(-swing, 0, 0)
+      armLeft.rotation.set(-swing * 0.75, 0, 0)
+      armRight.rotation.set(swing * 0.75, 0, 0)
+    }
 
     // The bob is the one part that is decoration: nothing is read from it, so
     // `shared/motion.ts` takes it and leaves the cycle. In the air the figure
