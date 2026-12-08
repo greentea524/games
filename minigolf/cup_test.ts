@@ -55,6 +55,11 @@ function roll(speed: number, offset: number): Run {
   return { holed: holedAt >= 0, lowest, end: { x: p.x - hole.cup.x, z: p.z - hole.cup.z, y: p.y - hole.cup.y }, heading, speedAfter }
 }
 
+/** The old rule, as it was: near enough and slow enough, at the moment it passes. */
+function oldRule(speed: number, offset: number) {
+  return Math.abs(offset) < 0.3 && speed < 2.4
+}
+
 {
   const r = roll(1, 0)
   check('a gentle putt through the middle drops in', r.holed)
@@ -73,12 +78,14 @@ function roll(speed: number, offset: number): Run {
   const speed = 2
   const offset = 0.22
   const r = roll(speed, offset)
+  check('control: the old rule holes a putt that clips the edge', oldRule(speed, offset))
   check('a putt that clips the edge lips out', !r.holed)
   check('and the rim turns it', Math.abs(r.heading) > 0.05, `heading ${(r.heading * 180 / Math.PI).toFixed(1)}°`)
 }
 
 {
   const speed = 3
+  check('control: the old rule lets a firm putt through the middle roll over', !oldRule(speed, 0))
   check('a firm putt through the middle hits the back of the cup and drops', roll(speed, 0).holed)
 }
 
