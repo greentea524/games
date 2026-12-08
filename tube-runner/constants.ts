@@ -17,11 +17,10 @@ export const SAVE_KEY = 'tube_runner_save'
 export const SAVE_VERSION = 3
 
 /**
- * The line drawn around the runner's limbs.
+ * The line drawn around a hurdle's face.
  *
- * Black, and against a black sky that is the point: the runner is lit from
- * straight ahead like everything else, so their limbs meet at edges the light
- * treats identically. Without an outline the figure reads as one blob at the
- * bottom of the frame rather than as something with legs.
+ * Black, and against a black sky that is the point: a flat red rectangle on a
+ * blue deck is a slab until it has an edge, and the light treats both faces
+ * the same.
  */
 export const OUTLINE = 0x000000

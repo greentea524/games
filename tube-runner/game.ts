@@ -206,6 +206,24 @@ const RUNNER_LAMP_DECAY = 1.6
 const RUNNER_COLOUR = 0x9fe8d8
 const RUNNER_GLOW = 0x123028
 
+/**
+ * The kit's shaded parts: shorts, boots, gloves and the helmet band.
+ *
+ * The same mint, a long way down. Its own emissive floor keeps it off black in
+ * the darkest zone, where the suit's tone is all that separates the two.
+ */
+const RUNNER_TRIM = 0x2e6b63
+const RUNNER_TRIM_GLOW = 0x081815
+
+/**
+ * The pack's tone, between the suit and the trim.
+ *
+ * Dark enough to read against a mint back and light enough not to join the
+ * shorts into one dark column down the figure.
+ */
+const RUNNER_KIT = 0x63b3a4
+const RUNNER_KIT_GLOW = 0x0d2420
+
 /** The height the runner is modelled at, before scaling. */
 const RUNNER_MESH_HEIGHT = 0.8
 
@@ -682,8 +700,8 @@ export function createGame(
 
     const front = new THREE.Mesh(new THREE.PlaneGeometry(hi - lo, GATE_HEIGHT), hurdleMaterial)
     front.position.set((lo + hi) / 2, GATE_HEIGHT / 2, 0)
-    // The same dark edge the hurdle and the runner get: a flat red rectangle
-    // on a blue deck is a slab until it has an outline. The pale band near
+    // The same dark edge every hurdle's face gets: a flat red rectangle on a
+    // blue deck is a slab until it has an outline. The pale band near
     // the top is a barrier's reflective strip and breaks the face up at the
     // distance a player first reads it from.
     front.add(new THREE.LineSegments(new THREE.EdgesGeometry(front.geometry), hurdleOutline))
@@ -1188,34 +1206,114 @@ export function createGame(
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
   })
-  const outlineMaterial = new THREE.LineBasicMaterial({ color: OUTLINE })
+  // The kit's shaded parts. The same mint, a long way down, rather than a
+  // second colour: the runner is the only thing on screen with a body to read
+  // and a contrasting kit would read as two.
+  const trimMaterial = new THREE.MeshLambertMaterial({
+    color: RUNNER_TRIM,
+    emissive: RUNNER_TRIM_GLOW,
+    flatShading: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  })
+  // The pack sits between the two: dark enough to read against a mint back,
+  // light enough that the shorts and the pack are not one dark column.
+  const kitMaterial = new THREE.MeshLambertMaterial({
+    color: RUNNER_KIT,
+    emissive: RUNNER_KIT_GLOW,
+    flatShading: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  })
 
-  function limb(w: number, h: number, d: number): THREE.Mesh {
-    const geometry = new THREE.BoxGeometry(w, h, d)
-    const mesh = new THREE.Mesh(geometry, runnerMaterial)
-    mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry), outlineMaterial))
-    return mesh
+  /** One piece of the figure, cut from the suit, its gear, or its trim. */
+  function piece(geometry: THREE.BufferGeometry, material = runnerMaterial): THREE.Mesh {
+    return new THREE.Mesh(geometry, material)
   }
 
-  /** A limb that swings from a joint rather than about its middle. */
-  function joint(at: THREE.Vector3, w: number, h: number, d: number): THREE.Group {
+  /** A limb hung from a joint, so it swings about the shoulder or the hip. */
+  function hinged(at: THREE.Vector3, ...parts: THREE.Object3D[]): THREE.Group {
     const group = new THREE.Group()
     group.position.copy(at)
-    const mesh = limb(w, h, d)
-    mesh.position.y = -h / 2
-    group.add(mesh)
+    group.add(...parts)
     return group
   }
 
-  const torso = limb(0.3, 0.34, 0.2)
-  torso.position.y = 0.42
-  const head = limb(0.21, 0.19, 0.19)
-  head.position.y = 0.68
-  const legLeft = joint(new THREE.Vector3(-0.08, 0.26, 0), 0.11, 0.28, 0.11)
-  const legRight = joint(new THREE.Vector3(0.08, 0.26, 0), 0.11, 0.28, 0.11)
-  const armLeft = joint(new THREE.Vector3(-0.19, 0.55, 0), 0.09, 0.24, 0.09)
-  const armRight = joint(new THREE.Vector3(0.19, 0.55, 0), 0.09, 0.24, 0.09)
-  runner.add(torso, head, legLeft, legRight, armLeft, armRight)
+  /*
+   * The figure is capsules and low-poly spheres, not boxes.
+   *
+   * It was six boxes, and at half a unit tall the square shoulders and square
+   * head were the first thing a player saw. The joints and the total height
+   * are the old ones: the run cycle, the jump, and the slide's squash all act
+   * on these groups, and `RUNNER_MESH_HEIGHT` is what makes the drawn body the
+   * height the course's rule collides with.
+   */
+
+  // A chest wide at the shoulders and narrow at the waist. Eight sides, flat
+  // shaded, so it has a lit face and a shadowed one instead of one flat tone.
+  const torso = piece(new THREE.CylinderGeometry(0.155, 0.105, 0.28, 8))
+  torso.scale.z = 0.68
+  torso.position.y = 0.44
+
+  const hips = piece(new THREE.CylinderGeometry(0.115, 0.1, 0.1, 8), trimMaterial)
+  hips.scale.z = 0.72
+  hips.position.y = 0.28
+
+  // A helmet with a band round its base and a neck under it. From behind,
+  // those two are what keep the head from sitting on the shoulders.
+  const head = piece(new THREE.SphereGeometry(0.1, 12, 8))
+  head.scale.set(1, 1, 0.95)
+  head.position.y = 0.7
+  const helmetBand = piece(
+    new THREE.CylinderGeometry(0.101, 0.101, 0.045, 12, 1, true),
+    trimMaterial,
+  )
+  helmetBand.position.y = 0.664
+  const neck = piece(new THREE.CylinderGeometry(0.052, 0.06, 0.07, 8), trimMaterial)
+  neck.position.y = 0.595
+
+  // The pack is the detail that matters: the camera is always behind the
+  // runner, so the back is the side that has to say what the figure is.
+  const pack = piece(new THREE.CapsuleGeometry(0.065, 0.07, 3, 8), kitMaterial)
+  pack.scale.set(1.15, 1, 0.5)
+  pack.position.set(0, 0.48, 0.098)
+
+  const shoulders = [-1, 1].map((side) => {
+    const pad = piece(new THREE.SphereGeometry(0.062, 8, 6))
+    pad.scale.y = 0.9
+    pad.position.set(side * 0.145, 0.552, 0)
+    return pad
+  })
+  const straps = [-1, 1].map((side) => {
+    const strap = piece(new THREE.BoxGeometry(0.022, 0.13, 0.014), trimMaterial)
+    strap.position.set(side * 0.05, 0.49, 0.131)
+    return strap
+  })
+
+  const arm = (side: number) => {
+    const sleeve = piece(new THREE.CapsuleGeometry(0.033, 0.19, 3, 8))
+    sleeve.position.y = -0.128
+    const glove = piece(new THREE.SphereGeometry(0.042, 8, 6), trimMaterial)
+    glove.scale.y = 1.15
+    glove.position.y = -0.245
+    return hinged(new THREE.Vector3(side * 0.175, 0.55, 0), sleeve, glove)
+  }
+  const leg = (side: number) => {
+    const shin = piece(new THREE.CapsuleGeometry(0.047, 0.175, 3, 8))
+    shin.position.y = -0.1345
+    const boot = piece(new THREE.SphereGeometry(0.05, 8, 6), trimMaterial)
+    boot.scale.set(1.05, 0.55, 1.6)
+    boot.position.set(0, -0.245, -0.025)
+    return hinged(new THREE.Vector3(side * 0.076, 0.27, 0), shin, boot)
+  }
+  const legLeft = leg(-1)
+  const legRight = leg(1)
+  const armLeft = arm(-1)
+  const armRight = arm(1)
+  runner.add(torso, hips, head, helmetBand, neck, pack, ...shoulders, ...straps)
+  runner.add(legLeft, legRight, armLeft, armRight)
   const RUNNER_SCALE = 0.5 / RUNNER_MESH_HEIGHT
   runner.scale.setScalar(RUNNER_SCALE)
   scene.add(runner)
