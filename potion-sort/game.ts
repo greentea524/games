@@ -220,6 +220,9 @@ export function createGame(parent: HTMLElement): PotionSortGame {
   let slots: FlaskSlot[] = []
   let rigs: FlaskRig[] = []
   let anim: PourAnim | null = null
+  // A pour confirmed while another plays starts the moment that one ends, so
+  // the next pick never waits on the animation.
+  let queued: { readonly from: number; readonly to: number } | null = null
   let shakeIdx: number | null = null
   let shakeTimer = 0
   let clockElapsed = 0
@@ -234,6 +237,18 @@ export function createGame(parent: HTMLElement): PotionSortGame {
 
   function emit() {
     for (const fn of listeners) fn()
+  }
+
+  /** The board as it will be once the pour on screen lands. Picks are judged
+   *  against this, so the next flask can be chosen mid-pour. */
+  function boardAhead(): PuzzleState {
+    return anim ? anim.nextState : puzzleState
+  }
+
+  /** A flask the pour on screen is moving or filling: nothing else may move
+   *  it until the pour is done. */
+  function inPour(i: number): boolean {
+    return anim !== null && (anim.move.from === i || anim.move.to === i)
   }
 
   function rebuildRigs() {
@@ -297,7 +312,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
       rig.focusRing.visible = focusedIdx === i
       rig.hintFromRing.visible = hintMove !== null && hintMove.from === i
       rig.hintToRing.visible = hintMove !== null && hintMove.to === i
-      if (!anim || anim.move.from !== i) {
+      if (!inPour(i)) {
         rig.bodyGroup.position.set(0, selectedIdx === i ? 0.32 : 0, 0)
         rig.bodyGroup.rotation.set(0, 0, 0)
       }
@@ -378,7 +393,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
 
   function triggerShake(index: number) {
     playInvalid()
-    if (prefersReducedMotion()) return
+    if (prefersReducedMotion() || inPour(index)) return
     shakeIdx = index
     shakeTimer = SHAKE_DUR
   }
@@ -389,7 +404,6 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     scenery.update(dt)
 
     if (anim !== null) {
-      currentBob = 0
       anim.elapsed += dt
       const {
         move,
@@ -553,41 +567,45 @@ export function createGame(parent: HTMLElement): PotionSortGame {
           }
         }
         emit()
+        const next = queued
+        queued = null
+        if (next) startPour(next.from, next.to)
       }
+    } else if (reduced) {
+      pourFx.reset()
     } else {
-      if (reduced) {
-        pourFx.reset()
-      } else {
-        pourFx.tickIdle(dt)
-      }
-      if (selectedIdx !== null && rigs[selectedIdx]) {
-        currentBob = reduced ? 0 : Math.sin(clockElapsed * 3.5) * 0.05
-        rigs[selectedIdx].bodyGroup.position.y = 0.32 + currentBob
-      } else {
-        currentBob = 0
-      }
+      pourFx.tickIdle(dt)
+    }
 
-      if (shakeIdx !== null && rigs[shakeIdx]) {
-        shakeTimer = Math.max(0, shakeTimer - dt)
-        if (shakeTimer === 0 || reduced) {
-          rigs[shakeIdx].bodyGroup.position.x = 0
-          shakeIdx = null
-        } else {
-          const decay = shakeTimer / SHAKE_DUR
-          rigs[shakeIdx].bodyGroup.position.x =
-            Math.sin(shakeTimer * 52) * 0.1 * decay
-        }
-      }
+    // The rest runs during a pour too, for every flask the pour is not moving:
+    // a flask picked mid-pour lifts and bobs at once.
+    if (selectedIdx !== null && rigs[selectedIdx] && !inPour(selectedIdx)) {
+      currentBob = reduced ? 0 : Math.sin(clockElapsed * 3.5) * 0.05
+      rigs[selectedIdx].bodyGroup.position.y = 0.32 + currentBob
+    } else {
+      currentBob = 0
+    }
 
-      if (hintMove !== null) {
-        const hintScale = reduced
-          ? 1.22
-          : 1.22 + Math.sin(clockElapsed * 4.5) * 0.08
-        const fromRig = rigs[hintMove.from]
-        const toRig = rigs[hintMove.to]
-        if (fromRig) fromRig.hintFromRing.scale.setScalar(hintScale)
-        if (toRig) toRig.hintToRing.scale.setScalar(hintScale)
+    if (shakeIdx !== null && rigs[shakeIdx]) {
+      shakeTimer = Math.max(0, shakeTimer - dt)
+      if (shakeTimer === 0 || reduced || inPour(shakeIdx)) {
+        if (!inPour(shakeIdx)) rigs[shakeIdx].bodyGroup.position.x = 0
+        shakeIdx = null
+      } else {
+        const decay = shakeTimer / SHAKE_DUR
+        rigs[shakeIdx].bodyGroup.position.x =
+          Math.sin(shakeTimer * 52) * 0.1 * decay
       }
+    }
+
+    if (hintMove !== null) {
+      const hintScale = reduced
+        ? 1.22
+        : 1.22 + Math.sin(clockElapsed * 4.5) * 0.08
+      const fromRig = rigs[hintMove.from]
+      const toRig = rigs[hintMove.to]
+      if (fromRig) fromRig.hintFromRing.scale.setScalar(hintScale)
+      if (toRig) toRig.hintToRing.scale.setScalar(hintScale)
     }
   }
 
@@ -602,11 +620,14 @@ export function createGame(parent: HTMLElement): PotionSortGame {
   rafId = requestAnimationFrame(loop)
 
   function selectOrPour(index: number): boolean {
-    if (anim !== null) return false
-    if (index < 0 || index >= puzzleState.flasks.length) return false
+    // One pour may wait behind the one on screen; a third waits for neither.
+    if (queued !== null) return false
+    const board = boardAhead()
+    if (index < 0 || index >= board.flasks.length) return false
+    if (anim !== null && isSolved(board)) return false
 
     if (selectedIdx === null) {
-      if (puzzleState.flasks[index].length === 0) {
+      if (board.flasks[index].length === 0) {
         triggerShake(index)
         return false
       }
@@ -625,8 +646,12 @@ export function createGame(parent: HTMLElement): PotionSortGame {
       return true
     }
 
-    if (canPour(puzzleState, selectedIdx, index)) {
-      return startPour(selectedIdx, index)
+    if (canPour(board, selectedIdx, index)) {
+      if (anim === null) return startPour(selectedIdx, index)
+      // The source stays lifted and ringed until its turn comes.
+      queued = { from: selectedIdx, to: index }
+      emit()
+      return true
     }
 
     triggerShake(index)
@@ -683,6 +708,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
 
   function clearMotionState(): void {
     anim = null
+    queued = null
     pourFx.reset()
     shakeIdx = null
     shakeTimer = 0
@@ -774,7 +800,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     decorativeOffset: () => currentBob,
     selectOrPour,
     deselect() {
-      if (anim !== null || selectedIdx === null) return
+      if (queued !== null || selectedIdx === null) return
       selectedIdx = null
       syncAllVisuals()
       emit()
@@ -842,6 +868,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     },
     restart() {
       anim = null
+      queued = null
       pourFx.reset()
       shakeIdx = null
       shakeTimer = 0

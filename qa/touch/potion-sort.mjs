@@ -285,6 +285,82 @@ async function run() {
     helpClosed.hidden && !helpClosed.helpBtnFocused,
   )
 
+  // ------------------------------------------------ the next pick, mid-pour
+
+  // Two pours in a row, the second from a flask the first does not touch.
+  // The game used to ignore every tap until a pour had finished.
+  const plan = await page.evaluate(async () => {
+    const g = window.__game
+    g.restart()
+    const P = await import('/games/potion-sort/puzzle.ts')
+    const s0 = g.state()
+    const first = P.solvePuzzle(s0.flasks).moves[0]
+    const s1 = P.applyPour(s0, first.from, first.to).state
+    for (let c = 0; c < s1.flasks.length; c++) {
+      if (c === first.from || c === first.to) continue
+      for (let d = 0; d < s1.flasks.length; d++) {
+        if (d !== c && P.canPour(s1, c, d)) {
+          const s2 = P.applyPour(s1, c, d).state
+          return { first, second: { from: c, to: d }, expect: s2.flasks.map((f) => f.join(',')) }
+        }
+      }
+    }
+    return null
+  })
+  if (!plan) throw new Error('no second pour clear of the first on this board')
+
+  await tapFlask(page, hand, plan.first.from)
+  await tapFlask(page, hand, plan.first.to)
+  await tapFlask(page, hand, plan.second.from)
+  const midPour = await page.evaluate(async () => {
+    const g = window.__game
+    const picked = { animating: g.isAnimating(), selected: g.selected(), moves: g.state().moves }
+    // The lifted flask bobs; sample a few frames, since the bob crosses 0.
+    let bob = 0
+    for (let i = 0; i < 6 && g.isAnimating(); i++) {
+      await new Promise((r) => requestAnimationFrame(r))
+      bob = Math.max(bob, Math.abs(g.decorativeOffset()))
+    }
+    return { ...picked, bob, stillPouring: g.isAnimating() }
+  })
+  check(
+    'a flask tapped while a pour plays is picked at once, and lifts and bobs before the pour lands',
+    midPour.animating && midPour.selected === plan.second.from && midPour.moves === 0 && midPour.bob > 0.005,
+    `animating=${midPour.animating} selected=${midPour.selected} bob=${midPour.bob.toFixed(3)}`,
+  )
+
+  // Again, the four taps back to back, so the second pour is confirmed while
+  // the first is still in the air. A loaded machine can take longer over four
+  // taps than a pour takes, which tests nothing; try again, up to three times.
+  let queuedNow = null
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await waitIdle(page, 8000)
+    await page.evaluate(() => {
+      window.__game.deselect()
+      window.__game.restart()
+    })
+    await tapFlask(page, hand, plan.first.from)
+    await tapFlask(page, hand, plan.first.to)
+    await tapFlask(page, hand, plan.second.from)
+    await tapFlask(page, hand, plan.second.to)
+    queuedNow = await state(page)
+    if (queuedNow.animating && queuedNow.moves === 0) break
+  }
+  await waitIdle(page, 8000)
+  const afterBoth = await state(page)
+  const landed = await page.evaluate(() => window.__game.state().flasks.map((f) => f.join(',')))
+  check(
+    'and tapping its target queues that pour, which runs as soon as the first lands',
+    queuedNow.animating &&
+      queuedNow.moves === 0 &&
+      afterBoth.moves === 2 &&
+      !afterBoth.animating &&
+      afterBoth.selected === null &&
+      landed.join('|') === plan.expect.join('|'),
+    `moves ${queuedNow.moves} -> ${afterBoth.moves}`,
+  )
+  await page.evaluate(() => window.__game.restart())
+
   // ------------------------------------------------ hint assist & +1 extra flask
 
   await page.keyboard.press('KeyH')
@@ -683,12 +759,20 @@ async function run() {
   // A tap's click comes after its touchend, later than the two frames
   // `settle` waits on a slow renderer, so wait for the click itself. A tap
   // the page answers with no click at all gives up after a second.
+  //
+  // And no tap within 300 ms of the last: `shared/noZoom.ts` cancels such a
+  // touchend to stop iOS double-tap zoom, which also swallows its click. On a
+  // fast machine the tap after a backdrop tap came 2 ms later and was lost.
+  let lastTap = 0
   const tapAt = async (pos) => {
+    const wait = lastTap + 320 - Date.now()
+    if (wait > 0) await page.waitForTimeout(wait)
     await page.evaluate(() => {
       window.__tapClicked = false
       window.addEventListener('click', () => (window.__tapClicked = true), { once: true, capture: true })
     })
     await hand.tap(PAD, pos.x, pos.y)
+    lastTap = Date.now()
     await page.waitForFunction(() => window.__tapClicked, null, { timeout: 1000 }).catch(() => {})
     await hand.settle()
   }
