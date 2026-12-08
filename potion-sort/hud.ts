@@ -3,7 +3,8 @@
  * panels (#191).
  */
 import type { PotionSortGame } from './game'
-import { LEVELS } from './levels'
+import { chapterOf, LEVELS } from './levels'
+import { gridStep, levelSelect, type ChapterTab, type LevelTile } from './levelselect'
 import { MAX_EXTRA_FLASKS, type Difficulty } from './puzzle'
 import type { PotionSortSave } from './save'
 
@@ -53,12 +54,16 @@ export const HOW_TO_PLAY: readonly {
     heading: 'Controls',
     lines: [
       'H highlights a suggested pour, F adds one empty helper flask per level, Z undoes with no limit, R restarts, M mutes sound, and ? opens this guide.',
+      'L, or tapping the level label, opens Level Select: every level you have reached, by chapter, with your best for each.',
     ],
   },
 ]
 
 export interface Hud {
   helpOpen(): boolean
+  levelsOpen(): boolean
+  toggleLevels(): void
+  closeLevels(): void
   toggleHelp(): void
   closeHelp(): void
   advancePanel(): boolean
@@ -109,14 +114,24 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
   modeToggle.append(campaignBtn, dailyBtn)
   overlay.append(modeToggle)
 
-  const status = el('div', 'ps-status')
+  // The level label is the way into Level Select (#200): it is already on
+  // every screen, where a new button would not fit a phone's top rows.
+  const status = el('button', 'ps-status')
+  status.type = 'button'
+  status.title = 'Choose a level (L)'
+  status.setAttribute('aria-haspopup', 'dialog')
+  status.setAttribute('aria-expanded', 'false')
   const levelLabel = el('span', 'ps-level')
   // Tier and moves travel together, so a phone can put them on a second line.
   const meta = el('span', 'ps-meta')
   const diffBadge = el('span', 'ps-diff')
   const movesLabel = el('span', 'ps-moves')
   meta.append(diffBadge, movesLabel)
-  status.append(levelLabel, meta)
+  const caret = el('span', 'ps-caret', '▾')
+  caret.setAttribute('aria-hidden', 'true')
+  const labelRow = el('span', 'ps-level-row')
+  labelRow.append(levelLabel, caret)
+  status.append(labelRow, meta)
   overlay.append(status)
 
   const actions = el('div', 'ps-actions')
@@ -241,6 +256,192 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
   help.hidden = true
   overlay.append(help)
 
+  // ------------------------------------------------ Level Select (#200)
+
+  const levels = el('div', 'ps-levels')
+  levels.dataset.interactive = ''
+  levels.setAttribute('role', 'dialog')
+  levels.setAttribute('aria-modal', 'true')
+  levels.setAttribute('aria-labelledby', 'ps-levels-title')
+  levels.hidden = true
+  const levelsCard = el('div', 'ps-levels-card')
+  const levelsHead = el('div', 'ps-levels-head')
+  const levelsTitle = el('h2', 'ps-levels-title', 'Levels')
+  levelsTitle.id = 'ps-levels-title'
+  const levelsClose = el('button', 'ps-btn ps-btn-sm ps-levels-close', 'Close')
+  levelsClose.type = 'button'
+  levelsHead.append(levelsTitle, levelsClose)
+  const tabList = el('div', 'ps-levels-tabs')
+  tabList.setAttribute('role', 'tablist')
+  tabList.setAttribute('aria-label', 'Chapters')
+  const chapterLine = el('p', 'ps-levels-chapter')
+  const grid = el('div', 'ps-levels-grid')
+  grid.id = 'ps-levels-grid'
+  grid.setAttribute('role', 'tabpanel')
+  levelsCard.append(levelsHead, tabList, chapterLine, grid)
+  levels.append(levelsCard)
+  overlay.append(levels)
+
+  let levelsShown = false
+  let tabs: ChapterTab[] = []
+  let shownTab = 0
+  const tabButtons: HTMLButtonElement[] = []
+  let tileButtons: HTMLButtonElement[] = []
+
+  function tileLabel(t: LevelTile): string {
+    const state = t.locked
+      ? 'locked'
+      : t.cleared
+        ? `cleared, best ${t.best} moves`
+        : 'not cleared yet'
+    const now = t.current ? ', playing now' : ''
+    return `Level ${t.number}, ${t.name}, ${DIFFICULTY_LABEL[t.difficulty]}, ${state}${now}`
+  }
+
+  function showTab(index: number): void {
+    shownTab = index
+    const tab = tabs[index]
+    tabButtons.forEach((b, i) => {
+      const selected = i === index
+      b.setAttribute('aria-selected', String(selected))
+      b.tabIndex = selected ? 0 : -1
+    })
+    grid.setAttribute('aria-labelledby', tabButtons[index].id)
+    chapterLine.textContent = `${tab.name} · ${tab.cleared} of ${tab.total} cleared`
+
+    grid.replaceChildren()
+    tileButtons = tab.tiles.map((t) => {
+      const b = el('button', 'ps-tile')
+      b.type = 'button'
+      b.tabIndex = -1
+      b.dataset.index = String(t.index)
+      b.setAttribute('aria-label', tileLabel(t))
+      b.title = t.locked ? `${t.name} (locked)` : t.name
+      // Locked tiles stay focusable so the arrow keys keep the grid's shape.
+      if (t.locked) b.setAttribute('aria-disabled', 'true')
+      if (t.cleared) b.dataset.cleared = ''
+      if (t.current) b.setAttribute('aria-current', 'true')
+      const diff = el('span', 'ps-diff ps-tile-diff', DIFFICULTY_LABEL[t.difficulty])
+      diff.dataset.difficulty = t.difficulty
+      const foot = t.locked ? 'Locked' : t.cleared ? `✓ Best ${t.best}` : 'Not cleared'
+      b.append(el('span', 'ps-tile-num', String(t.number)), diff, el('span', 'ps-tile-foot', foot))
+      b.addEventListener('click', () => {
+        ensureCtx()
+        chooseLevel(t)
+      })
+      grid.append(b)
+      return b
+    })
+    // One tile is in the tab order; the arrow keys move within the grid.
+    const start = tab.tiles.findIndex((t) => t.current)
+    const entry = tileButtons[Math.max(0, start)]
+    if (entry) entry.tabIndex = 0
+    grid.scrollTop = 0
+  }
+
+  function renderLevels(): void {
+    tabs = levelSelect(options.getSave(), game.level())
+    tabButtons.length = 0
+    tabList.replaceChildren()
+    for (const tab of tabs) {
+      const b = el('button', 'ps-levels-tab')
+      b.type = 'button'
+      b.id = `ps-levels-tab-${tab.index}`
+      b.setAttribute('role', 'tab')
+      b.setAttribute('aria-controls', grid.id)
+      b.setAttribute(
+        'aria-label',
+        `${tab.name}, levels ${tab.range.slice(1)}, ${tab.cleared} of ${tab.total} cleared`,
+      )
+      b.append(
+        el('span', 'ps-levels-range', tab.range),
+        el('span', 'ps-levels-count', `${tab.cleared}/${tab.total}`),
+      )
+      b.addEventListener('click', () => showTab(tab.index))
+      tabList.append(b)
+      tabButtons.push(b)
+    }
+  }
+
+  function chooseLevel(t: LevelTile): void {
+    if (t.locked) return
+    const sameLevel = game.mode() === 'campaign' && game.level() === t.index
+    setLevels(false)
+    // The level already on the board keeps the pours made so far; any other
+    // level starts fresh.
+    if (!sameLevel) game.goTo(t.index)
+  }
+
+  function setLevels(open: boolean): void {
+    levelsShown = open
+    levels.hidden = !open
+    status.setAttribute('aria-expanded', String(open))
+    if (open) {
+      if (helpShown) setHelp(false)
+      game.deselect()
+      renderLevels()
+      showTab(chapterOf(game.level()))
+      const entry = tileButtons.find((b) => b.tabIndex === 0)
+      entry?.focus({ preventScroll: true })
+      entry?.scrollIntoView({ block: 'nearest' })
+    } else {
+      // Let go of focus rather than hand it back to the label: Space is the
+      // pour, and on a focused label it would open the dialog again (#185).
+      ;(document.activeElement as HTMLElement | null)?.blur()
+    }
+  }
+
+  /** Columns the grid is drawn in, read from where the tiles landed. */
+  function gridColumns(): number {
+    const top = tileButtons[0]?.offsetTop
+    const n = tileButtons.findIndex((b) => b.offsetTop !== top)
+    return n < 0 ? tileButtons.length : n
+  }
+
+  const ARROWS: Readonly<Record<string, readonly [number, number]>> = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, -1],
+    ArrowDown: [0, 1],
+  }
+
+  levels.addEventListener('keydown', (e) => {
+    const step = ARROWS[e.key]
+    if (!step) return
+    e.preventDefault()
+    const onTab = tabButtons.indexOf(e.target as HTMLButtonElement)
+    const onTile = tileButtons.indexOf(e.target as HTMLButtonElement)
+    const [dx, dy] = step
+    if (onTab >= 0) {
+      if (dy === 1) tileButtons.find((b) => b.tabIndex === 0)?.focus()
+      if (dx === 0) return
+      const next = (onTab + dx + tabButtons.length) % tabButtons.length
+      showTab(next)
+      tabButtons[next].focus()
+    } else if (onTile >= 0) {
+      const columns = gridColumns()
+      if (dy === -1 && onTile < columns) {
+        tabButtons[shownTab].focus()
+        return
+      }
+      const next = gridStep(onTile, tileButtons.length, columns, dx, dy)
+      tileButtons[onTile].tabIndex = -1
+      tileButtons[next].tabIndex = 0
+      tileButtons[next].focus()
+    } else {
+      tileButtons.find((b) => b.tabIndex === 0)?.focus()
+    }
+  })
+
+  wireClick(status, () => setLevels(!levelsShown))
+  wireClick(levelsClose, () => setLevels(false))
+  // A dialog's backdrop closes it on click, never on pointerdown: closed on
+  // the way down, the same tap's click lands on whatever was behind, and on a
+  // phone that is + Flask.
+  levels.addEventListener('click', (e) => {
+    if (e.target === levels) setLevels(false)
+  })
+
   let helpShown = false
   let panelAction: (() => void) | null = null
 
@@ -249,6 +450,7 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
     help.hidden = !open
     helpBtn.setAttribute('aria-expanded', String(open))
     if (open) {
+      if (levelsShown) setLevels(false)
       game.deselect()
       helpClose.focus()
     } else {
@@ -258,7 +460,7 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
 
   wireClick(helpBtn, () => setHelp(!helpShown))
   wireClick(helpClose, () => setHelp(false))
-  help.addEventListener('pointerdown', (e) => {
+  help.addEventListener('click', (e) => {
     if (e.target === help) setHelp(false)
   })
 
@@ -363,6 +565,11 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
 
   return {
     helpOpen: () => helpShown,
+    levelsOpen: () => levelsShown,
+    toggleLevels: () => setLevels(!levelsShown),
+    closeLevels: () => {
+      if (levelsShown) setLevels(false)
+    },
     toggleHelp: () => setHelp(!helpShown),
     closeHelp: () => {
       if (helpShown) setHelp(false)

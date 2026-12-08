@@ -697,6 +697,12 @@ export function createGame(parent: HTMLElement): PotionSortGame {
   function goTo(index: number): void {
     const clamped = Math.max(0, Math.min(LEVELS.length - 1, index))
     clearMotionState()
+    // Level Select can jump here from the Daily Puzzle (#200); keep its board
+    // for the way back, as switching modes does.
+    if (currentMode === 'daily') {
+      savedDailyState = puzzleState
+      savedDailyAssist = usedAssistFlag
+    }
     currentMode = 'campaign'
     savedCampaignState = null
     savedCampaignAssist = false

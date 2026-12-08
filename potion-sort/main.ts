@@ -72,7 +72,7 @@ game.onChange(() => {
 const canvas = game.stage.renderer.domElement
 
 canvas.addEventListener('pointerdown', (e) => {
-  if (hud.helpOpen()) return
+  if (hud.helpOpen() || hud.levelsOpen()) return
   e.preventDefault()
   ensureCtx()
   const hit = game.pickAtClientPoint(e.clientX, e.clientY)
@@ -86,6 +86,26 @@ canvas.addEventListener('pointerdown', (e) => {
 // ------------------------------------------------------------------- keyboard
 
 window.addEventListener('keydown', (e) => {
+  // Level Select has the keyboard while it is open (#200). Its own handler
+  // moves through tabs and tiles; Space and Enter press the focused one, so
+  // they are left alone here.
+  if (hud.levelsOpen()) {
+    if (e.code === 'Escape' || e.code === 'KeyL') {
+      e.preventDefault()
+      if (!e.repeat) hud.closeLevels()
+    }
+    return
+  }
+
+  if (e.code === 'KeyL' && !hud.helpOpen()) {
+    e.preventDefault()
+    if (!e.repeat) {
+      ensureCtx()
+      hud.toggleLevels()
+    }
+    return
+  }
+
   if (e.key === '?') {
     e.preventDefault()
     if (!e.repeat) {

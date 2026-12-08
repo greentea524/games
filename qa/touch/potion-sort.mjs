@@ -626,6 +626,276 @@ async function run() {
     `resumed at level ${(await state(page)).level + 1}`,
   )
 
+  // ------------------------------------------------------ Level Select (#200)
+
+  // A player partway through chapter 2: levels 1–20 cleared, 21 reached.
+  await page.evaluate(async () => {
+    const { LEVELS_KEY } = await import('/games/potion-sort/levels.ts')
+    const bestMoves = {}
+    for (let i = 0; i < 20; i++) bestMoves[String(i)] = 30 + i
+    const raw = JSON.parse(localStorage.getItem('potion_sort_save'))
+    raw.d = { ...raw.d, reached: 20, completed: false, bestMoves, levelsKey: LEVELS_KEY }
+    localStorage.setItem('potion_sort_save', JSON.stringify(raw))
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(1000)
+
+  const levelsUi = () =>
+    page.evaluate(() => {
+      const d = document.querySelector('.ps-levels')
+      const tab = document.querySelector('.ps-levels-tab[aria-selected="true"]')
+      const active = document.activeElement
+      return {
+        open: !!d && !d.hidden && getComputedStyle(d).display !== 'none',
+        expanded: document.querySelector('.ps-status').getAttribute('aria-expanded'),
+        tabs: [...document.querySelectorAll('.ps-levels-range')].map((t) => t.textContent),
+        tab: tab?.querySelector('.ps-levels-range').textContent ?? null,
+        count: tab?.querySelector('.ps-levels-count').textContent ?? null,
+        tiles: [...document.querySelectorAll('.ps-tile')].map((b) => ({
+          n: Number(b.querySelector('.ps-tile-num').textContent),
+          diff: b.querySelector('.ps-tile-diff').textContent,
+          foot: b.querySelector('.ps-tile-foot').textContent,
+          locked: b.getAttribute('aria-disabled') === 'true',
+          current: b.getAttribute('aria-current') === 'true',
+        })),
+        focusedTile: active?.classList.contains('ps-tile')
+          ? Number(active.querySelector('.ps-tile-num').textContent)
+          : null,
+        focusedTab: active?.classList.contains('ps-levels-tab')
+          ? active.querySelector('.ps-levels-range').textContent
+          : null,
+        focusReleased: active === document.body || active === null,
+      }
+    })
+  const rectOf = (selector, text) =>
+    page.evaluate(
+      ([sel, txt]) => {
+        const nodes = [...document.querySelectorAll(sel)]
+        const node = txt === undefined ? nodes[0] : nodes.find((n) => n.textContent.includes(txt))
+        if (!node) return null
+        const r = node.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, top: r.top, bottom: r.bottom, left: r.left, right: r.right }
+      },
+      [selector, text],
+    )
+  // A tap's click comes after its touchend, later than the two frames
+  // `settle` waits on a slow renderer, so wait for the click itself. A tap
+  // the page answers with no click at all gives up after a second.
+  const tapAt = async (pos) => {
+    await page.evaluate(() => {
+      window.__tapClicked = false
+      window.addEventListener('click', () => (window.__tapClicked = true), { once: true, capture: true })
+    })
+    await hand.tap(PAD, pos.x, pos.y)
+    await page.waitForFunction(() => window.__tapClicked, null, { timeout: 1000 }).catch(() => {})
+    await hand.settle()
+  }
+  /** The tile showing level `n`, on whichever tab is shown. */
+  const tileRect = (n) =>
+    page.evaluate((num) => {
+      const b = [...document.querySelectorAll('.ps-tile')].find(
+        (t) => t.querySelector('.ps-tile-num').textContent === String(num),
+      )
+      if (!b) return null
+      b.scrollIntoView({ block: 'nearest' })
+      const r = b.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    }, n)
+
+  const resumed = await state(page)
+  await tapAt(await rectOf('.ps-level'))
+  const opened = await levelsUi()
+  const tile = (ui, n) => ui.tiles.find((t) => t.n === n)
+  check(
+    'tapping the level label opens Level Select on the chapter being played',
+    opened.open &&
+      opened.expanded === 'true' &&
+      resumed.level === 20 &&
+      opened.tab === 'L16–35' &&
+      opened.count === '5/20' &&
+      opened.tiles.length === 20 &&
+      opened.tiles[0].n === 16 &&
+      tile(opened, 21)?.current,
+    `resumed at ${resumed.level + 1}, tab ${opened.tab} ${opened.count}, ${opened.tiles.length} tiles`,
+  )
+  check(
+    'with five chapter tabs, L1–15 to L86–100',
+    opened.tabs.join(' ') === 'L1–15 L16–35 L36–60 L61–85 L86–100',
+    opened.tabs.join(' '),
+  )
+  check(
+    'each tile names its tier in words, and says cleared with a best, open, or locked',
+    opened.tiles.every((t) => ['Easy', 'Medium', 'Hard'].includes(t.diff)) &&
+      tile(opened, 20).foot === '✓ Best 49' &&
+      tile(opened, 21).foot === 'Not cleared' &&
+      !tile(opened, 21).locked &&
+      tile(opened, 22).foot === 'Locked' &&
+      tile(opened, 22).locked &&
+      opened.tiles.filter((t) => t.locked).length === 14,
+    `L20 "${tile(opened, 20)?.foot}", L21 "${tile(opened, 21)?.foot}", L22 "${tile(opened, 22)?.foot}"`,
+  )
+
+  await tapAt(await rectOf('.ps-levels-tab', 'L1–15'))
+  const firstTab = await levelsUi()
+  check(
+    'tapping a chapter tab shows its levels',
+    firstTab.tab === 'L1–15' &&
+      firstTab.count === '15/15' &&
+      firstTab.tiles.length === 15 &&
+      firstTab.tiles.every((t) => !t.locked && t.foot.startsWith('✓ Best')),
+    `${firstTab.tab} ${firstTab.count}`,
+  )
+
+  // Over the board, inside the card; then outside it, over + Flask, which on
+  // this phone is under the dialog's backdrop. Closing on pointerdown let
+  // that tap's click fall through and spend the extra flask.
+  await tapAt(await rectOf('.ps-levels-chapter'))
+  const underCard = { ui: await levelsUi(), game: await state(page) }
+  const card = await rectOf('.ps-levels-card')
+  const addFlask = await rectOf('.ps-add-flask-btn')
+  const outside = addFlask.top > card.bottom ? addFlask : { x: 195, y: card.top - 20 }
+  await tapAt(outside)
+  const underBackdrop = {
+    ui: await levelsUi(),
+    game: await state(page),
+    extra: await page.evaluate(() => window.__game.extraFlasksUsed()),
+    hint: await page.evaluate(() => window.__game.activeHint()),
+  }
+  check(
+    'a tap on the open dialog reaches no flask, and a tap outside its card closes it and presses nothing behind',
+    underCard.ui.open &&
+      underCard.game.selected === null &&
+      outside === addFlask &&
+      !underBackdrop.ui.open &&
+      underBackdrop.game.selected === null &&
+      underBackdrop.extra === 0 &&
+      underBackdrop.hint === null &&
+      underBackdrop.game.level === 20,
+    `card: open=${underCard.ui.open} selected=${underCard.game.selected}; outside: open=${underBackdrop.ui.open} extra flasks=${underBackdrop.extra}`,
+  )
+
+  await tapAt(await rectOf('.ps-level'))
+  await tapAt(await rectOf('.ps-levels-tab', 'L36–60'))
+  await tapAt(await tileRect(40))
+  const lockedTap = { ui: await levelsUi(), game: await state(page) }
+  check(
+    'tapping a locked level does nothing',
+    lockedTap.ui.open && lockedTap.ui.tab === 'L36–60' && lockedTap.game.level === 20,
+  )
+
+  await tapAt(await rectOf('.ps-levels-tab', 'L1–15'))
+  await tapAt(await tileRect(3))
+  const jumped = { ui: await levelsUi(), game: await state(page) }
+  check(
+    'tapping an unlocked level closes the dialog and starts that level',
+    !jumped.ui.open && jumped.game.level === 2 && jumped.game.moves === 0,
+    `level ${jumped.game.level + 1} (${jumped.game.name})`,
+  )
+
+  // By keyboard: L opens on the current tile, arrows move, Enter jumps.
+  await page.keyboard.press('KeyL')
+  const keyOpened = await levelsUi()
+  await page.keyboard.press('ArrowRight')
+  const keyRight = await levelsUi()
+  await page.keyboard.press('ArrowUp')
+  const keyUp = await levelsUi()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('KeyH')
+  await page.keyboard.press('KeyZ')
+  const keysBehind = await page.evaluate(() => ({
+    hint: window.__game.activeHint(),
+    open: !document.querySelector('.ps-levels').hidden,
+  }))
+  check(
+    'L opens Level Select with focus on the current level, and arrow keys move through tiles and tabs',
+    keyOpened.open &&
+      keyOpened.focusedTile === 3 &&
+      keyRight.focusedTile === 4 &&
+      keyUp.focusedTab === 'L1–15',
+    `focus ${keyOpened.focusedTile} -> ${keyRight.focusedTile} -> tab ${keyUp.focusedTab}`,
+  )
+  check(
+    'and game keys do nothing behind it',
+    keysBehind.open && keysBehind.hint === null,
+  )
+  await page.keyboard.press('Enter')
+  const keyJumped = { ui: await levelsUi(), game: await state(page) }
+  await page.keyboard.press('Space')
+  const afterSpace = await levelsUi()
+  check(
+    'Enter on a tile starts that level, and lets go of focus so Space plays the board',
+    !keyJumped.ui.open &&
+      keyJumped.game.level === 3 &&
+      keyJumped.ui.focusReleased &&
+      !afterSpace.open,
+    `level ${keyJumped.game.level + 1}, focus released ${keyJumped.ui.focusReleased}`,
+  )
+
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('KeyL')
+  await page.keyboard.press('Escape')
+  const escaped = await levelsUi()
+  check(
+    'Escape closes Level Select and releases focus',
+    !escaped.open && escaped.expanded === 'false' && escaped.focusReleased,
+  )
+
+  // From the Daily Puzzle: a jump keeps the daily board for the way back.
+  await page.evaluate(async () => {
+    const g = window.__game
+    g.enterDaily()
+    const { solvePuzzle } = await import('/games/potion-sort/puzzle.ts')
+    const [move] = solvePuzzle(g.state().flasks).moves
+    g.selectOrPour(move.from)
+    g.selectOrPour(move.to)
+    const deadline = performance.now() + 4000
+    while (g.isAnimating() && performance.now() < deadline) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+  })
+  await tapAt(await rectOf('.ps-level'))
+  await tapAt(await tileRect(2))
+  const fromDaily = await page.evaluate(() => {
+    const g = window.__game
+    const there = { mode: g.mode(), level: g.level() }
+    g.enterDaily()
+    return { there, dailyMoves: g.state().moves }
+  })
+  check(
+    'choosing a level from the Daily Puzzle goes to the campaign and keeps the daily board',
+    fromDaily.there.mode === 'campaign' && fromDaily.there.level === 1 && fromDaily.dailyMoves === 1,
+    `${fromDaily.there.mode} level ${fromDaily.there.level + 1}; daily moves ${fromDaily.dailyMoves}`,
+  )
+  await page.evaluate(() => window.__game.enterCampaign())
+
+  // Landscape: the card fits the height and its grid scrolls.
+  await page.setViewportSize({ width: 844, height: 390 })
+  await page.waitForTimeout(400)
+  await page.keyboard.press('KeyL')
+  await tapAt(await rectOf('.ps-levels-tab', 'L36–60'))
+  const landscape = await page.evaluate(() => {
+    const c = document.querySelector('.ps-levels-card').getBoundingClientRect()
+    const close = document.querySelector('.ps-levels-close').getBoundingClientRect()
+    const g = document.querySelector('.ps-levels-grid')
+    const tabs = [...document.querySelectorAll('.ps-levels-tab')].map((t) => t.getBoundingClientRect())
+    return {
+      inView: c.top >= 0 && c.bottom <= innerHeight && close.top >= 0,
+      scrolls: g.scrollHeight > g.clientHeight + 4,
+      tabHeight: Math.min(...tabs.map((t) => t.height)),
+      tileHeight: Math.min(...[...g.children].map((t) => t.getBoundingClientRect().height)),
+    }
+  })
+  check(
+    'landscape (844x390): the dialog fits, its grid scrolls, and tabs and tiles are 44px or more',
+    landscape.inView && landscape.scrolls && landscape.tabHeight >= 44 && landscape.tileHeight >= 44,
+    `tabs ${landscape.tabHeight.toFixed(0)}px, tiles ${landscape.tileHeight.toFixed(0)}px, scrolls ${landscape.scrolls}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(300)
+
   // -------------------------------------------------- hub link & hidden panel
 
   check(

@@ -983,6 +983,29 @@ could be fixed by renaming levels:
   now tries the glass first, then the wider cylinder. No check had tapped a
   back-row flask before.
 
+**Potion Sort's Level Select opens from the level label, and a dialog's
+backdrop closes on click (#200).** The label is a button now, with a caret.
+A new button would not fit a phone's top rows, and the label is on every
+screen already. What the dialog shows is `levelselect.ts`, pure, and
+`levelselect_test.ts` judges each tile from the save directly rather than
+through `isUnlocked`. Two things came out of the work:
+
+- **A backdrop closed on `pointerdown` lets the tap through.** The dialog is
+  gone before the click, so the click lands on whatever was behind. On a
+  390-wide phone that is + Flask, and a tap outside the card spent the
+  player's extra flask. How to play had the same bug from the start. Both
+  close on the backdrop's `click` now. The touch check taps over + Flask on
+  purpose, and fails on the old handler.
+- **A tap's click comes later than `hand.settle()`.** Two frames cover a
+  touch move, not the click a browser makes from a tap. A check that taps a
+  tab and then reads the grid read the old tab. The suite's `tapAt` waits for
+  the click itself.
+
+The card is `box-sizing: border-box`. Without it, `max-height: 100%` capped
+only the content, and on a landscape phone the card ran off the screen by its
+own padding. `goTo` keeps the Daily board when Level Select jumps from it, as
+switching modes does.
+
 **Make a check prove it can fail.** Several checks in this repo passed for the
 wrong reason when first written — asserting a fall speed was capped, against a
 player standing still on the ground. Where the defect is known, reintroduce it
