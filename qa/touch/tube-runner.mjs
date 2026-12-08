@@ -14,7 +14,8 @@
 // lane and a second tap cannot leave the deck; a real Space press jumps and
 // lands; a real swipe up jumps and a real swipe down slides and stands up
 // again; a jump timed at the first hurdle clears it; a missed hurdle ends the
-// run with a panel that names it; a run in a bend's inside lane takes it while
+// run with a panel that names it, and a life that only costs one names it in the
+// same words for a couple of seconds and then leaves; a run in a bend's inside lane takes it while
 // the same run in the outside lane hits its gate; a swipe down clears the
 // first arch and the same arch without one ends the run; staying in the middle
 // hits the first barrel while moving left clears it, and the same run then
@@ -298,11 +299,18 @@ const waitOver = (page, seconds = 8) =>
  * that gate to a later CDP call would take it from whatever lane the barrel
  * strategy had left the runner in, and at 14 u/s the next call is 2 u of
  * reaction at best.
+ *
+ * `untilLoss` stops at the first life lost instead. A run that takes a demand
+ * the wrong way dies more than once inside the few units the cap rule waits
+ * for — the first death's catch-up puts the runner in front of the thing and
+ * the next puts them past it — so anything reading the respawn has to leave
+ * the moment it happens, not at the cap.
  */
-const runToCap = (page, { events, stopIndex }) =>
+const runToCap = (page, { events, stopIndex, untilLoss = false }) =>
   page.evaluate(
     async (plan) => {
       const g = window.__game
+      const livesAtStart = g.lives()
       let next = 0
       let jumps = 0
       let slides = 0
@@ -333,7 +341,9 @@ const runToCap = (page, { events, stopIndex }) =>
         }
         return { wall, gap, lip, width, height }
       }
-      const done = () => g.speed() >= 14 && next > plan.stopIndex
+      const done = () =>
+        (plan.untilLoss && g.lives() < livesAtStart) ||
+        (g.speed() >= 14 && next > plan.stopIndex)
       while (g.screen() === 'run' && !done()) {
         const event = plan.events[next]
         if (event) {
@@ -388,7 +398,7 @@ const runToCap = (page, { events, stopIndex }) =>
         forkPixels,
       }
     },
-    { events, stopIndex },
+    { events, stopIndex, untilLoss },
   )
 
 async function run() {
@@ -1197,20 +1207,75 @@ async function run() {
   // first hurdle, so the hurdle takes one life and the run goes on. The over
   // panel waits for the third; the checks on either side of this one are the
   // run that did end.
+  //
+  // The life that goes is also the only mid-run sight of a cause, so the notice
+  // is read as it arrives and again as it leaves. It is held for a couple of
+  // seconds of wall time while the road runs on, so the wait is for the second
+  // death at the same hurdle to restart the hold and then let it go; the run is
+  // still going at 50 u (the next hurdle) either side of that. `screen ===
+  // 'run'` at the moment it clears is what tells a brief notice from the over
+  // panel clearing it.
   const firstLife = await page.evaluate(async () => {
     const g = window.__game
     const before = g.lives()
+    const notice = () => document.querySelector('.tr-loss')
+    const readNotice = () => ({
+      shown: notice()?.classList.contains('on') ?? false,
+      title: document.querySelector('.tr-loss-title')?.textContent ?? '',
+      hint: document.querySelector('.tr-loss-hint')?.textContent ?? '',
+      hintShown: document.querySelector('.tr-loss-hint')?.hidden === false,
+    })
     const deadline = g.clock() + 12
     while (g.lives() === before && g.clock() < deadline) {
       await new Promise((r) => requestAnimationFrame(r))
     }
-    return { before, after: g.lives(), screen: g.screen(), distance: g.distance() }
+    const noticeAtLoss = readNotice()
+    // Read with the notice: the wait below outlasts the second death at the
+    // same hurdle, so `g.lives()` at the end of it is not the first loss.
+    const afterLoss = g.lives()
+    let cleared = null
+    let off = 0
+    const wallDeadline = performance.now() + 6000
+    while (g.screen() === 'run' && performance.now() < wallDeadline) {
+      off = readNotice().shown ? 0 : off + 1
+      // Three frames off, not one: a second death inside the hold fades the
+      // same notice back in.
+      if (off >= 3) {
+        cleared = { screen: g.screen(), lives: g.lives() }
+        break
+      }
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    return {
+      before,
+      after: afterLoss,
+      livesAtClear: g.lives(),
+      screen: g.screen(),
+      distance: g.distance(),
+      noticeAtLoss,
+      cleared,
+    }
   })
   check(
     'a crash costs one of three lives and the run carries on',
     firstLife.before === 3 && firstLife.after === 2 && firstLife.screen === 'run',
     `${firstLife.before} -> ${firstLife.after} lives, screen=${firstLife.screen} ` +
       `at ${firstLife.distance.toFixed(1)} u`,
+  )
+  // The words are the over panel's, read above from the panel that named this
+  // same hurdle. A copy of the sentence in the check would pass on a notice
+  // whose text had drifted from the panel's.
+  check(
+    'and the lost life says what took it, then leaves while the run goes on',
+    firstLife.after === 2 &&
+      firstLife.noticeAtLoss.shown &&
+      firstLife.noticeAtLoss.title === crashed.title &&
+      !firstLife.noticeAtLoss.hintShown &&
+      firstLife.cleared?.screen === 'run',
+    `"${firstLife.noticeAtLoss.title}" (${firstLife.noticeAtLoss.shown ? 'shown' : 'not shown'}, ` +
+      `hint ${firstLife.noticeAtLoss.hintShown ? `"${firstLife.noticeAtLoss.hint}"` : 'none'}) ` +
+      `against the panel's "${crashed.title}", ` +
+      `${firstLife.cleared ? `cleared with the run at ${firstLife.cleared.screen}` : 'never cleared'}`,
   )
 
   // ------------------------------------------------------------- the coins
@@ -1879,6 +1944,45 @@ async function run() {
     'and its panel says which lane to keep to',
     /middle lane/.test(gap.hint) && /outer branch/.test(gap.hint),
     `"${gap.hint}"`,
+  )
+
+  // ------------------------------------------- the notice's advice, on the fork
+  //
+  // The hurdle above is a cause with a headline and no advice. The fork is the
+  // only demand the panel explains, so it is the only place the notice's second
+  // line can be seen. This run answers everything up to the fork, so its wall
+  // costs one of three lives and the road goes on — the notice has to be the
+  // panel's words for that cause, which the two checks above have just read.
+  await hand.tap(PAD, right.x, right.y)
+  await page.waitForTimeout(400)
+  const forkRun = await runToCap(page, {
+    events: wrongPlan,
+    stopIndex: wrongPlan.indexOf(wrongFork),
+    untilLoss: true,
+  })
+  // The loop left on the life, so the notice is up: its hold is wall time and
+  // this read is one round trip behind the crash.
+  const forkNotice = await page.evaluate(() => ({
+    shown: document.querySelector('.tr-loss')?.classList.contains('on') ?? false,
+    title: document.querySelector('.tr-loss-title')?.textContent ?? '',
+    hint: document.querySelector('.tr-loss-hint')?.textContent ?? '',
+    hintShown: document.querySelector('.tr-loss-hint')?.hidden === false,
+    lives: window.__game.lives(),
+    screen: window.__game.screen(),
+    distance: window.__game.distance(),
+  }))
+  check(
+    'and on the fork the notice carries the panel’s advice, not just its name',
+    forkRun.screen === 'run' &&
+      forkNotice.shown &&
+      forkNotice.screen === 'run' &&
+      forkNotice.lives === 2 &&
+      forkNotice.hintShown &&
+      forkNotice.title === wrong.title &&
+      forkNotice.hint === wrong.hint,
+    `"${forkNotice.title}" / "${forkNotice.hint}" at ${forkNotice.distance.toFixed(1)} u, ` +
+      `${forkNotice.lives} lives, screen=${forkNotice.screen}; ` +
+      `the panel says "${wrong.title}" / "${wrong.hint}"`,
   )
 
   // ------------------------------------------------------------- the sound

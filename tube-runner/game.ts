@@ -294,6 +294,14 @@ export interface TubeGame {
   onChange(fn: () => void): void
   /** Called once each run, when the runner reaches the saved best. */
   onBestCrossed(fn: () => void): void
+  /**
+   * Called each time a life is lost and the run carries on, with what did it.
+   *
+   * A run's end is reported by `cause()`; this is the same reason, said while
+   * the road is still moving. The last life ends the run instead, and the over
+   * panel names it there.
+   */
+  onLifeLost(fn: (cause: CrashCause) => void): void
   /** Start or retry. */
   press(): void
   /** Jump, if the runner is on the deck and the run is going. */
@@ -1445,6 +1453,7 @@ export function createGame(
 
   const listeners: (() => void)[] = []
   const bestListeners: (() => void)[] = []
+  const lossListeners: ((cause: CrashCause) => void)[] = []
   /** Told when the screen changes — not every frame. */
   const notify = () => listeners.forEach((fn) => fn())
 
@@ -1567,6 +1576,9 @@ export function createGame(
     if (lives > 1) {
       lives--
       respawn(again)
+      // The HUD says what this was, briefly: the pip going out and the runner
+      // moving back are the only other signs a life cost anything.
+      lossListeners.forEach((fn) => fn(why))
       notify()
       return
     }
@@ -1729,6 +1741,9 @@ export function createGame(
     },
     onBestCrossed(fn) {
       bestListeners.push(fn)
+    },
+    onLifeLost(fn) {
+      lossListeners.push(fn)
     },
     press,
     jump,

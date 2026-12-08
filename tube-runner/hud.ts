@@ -5,7 +5,9 @@
 // haul beside it, which is a second record rather than the haul of the
 // best-distance run. Every obstacle and a bend's gate ends a run, so the over
 // panel is where the distance is read and the cause named, and it says when the
-// run set a new best. The fork's two ways out also get a
+// run set a new best. A run carries three lives, and a crash that only costs
+// one names its cause in the same words for a couple of seconds, so a respawn
+// is not silent. The fork's two ways out also get a
 // line of advice: both end at the same bend, and the title alone says which
 // one happened, not what the branch was. In a run the saved best sits beside
 // the distance, and reaching it is the one celebration on the panel: a short
@@ -154,6 +156,16 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   banner.append(bannerName, bannerPlace)
   overlay.append(banner)
 
+  // What took a life, when the run goes on. Under the zone banner, the one
+  // other message that can be up during a run: the two never share a row, so
+  // a boundary crossed just before a crash says both.
+  const loss = el('div', 'tr-loss')
+  loss.setAttribute('role', 'status')
+  const lossTitle = el('span', 'tr-loss-title')
+  const lossHint = el('p', 'tr-loss-hint')
+  loss.append(lossTitle, lossHint)
+  overlay.append(loss)
+
   const panel = el('div', 'tr-panel')
   const panelTitle = el('h1', 'tr-panel-title')
   const panelBody = el('p', 'tr-panel-body')
@@ -300,6 +312,9 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
       }
     } else {
       banner.classList.remove('on')
+      // The over panel names the cause that ended the run itself, and a title
+      // is not a crash at all, so the brief notice belongs to the run only.
+      loss.classList.remove('on')
     }
 
     // The title and over panels carry the whole journey. The over panel adds
@@ -353,6 +368,28 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
       panelBtn.textContent = 'Again'
     }
   }
+
+  /**
+   * Says what took a life, in the over panel's own headline and advice.
+   *
+   * The pip going out was the only sign a crash had cost something, and the
+   * respawn says less about it than the thing the runner hit. It is held for a
+   * couple of seconds; a second death restarts the hold, so the cause left on
+   * screen is the last one.
+   */
+  let lossTimer = 0
+  game.onLifeLost((why) => {
+    lossTitle.textContent = CAUSE_TITLE[why]
+    const advice = CAUSE_HINT[why]
+    lossHint.hidden = !advice
+    lossHint.textContent = advice ?? ''
+    loss.classList.remove('on')
+    // Reflow, so a second life lost inside the same hold fades in again.
+    void loss.offsetWidth
+    loss.classList.add('on')
+    window.clearTimeout(lossTimer)
+    lossTimer = window.setTimeout(() => loss.classList.remove('on'), 2400)
+  })
 
   game.onChange(refresh)
   // The distance and the hint's one-way hide change without an event.
