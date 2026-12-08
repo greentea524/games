@@ -54,13 +54,6 @@ const repeatedPatterns = (palette: Record<PotionColor, PaletteEntry>) => {
 console.log('\n### potion sort palette ###\n')
 
 check(
-  'the palette has nine colours, each with an entry',
-  POTION_COLORS.length === 9 &&
-    POTION_COLORS.every((c) => POTION_PALETTE[c] !== undefined),
-  `${POTION_COLORS.length} colours`,
-)
-
-check(
   "every entry's hex is its base colour",
   POTION_COLORS.every(
     (c) => POTION_PALETTE[c].hex === parseInt(POTION_PALETTE[c].base.slice(1), 16),

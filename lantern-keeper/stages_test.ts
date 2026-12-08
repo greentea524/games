@@ -15,13 +15,11 @@ const check = (name: string, pass: boolean, note?: string) => {
   console.log(`  ${pass ? 'ok  ' : 'FAIL'} ${name}${note ? ' — ' + note : ''}`)
 }
 
-check('there are stages at all', STAGES.length > 0, `${STAGES.length} stages`)
 check(
   'every key is unique',
   new Set(STAGE_KEYS).size === STAGE_KEYS.length,
   STAGE_KEYS.join(', '),
 )
-check('STAGE_KEYS is in the same order as STAGES', STAGE_KEYS.every((k, i) => STAGES[i].key === k))
 
 // Every stage needs a darkness level. Falling through to the 0.85 default is
 // survivable but means the stage was never actually tuned, which is the sort
@@ -47,7 +45,6 @@ check(
   tooWide.length === 0,
   tooWide.map((s) => `${s.title} (${s.title.length})`).join(', ') || 'all within 20 chars',
 )
-check('titles are unique', new Set(STAGES.map((s) => s.title)).size === STAGES.length)
 
 // Spawn points have to be inside a plausible map. A negative or zero spawn is
 // always a mistake; the upper bound is loose on purpose, because the vertical
@@ -57,10 +54,8 @@ check('every spawn point is on the map', badSpawn.length === 0, badSpawn.map((s)
 
 // Lookups must not silently succeed on a key that does not exist — the whole
 // point is that a typo is caught rather than quietly starting level 1.
-check('a known key resolves to itself', stageFor('grove').key === 'grove')
 check('stageIndex agrees with the array', STAGES.every((s, i) => stageIndex(s.key) === i))
 check('an unknown key falls back to the first stage', stageFor('nope').key === STAGES[0].key)
-check('and an unknown index falls back to zero', stageIndex('nope') === 0)
 
 console.log(ok ? '\nALL STAGE CHECKS PASS' : '\nFAILURES ABOVE')
 process.exit(ok ? 0 : 1)

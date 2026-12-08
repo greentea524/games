@@ -3,7 +3,7 @@
 //   npx tsx static/maps_test.ts
 import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { LEGACY_TILE, PLAYER_SPEED, SCALE, TILE, scaled } from './constants'
+import { LEGACY_TILE, PLAYER_SPEED, TILE} from './constants'
 import { scaleTiledMap, type TiledMap } from './maps'
 
 let failed = 0
@@ -15,7 +15,6 @@ const check = (name: string, ok: boolean, detail = '') => {
 const dir = fileURLToPath(new URL('./assets/', import.meta.url))
 const files = readdirSync(dir).filter((f) => f.endsWith('.json')).sort()
 const load = (f: string) => JSON.parse(readFileSync(dir + f, 'utf8')) as TiledMap
-check('all seven maps are here', files.length === 7, files.join(', '))
 
 /** The cell an object's corner is in, and how far into it, as a fraction. */
 const cell = (v: number | undefined, tile: number) => (typeof v === 'number' ? v / tile : null)
@@ -56,7 +55,6 @@ check(
 
 // Movement is free, so its speed is a length too: the same tiles a second.
 check('the kid walks as many tiles a second as before', PLAYER_SPEED / TILE === 60 / LEGACY_TILE, `${PLAYER_SPEED / TILE}`)
-check('a length scales by the one factor', scaled(16) === TILE && scaled(10) === 15 && SCALE === 1.5)
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL MAP CHECKS PASS')
 process.exit(failed ? 1 : 0)

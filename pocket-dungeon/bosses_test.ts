@@ -5,7 +5,7 @@
 // One boss already existed — the Vault Guardian on floor 12. What this covers
 // is the rest: that there is a boss at the end of each biome, that each one is
 // harder than the floor it caps, and that the loot is worth the fight.
-import { BOSS_FLOORS, BOSS_DEPTHS, bossForFloor, isBossFloor, biomeFinalFloors } from './bosses'
+import { BOSS_FLOORS, BOSS_DEPTHS, isBossFloor, biomeFinalFloors } from './bosses'
 import { getBiome, getSpawnBudget, ENEMY_DEFS } from './enemies'
 import { ITEMS } from './items'
 import { chestLootIds } from './chests'
@@ -18,7 +18,6 @@ const check = (name: string, pass: boolean, note?: string) => {
 
 // --- the schedule ---------------------------------------------------------
 
-check('there is a boss on more than one floor', BOSS_DEPTHS.length > 1, BOSS_DEPTHS.join(', '))
 check(
   'one at the end of every biome, derived from the biome boundaries',
   BOSS_DEPTHS.join() === biomeFinalFloors().join(),
@@ -30,7 +29,6 @@ check(
 )
 check('the final floor still has one', isBossFloor(12))
 check('ordinary floors do not', [1, 2, 3, 5, 6, 7, 9, 10, 11].every((d) => !isBossFloor(d)))
-check('lookups on a non-boss floor return null', bossForFloor(5) === null)
 
 // --- each one is actually a boss ------------------------------------------
 

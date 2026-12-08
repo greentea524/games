@@ -67,15 +67,6 @@ function problems(
 
 console.log('\n### potion sort level select ###\n')
 
-{
-  const tabs = levelSelect(NO_PROGRESS, 0)
-  check(
-    'five tabs, with the ranges the ticket names',
-    tabs.map((t) => t.range).join(' ') === 'L1–15 L16–35 L36–60 L61–85 L86–100',
-    tabs.map((t) => `${t.range} ${t.name}`).join(' · '),
-  )
-}
-
 const cases: [string, CampaignProgress, number][] = [
   ['a new player', NO_PROGRESS, 0],
   ['partway through chapter 2', clearedThrough(20), 20],

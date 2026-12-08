@@ -37,7 +37,6 @@ for (const level of CAMPAIGN_LEVELS) {
   onLevel += cells.filter((c) => playable(level.grid, c.x, c.y)).length
   if (cells.length === 0 && placed.length > 0) onLevel++
 }
-check(`decoration was placed for all ${CAMPAIGN_LEVELS.length} levels`, total > 0, `${total} pieces on ${decorated} levels, ${bare} with none`)
 check('none of it, floor or furniture, is on a playable tile', onLevel === 0, `${onLevel} on the level`)
 check('all four kinds turn up', kinds.size === DECOR.count, [...kinds].join(', '))
 

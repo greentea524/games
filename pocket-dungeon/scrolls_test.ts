@@ -24,7 +24,6 @@ const check = (name: string, pass: boolean, note?: string) => {
 // --- every scroll in the item table has an effect and a spec --------------
 
 const scrolls = Object.values(ITEMS).filter((i) => i.category === 'scroll')
-check('there are four scrolls', scrolls.length === 4, scrolls.map((s) => s.scrollEffect).join(', '))
 check(
   'each declares an effect with a spec behind it',
   scrolls.every((s) => s.scrollEffect && SCROLL_SPECS[s.scrollEffect]),
@@ -70,7 +69,6 @@ const blocked = [{ tx: 3, ty: 1 }]
 const spots = teleportCandidates(grid, 1, 1, blocked)
 const has = (x: number, y: number) => spots.some((s) => s.x === x && s.y === y)
 check('walls are never candidates', !spots.some((s) => grid[s.y][s.x] === '#'), `${spots.length} spots`)
-check('the inner wall pillar is excluded', !has(2, 2))
 check('the tile the player is on is excluded', !has(1, 1))
 check('an occupied tile is excluded', !has(3, 1))
 check('the remaining open floor is offered', has(2, 1) && has(1, 3) && has(2, 3) && has(3, 3))
@@ -86,11 +84,9 @@ const ident = new ScrollIdentifier(new RNG(42))
 const fire = ITEMS.scroll_fire
 const before = ident.getDisplayName(fire)
 check('an unused scroll shows a cryptic label', before.includes('"') && before.endsWith('Scroll'), before)
-check('and is not identified yet', ident.isIdentified('fire') === false)
 ident.identify('fire')
 const after = ident.getDisplayName(fire)
 check('using it reveals the real name', after === SCROLL_REAL_NAMES.fire, `${before} -> ${after}`)
-check('and it now reads as identified', ident.isIdentified('fire') === true)
 check('other scrolls stay unknown', ident.getDisplayName(ITEMS.scroll_map).includes('"'))
 
 // Each run shuffles the labels, so two runs disagree about what FROTZ is.

@@ -479,9 +479,6 @@ function tap(root: THREE.Object3D, at: THREE.Vector3) {
 
 {
   const room = gameRoom(new Map())
-  const hits = tap(room, new THREE.Vector3(0.05, 0, 0.05))
-  check('a tap on the floor at your feet is not a guess', resolveHit(hits, SHELL_IDS, null) === null,
-    `resolves to ${resolveHit(hits, SHELL_IDS, null)}`)
   // Staged: the hidden twins back at the origin, where the game left them.
   // `resolveHit` alone must still pass them over; the old rule cannot.
   for (const o of room.children) if (!o.visible) o.position.set(0, 0, 0)

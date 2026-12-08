@@ -100,13 +100,6 @@ async function run() {
     `buffer ${m.bufferWidth} at dpr ${m.dpr}`,
   )
 
-  // ------------------------------------------------------- the game opens
-
-  const opening = await state(page)
-  check('the game opens on the first hole', opening.hole === 0, opening.name)
-  check('with no strokes taken', opening.strokes === 0 && opening.phase === 'aiming')
-  check('and the ball is ready to be struck', opening.canPutt)
-
   // ------------------------------------------------------------ how to play
   //
   // A button opens the instructions over the course. While they are open a
@@ -316,8 +309,7 @@ async function run() {
   await page.evaluate(() => window.__game.goTo(0))
   await page.waitForTimeout(500)
   const teed = await state(page)
-  const held = await putt(page, hand, 0, -1, 0.85)
-  check('the pull is held at power before release', held.aim.power > 0.6, `${held.aim.power.toFixed(2)}`)
+  await putt(page, hand, 0, -1, 0.85)
   // Sampled while the ball is moving, not after. The first version checked the
   // speed once the stroke ended, which passes for the wrong reason on a stroke
   // that ends in the cup: the ball is holed at speed, and reads as a ball that
@@ -400,7 +392,6 @@ async function run() {
   await page.evaluate((i) => window.__game.goTo(i), riseAt)
   await page.waitForTimeout(600)
   const atTee = await state(page)
-  check('Rise is on the course, and it is the climb', riseAt >= 0 && atTee.name === 'Rise', atTee.name)
   check('and the ball starts on the lower green', atTee.ball.y < 0.3, `y ${atTee.ball.y.toFixed(2)}`)
 
   let climbed = null

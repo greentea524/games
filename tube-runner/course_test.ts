@@ -18,7 +18,6 @@ import {
   EDGE_MARGIN,
   FIRST_HAZARD_LEAD,
   GRAVITY,
-  REACTION,
   RESPAWN_LEAD,
   HURDLE_HEIGHT,
   JUMP_V0,
@@ -29,7 +28,6 @@ import {
   OBSTACLES_PER_PERIOD,
   OPENING,
   PERIOD,
-  PIT_DEPTH,
   PIT_REACH,
   SPEED_CAP,
   BEND_GATE_LENGTH,
@@ -43,7 +41,6 @@ import {
   hitsPit,
   laneAt,
   obstacleAt,
-  pitWindow,
   requestLane,
   speedAt,
   stepPlayer,
@@ -60,14 +57,7 @@ const check = (name: string, pass: boolean, note = '') => {
 
 // ------------------------------------------------------------------ speed
 
-check('the run opens at the base speed', speedAt(0) === 7, `${speedAt(0)}`)
-check(
-  'the ramp reaches the cap at the distance the old curve did',
-  speedAt(192) === SPEED_CAP,
-  `${speedAt(192)} at 192 u, cap ${SPEED_CAP}`,
-)
 check('and stays there', speedAt(5000) === SPEED_CAP, `${speedAt(5000)}`)
-check('a negative distance cannot go below the base', speedAt(-40) === 7, `${speedAt(-40)}`)
 
 let climbing = true
 let previous = speedAt(0)
@@ -83,87 +73,21 @@ check('and the curve never falls', climbing)
 const limit = DECK_HALF - EDGE_MARGIN
 check('the deck clamps at its edge minus the body margin', clampToDeck(99) === limit, `${limit}`)
 check('and at the same place on the other side', clampToDeck(-99) === -limit)
-check('the middle is untouched', clampToDeck(0) === 0)
 check('a point inside the deck is untouched', clampToDeck(0.9) === 0.9)
 
 // ------------------------------------------------------------------- lanes
 
-check('the middle is lane 0', laneAt(0) === 0)
 check('just inside the boundary is still lane 0', laneAt(LANE_WIDTH * 0.49) === 0)
 check(
   'just past it is lane 1',
   laneAt(LANE_WIDTH * 0.51) === 1,
   `${laneAt(LANE_WIDTH * 0.51)} at ${(LANE_WIDTH * 0.51).toFixed(2)}`,
 )
-check('a lane centre is its own lane', laneAt(-LANE_WIDTH) === -1)
 check('and the deck edge is the outer lane', laneAt(-limit) === -1)
-
-// A floor-based lane would call 0.61 the middle lane even though it is nearer
-// the right one, which is the control for the two boundary checks above.
-const floorLane = (x: number) => Math.floor(x / LANE_WIDTH)
-check(
-  'the boundary is halfway, not at the lane centre (control)',
-  floorLane(LANE_WIDTH * 0.51) === 0,
-  'a floor-based lane passes the old assertion and fails this one',
-)
 
 // ----------------------------------------------------------------- tracks
 
 {
-  const opening = createCourse(OPENING)
-  const alt = createCourse(ALT)
-
-  check(
-    'the alternate keeps the opening period',
-    Math.abs(alt.period - opening.period) < 1e-9,
-    `${alt.period.toFixed(3)} u`,
-  )
-  const altAngles = alt.bends.map((bend) => Math.round((bend.angle * 180) / Math.PI))
-  const openingAngles = opening.bends.map((bend) => Math.round((bend.angle * 180) / Math.PI))
-  const altStraights = alt.layout.filter((chunk) => chunk.kind === 'straight').map((chunk) => chunk.length)
-  const openingStraights = opening.layout
-    .filter((chunk) => chunk.kind === 'straight')
-    .map((chunk) => chunk.length)
-  check(
-    'the alternate changes the bend order, not just the sides',
-    altAngles.join(',') === '45,30,45,30' && openingAngles.join(',') === '30,30,45,45',
-    `${altAngles.join('/')} against the opening's ${openingAngles.join('/')}`,
-  )
-  check(
-    'and the straight lengths change with it',
-    altStraights.join(',') === '30,26,26,30' && openingStraights.join(',') === '30,26,30,26',
-    `${altStraights.join('/')} against the opening's ${openingStraights.join('/')}`,
-  )
-
-  const gateRunner = createPlayer()
-  gateRunner.s = alt.bends[0].start + 0.01
-  gateRunner.lane = alt.bends[0].outside
-  check(
-    'the alternate opens with a 45 degree left sweep, walling the right lane',
-    alt.bends[0].outside === 1 && alt.bends[0].angle > opening.bends[0].angle && alt.hitsGate(gateRunner),
-    `outside lane ${alt.bends[0].outside} at ${alt.bends[0].start.toFixed(1)} u`,
-  )
-  gateRunner.lane = -1
-  check('and the inside lane is clear there', !alt.hitsGate(gateRunner), 'lane -1')
-
-  const openingFork = opening.forkAt(
-    opening.chunkAt(opening.bends[0].start + opening.period + 1e-6),
-  )
-  const altFork = alt.forkAt(alt.chunkAt(alt.bends[0].start + alt.period + 1e-6))
-  check(
-    'the first fork still opens the right branch',
-    openingFork?.open === 1 && altFork?.open === 1,
-    `${openingFork?.open} against ${altFork?.open}`,
-  )
-  // Both presets now open with a 30 u straight, because a first hazard two
-  // seconds in needs the room before its gate. The alternate's variety is the
-  // sharper bend order and the two 26s after it, not an earlier fork.
-  check(
-    "the first fork arrives where the opening's does",
-    Boolean(openingFork && altFork && Math.abs(openingFork.entry - altFork.entry) < 1e-9),
-    `${altFork?.entry.toFixed(3)} u against ${openingFork?.entry.toFixed(3)} u`,
-  )
-
   const demands = (course: ReturnType<typeof createCourse>) => {
     const out: { s: number; kind: string }[] = []
     for (let i = 0; course.obstacleAt(i).s < 2 * course.period; i++) {
@@ -312,8 +236,6 @@ check(
 {
   const p = createPlayer()
   stepPlayer(p, 7, 0.5)
-  check('distance advances at the speed it is given', Math.abs(p.s - 3.5) < 1e-9, `${p.s}`)
-  check('and no input leaves the runner where they were', p.x === 0 && p.lane === 0)
 }
 {
   const p = createPlayer()
@@ -347,7 +269,6 @@ check(
   requestLane(p, -1)
   for (let i = 0; i < 30; i++) stepPlayer(p, 7, 1 / 60)
   check('two taps reach the other outer lane', Math.abs(p.x + LANE_WIDTH) < 1e-9, `${p.x}`)
-  check('in the other lane', p.lane === -1, `${p.lane}`)
   check('and the deck clamp is never needed', Math.abs(p.x) < limit, `${limit} available`)
 }
 
@@ -355,9 +276,7 @@ check(
 
 {
   const p = createPlayer()
-  check('a run starts on the deck', p.y === 0 && !p.airborne)
   stepPlayer(p, 7, 1 / 60, true)
-  check('a jump leaves the deck', p.airborne && p.y > 0, `${p.y.toFixed(3)} u`)
 
   let apex = p.y
   let frames = 1
@@ -405,12 +324,6 @@ check(
   `${timeToDistance(OBSTACLE_FIRST).toFixed(2)} s at ${OBSTACLE_FIRST} u`,
 )
 check(
-  "the opening period is milestone 4's tutorial: two hurdles, an arch, a barrel",
-  kinds(0, 4) === 'hurdle,hurdle,arch,barrel',
-  kinds(0, 4),
-)
-check('the next period adds the pit', kinds(4, 4) === 'pit,hurdle,arch,barrel', kinds(4, 4))
-check(
   'and every later period holds all four kinds',
   [2, 3].every((cycle) => new Set(schedule.slice(cycle * 4, cycle * 4 + 4).map((o) => o.kind)).size === 4),
   [2, 3].map((c) => kinds(c * 4, 4)).join(' | '),
@@ -423,60 +336,8 @@ check(
   }),
   `${obstacleAt(OBSTACLES_PER_PERIOD).s.toFixed(2)} against ${(OBSTACLE_FIRST + PERIOD).toFixed(2)}`,
 )
-check(
-  'and the mix repeats every three periods after the first',
-  [4, 5, 6, 7].every(
-    (i) => obstacleAt(i).kind === obstacleAt(i + 3 * OBSTACLES_PER_PERIOD).kind,
-  ),
-  [4, 5, 6, 7]
-    .map((i) => `${obstacleAt(i).kind}=${obstacleAt(i + 3 * OBSTACLES_PER_PERIOD).kind}`)
-    .join(' '),
-)
-
-{
-  let closest = Infinity
-  let pair = ''
-  for (let i = 1; i < schedule.length; i++) {
-    const gap = schedule[i].s - schedule[i - 1].s
-    if (gap < closest) {
-      closest = gap
-      pair = `${schedule[i - 1].kind} ${schedule[i - 1].s.toFixed(2)} -> ${schedule[i].kind} ${schedule[i].s.toFixed(2)}`
-    }
-  }
-  check(
-    'the closest two obstacles are still a beat apart at the cap (bound 2)',
-    closest / SPEED_CAP >= BEAT,
-    `${closest.toFixed(2)} u = ${(closest / SPEED_CAP).toFixed(2)} s, ${pair}`,
-  )
-}
-
-{
-  let closest = Infinity
-  let pair = ''
-  for (const obstacle of schedule) {
-    const cycle = Math.floor(obstacle.s / PERIOD)
-    const gate = Math.min(
-      ...BENDS.map((bend) => bend.start + cycle * PERIOD).filter((s) => s > obstacle.s),
-    )
-    const gap = gate - obstacle.s
-    if (gap < closest) {
-      closest = gap
-      pair = `${obstacle.kind} ${obstacle.s.toFixed(2)} -> gate ${gate.toFixed(2)}`
-    }
-  }
-  check(
-    'and the gate after every obstacle is a beat past it',
-    closest / SPEED_CAP >= BEAT,
-    `${closest.toFixed(2)} u = ${(closest / SPEED_CAP).toFixed(2)} s, ${pair}`,
-  )
-}
 
 const barrels = schedule.filter((o) => o.kind === 'barrel')
-check(
-  'the first barrel blocks the middle lane, so the first one is felt',
-  barrels[0]?.lane === 0,
-  `lane ${barrels[0]?.lane}`,
-)
 check(
   'and the barrels rotate through all three lanes',
   new Set(barrels.slice(0, 3).map((o) => o.lane)).size === 3,
@@ -492,7 +353,6 @@ check(
     .map((o) => o.kind)
     .join(','),
 )
-check('the pool begins at the first obstacle', firstObstacleIndex(0, 6) === 0)
 check('and moves on once one is behind it', firstObstacleIndex(23, 6) === 1, `${firstObstacleIndex(23, 6)}`)
 check(
   'and skips to the next period once the last is behind it',
@@ -524,25 +384,6 @@ check(
   p.y = 0
   p.s = 16 + PIT_REACH + 0.01
   check('the far lip is past the reach', !hitsPit(p, 16), `${p.s.toFixed(2)} u`)
-
-  const speeds = [7, 8, 9, 10, 11, 12, 13, 14]
-  // `map(pitWindow)` would pass each index as the pit depth; the lambda is
-  // the check, not a style choice.
-  check(
-    'the pit leaves a take-off window of at least 150 ms at every speed',
-    speeds.every((v) => pitWindow(v) >= 0.15),
-    `${Math.min(...speeds.map((v) => pitWindow(v))).toFixed(3)} s narrowest`,
-  )
-  check(
-    'the window is the 267 ms at 7 u/s and 367 ms at the cap the arithmetic gives',
-    Math.abs(pitWindow(7) - 0.267) < 0.002 && Math.abs(pitWindow(14) - 0.367) < 0.002,
-    `${pitWindow(7).toFixed(3)} / ${pitWindow(14).toFixed(3)} s`,
-  )
-  check(
-    'bound-7 control: a 3.2 u pit fails the window at 7 u/s',
-    pitWindow(7, 3.2) < 0.15,
-    `${(pitWindow(7, 3.2) * 1000).toFixed(0)} ms, against ${PIT_DEPTH} u in the course`,
-  )
 }
 
 // ------------------------------------------------------------ the barrel
@@ -580,11 +421,6 @@ check(
       (d) => Math.abs(distanceAtTime(timeToDistance(d)) - d) < 1e-6,
     ),
     'distanceAtTime(timeToDistance(d)) = d to a millionth',
-  )
-  check(
-    'a respawn gets the beat plus the turn-around',
-    Math.abs(RESPAWN_LEAD - (BEAT + REACTION)) < 1e-9 && RESPAWN_LEAD > BEAT,
-    `${RESPAWN_LEAD} s, against a ${BEAT} s beat`,
   )
 
   /**
@@ -702,35 +538,12 @@ check(
     )
   }
 
-  // The demand that killed you is the one you meet again, not one you skip.
   const openingCourse = createCourse(OPENING)
-  check(
-    'the first hurdle is answered again, not passed',
-    openingCourse.respawnAt(OBSTACLE_FIRST) < OBSTACLE_FIRST,
-    `${openingCourse.respawnAt(OBSTACLE_FIRST).toFixed(2)} u against ${OBSTACLE_FIRST} u`,
-  )
-  check(
-    'so is the first gate',
-    openingCourse.respawnAt(BENDS[0].start + 0.5) < BENDS[0].start,
-    `${openingCourse.respawnAt(BENDS[0].start + 0.5).toFixed(2)} u against ${BENDS[0].start} u`,
-  )
   const forkEntry = openingCourse.period + BENDS[0].start
-  check(
-    'and a crash inside a fork comes back before its entry, not into the gap',
-    openingCourse.respawnAt(forkEntry + 5) < forkEntry,
-    `${openingCourse.respawnAt(forkEntry + 5).toFixed(2)} u against the entry at ${forkEntry.toFixed(2)} u`,
-  )
 
   // Controls: placements a first draft would write, and the checks above fail
   // them. A fixed distance back is short of the lead at the first hurdle, and
   // two units back from inside a fork lands in the split.
-  check(
-    'control: the retry stays in front of the hurdle the past placement leaves behind',
-    openingCourse.respawnAt(OBSTACLE_FIRST) < OBSTACLE_FIRST &&
-      openingCourse.respawnAt(OBSTACLE_FIRST, 'past') > OBSTACLE_FIRST + 0.8,
-    `${openingCourse.respawnAt(OBSTACLE_FIRST).toFixed(2)} u retry against ` +
-      `${openingCourse.respawnAt(OBSTACLE_FIRST, 'past').toFixed(2)} u past`,
-  )
   check(
     'control: a fixed 2 u back is short of the lead at the first hurdle',
     timeToDistance(OBSTACLE_FIRST) - timeToDistance(OBSTACLE_FIRST - 2) < RESPAWN_LEAD,

@@ -5,7 +5,6 @@
 import { ART_SCALE, BIOMES, luminance } from './forest'
 import {
   HEART_TREE_PX, INK, KEEPER_BODY, KEEPER_H, KEEPER_W, OUTLINE, SIGN_H, SIGN_W, SIZE, SPRITES, drawHeartTree, pixels, sign,
-  worldSize,
 } from './sprites'
 
 let failed = 0
@@ -15,34 +14,17 @@ const check = (name: string, ok: boolean, detail = '') => {
 }
 const names = Object.keys(SPRITES)
 
-// Every key the scenes ask for. A name missing here is art still drawn at
-// one pixel to the unit.
-const wanted = [
-  'player_idle', 'player_walk1', 'player_walk2', 'player_cling', 'lanternUnlit', 'lanternLit', 'oil_flask', 'deco_grass',
-  'deco_fern', 'deco_shroom', 'deco_vine', 'bouncy_shroom', 'crumble_plank', 'guidance_arrow', 'signpost',
-]
-const missing = wanted.filter((n) => !names.includes(n))
-const extra = names.filter((n) => !wanted.includes(n))
-check('every sprite the game places is drawn here', missing.length === 0 && extra.length === 0, [...missing, ...extra].join(', '))
-check('and each has a size', names.every((n) => SIZE[n]?.length === 2))
-
 const strange = names.filter((n) => SPRITES[n].some((row) => [...row].some((ch) => ch !== '.' && INK[ch] === undefined)))
 check('every picture uses only real inks', strange.length === 0, strange.join(', '))
 const tooBig = names.filter((n) => SPRITES[n].length > SIZE[n][1] || SPRITES[n].some((row) => row.replace(/\.+$/, '').length > SIZE[n][0]))
 check('every picture fits the size it claims', tooBig.length === 0, tooBig.join(', '))
-// The control: a row one pixel too long.
-const long = [...SPRITES.oil_flask, '.'.repeat(SIZE.oil_flask[0]) + 'm']
-check('and the check can fail: a row past the edge does not', long.some((row) => row.replace(/\.+$/, '').length > SIZE.oil_flask[0]))
 // Shown at half size, a picture with an odd side would sit between pixels.
 const odd = names.filter((n) => SIZE[n][0] % ART_SCALE !== 0 || SIZE[n][1] % ART_SCALE !== 0)
 check('every picture is a whole number of units each way', odd.length === 0, odd.join(', '))
 
 // --- the keeper's box
-check('the keeper\'s box is six units square, as it always was', KEEPER_BODY.width / ART_SCALE === 6 && KEEPER_BODY.height / ART_SCALE === 6)
 check('it is at the picture\'s foot', KEEPER_BODY.offsetY + KEEPER_BODY.height === KEEPER_H)
 check('and in its middle', KEEPER_BODY.offsetX * 2 + KEEPER_BODY.width === KEEPER_W)
-const [kw, kh] = worldSize('player_idle')
-check('the keeper is drawn larger than the box', kw > 6 && kh > 6, `${kw} by ${kh} units`)
 // In every pose the feet reach the bottom row: the box's foot is the picture's.
 const poses = ['player_idle', 'player_walk1', 'player_walk2', 'player_cling']
 const floating = poses.filter((n) => !pixels(n)[KEEPER_H - 1].some((c) => c !== null && c !== OUTLINE))

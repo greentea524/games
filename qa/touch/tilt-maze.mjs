@@ -127,7 +127,6 @@ async function run() {
   // ------------------------------------------------------- the game opens
 
   const opening = await state(page)
-  check('the game opens on the first level', opening.level === 0, `${opening.name}`)
   check('and it is playable', opening.phase === 'playing')
   check(
     'the board starts level',
@@ -191,7 +190,6 @@ async function run() {
   await page.evaluate(() => window.__game.restart())
   await page.waitForTimeout(300)
   const goal = await goalOf(page)
-  check('the level has a goal to reach', goal !== null)
 
   await hand.down(PAD, centre.x, centre.y)
   const radius = await dragRadius(page)

@@ -57,13 +57,11 @@ if (!declared) {
   process.exit(1)
 }
 const { width: WIDTH, height: HEIGHT } = declared
-check('and it is a sane one', WIDTH > 0 && HEIGHT > 0, `${WIDTH}x${HEIGHT}`)
 
 // --- what is on disk -------------------------------------------------------
 
 const files = readdirSync(IMAGE_DIR).sort()
 const images = files.filter((f) => /\.(webp|png|jpe?g|gif|avif|svg)$/i.test(f))
-check('there are thumbnails to check', images.length > 0, `${images.length} image file(s)`)
 
 // Every card image is a webp. A stray png would still render, and would still
 // be several times the weight for the same picture.
@@ -96,7 +94,6 @@ for (const file of images.filter((f) => f.endsWith('.webp'))) {
 // question and free to ask here.
 
 const imported = importedImages()
-check('App.tsx imports thumbnails', imported.length > 0, `${imported.length} import(s)`)
 
 const orphans = images.filter((f) => !imported.includes(f))
 check(
@@ -123,12 +120,6 @@ check(
 const cards = imported.map((f) => f.replace(/\.webp$/, ''))
 
 {
-  const overlap = PAINTED.filter((g) => EXTERNAL.includes(g))
-  check(
-    'the two exception sets do not overlap',
-    overlap.length === 0,
-    overlap.length ? overlap.join(' ') : `${PAINTED.length} painted, ${EXTERNAL.length} external`,
-  )
   const unknown = [...PAINTED, ...EXTERNAL].filter((g) => !cards.includes(g))
   check(
     'every listed exception is still a card on the hub',

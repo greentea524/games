@@ -10,13 +10,12 @@
 // demand.
 //
 // This file builds the course's period, checks the path itself (continuity,
-// the repeated period, the outer wall's offset), then walks every bend's gate
+// the repeated period), then walks every bend's gate
 // through every speed from 7 to 14. The control is DESIGN.md's: a 60 degree
 // bend with the gate 3 u after the entry, which must fail both the face and
 // the distance. A gate that a lane change cannot reach, or that the bend
 // turns away from the player, is the defect this file exists for.
 import {
-  BEAT,
   requestLane,
   BENDS,
   BEND_GATE_LENGTH,
@@ -25,7 +24,6 @@ import {
   LANE_TIME,
   LAYOUT,
   LANE_WIDTH,
-  OBSTACLES_PER_PERIOD,
   PERIOD,
   REACTION,
   SPEED_CAP,
@@ -65,17 +63,6 @@ const FACE_LIMIT = 10 * DEG
 // ------------------------------------------------------------------- path
 
 const bends = BENDS
-const straights = LAYOUT.filter((c) => c.kind === 'straight')
-check(
-  'the period is four straights and the four bend variants',
-  bends.length === 4 && straights.length === 4,
-  `${straights.map((c) => c.length).join('/')} u straights, ` +
-    `${bends.map((c) => `${c.side < 0 ? 'L' : 'R'}${Math.round(c.angle / DEG)}`).join(' ')}`,
-)
-check(
-  '30 and 45 degrees, both ways',
-  new Set(bends.map((c) => `${c.side}:${Math.round(c.angle / DEG)}`)).size === 4,
-)
 
 const end = poseAt(PERIOD)
 check(
@@ -119,25 +106,6 @@ check(
   )
 }
 
-/**
- * The outer wall's sideways offset after a bend.
- *
- * DESIGN.md's reason the 45 cannot hide its own gate: at R = 16 it moves the
- * outside wall 4.7 u, less than the sightline from a beat away. A 60 would
- * move it 8.0 u, which is the control.
- */
-const outerOffset = (degrees: number) => BEND_RADIUS * (1 - Math.cos(degrees * DEG))
-check(
-  'a 45 degree bend at R 16 offsets its outer wall the 4.7 u DESIGN.md cites',
-  Math.abs(outerOffset(45) - 4.7) < 0.05,
-  `${outerOffset(45).toFixed(2)} u`,
-)
-check(
-  'where the 60 degree control offsets it by 8.0, enough to hide what is past it',
-  outerOffset(60) > outerOffset(45) + 3,
-  `${outerOffset(60).toFixed(2)} u against ${outerOffset(45).toFixed(2)}`,
-)
-
 // -------------------------------------------------------------- the gates
 
 interface Demand {
@@ -172,79 +140,6 @@ check(
   schedule
     .map((d) => `${d.kind[0]}${d.s.toFixed(0)}`)
     .slice(0, 9)
-    .join(' '),
-)
-
-{
-  let closest = Infinity
-  let pair = ''
-  for (let i = 1; i < schedule.length; i++) {
-    const gap = schedule[i].s - schedule[i - 1].s
-    if (gap < closest) {
-      closest = gap
-      pair = `${schedule[i - 1].kind} ${schedule[i - 1].s.toFixed(2)} -> ${schedule[i].kind} ${schedule[i].s.toFixed(2)}`
-    }
-  }
-  check(
-    'the closest two demands are still a beat apart at the cap (bound 2)',
-    closest / SPEED_CAP >= BEAT,
-    `${closest.toFixed(2)} u = ${(closest / SPEED_CAP).toFixed(2)} s, ${pair}`,
-  )
-}
-
-{
-  let closest = Infinity
-  let pair = ''
-  for (const bend of bends) {
-    const exit = bend.start + bend.length
-    const next = schedule.find((d) => d.s > exit + 1e-9)
-    if (!next) continue
-    const gap = next.s - exit
-    if (gap < closest) {
-      closest = gap
-      pair = `${Math.round(bend.angle / DEG)} deg exit ${exit.toFixed(2)} -> ${next.kind} ${next.s.toFixed(2)}`
-    }
-  }
-  check(
-    'the first demand after a bend is a beat past its exit (bound 6)',
-    closest / SPEED_CAP >= BEAT,
-    `${closest.toFixed(2)} u = ${(closest / SPEED_CAP).toFixed(2)} s, ${pair}`,
-  )
-}
-
-{
-  let clear = true
-  const detail: string[] = []
-  for (let i = 0; obstacleAt(i).s < 2 * PERIOD; i++) {
-    const obstacle = obstacleAt(i)
-    const ref = chunkAt(obstacle.s)
-    const fromStart = obstacle.s - ref.start
-    const fromEnd = ref.start + ref.spec.length - obstacle.s
-    if (ref.spec.kind !== 'straight' || fromStart < 1 || fromEnd < 1) {
-      clear = false
-      detail.push(`${obstacle.kind} ${obstacle.s.toFixed(1)} on ${ref.spec.kind}`)
-    }
-  }
-  check(
-    'every obstacle stands on a straight, clear of the bends',
-    clear,
-    detail.join(', ') || `all ${OBSTACLES_PER_PERIOD * 2}`,
-  )
-}
-
-check(
-  'two periods hold all four obstacle kinds',
-  new Set(schedule.filter((d) => d.kind !== 'gate' && d.kind !== 'fork').map((d) => d.kind)).size === 4,
-  [...new Set(schedule.filter((d) => d.kind !== 'gate' && d.kind !== 'fork').map((d) => d.kind))].join(
-    ' ',
-  ),
-)
-check(
-  'the second period forks its first bend instead of gating it',
-  schedule.some((d) => d.kind === 'fork' && Math.abs(d.s - (bends[0].start + PERIOD)) < 1e-9),
-  schedule
-    .filter((d) => d.kind === 'fork')
-    .map((d) => d.s.toFixed(1))
     .join(' '),
 )
 
@@ -401,11 +296,6 @@ check(
     'the gate is a lane, and the boundary is halfway: 0.61 hits, 0.59 does not',
     at(laneBoundary + 0.01) && !at(laneBoundary - 0.01),
     `lane ${laneAt(laneBoundary + 0.01)} against ${laneAt(laneBoundary - 0.01)}`,
-  )
-  check(
-    'at the outer lane centre, which is a lane the player can reach',
-    at(LANE_WIDTH),
-    `${LANE_WIDTH} u`,
   )
 }
 

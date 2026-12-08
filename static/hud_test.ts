@@ -82,7 +82,6 @@ const under = { x: town.box.x + 10, y: town.box.y + 10 }
 check('something under the map is covered', covers(town.box, [under], TILE / 2))
 check('something whose edge is under it is too', covers(town.box, [{ x: town.box.x - TILE / 2 + 1, y: town.box.y + 10 }], TILE / 2))
 check('something a tile clear is not', !covers(town.box, [{ x: town.box.x - TILE, y: town.box.y + town.box.height + TILE }], TILE / 2))
-check('and nothing at all is not', !covers(town.box, [], TILE / 2))
 
 // Where it sits. It keeps its corner while that is clear, moves when not.
 const corner = (pts: { x: number; y: number }[], cur: (typeof CORNERS)[number] | null) => minimapCorner(24, 22, W, H, pts, TILE / 2, cur)

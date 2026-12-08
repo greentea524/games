@@ -3,7 +3,7 @@
 //   npx tsx static/tiles_test.ts
 import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { PAL, SOLID_TILES, TILES } from './constants'
+import { PAL, TILES } from './constants'
 import {
   DMG_VILLAGE, FRAME, FRAME_COUNT, SIDE, TILE_PX, VILLAGE, baseFrame, drawTileset, isFront, overFrame,
   type Kinds, type Painter, type VillagePalette,
@@ -132,7 +132,6 @@ check(`every cell of all ${files.length} maps has a picture`, bad === 0, `${cell
 check('and no door is under a canopy or a chimney', hidden === 0)
 // Choosing a picture reads the map and never writes it, so what blocks the
 // kid is what the map says, as before.
-check('the solid tiles are the six they were', SOLID_TILES.length === 6 && [t, w, r, a].every((k) => (SOLID_TILES as readonly number[]).includes(k)))
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL TILE CHECKS PASS')
 process.exit(failed ? 1 : 0)

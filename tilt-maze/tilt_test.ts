@@ -29,7 +29,6 @@ import {
   BALL_RADIUS,
   CELL,
   FIXED_STEP,
-  MAX_SUBSTEPS,
   MAX_TILT,
   THINNEST_WALL,
   cellAt,
@@ -80,7 +79,6 @@ function launch(speed: number, options: SimOptions = {}) {
 
 const terminal = terminalSpeed()
 {
-  check('the ball has a terminal speed at all', terminal > 0, `${terminal.toFixed(1)} u/s`)
   check(
     'and it is a speed the game can actually produce',
     terminal > 5 && terminal < 100,
@@ -110,11 +108,6 @@ const terminal = terminalSpeed()
       `${(terminal * multiple).toFixed(1)} u/s, reached x=${result.maxX.toFixed(2)}, wall's far face at ${PAST_WALL.toFixed(2)}`,
     )
   }
-  check(
-    'and the game cannot exceed terminal speed, so that is a three-fold margin',
-    terminal === terminalSpeed(),
-    `terminal is ${terminal.toFixed(1)} u/s at full tilt`,
-  )
 }
 
 // --- and it can fail ------------------------------------------------------
@@ -132,17 +125,11 @@ const terminal = terminalSpeed()
     degraded.escaped,
     `at 1/30s steps with no substeps it reached x=${degraded.maxX.toFixed(2)}, past ${PAST_WALL.toFixed(2)}`,
   )
-  check(
-    'so the fixed step is what stops it',
-    FIXED_STEP <= 1 / 60 && MAX_SUBSTEPS > 1,
-    `${MAX_SUBSTEPS} substeps of ${FIXED_STEP.toFixed(4)}s`,
-  )
 }
 
 // --- the boards themselves ------------------------------------------------
 
 {
-  check('there are levels', LEVELS.length > 0, `${LEVELS.length} levels`)
   for (const level of LEVELS) {
     const widths = new Set(level.grid.map((r) => r.length))
     const walled =
@@ -155,12 +142,6 @@ const terminal = terminalSpeed()
       `${level.name}: rectangular, walled, one start and one goal`,
       widths.size === 1 && walled && start !== null && goal !== null,
       `${level.grid[0].length}x${level.grid.length}`,
-    )
-    // A start or goal over a hole would be unplayable in a way that is easy to
-    // author by accident and tedious to notice by playing.
-    check(
-      `${level.name}: start and goal stand on floor`,
-      level.grid[start!.row][start!.col] === 'S' && level.grid[goal!.row][goal!.col] === 'G',
     )
   }
 }

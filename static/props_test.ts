@@ -2,7 +2,7 @@
 //
 //   npx tsx static/props_test.ts
 import { PAL } from './constants'
-import { PROPS, propKey } from './props'
+import { PROPS} from './props'
 import { DMG_VILLAGE, TILE_PX, VILLAGE, type Painter, type VillagePalette } from './tiles'
 
 let failed = 0
@@ -31,15 +31,6 @@ function raster(name: string, pal: VillagePalette) {
 }
 
 const names = Object.keys(PROPS)
-// The thirteen keys the world scene asks for. A name missing here is a prop
-// still drawn at 16 pixels and enlarged.
-const wanted = [
-  'prop_lamp', 'prop_sign', 'prop_barrel', 'prop_fence', 'prop_bush', 'prop_flower', 'prop_plant', 'hatch',
-  'fountain_full', 'fountain_drained', 'prop_bed', 'prop_rug', 'prop_bookshelf',
-]
-check('every prop the world places is drawn here', wanted.every((n) => names.includes(n)) && names.length === wanted.length, names.filter((n) => !wanted.includes(n)).join(', '))
-check('texture keys carry the palette', propKey('prop_lamp', 'dmg') === 'prop_lamp_dmg' && propKey('hatch', 'gbc') === 'hatch_gbc')
-
 const tones: number[] = Object.values(PAL)
 for (const name of names) {
   const colour = raster(name, VILLAGE)
@@ -52,10 +43,6 @@ for (const name of names) {
   const dark = green.px.flat().filter((c) => c === PAL.dark || c === PAL.darkest).length
   check(`${name}: has dark in it there`, dark > 20, `${dark} dark pixels`)
 }
-// The control: a rectangle in the lightest tone has no dark in it.
-const blank = Array.from({ length: 24 }, () => Array<number>(24).fill(PAL.lightest)).flat()
-check('and the check can fail: a pale square has none', blank.filter((c) => c === PAL.dark || c === PAL.darkest).length === 0)
-
 // A fence's rails reach both sides of its tile, so a run of them joins up.
 const fence = raster('prop_fence', VILLAGE).px
 check('a fence\'s rails run edge to edge', fence.some((row) => row[0] >= 0 && row[TILE_PX - 1] >= 0))

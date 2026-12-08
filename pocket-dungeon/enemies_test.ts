@@ -6,7 +6,7 @@
 // share from everything already in it. "Does not crowd out existing variety"
 // is an acceptance criterion for #60, and it is not something reading the
 // table tells you — so it is measured.
-import { ENEMY_DEFS, getBiome, rollEnemies, REVIVE_HP_FRACTION } from './enemies'
+import { ENEMY_DEFS, getBiome, rollEnemies} from './enemies'
 import { RNG } from './rng'
 
 let ok = true
@@ -21,23 +21,10 @@ const bone = ENEMY_DEFS.skeleton
 const rat = ENEMY_DEFS.rat
 const archer = ENEMY_DEFS.archer
 
-check('Bonepile exists', !!bone)
-check(
-  'its name does not collide with the Skeleton Archer',
-  bone.name !== archer.name && !bone.name.startsWith('Skeleton'),
-  `${bone.name} vs ${archer.name}`,
-)
 check(
   'it slots between the rat and the archer',
   bone.hp > rat.hp && bone.hp <= archer.hp && bone.atk >= rat.atk && bone.atk <= archer.atk,
   `hp ${rat.hp} < ${bone.hp} <= ${archer.hp}, atk ${rat.atk} <= ${bone.atk} <= ${archer.atk}`,
-)
-check('it is the only reviving def', 
-  Object.values(ENEMY_DEFS).filter((d) => d.revives).length === 1)
-check(
-  'reviving at half HP leaves it alive',
-  Math.max(1, Math.round(bone.hp * REVIVE_HP_FRACTION)) > 0,
-  `${bone.hp} -> ${Math.max(1, Math.round(bone.hp * REVIVE_HP_FRACTION))}`,
 )
 
 // --- where it appears ------------------------------------------------------

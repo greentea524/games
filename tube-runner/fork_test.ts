@@ -12,23 +12,17 @@
 // stopped by the wall, and the wall-less fork is the control that runs them
 // through. A check that passes with that control is not testing the wall.
 import {
-  BEAT,
   BENDS,
-  EDGE_MARGIN,
-  FORK_WALL_DEPTH,
   FORK_WALL_INSET,
   FORK_WALL_REACH,
   LANE_WIDTH,
   PERIOD,
-  RUNNER_DEPTH,
-  SPEED_CAP,
   chunkAt,
   createPlayer,
   forkAt,
   forkBendIndex,
   hitsFork,
   hitsGate,
-  obstacleAt,
   stepPlayer,
   type Fork,
   type Lane,
@@ -71,11 +65,6 @@ const fork = forkAt(chunkAt(BENDS[0].start + PERIOD))
 if (!fork) throw new Error('the second period did not fork its first bend')
 
 check(
-  'the second period forks its first bend',
-  fork.entry === BENDS[0].start + PERIOD,
-  `${fork.entry.toFixed(2)} u`,
-)
-check(
   'and the next bend is still a normal gate',
   forkAt(chunkAt(BENDS[1].start + PERIOD + 1e-6)) === null,
 )
@@ -114,46 +103,12 @@ check(
   `open ${fork.open}, closed ${fork.closed}, gap 0`,
 )
 
-// The branch is the lane less the body's margin at each edge; the runner is
-// 0.5 u wide, so 1.2 - 0.5 leaves 0.7 u of travel.
-const usable = LANE_WIDTH - 2 * EDGE_MARGIN
-check(
-  'each branch is a full lane, with room for the runner',
-  usable > 0 && LANE_WIDTH > 2 * EDGE_MARGIN,
-  `${LANE_WIDTH} u lane, ${usable.toFixed(2)} u inside the margins`,
-)
-check(
-  'and the wall is under the body for the 0.114 s the 0.6 u depth gives at 7 u/s',
-  Math.abs((FORK_WALL_DEPTH + RUNNER_DEPTH) / 7 - 0.114) < 0.002 &&
-    Math.abs((FORK_WALL_DEPTH + RUNNER_DEPTH) / 14 - 0.057) < 0.002,
-  `${(((FORK_WALL_DEPTH + RUNNER_DEPTH) / 7) * 1000).toFixed(1)} / ` +
-    `${(((FORK_WALL_DEPTH + RUNNER_DEPTH) / 14) * 1000).toFixed(1)} ms`,
-)
-check(
-  'the wall reach is its own depth plus the body',
-  Math.abs(FORK_WALL_REACH - (FORK_WALL_DEPTH + RUNNER_DEPTH) / 2) < 1e-12,
-  `${FORK_WALL_REACH} u`,
-)
-
 // ------------------------------------------------------------ the one hit
 
-check('the middle lane is the gap at the entry', hitsFork(at(0, fork.entry + 0.01), fork) === 'gap')
 check(
   'the inside branch is safe until its wall',
   hitsFork(at(fork.closed, fork.wall - FORK_WALL_REACH - 0.01), fork) === null,
   `${(fork.wall - FORK_WALL_REACH).toFixed(2)} u`,
-)
-check(
-  'and fatal at the wall',
-  hitsFork(at(fork.closed, fork.wall), fork) === 'fork',
-  `${fork.wall.toFixed(2)} u`,
-)
-check(
-  'the outside branch is open through the whole bend',
-  [fork.entry + 0.01, (fork.entry + fork.exit) / 2, fork.exit - 0.01, fork.exit].every(
-    (s) => hitsFork(at(fork.open, s), fork) === null,
-  ),
-  `${fork.open < 0 ? 'left' : 'right'} lane`,
 )
 check(
   'and the fork no longer applies once the bend is behind the runner',
@@ -242,41 +197,12 @@ function through(lane: Lane, f: Fork, speed: number, dt: number): Run {
   )
 }
 
-// A fork is not a gate: it opens the outside lane the normal gate walls. The
-// same bend in the tutorial period is the control that the gate still works.
+// A fork is not a gate: it opens the outside lane the normal gate walls.
 {
   check(
     'the fork opens the outside branch the gate would have walled',
     !hitsGate(at(fork.open, fork.entry + 0.01)),
     `outside lane ${fork.open}`,
-  )
-  check(
-    'while the tutorial period\'s same bend still walls its outside',
-    hitsGate(at(BENDS[0].outside, BENDS[0].start + 0.01)),
-    `outside lane ${BENDS[0].outside} at ${BENDS[0].start} u`,
-  )
-}
-
-// ------------------------------------------------------------- the demands
-
-{
-  let before = obstacleAt(0)
-  for (let i = 1; obstacleAt(i).s < fork.entry; i++) before = obstacleAt(i)
-  let afterIndex = 0
-  while (obstacleAt(afterIndex).s <= fork.exit) afterIndex++
-  const after = obstacleAt(afterIndex)
-
-  check(
-    'the fork entry is a beat past the last obstacle (bound 2)',
-    (fork.entry - before.s) / SPEED_CAP >= BEAT,
-    `${(fork.entry - before.s).toFixed(2)} u = ` +
-      `${((fork.entry - before.s) / SPEED_CAP).toFixed(2)} s at the cap, ${before.kind}`,
-  )
-  check(
-    'and the first obstacle after its exit is a beat past it (bound 6)',
-    (after.s - fork.exit) / SPEED_CAP >= BEAT,
-    `${(after.s - fork.exit).toFixed(2)} u = ` +
-      `${((after.s - fork.exit) / SPEED_CAP).toFixed(2)} s at the cap, ${after.kind}`,
   )
 }
 

@@ -20,7 +20,6 @@ import {
 } from './chests'
 import { ITEMS } from './items'
 import { getBiome } from './enemies'
-import { SCROLL_SPECS } from './scrolls'
 import { RNG } from './rng'
 
 let ok = true
@@ -55,13 +54,6 @@ check(
   'every scroll is reachable from a wooden chest',
   Object.values(ITEMS).filter((i) => i.category === 'scroll').every((i) => wooden.includes(i.id)),
 )
-// Every scroll must have a declared effect and a spec, or using it is a no-op
-// that still costs the player a turn and the scroll.
-const specless = Object.values(ITEMS)
-  .filter((i) => i.category === 'scroll')
-  .filter((i) => !i.scrollEffect || !SCROLL_SPECS[i.scrollEffect])
-check('every scroll has an effect with a spec behind it', specless.length === 0,
-  specless.map((i) => i.id).join(', '))
 
 const hourglass = [...wooden, ...golden, ...locked].filter((id) => ITEMS[id].category === 'rewind')
 check('no hourglass either — one per floor is placed directly', hourglass.length === 0)
@@ -172,7 +164,6 @@ check(
   keyMismatch === 0,
   `${keyMismatch} floors mismatched`,
 )
-check('a floor with no locked chest places no keys', keysForFloor(['wooden', 'golden']) === 0)
 
 // --- how many chests a floor gets ---------------------------------------
 

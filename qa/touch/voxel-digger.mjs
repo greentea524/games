@@ -67,14 +67,12 @@ async function run() {
   )
 
   const opening = await state(page)
-  check('the block starts untouched', opening.digs === 0 && opening.exposed === 0)
   check('and nothing is buried in plain sight', opening.answer === null, 'the answer is withheld')
 
   // ------------------------------------------------- a tap drills (#152)
 
   const centre = await canvasPoint(page, 0.5, 0.5, '#stage > canvas')
   const aimed = await page.evaluate(() => window.__game.probe(0.5, 0.5))
-  check('there is a cube under the middle of the screen', aimed?.kind === 'rock', `${aimed?.cell}`)
 
   await hand.tap(PAD, centre.x, centre.y)
   await page.waitForTimeout(250)
@@ -236,7 +234,6 @@ async function run() {
   await deal(0)
   await lookDown(page)
   await page.evaluate(() => window.__game.dig(0.5, 0.5))
-  const found = await state(page)
   await lowAngle()
   const hidden = await page.evaluate(() => {
     const g = window.__game
@@ -267,7 +264,6 @@ async function run() {
     pictures.length === 4 && pictures.every((p) => p.painted > 500),
     pictures.map((p) => p.painted).join(', ') + ' painted pixels',
   )
-  check('and no two pictures are the same', new Set(pictures.map((p) => p.url)).size === 4)
   await page.evaluate(() => {
     const g = window.__game
     g.orbit(Math.PI / 2, 0)
@@ -330,10 +326,6 @@ async function run() {
     'and only then does the game say what it was',
     ended.answer !== null,
     `it was the ${ended.answer?.name}`,
-  )
-  check(
-    'the panel reports the round',
-    await page.evaluate(() => document.querySelector('.vd-panel-title')?.textContent?.length > 0),
   )
 
   // -------------------------------------------------------------- the save

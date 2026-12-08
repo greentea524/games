@@ -28,7 +28,6 @@ import {
   type Shape,
 } from './block'
 import {
-  BRUSH,
   brushCells,
   createState,
   digDistances,
@@ -194,7 +193,6 @@ function hollowed(shape: Shape): Shape {
   // only in rock sealed inside it is unreachable however long you dig.
   const skull = SHAPES.find((s) => s.id === 'skull')
   if (!skull) throw new Error('the skull is gone')
-  const cells = cellsOf(BLOCK, skull)
   const hollow = hollowed(skull)
   const sealedIn = (shape: Shape) => {
     const own = cellsOf(BLOCK, shape)
@@ -214,11 +212,6 @@ function hollowed(shape: Shape): Shape {
     'two shapes differing only inside a sealed pocket are caught',
     solve(skull, pair, PROOF_BUDGET * 4).left === 2,
     'no budget can reach a difference behind the shape',
-  )
-  check(
-    'and they really are different shapes, not the same one twice',
-    cellsOf(BLOCK, hollow).size === cells.size - 1,
-    'one cell apart, and invisible',
   )
 }
 

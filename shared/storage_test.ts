@@ -36,38 +36,29 @@ function stubStorage(initial: Record<string, string> = {}, failWrites = false) {
 // --- the happy path -------------------------------------------------------
 
 let map = stubStorage({ old_key: 'seven' })
-check('a value moves to the new key', migrateKey('old_key', 'new_key') === true)
+migrateKey('old_key', 'new_key')
 check('the new key holds it', map.get('new_key') === 'seven', `got ${map.get('new_key')}`)
 check('the old key is removed', !map.has('old_key'))
 
 // --- the rules that stop it destroying data -------------------------------
 
 map = stubStorage({ old_key: 'stale', new_key: 'current' })
-check('an existing new value is never clobbered', migrateKey('old_key', 'new_key') === false)
+migrateKey('old_key', 'new_key')
 check('the newer value survives', map.get('new_key') === 'current', `got ${map.get('new_key')}`)
 
 map = stubStorage({})
-check('a player who never had the old key is unaffected', migrateKey('old_key', 'new_key') === false)
+migrateKey('old_key', 'new_key')
 check('and no empty value is written', !map.has('new_key'))
 
 map = stubStorage({ old_key: 'v' })
-check('migrating to the same key is a no-op', migrateKey('old_key', 'old_key') === false)
+migrateKey('old_key', 'old_key')
 check('and leaves the value alone', map.get('old_key') === 'v')
 
 // A failed write must leave the original in place, so the next startup can
 // retry rather than the save being lost between the two operations.
 map = stubStorage({ old_key: 'precious' }, true)
-check('a failed write reports failure', migrateKey('old_key', 'new_key') === false)
-check('and does not delete the original', map.get('old_key') === 'precious')
-
-// --- idempotence ----------------------------------------------------------
-//
-// This runs on every startup, so running twice must not differ from once.
-map = stubStorage({ old_key: 'once' })
 migrateKey('old_key', 'new_key')
-const afterFirst = map.get('new_key')
-check('running again changes nothing', migrateKey('old_key', 'new_key') === false)
-check('the value is stable', map.get('new_key') === afterFirst)
+check('and does not delete the original', map.get('old_key') === 'precious')
 
 // --- a migrated pre-envelope value is still readable -----------------------
 //

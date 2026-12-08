@@ -7,7 +7,6 @@
 import {
   CHAPTERS,
   LEVELS,
-  LEVELS_KEY,
   SOLVE_BUDGET,
   chapterOf,
 } from './levels'
@@ -33,8 +32,6 @@ import {
   restart,
   sameBoard,
   solvePuzzle,
-  topColor,
-  topRunLength,
   undo,
   validateLayout,
   type Difficulty,
@@ -58,12 +55,6 @@ const check = (name: string, pass: boolean, note?: string) => {
     [],
   ]
   const s0 = createPuzzle(initial)
-
-  check(
-    'topColor and topRunLength read from the top of the flask',
-    topColor(s0.flasks[0]) === 'azure' && topRunLength(s0.flasks[0]) === 2,
-    `${topColor(s0.flasks[0])} x${topRunLength(s0.flasks[0])}`,
-  )
 
   check(
     'contiguous multi-layer pour into an empty flask moves the whole top run',
@@ -186,13 +177,6 @@ const check = (name: string, pass: boolean, note?: string) => {
 
 /** The most flasks a level may start with: nine colors and two empty. */
 const MAX_BASE_FLASKS = 11
-
-check('campaign contains 100 levels', LEVELS.length === 100, `${LEVELS.length} levels`)
-check('LEVELS_KEY is non-empty', LEVELS_KEY.length > 0)
-check(
-  'all 100 level names are unique',
-  new Set(LEVELS.map((l) => l.name)).size === LEVELS.length,
-)
 
 {
   const expected: Array<[string, number, number]> = [

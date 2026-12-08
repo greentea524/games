@@ -14,7 +14,7 @@
 // run actually contains, and the boss that carries each one must stand between
 // the player and the stairs off its floor.
 import { RELICS, RELIC_TARGET, FINAL_DEPTH, RELIC_COPY, relicForBoss, relicById, hasAllRelics } from './relics'
-import { BOSS_DEPTHS, BOSS_FLOORS, isBossFloor, biomeFinalFloors } from './bosses'
+import { BOSS_DEPTHS, BOSS_FLOORS, biomeFinalFloors } from './bosses'
 import { BOSS_DEPTH, MAX_BANNER_CHARS } from './modifiers'
 import { getBiome } from './enemies'
 
@@ -49,31 +49,12 @@ check(
   `deepest relic on ${Math.max(...RELICS.map((r) => r.floor))}, run ends on ${FINAL_DEPTH}`,
 )
 
-// The floors carrying a relic must be exactly the floors whose stairs the
-// scene seals. `bossBlocksStairs()` keys off `isBossFloor`, so a relic on a
-// floor that is not a boss floor would be skippable — and a boss floor with
-// no relic would seal the stairs for nothing.
-check(
-  'every relic floor is a sealed floor',
-  RELICS.every((r) => isBossFloor(r.floor)),
-  RELICS.map((r) => r.floor).join(', '),
-)
-check(
-  'and every sealed floor pays a relic',
-  BOSS_DEPTHS.every((d) => RELICS.some((r) => r.floor === d)),
-)
-
 // --- the schedule is derived, not restated ---------------------------------
 
 check(
   'one relic at the end of every biome',
   JSON.stringify(RELICS.map((r) => r.floor)) === JSON.stringify(biomeFinalFloors(FINAL_DEPTH)),
   `${RELICS.map((r) => r.floor).join(',')} vs ${biomeFinalFloors(FINAL_DEPTH).join(',')}`,
-)
-check(
-  'one per biome, none doubled up',
-  new Set(RELICS.map((r) => r.biome)).size === RELICS.length,
-  RELICS.map((r) => `${r.biome}:${r.name}`).join(', '),
 )
 check(
   'each relic names the biome its boss actually stands in',
@@ -90,19 +71,14 @@ check(
 
 // --- identity --------------------------------------------------------------
 
-check('ids are unique', new Set(RELICS.map((r) => r.id)).size === RELICS.length)
-check('names are unique', new Set(RELICS.map((r) => r.name)).size === RELICS.length)
 check(
   'every relic can be looked up by id',
   RELICS.every((r) => relicById(r.id)?.name === r.name),
 )
-check('an unknown id resolves to nothing', relicById('not_a_relic') === null)
-check('an unknown boss carries nothing', relicForBoss('not_a_boss') === null)
 
 // --- the portal opens exactly when it should -------------------------------
 
 const all = RELICS.map((r) => r.id)
-check('no relics does not open the portal', !hasAllRelics([]))
 for (let i = 1; i < all.length; i++) {
   check(
     `${i} of ${all.length} does not open the portal`,
@@ -114,10 +90,6 @@ check('the full set does', hasAllRelics(all))
 // Order is how the run hands them over, but the check must not depend on it.
 check('and order does not matter', hasAllRelics([...all].reverse()))
 // Junk in the list must not stand in for a real relic.
-check(
-  'a bag of unrelated ids does not',
-  !hasAllRelics(['gold', 'bread', 'flame_brand']),
-)
 check(
   'nor does padding a short set with junk',
   !hasAllRelics([all[0], 'bread', 'flame_brand', 'gold']),

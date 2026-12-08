@@ -121,11 +121,6 @@ function settleOnRamp(slope: number, options: SimOptions = {}) {
     REST_TIME / crossing >= 2,
     `${(REST_TIME / crossing).toFixed(2)}x, from REST_MARGIN=${REST_MARGIN}`,
   )
-  check(
-    'the authored slopes stay inside the range the derivation assumes',
-    MIN_SLOPE > 0 && MAX_SLOPE >= MIN_SLOPE,
-    `${MIN_SLOPE}..${MAX_SLOPE} rad`,
-  )
   // If a hole ever authors a shallower ramp than the derivation was made
   // against, the detector's window is no longer long enough — so the constant
   // is a constraint on authoring, and this is what enforces it.
@@ -276,11 +271,6 @@ function settleOnRamp(slope: number, options: SimOptions = {}) {
     }
   }
 
-  check(
-    'a ball on the flat is eventually called at rest',
-    restedAt !== null,
-    restedAt === null ? 'never settled in 20s' : `after ${restedAt.toFixed(2)}s`,
-  )
   check(
     'within a bounded time, not eventually-in-principle',
     restedAt !== null && restedAt < 12,

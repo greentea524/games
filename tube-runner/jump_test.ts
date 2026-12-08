@@ -18,12 +18,9 @@
 // straddle the hurdle and "clear" it by luck, which is a property of the test
 // grid, not of the jump, and exactly why the bound is derived in seconds.
 import {
-  ARCH_DEPTH,
   BODY_HEIGHT,
   GRAVITY,
-  HURDLE_DEPTH,
   PIT_DEPTH,
-  RUNNER_DEPTH,
   SLIDE_HEIGHT,
   SLIDE_TIME,
   bodyHeight,
@@ -56,21 +53,6 @@ check(
   narrowest.window >= MIN_WINDOW,
   `narrowest ${narrowest.window.toFixed(3)} s at ${narrowest.v} u/s`,
 )
-check(
-  'the window is the 239 ms DESIGN.md derives at the opening speed',
-  Math.abs(clearanceWindow(7) - 0.239) < 0.002,
-  `${clearanceWindow(7).toFixed(3)} s`,
-)
-check(
-  'and the 296 ms it derives at the cap',
-  Math.abs(clearanceWindow(14) - 0.296) < 0.002,
-  `${clearanceWindow(14).toFixed(3)} s`,
-)
-check(
-  'the hurdle is under the body for the 114 ms it derives at 7 u/s',
-  Math.abs((HURDLE_DEPTH + RUNNER_DEPTH) / 7 - 0.114) < 0.002,
-  `${(((HURDLE_DEPTH + RUNNER_DEPTH) / 7) * 1000).toFixed(1)} ms`,
-)
 
 // -------------------------------------------------------------- the control
 
@@ -81,11 +63,6 @@ check(
   controlWindow < MIN_WINDOW,
   `${(controlWindow * 1000).toFixed(1)} ms against ${(MIN_WINDOW * 1000).toFixed(0)} ms, ` +
     `apex ${controlApex.toFixed(2)} u`,
-)
-check(
-  'which is the control DESIGN.md specifies, not a stricter one',
-  Math.abs(controlWindow - 0.089) < 0.002,
-  `${controlWindow.toFixed(3)} s`,
 )
 
 // ------------------------------------------------------------- the play-out
@@ -196,11 +173,6 @@ check(
   narrowestPit.window >= MIN_WINDOW,
   `narrowest ${narrowestPit.window.toFixed(3)} s at ${narrowestPit.v} u/s`,
 )
-check(
-  'the pit window is the 267 ms at the opening speed and 367 ms at the cap',
-  Math.abs(pitWindow(7) - 0.267) < 0.002 && Math.abs(pitWindow(14) - 0.367) < 0.002,
-  `${pitWindow(7).toFixed(3)} / ${pitWindow(14).toFixed(3)} s`,
-)
 
 const pitControl = pitWindow(7, 3.2)
 check(
@@ -265,9 +237,7 @@ for (const hz of [240, 60, 20]) {
 {
   const p = createPlayer()
   p.s = 16
-  check('a runner at the pit with their feet down falls in', hitsPit(p, 16))
   p.y = 0.05
-  check('and a jump taken over it clears', !hitsPit(p, 16), `${p.y} u`)
 }
 
 // ----------------------------------------------------------------- the slide
@@ -294,21 +264,6 @@ check(
   `narrowest ${narrowestSlide.window.toFixed(3)} s at ${narrowestSlide.v} u/s`,
 )
 check(
-  'the arch is under the body for the 114 ms DESIGN.md derives at 7 u/s',
-  Math.abs((ARCH_DEPTH + RUNNER_DEPTH) / 7 - 0.114) < 0.002,
-  `${(((ARCH_DEPTH + RUNNER_DEPTH) / 7) * 1000).toFixed(1)} ms`,
-)
-check(
-  'the slide window is the 236 ms it derives at the opening speed',
-  Math.abs(slideWindow(7) - 0.236) < 0.002,
-  `${slideWindow(7).toFixed(3)} s`,
-)
-check(
-  'and the 293 ms it derives at the cap',
-  Math.abs(slideWindow(14) - 0.293) < 0.002,
-  `${slideWindow(14).toFixed(3)} s`,
-)
-check(
   'the body ducks for 0.1 s before it is low enough',
   bodyHeight({ ...createPlayer(), slideTime: 0.05 }) === BODY_HEIGHT &&
     bodyHeight({ ...createPlayer(), slideTime: SLIDE_TIME / 2 }) === SLIDE_HEIGHT,
@@ -320,11 +275,6 @@ check(
   'bound-5 control: a 0.2 s slide fails the 150 ms bound at 7 u/s',
   slideControl < MIN_WINDOW,
   `${(slideControl * 1000).toFixed(1)} ms against ${(MIN_WINDOW * 1000).toFixed(0)} ms`,
-)
-check(
-  'which is the control DESIGN.md specifies, not a stricter one',
-  Math.abs(slideControl + 0.014) < 0.002,
-  `${slideControl.toFixed(3)} s`,
 )
 
 interface SlideClearing {

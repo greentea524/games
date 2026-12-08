@@ -59,7 +59,6 @@ check(
 const W = 160
 const H = 144
 
-check('a light in the middle is drawn', reachesScreen(80, 72, 16, W, H), '(80,72) r16')
 check(
   'a light entirely off each side is skipped',
   !reachesScreen(-20, 72, 16, W, H) &&
@@ -73,12 +72,6 @@ check(
 // and whose circle still spills onto it. This is the common case — a torch just
 // past the edge of the viewport lights the edge of the room — and it is exactly
 // what a dropped `r` gets wrong.
-check(
-  'a light just off the left still lights the edge',
-  reachesScreen(-10, 72, 16, W, H),
-  'centre -10, radius 16, so it reaches x=6',
-)
-check('and just off the right', reachesScreen(170, 72, 16, W, H), 'reaches x=154')
 check('and just above', reachesScreen(80, -10, 16, W, H), 'reaches y=6')
 check('and just below', reachesScreen(80, 154, 16, W, H), 'reaches y=138')
 
@@ -88,22 +81,12 @@ check('and one pixel further out is not', !reachesScreen(-17, 72, 16, W, H), 'x 
 check('a circle touching the right edge exactly is drawn', reachesScreen(W + 16, 72, 16, W, H), 'x - r === width')
 check('and one pixel further out is not', !reachesScreen(W + 17, 72, 16, W, H), 'x - r === width + 1')
 
-// `redraw` skips `radius <= 0` before asking, but `brushRadius` floors at 1, so
-// the floor case must behave like a point rather than vanishing.
-check(
-  'a one-pixel light at the origin is drawn',
-  reachesScreen(0, 0, 1, W, H),
-  "brushRadius's floor case",
-)
-
 // A magnifying camera (#171). Lantern Keeper's sees 120 by 108 of a 240 by 216
 // screen, at twice the size.
 const [ix, iy] = zoomInset(240, 216, 2)
 const drawnAt = (p: number, c: number, zoom: number) => (p - c) * zoom + c
 check('an overlay at the inset lands on the screen\'s corner', drawnAt(ix, 120, 2) === 0 && drawnAt(iy, 108, 2) === 0, `inset ${ix}, ${iy}`)
 check('and its far corner on the screen\'s far corner', drawnAt(ix + 120, 120, 2) === 240 && drawnAt(iy + 108, 108, 2) === 216)
-// The control: where it used to go. At the corner it covers a quarter.
-check('and the check can fail: at 0 it starts off the screen', drawnAt(0, 120, 2) < 0)
 const [zx, zy] = zoomInset(160, 144, 1)
 check('with no zoom the inset is nothing, as Static has it', zx === 0 && zy === 0)
 

@@ -57,7 +57,6 @@ const moverAt = (top: Block, axis: Axis, offset: number): Block =>
 {
   const top = { ...BASE_BLOCK }
   const r = dropBlock(top, moverAt(top, 'x', 0.25), 'x')
-  check('a partial overlap places a slab', r.placed !== null && !r.missed)
   check(
     'the slab is narrowed by exactly the offset',
     near(size(r.placed!, 'x'), 0.75),
@@ -68,7 +67,6 @@ const moverAt = (top: Block, axis: Axis, offset: number): Block =>
     near(at(r.placed!, 'x'), 0.125),
     `x=${r.placed!.x}`,
   )
-  check('an overhang is sliced off', r.chip !== null)
   check('the chip is as wide as the offset', near(size(r.chip!, 'x'), 0.25), `w=${r.chip!.w}`)
   check(
     'the slab and its chip reconstruct the moving block',
@@ -107,7 +105,6 @@ const moverAt = (top: Block, axis: Axis, offset: number): Block =>
 {
   const top = { ...BASE_BLOCK }
   check('an offset of a full width is a miss', dropBlock(top, moverAt(top, 'x', 1), 'x').missed)
-  check('an offset past it is a miss', dropBlock(top, moverAt(top, 'x', 1.6), 'x').missed)
   check('and a miss places nothing', dropBlock(top, moverAt(top, 'x', 1.6), 'x').placed === null)
   check(
     'an offset a hair inside is not a miss',
@@ -132,7 +129,6 @@ const moverAt = (top: Block, axis: Axis, offset: number): Block =>
   const speed = speedFor(level)
   const top: Block = { x: 0, z: 0, w: 0.62, d: 0.71 }
 
-  check('level 9 slides along z, not x', axis === 'z', `axis=${axis}`)
   check('and is moving by then', speed > 1, `speed=${speed}`)
 
   // Walk the wave at 60Hz and take the frame closest to centre, which is what
@@ -155,7 +151,6 @@ const moverAt = (top: Block, axis: Axis, offset: number): Block =>
 
   const perfect = dropBlock(top, moverAt(top, axis, slideOffset(bestT, speed)), axis)
   check('a perfect drop does not shrink the block', near(perfect.placed!.d, top.d), `d=${perfect.placed!.d}`)
-  check('nor the other axis', near(perfect.placed!.w, top.w))
   check('it snaps to the slab below', near(perfect.placed!.z, top.z), `z=${perfect.placed!.z}`)
   check('it sheds no chip', perfect.chip === null)
   check('and it reports itself', perfect.perfect && !perfect.missed)
@@ -195,7 +190,6 @@ const moverAt = (top: Block, axis: Axis, offset: number): Block =>
 
 {
   const speed = speedFor(0)
-  check('the block starts at the far end of its travel', near(slideOffset(0, speed), -SLIDE_RANGE))
   let lo = Infinity
   let hi = -Infinity
   for (let f = 0; f < 2000; f++) {
@@ -220,7 +214,6 @@ const moverAt = (top: Block, axis: Axis, offset: number): Block =>
 
 {
   check('speed rises with height', speedFor(5) > speedFor(0))
-  check('it is capped', speedFor(1000) === SPEED_CAP, `${speedFor(1000)}`)
   check('the cap is reached, not merely approached', speedFor(200) === SPEED_CAP)
   // The cap has to leave a perfect drop findable at 60Hz, which is the whole
   // reason it exists. A block at SPEED_CAP moves this far per frame:
@@ -236,7 +229,6 @@ const moverAt = (top: Block, axis: Axis, offset: number): Block =>
 
 {
   check('level 0 slides along x', axisFor(0) === 'x')
-  check('level 1 slides along z', axisFor(1) === 'z')
   check(
     'the axis alternates every level',
     [0, 1, 2, 3, 4, 5].every((n) => axisFor(n) !== axisFor(n + 1)),

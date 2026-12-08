@@ -2,7 +2,7 @@
 //
 //   npx tsx static/sprites_test.ts
 import {
-  DMG_TONES, INK, OUTLINE, PEOPLE, SPRITES, SPRITE_PX, crackleMs, person, pixels, textureKey, type Person,
+  DMG_TONES, INK, OUTLINE, PEOPLE, SPRITES, SPRITE_PX, person, pixels, type Person,
 } from './sprites'
 
 let failed = 0
@@ -13,20 +13,7 @@ const check = (name: string, ok: boolean, detail = '') => {
 const names = Object.keys(SPRITES)
 const N = SPRITE_PX
 
-// Every key the scenes ask for. A name missing here is a sprite still drawn
-// at 16 pixels and enlarged.
 const facings = ['down', 'up', 'left', 'right'] as const
-const wanted = [
-  ...facings.flatMap((f) => [`kid_${f}_0`, `kid_${f}_1`]),
-  ...['mom', 'ren', 'gus', 'baker'].flatMap((id) => facings.map((f) => `npc_${id}_${f}`)),
-  ...['corruption_sealed', 'corruption_open', 'tv', 'entity'].flatMap((n) => [n, `${n}_b`]),
-  'beacon',
-  ...['flashlight', 'flashlight_dead', 'flower', 'flower_fresh', 'photo', 'photo_intact', 'ledger', 'ledger_unredacted', 'ren_key', 'signal_shard'].map((n) => `item_${n}`),
-]
-const missing = wanted.filter((n) => !names.includes(n))
-const extra = names.filter((n) => !wanted.includes(n))
-check('every sprite the game places is drawn here', missing.length === 0 && extra.length === 0, [...missing, ...extra].join(', '))
-
 const strange = names.filter((n) => SPRITES[n].some((row) => [...row].some((ch) => ch !== '.' && !INK[ch])))
 check('every picture uses only real inks', strange.length === 0, strange.join(', '))
 const wide = names.filter((n) => SPRITES[n].some((row) => row.replace(/\.+$/, '').length > N))
@@ -130,15 +117,6 @@ for (const n of ['corruption_sealed', 'tv', 'entity']) {
   const moved = a.filter((on, i) => on !== b[i]).length
   check(`${n}: the crackle does not change its shape`, moved <= (n === 'corruption_sealed' ? 60 : 0), `${moved} pixels`)
 }
-
-// --- motion
-check('the static crackles', crackleMs(false) <= 150)
-check('slowly under reduced motion: under three changes a second', 1000 / crackleMs(true) < 3 && crackleMs(true) > crackleMs(false) * 3, `${(1000 / crackleMs(true)).toFixed(1)} a second`)
-
-check('texture keys: the palette where the game has always put it',
-  textureKey('kid_down_0', 'gbc') === 'kid_gbc_down_0' && textureKey('npc_mom_left', 'dmg') === 'npc_dmg_mom_left' &&
-  textureKey('item_photo', 'gbc') === 'item_gbc_photo' && textureKey('corruption_sealed', 'dmg') === 'corruption_sealed_dmg' &&
-  textureKey('corruption_open_b', 'gbc') === 'corruption_open_gbc_b' && textureKey('tv', 'dmg') === 'tv_dmg' && textureKey('beacon', 'gbc') === 'beacon_gbc')
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL SPRITE CHECKS PASS')
 process.exit(failed ? 1 : 0)

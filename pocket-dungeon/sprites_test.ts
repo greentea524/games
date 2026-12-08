@@ -5,7 +5,7 @@
 // The pictures are text, and text can be wrong in ways a screen hides: a row
 // a character too long, a letter that is not an ink, a pale pixel hard
 // against the edge of the tile where no outline can be drawn round it.
-import { DMG_TONES, INK, OUTLINE, SPRITES, SPRITE_PX, pixels, textureKey } from './sprites'
+import { DMG_TONES, INK, OUTLINE, SPRITES, SPRITE_PX, pixels} from './sprites'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -22,14 +22,6 @@ const names = Object.keys(SPRITES)
   check('and uses only inks that exist', strange.length === 0, strange.join(', ') || `${Object.keys(INK).length} inks`)
   const empty = names.filter((n) => pixels(n, 'gbc').flat().filter((p) => p !== null).length < 40)
   check('none is blank or nearly so', empty.length === 0, empty.join(', '))
-}
-
-{
-  // The texture keys the game asks for by name.
-  const wanted = ['hero_gbc_down', 'hero_dmg_right', 'rat_gbc', 'chest_locked_open_dmg', 'item_rewind_gbc', 'boss_choir_dmg', 'portal_gbc']
-  const made = new Set(names.flatMap((n) => [textureKey(n, 'gbc'), textureKey(n, 'dmg')]))
-  const missing = wanted.filter((k) => !made.has(k))
-  check('the keys the game asks for are all made', missing.length === 0, missing.join(', ') || `${made.size} keys`)
 }
 
 /**

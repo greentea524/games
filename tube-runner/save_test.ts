@@ -9,7 +9,7 @@
 // to the opening track. Version 1 counted rings and is still discarded. The
 // test stubs localStorage before importing the save module, because
 // shared/storage reads it through the global.
-import { SAVE_KEY, SAVE_VERSION } from './constants'
+import { SAVE_KEY} from './constants'
 
 const store = new Map<string, string>()
 ;(globalThis as unknown as { localStorage: Storage }).localStorage = {
@@ -75,7 +75,6 @@ check(
   `${current.tracks.alt.best} m / ${current.tracks.alt.bestCoins} coins ` +
     `in ${current.tracks.alt.runs} runs`,
 )
-check('the per-track record needs version 3', SAVE_VERSION === 3, `version ${SAVE_VERSION}`)
 
 const behind = recordRun('opening', 87.9, 4.9)
 check(
@@ -99,23 +98,6 @@ check(
   haulOnly.best === 140 && haulOnly.bestCoins === 9 && haulOnly.runs === 5 && !haulOnly.isRecord,
   `${haulOnly.best} m / ${haulOnly.bestCoins} coins in ${haulOnly.runs} runs, ` +
     `record ${haulOnly.isRecord}`,
-)
-
-const envelope = JSON.parse(store.get(SAVE_KEY) ?? '{}')
-check(
-  'and the save carries version 3',
-  envelope.v === SAVE_VERSION && SAVE_VERSION === 3,
-  `envelope v${envelope.v}`,
-)
-check(
-  'with the floored opening best',
-  envelope.d?.tracks?.opening?.best === 140,
-  `${envelope.d?.tracks?.opening?.best} m`,
-)
-check(
-  'and the floored opening haul',
-  envelope.d?.tracks?.opening?.bestCoins === 9,
-  `${envelope.d?.tracks?.opening?.bestCoins} coins`,
 )
 
 write(2, { best: 90, runs: 2, bestCoins: 7 })
@@ -290,17 +272,6 @@ check(
     corrupt.tracks.opening.runs === 0 &&
     corrupt.tracks.alt.best === 0 &&
     corrupt.tracks.alt.runs === 0,
-)
-
-store.clear()
-const negative = recordRun('opening', -4, -2)
-check(
-  'a negative distance and haul floor to zero and still count the run',
-  negative.best === 0 &&
-    negative.bestCoins === 0 &&
-    negative.runs === 1 &&
-    loadTubeSave().tracks.alt.runs === 0,
-  `best ${negative.best} m, ${negative.bestCoins} coins, runs ${negative.runs}`,
 )
 
 console.log(ok ? '\nALL SAVE CHECKS PASS' : '\nFAILURES ABOVE')

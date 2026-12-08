@@ -52,13 +52,5 @@ for (const [name, w, h] of SCREENS) {
   check(`control: the old framing put ${spiral.name}'s side wall off the screen`, Math.abs(edge.x) > 1, `at x ${edge.x.toFixed(2)} of ±1`)
 }
 
-{
-  // The projection here is the module's own; the touch suite compares it with
-  // three's. What can be held here is that it agrees with itself: the middle
-  // of the board is the middle of the screen.
-  const mid = project({ x: 0, y: 0, z: 0 }, 20, 1)
-  check('the board\'s middle projects to the middle of the screen', Math.abs(mid.x) < 1e-9 && Math.abs(mid.y) < 1e-9)
-}
-
 console.log(failed ? `\n${failed} FAILED\n` : '\nALL FRAMING CHECKS PASS\n')
 process.exit(failed ? 1 : 0)

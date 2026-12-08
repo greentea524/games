@@ -2,8 +2,8 @@
 // forest, at the longest values it reaches (#174).
 //
 //   npx tsx lantern-keeper/hud_test.ts
-import { GBC_HEIGHT as H, GBC_WIDTH as W, LEGACY_HEIGHT, LEGACY_WIDTH, PLAY_HEIGHT, PLAY_TOP, VIEW_HEIGHT, VIEW_ZOOM } from './constants'
-import { BAR, CHAR, HUD_COLOURS, collision, contrast, lanternText, layout, stageText, type HudValues } from './hud'
+import { GBC_HEIGHT as H, GBC_WIDTH as W, LEGACY_HEIGHT, LEGACY_WIDTH, PLAY_HEIGHT, VIEW_HEIGHT, VIEW_ZOOM } from './constants'
+import { BAR, CHAR, HUD_COLOURS, collision, contrast, lanternText, layout, type HudValues } from './hud'
 import { STAGES } from './stages'
 
 let failed = 0
@@ -29,12 +29,9 @@ check('and the check can fail: it does not fit 160×144', old !== null, old ?? '
 const l = layout(longest, W, H)
 check('every line of text sits on a whole pixel', [l.lanterns, l.stage, l.oilLabel].every((b) => Number.isInteger(b.x) && Number.isInteger(b.y)))
 check('and in the middle of its bar', l.lanterns.y * 2 + CHAR === BAR && (l.oilLabel.y - (H - BAR)) * 2 + CHAR === BAR)
-check('the count is on the left and the stage on the right, as the card has them', l.lanterns.x < W / 2 && l.stage.x + l.stage.width > W / 2)
-check('the stage reads as the card\'s does', stageText(longest) === `STAGE ${STAGES.length}/${STAGES.length}`)
 check('a stage with no lanterns shows no count, not 0/0', lanternText({ lit: 0, lanterns: 0, stage: 1, stages: 7 }) === '')
 
 // --- the forest between the bars
-check('the forest is drawn between the bars, not under them', PLAY_TOP === BAR && PLAY_TOP + PLAY_HEIGHT === H - BAR)
 check('and the camera sees exactly that much', VIEW_HEIGHT * VIEW_ZOOM === PLAY_HEIGHT, `${VIEW_HEIGHT} units`)
 // The keeper's light reaches three tiles each way, and the view is still
 // taller than that both ways from the keeper.

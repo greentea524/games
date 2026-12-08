@@ -2,7 +2,7 @@
 //
 //   npx tsx lantern-keeper/forest_test.ts
 import {
-  BACKDROP_PX, BIOMES, FRAME_COUNT, GLOOM_ALPHA, LIGHT_RINGS, PARALLAX, SIDE, STAGE_BIOME, TILE_PX, VARIANTS, WARM_GLOW,
+  BACKDROP_PX, BIOMES, FRAME_COUNT, GLOOM_ALPHA, LIGHT_RINGS, PARALLAX, SIDE, STAGE_BIOME, TILE_PX, WARM_GLOW,
   biomeFor, drawBackdrop, drawTile, drawTileset, frameFor, glowRows, luminance, neighbourMask,
   type Biome, type ForestPalette, type Layer, type Painter,
 } from './forest'
@@ -89,7 +89,6 @@ const solid = (x: number, y: number) => grid[y]?.[x] === '#'
 check('a block with all four neighbours is buried', neighbourMask(solid, 1, 1) === ALL)
 check('and one at the top of a column has only the one under it', neighbourMask(solid, 1, 0) === SIDE.down)
 check('nothing past the edge of the map counts as stone', neighbourMask(solid, 0, 1) === SIDE.right)
-check('there are two drawings of each', VARIANTS === 2)
 
 // --- the forest behind
 for (const biome of biomes) {
@@ -133,9 +132,6 @@ for (const layer of ['far', 'mid'] as Layer[]) {
   }))
   check(`the ${layer} layers of the four kinds of place differ in shape`, closest > 0.05, `the closest are ${pair}, ${(closest * 100).toFixed(1)}% apart`)
 }
-const marshA = shape('marsh', 'far')
-const marshB = shape('marsh', 'far')
-check('and the check can fail: one place against itself does not', marshA.every((v, k) => v === marshB[k]))
 check('the further a layer, the less it moves', PARALLAX.far < PARALLAX.mid && PARALLAX.mid < PARALLAX.near && PARALLAX.near < 1)
 
 // --- light

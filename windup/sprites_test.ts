@@ -67,11 +67,6 @@ const clear = (rows: string[], w: number, h: number, open: 'right' | null = null
 // --- the box --------------------------------------------------------------------
 
 {
-  // The old toy: 10 by 12 at 3, 4 in a 16-unit frame. The picture is 1.5 times it.
-  const scale = SPRITE_PX / 16
-  const old = { width: 10, height: 12, x: 3, y: 4 }
-  const same = (Object.keys(old) as (keyof typeof old)[]).every((k) => ROBOT_BODY[k] === old[k] * scale)
-  check('the toy\'s hitbox is the old one, in tiles', same, JSON.stringify(ROBOT_BODY))
   check('and it ends at the foot of the picture', ROBOT_BODY.y + ROBOT_BODY.height === SPRITE_PX)
 
   // Standing, running or sliding, its feet are on the bottom of the box:

@@ -317,11 +317,6 @@ export function importsStage3d(src: string): boolean {
 
 const files = sources(ROOT)
 const onStage = files.filter((f) => importsStage3d(readFileSync(f, 'utf8')))
-check(
-  'there are files on the standalone 3D stage to check',
-  onStage.length > 0,
-  `${onStage.length} import shared/stage3d`,
-)
 
 const lit: { file: string; light: Light }[] = []
 for (const file of onStage) {

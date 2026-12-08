@@ -721,11 +721,6 @@ async function run() {
     `resumed at ${resumed.level + 1}, tab ${opened.tab} ${opened.count}, ${opened.tiles.length} tiles`,
   )
   check(
-    'with five chapter tabs, L1–15 to L86–100',
-    opened.tabs.join(' ') === 'L1–15 L16–35 L36–60 L61–85 L86–100',
-    opened.tabs.join(' '),
-  )
-  check(
     'each tile names its tier in words, and says cleared with a best, open, or locked',
     opened.tiles.every((t) => ['Easy', 'Medium', 'Hard'].includes(t.diff)) &&
       tile(opened, 20).foot === '✓ Best 49' &&

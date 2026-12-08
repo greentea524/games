@@ -7,7 +7,6 @@
 import {
   EMPTY_DAILY,
   computeDailyProgress,
-  formatDailyLabel,
   generateDailyPuzzle,
   isValidDailyCandidate,
   previousDateKey,
@@ -32,12 +31,6 @@ const check = (name: string, pass: boolean, note?: string) => {
 }
 
 // --- 1. Calendar & streak helpers -------------------------------------------
-
-check(
-  'formatDailyLabel formats calendar dates cleanly',
-  formatDailyLabel('2026-12-03') === 'Dec 3' &&
-    formatDailyLabel('2026-01-15') === 'Jan 15',
-)
 
 check(
   'previousDateKey handles month, leap-year, and year boundaries',

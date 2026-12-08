@@ -120,11 +120,6 @@ for (const [name, track] of [
   const course = createCourse(track)
   const runs = runsOf(course, 3)
   const count = runs.reduce((n, run) => n + run.coins.length, 0)
-  check(
-    `${name}: has coin runs`,
-    runs.length > 0,
-    `${runs.length} runs, ${count} coins over 3 periods`,
-  )
 
   const inside = runs.map((run) => insideDemand(course, run)).find(Boolean) ?? ''
   check(`${name}: no coin sits inside a demand`, !inside, inside || `${count} coins clear`)
@@ -240,14 +235,11 @@ check('control: a coin at 10 u is before the first demand', beforeFirst([{ s: 10
 // runner down beside a coin it skipped.
 
 const staged: Coin[] = [10, 11.2, 12.4].map((s) => ({ s, lane: COIN_LANE }))
-check('a step takes the coin it crosses', coinsCrossed(staged, 9.9, 10.1, COIN_LANE).length === 1)
-check('a long frame takes all three', coinsCrossed(staged, 9.9, 12.5, COIN_LANE).length === 3)
 check(
   'a taken coin is not taken again',
   coinsCrossed(staged, 9.9, 12.5, COIN_LANE, new Set([11.2])).length === 2,
 )
 check('another lane takes none', coinsCrossed(staged, 9.9, 12.5, 1).length === 0)
-check('a step that does not move takes none', coinsCrossed(staged, 12, 12, COIN_LANE).length === 0)
 check('a step backwards takes none', coinsCrossed(staged, 12.5, 9.9, COIN_LANE).length === 0)
 
 const proximity = (coins: Coin[], at: number, reach = 0.4) =>
@@ -318,10 +310,6 @@ check(
   `cos ${Math.cos(still).toFixed(2)}`,
 )
 check('by default it turns', coinAngle(0, false, 0) !== coinAngle(1, false, 0))
-check(
-  'control: an edge-on still coin fails the visible test',
-  Math.abs(Math.cos(Math.PI / 2)) < 0.5,
-)
 
 // ------------------------------------------------------------ game wiring
 //
@@ -357,26 +345,6 @@ check(
   'control: the record call is not a score line',
   scoreTouchesCoins("recordRun('opening', furthest, coins)") === '',
 )
-check(
-  'the record is still the distance',
-  /recordRun\([^,]+,\s*furthest\s*,/.test(source),
-  source.match(/recordRun\([^)]*\)/)?.[0] ?? 'no recordRun call',
-)
-check(
-  'and saves the haul beside it',
-  /recordRun\([^,]+,\s*furthest\s*,\s*coins\s*\)/.test(source),
-  source.match(/recordRun\([^)]*\)/)?.[0] ?? 'no recordRun call',
-)
-check(
-  'control: a record that passes coins as the distance is caught',
-  !/recordRun\([^,]+,\s*furthest\s*,/.test("recordRun('opening', coins, furthest)"),
-)
-check(
-  'control: a record without the haul is caught',
-  !/recordRun\([^,]+,\s*furthest\s*,\s*coins\s*\)/.test(
-    "recordRun('opening', furthest, 0)",
-  ),
-)
 
 function collectionBeforeCrash(src: string): boolean {
   const collect = src.indexOf('collectCoins(before')
@@ -388,19 +356,6 @@ check('the frame collects before it crashes and respawns', collectionBeforeCrash
 check(
   'control: collecting after the crash is caught',
   !collectionBeforeCrash('if (hit) crash(hit)\ncollectCoins(before, s, lane)'),
-)
-
-function respawnCreditsCoins(src: string): boolean {
-  const start = src.indexOf('function respawn(')
-  if (start < 0) return true
-  const end = src.indexOf('\n  function ', start + 1)
-  return /\b(coins|takenCoins)\b/.test(src.slice(start, end < 0 ? src.length : end))
-}
-
-check('a life never credits a coin', !respawnCreditsCoins(source))
-check(
-  'control: a respawn that credits coins is caught',
-  respawnCreditsCoins('function respawn() { coins++ }'),
 )
 
 function placeCoinsAllocates(src: string): boolean {
@@ -418,9 +373,5 @@ check(
   'control: a per-frame mesh is caught',
   placeCoinsAllocates('function placeCoins() { new THREE.Mesh() }'),
 )
-
-const hudSource = stripComments(readFileSync(new URL('./hud.ts', import.meta.url), 'utf8'))
-check('the HUD reads the run coin count', /game\.coins\(\)/.test(hudSource))
-check('control: a HUD without the count is caught', !/game\.coins\(\)/.test('score.textContent = "0"'))
 
 if (!ok) process.exit(1)

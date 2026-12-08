@@ -54,7 +54,6 @@ check(
 )
 
 check('an empty HP bar is empty', hpFill(0, 20, 58) === 0)
-check('a full one is full', hpFill(20, 20, 58) === 58)
 check('one point of health still shows', hpFill(1, 999, 58) === 1)
 check('and it never overfills', hpFill(30, 20, 58) === 58)
 

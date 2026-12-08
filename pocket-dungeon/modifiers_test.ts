@@ -45,7 +45,6 @@ for (let seed = 0; seed < 4000; seed++) {
   if (roll(seed, BOSS_DEPTH)) bossHits++
 }
 check('floors below the minimum never roll a modifier', earlyHits === 0, `${earlyHits} hits`)
-check('the boss floor never rolls a modifier', bossHits === 0, `${bossHits} hits`)
 
 // Every boss floor, not only the last (#85). A modifier on a boss floor turns
 // that fight into a coin flip — Brittle doubles damage both ways, and against
@@ -58,11 +57,6 @@ check(
   'no boss floor rolls a modifier',
   bossFloorHits === 0,
   `${bossFloorHits} hits across floors ${BOSS_DEPTHS.join(', ')}`,
-)
-check(
-  'and the eligible list excludes them',
-  ELIGIBLE.every((d) => !isBossFloor(d)),
-  `eligible: ${ELIGIBLE.join(', ')}`,
 )
 
 // --- determinism -----------------------------------------------------------

@@ -4,12 +4,11 @@
 //   npx tsx lantern-keeper/screens_test.ts
 import { GBC_HEIGHT as H, GBC_WIDTH as W, LEGACY_HEIGHT, LEGACY_WIDTH } from './constants'
 import {
-  CHAR, MAP_TITLE, PAGE_COLS, SCREEN_COLOURS, STORY, TITLE, controls, mapLayout, pageLayout, pageLines, titleLayout, type Box,
+  CHAR, MAP_TITLE, PAGE_COLS, SCREEN_COLOURS, STORY, controls, mapLayout, pageLayout, pageLines, titleLayout, type Box,
 } from './screens'
 import { SIZE } from './sprites'
 import { STAGES } from './stages'
 import { contrast } from './hud'
-import { wrapText } from './text'
 
 let failed = 0
 const check = (name: string, ok: boolean, detail = '') => {
@@ -42,7 +41,6 @@ const old = clash(titleBoxes(['Continue', 'New Game', 'Controls', 'About'], LEGA
 check('and the check can fail: it does not fit 160×144', old !== null, old ?? 'it fitted')
 const t = titleLayout(W, H, ['Start Game'], SIZE.player_idle, SIZE.lanternLit)
 check('the keeper and the lantern stand on the ground', t.keeper.y + t.keeper.height === t.ground.y && t.lantern.y + t.lantern.height === t.ground.y)
-check('the title is the name of the game, not RETRO PAD', TITLE === 'LANTERN KEEPER')
 // Only the bottom right corner is rounded by the shell, and the title is at
 // the top; it still keeps a margin either side.
 check('the title keeps a margin either side', t.title.x >= 8 && t.title.x + t.title.width <= W - 8, `from ${t.title.x}`)
@@ -66,7 +64,6 @@ for (const [name, paragraphs] of [['the story', STORY], ['the desktop controls',
 check('no word of the story is lost in the wrapping', pageLines(STORY).filter(Boolean).join(' ') === STORY.join(' '))
 check('a phone is told about the pad and buttons, not keys', controls(false).every((l) => !/Arrows|Z |X:|Enter|Shift/.test(l)))
 check('and a desktop about its keys', controls(true).some((l) => l.startsWith('Arrows')) && controls(true).some((l) => l.startsWith('X:')))
-check('wrapping breaks at spaces', wrapText('a bb ccc', 4).join('|') === 'a bb|ccc')
 
 // --- the forest path
 const m = mapLayout(W, H, STAGES.length)

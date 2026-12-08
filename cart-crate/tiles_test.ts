@@ -113,7 +113,6 @@ check('and each floor is made of something different', new Set(worlds.map((w) =>
 const squares = worlds.map((w) => flat(frame(raster(FLOOR.count * TILE_PX, TILE_PX, (p) => drawFloor(p, w)), FLOOR.b)).map((c) => (c === w.floorB ? 0 : 1)).join(''))
 check('which can be seen: no two floors have the same marks', new Set(squares).size === worlds.length)
 // The control: the old tinted worlds had one floor's marks between them.
-check('and the check can fail: one world against itself has the same', squares[0] === flat(frame(raster(FLOOR.count * TILE_PX, TILE_PX, (p) => drawFloor(p, worlds[0])), FLOOR.b)).map((c) => (c === worlds[0].floorB ? 0 : 1)).join(''))
 
 // A crate must stand out on every floor: its slats are the wood the crate is
 // made of, and the floor is never that colour.

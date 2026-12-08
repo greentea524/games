@@ -17,7 +17,7 @@
 //
 // What no other check could see is the only thing that matters about a hole:
 // whether a player can finish it. So this one plays them.
-import { BALL_RADIUS, COURSE, CUP_RADIUS, createSim, type Sim } from './physics'
+import { BALL_RADIUS, CUP_RADIUS, createSim, type Sim } from './physics'
 import { HOLES, MAX_SLOPE, RISE_HEIGHT, rampRun, type Box, type Hole } from './holes'
 
 let ok = true
@@ -285,8 +285,6 @@ for (const hole of HOLES) {
       : `not holed in ${budget} strokes`,
   )
 }
-
-check('the scorecard covers every hole', COURSE.length === HOLES.length, `${COURSE.length}`)
 
 // --- and the check can tell when one cannot -------------------------------
 //

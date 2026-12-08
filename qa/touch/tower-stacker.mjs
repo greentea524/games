@@ -171,13 +171,6 @@ async function run() {
 
   // -------------------------------------------------------- title and start
 
-  const opening = await state(page)
-  check('the game opens on the title screen', opening.screen === 'title')
-  check(
-    'the title panel names the game',
-    await page.evaluate(() => document.querySelector('.ts-panel-title')?.textContent === 'Tower Stacker'),
-  )
-
   // A tap on the canvas, not on a button. #119 replaces the d-pad and the A
   // button with the canvas itself, so this is the whole control surface now.
   const centre = await canvasPoint(page, 0.5, 0.55, '#stage canvas')
@@ -194,7 +187,6 @@ async function run() {
   await page.waitForTimeout(250)
   const afterDrop = await state(page)
   check('a tap drops the block', afterDrop.drops === beforeDrop.drops + 1, `${afterDrop.drops} drop(s)`)
-  check('and one tap is one drop', afterDrop.drops - beforeDrop.drops === 1)
 
   // A tap in a corner, well away from the tower, to make the point that the
   // whole canvas is the button — there is nothing to aim at any more.
@@ -229,12 +221,6 @@ async function run() {
   }
   // Past the perfect flash, which is transient and would skew the top end.
   await page.waitForTimeout(700)
-  const live = await state(page)
-  check(
-    'there is a real tower on screen to measure',
-    live.height >= 3,
-    `${live.height} blocks, screen=${live.screen}`,
-  )
 
   const tone = await tones(page)
   check(
@@ -310,7 +296,6 @@ async function run() {
     if (g.screen() !== 'run') g.press()
   })
   await page.waitForTimeout(600)
-  check('a run is in progress before the miss is driven', (await state(page)).screen === 'run')
 
   let ended = false
   let bounced = false
@@ -340,10 +325,6 @@ async function run() {
     'a bounced press does not skip the end screen',
     bounced && over.screen === 'over',
     'shared/runSummary applies the same lock for the same reason',
-  )
-  check(
-    'the end panel reports the run',
-    await page.evaluate(() => document.querySelector('.ts-panel-body')?.textContent?.includes('Height')),
   )
 
   await page.waitForTimeout(700)

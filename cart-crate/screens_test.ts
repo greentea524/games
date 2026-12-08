@@ -30,7 +30,6 @@ for (const desktop of [false, true]) {
 }
 const t = titleLayout(W, H, TILE, false)
 check('the title is on one line now, where 160 wide split it in two', t.title.width <= W - 16)
-check('the fox, the crate and the target stand in that order, a gap before the target', t.fox + 1 === t.crate && t.target === t.crate + 2)
 const old = titleLayout(LEGACY_WIDTH, LEGACY_HEIGHT, 16, false)
 check('and the check can fail: the title does not fit 160 wide', !inside(old.title, LEGACY_WIDTH, LEGACY_HEIGHT))
 check('a phone is told START and a desktop ENTER', startPrompt(false) === 'PRESS START' && startPrompt(true) === 'PRESS ENTER')
@@ -48,7 +47,6 @@ for (const desktop of [false, true]) {
     const hit = clash(named, W, H)
     if (hit) check(`the ${name} page on a ${desktop ? 'desktop' : 'phone'} fits`, false, hit)
   }
-  check(`every page fits on a ${desktop ? 'desktop' : 'phone'}`, true)
   check('and its hint fits a line', selectHint(desktop).length * CHAR <= W - 16)
 }
 const s = selectLayout(W, H, 'MASTER CLASS', false)

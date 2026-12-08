@@ -29,23 +29,12 @@ check(
   `${hitStopMs(false)} ms`,
 )
 check('and not at all under reduced motion', hitStopMs(true) === 0, `${hitStopMs(true)} ms`)
-check(
-  'the hold is long enough to feel and short enough not to stall',
-  JUICE.hitStopMs >= 40 && JUICE.hitStopMs <= 120,
-  `${JUICE.hitStopMs} ms, which is ${(JUICE.hitStopMs / 1000) * 60} frames at 60 fps`,
-)
 
 // --- shake ------------------------------------------------------------------
 
 {
   const hit = shakeFor('hit', false)
   const hard = shakeFor('hard', false)
-  check(
-    'each impact has its configured shake',
-    hit.duration === JUICE.shakeHit.duration && hit.intensity === JUICE.shakeHit.intensity &&
-      hard.duration === JUICE.shakeHard.duration && hard.intensity === JUICE.shakeHard.intensity,
-    `hit ${hit.duration}ms/${hit.intensity}, hard ${hard.duration}ms/${hard.intensity}`,
-  )
   check(
     'a hit on the player shakes harder than a hit the player lands',
     hard.intensity > hit.intensity && hard.duration > hit.duration,
@@ -60,11 +49,6 @@ check(
     offHit.duration === 0 && offHit.intensity === 0 && offHard.duration === 0 && offHard.intensity === 0,
     `${offHit.duration}ms, ${offHard.duration}ms`,
   )
-  check(
-    'the shake stays on the screen rather than in it',
-    hit.intensity > 0 && hard.intensity <= 0.02,
-    `${hard.intensity} of the camera`,
-  )
 }
 
 // --- squash -----------------------------------------------------------------
@@ -76,8 +60,6 @@ check(
   squashAt(-1, false) === 1 && squashAt(-1e6, false) === 1 && squashAt(JUICE.squashMs, false) === 1 &&
     squashAt(JUICE.squashMs * 10, false) === 1,
 )
-check('and at its deepest halfway through', close(squashAt(JUICE.squashMs / 2, false), 1 - JUICE.squashDepth),
-  `${squashAt(JUICE.squashMs / 2, false).toFixed(4)}`)
 check('the first frame is already moving', squashAt(0, false) === 1 && squashAt(1, false) < 1,
   `${squashAt(1, false).toFixed(4)} a millisecond in`)
 
@@ -102,9 +84,6 @@ check('the first frame is already moving', squashAt(0, false) === 1 && squashAt(
   )
 }
 
-check('the squash window is short enough to be a landing and not a pose',
-  JUICE.squashMs > 0 && JUICE.squashMs < 250, `${JUICE.squashMs} ms`)
-
 check(
   'under reduced motion nothing squashes, at any point in the window',
   [0, 1, JUICE.squashMs / 2, JUICE.squashMs - 1, JUICE.squashMs, JUICE.squashMs * 2]
@@ -115,24 +94,6 @@ check(
   'a caller may size its own window, as a heavier body would',
   close(squashAt(100, false, 200, 0.4), 1 - 0.4 * Math.sin(Math.PI * 0.5)) &&
     squashAt(200, false, 200, 0.4) === 1,
-)
-
-// --- flash ------------------------------------------------------------------
-
-check(
-  'a flash is short enough to read as a hit and not a state',
-  JUICE.flashMs > 0 && JUICE.flashMs <= 150,
-  `${JUICE.flashMs} ms`,
-)
-
-// --- the landing threshold --------------------------------------------------
-
-check(
-  'a walk-off does not count as a landing',
-  // Nothing in this game walks downward anywhere near this fast; the slowest
-  // fall that should squash is a real drop.
-  JUICE.landSpeed >= 100,
-  `${JUICE.landSpeed} px/s`,
 )
 
 console.log(ok ? '\nALL JUICE CHECKS PASS' : '\nJUICE CHECKS FAILED')

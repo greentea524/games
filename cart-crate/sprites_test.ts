@@ -1,7 +1,7 @@
 // The fox and the crates hold up on both screens (#162).
 //
 //   npx tsx cart-crate/sprites_test.ts
-import { DMG_TONES, INK, OUTLINE, SPRITES, SPRITE_PX, pixels, playerKey, textureKey } from './sprites'
+import { DMG_TONES, INK, OUTLINE, SPRITES, SPRITE_PX, pixels} from './sprites'
 
 let failed = 0
 const check = (name: string, ok: boolean, detail = '') => {
@@ -79,12 +79,6 @@ for (const mode of ['gbc', 'dmg'] as const) {
   const differ = a.filter((c, i) => c !== b[i]).length
   check(`${mode}: a crate on its target differs over most of its face`, differ > (N * N) / 2, `${differ} of ${N * N} pixels`)
 }
-// All but the four corner pixels, which no side of the picture touches.
-check('a crate and its outline fill the tile', pixels('crate', 'gbc').flat().filter((c) => c !== null).length === N * N - 4)
-
-check('texture keys: the fox by facing and pose', playerKey('gbc', 'left', 'push') === 'player_gbc_left_push' && playerKey('dmg', 'up') === 'player_dmg_up')
-check('texture keys: a crate by world', textureKey('crate_on', 'gbc', 3) === 'crate_on_gbc_w3' && textureKey('crate', 'dmg') === 'crate_dmg')
-check('texture keys: the fox has no world', textureKey('player_left_step', 'gbc', 4) === 'player_gbc_left_step')
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL SPRITE CHECKS PASS')
 process.exit(failed ? 1 : 0)

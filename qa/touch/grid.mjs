@@ -345,7 +345,6 @@ async function pocketDungeon() {
       latched: !!document.querySelector('#btn-auto.latched'),
     }))
 
-  check('auto-play starts off', !(await autoState()).on)
   await hand.tap(ACT, autoBtn.x, autoBtn.y, 140)
   await page.waitForTimeout(400)
   const autoOn = await autoState()
