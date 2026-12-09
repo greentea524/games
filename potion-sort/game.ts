@@ -82,6 +82,8 @@ export type GameMode = 'campaign' | 'daily'
 
 export interface PotionSortGame {
   readonly stage: Stage3D
+  /** The chapter's bench now drawn (#201), by name, for the QA suites. */
+  benchName(): string
   mode(): GameMode
   dailyDate(): string
   dailyLabel(): string
@@ -779,6 +781,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
 
   return {
     stage,
+    benchName: () => scenery.benchName(),
     mode: () => currentMode,
     dailyDate: () => activeDaily?.date ?? localDateKey(),
     dailyLabel: () => activeDaily?.label ?? '',

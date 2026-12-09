@@ -74,7 +74,7 @@
 //     with no `THREE.` in front of it — the route a rig written against three's
 //     own documentation would take.
 import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { ROOT } from '../qa/harness.mjs'
 
 let ok = true
@@ -223,6 +223,25 @@ export function importsStage3d(src: string): boolean {
   return /from\s+['"][^'"]*shared\/stage3d['"]/.test(src)
 }
 
+/** Whether a file uses three.js itself, by importing it. */
+export function importsThree(src: string): boolean {
+  return /from\s+['"]three['"]/.test(src)
+}
+
+/**
+ * The files whose lights the stage draws: those that import it, and every
+ * three.js module beside one of them (#201). A game builds its scene from
+ * several modules, and only one of them imports the stage. Potion Sort's
+ * workbench, in `scenery.ts`, imports three and not the stage, so a light
+ * built there was never scanned.
+ */
+export function onStageFiles(files: readonly { file: string; dir: string; src: string }[]): string[] {
+  const stageDirs = new Set(files.filter((f) => importsStage3d(f.src)).map((f) => f.dir))
+  return files
+    .filter((f) => importsStage3d(f.src) || (stageDirs.has(f.dir) && importsThree(f.src)))
+    .map((f) => f.file)
+}
+
 // --- the scanner has to prove it works, every run --------------------------
 //
 // A source check that silently matches nothing reports "all clear" forever,
@@ -313,10 +332,28 @@ export function importsStage3d(src: string): boolean {
   )
 }
 
+{
+  // A game's own modules: the stage's importer, a three.js module beside it,
+  // and a three.js module in a directory with no stage, which is not on it.
+  const picked = onStageFiles([
+    { file: 'g/game.ts', dir: 'g', src: "import { createStage3D } from '../shared/stage3d'" },
+    { file: 'g/scenery.ts', dir: 'g', src: "import * as THREE from 'three'" },
+    { file: 'g/levels.ts', dir: 'g', src: "import { x } from './puzzle'" },
+    { file: 'h/tool.ts', dir: 'h', src: "import * as THREE from 'three'" },
+  ])
+  check(
+    "a three.js module beside the stage's importer is on the stage too",
+    picked.join(' ') === 'g/game.ts g/scenery.ts',
+    picked.join(', '),
+  )
+}
+
 // --- the repository --------------------------------------------------------
 
 const files = sources(ROOT)
-const onStage = files.filter((f) => importsStage3d(readFileSync(f, 'utf8')))
+const onStage = onStageFiles(
+  files.map((file) => ({ file, dir: dirname(file), src: readFileSync(file, 'utf8') })),
+)
 
 const lit: { file: string; light: Light }[] = []
 for (const file of onStage) {

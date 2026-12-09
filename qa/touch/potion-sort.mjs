@@ -970,6 +970,76 @@ async function run() {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(300)
 
+  // ------------------------------------------------- chapter benches (#201)
+  //
+  // Each chapter is played on a bench of its own. `bench_test.ts` holds the
+  // colours as written; this reads the desk as drawn, under the game's lights,
+  // in the strip in front of the rack where nothing else stands.
+
+  const deskTone = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              const { data, width, height } = window.__game.stage.readPixels()
+              // Rows are bottom-up: the bottom twentieth of the picture.
+              const rows = Math.max(1, Math.floor(height / 20))
+              const sum = [0, 0, 0]
+              for (let i = 0; i < width * rows * 4; i += 4) {
+                sum[0] += data[i]
+                sum[1] += data[i + 1]
+                sum[2] += data[i + 2]
+              }
+              resolve(sum.map((v) => v / (width * rows)))
+            }),
+          ),
+        ),
+    )
+  const firstOfChapter = [0, 15, 35, 60, 85]
+  const benches = []
+  for (const level of firstOfChapter) {
+    await page.evaluate((l) => window.__game.goTo(l), level)
+    benches.push({
+      level,
+      name: await page.evaluate(() => window.__game.benchName()),
+      tone: await deskTone(),
+    })
+  }
+  let nearest = { d: Infinity, pair: '' }
+  for (let i = 0; i < benches.length; i++) {
+    for (let j = i + 1; j < benches.length; j++) {
+      const d = Math.hypot(...benches[i].tone.map((v, k) => v - benches[j].tone[k]))
+      if (d < nearest.d) nearest = { d, pair: `${benches[i].name} / ${benches[j].name}` }
+    }
+  }
+  check(
+    'each chapter is drawn on a bench of its own',
+    new Set(benches.map((b) => b.name)).size === 5 && nearest.d >= 12,
+    `closest drawn desks ${nearest.pair}, ${nearest.d.toFixed(1)} apart in RGB`,
+  )
+
+  // The bench's textures are made per chapter, so turning chapters must give
+  // the old ones back. Counted after one tour of all five, then after two more.
+  const memory = () => page.evaluate(() => ({ ...window.__game.stage.renderer.info.memory }))
+  const tour = async () => {
+    for (const level of firstOfChapter) {
+      await page.evaluate((l) => window.__game.goTo(l), level)
+      await deskTone()
+    }
+  }
+  await tour()
+  const before = await memory()
+  await tour()
+  await tour()
+  const after = await memory()
+  check(
+    'turning chapters leaks no textures or geometry',
+    after.textures === before.textures && after.geometries === before.geometries,
+    `textures ${before.textures} → ${after.textures}, geometries ${before.geometries} → ${after.geometries}`,
+  )
+  await page.evaluate(() => window.__game.goTo(0))
+
   // -------------------------------------------------- hub link & hidden panel
 
   check(

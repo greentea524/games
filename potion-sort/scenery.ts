@@ -1,6 +1,10 @@
 /**
- * Procedural 3D apothecary workbench, stepped wooden shelf, coasters,
- * per-level seeded props, and cork/win sparkle bursts for Potion Sort (#193).
+ * Procedural 3D apothecary workbench, stepped riser shelf, coasters, seeded
+ * props, and cork/win sparkle bursts for Potion Sort (#193).
+ *
+ * Each chapter has a bench of its own (#201): what it is made of and which
+ * props stand on it are `bench.ts`, which is pure so `bench_test.ts` can hold
+ * them. This file only builds what that describes.
  *
  * Zero external assets and zero Three.js lights (all lighting stays in game.ts
  * using `lambertIntensity`).
@@ -8,43 +12,52 @@
 import * as THREE from 'three'
 import { prefersReducedMotion } from '../shared/motion'
 import {
+  backRowZ,
+  benchFor,
+  mulberry32,
+  propLayout,
+  type BenchTheme,
+  type PropKind,
+} from './bench'
+import {
   FLASK_HEIGHT,
   FLASK_RIM_RADIUS,
-  ROW_SPACING_Z,
   ROW_STEP_Y,
   type FlaskSlot,
 } from './framing'
 
 export const WORKBENCH_BG_COLOR = 0x120e0c
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
+type Rgb = readonly [number, number, number]
+
+function rgb(hex: string): Rgb {
+  const n = parseInt(hex.slice(1), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
-function hashSeed(index: number, name: string): number {
-  let h = (index + 1) * 2654435761
-  for (let i = 0; i < name.length; i++) {
-    h = Math.imul(h ^ name.charCodeAt(i), 2246822519)
+const rgba = ([r, g, b]: Rgb, a: number): string => `rgba(${r}, ${g}, ${b}, ${a})`
+
+function finishTexture(
+  canvas: HTMLCanvasElement,
+  maxAniso: number,
+  repeat: boolean,
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas)
+  if (repeat) {
+    tex.wrapS = THREE.RepeatWrapping
+    tex.wrapT = THREE.RepeatWrapping
   }
-  return h >>> 0
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = Math.min(8, Math.max(1, maxAniso))
+  tex.needsUpdate = true
+  return tex
 }
 
-function buildWalnutTexture(maxAniso: number): THREE.CanvasTexture {
-  const size = 512
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext('2d')!
-
-  ctx.fillStyle = '#241811'
-  ctx.fillRect(0, 0, size, size)
-
+/** Planks with grain, as the apprentice's walnut always was. */
+function paintPlanks(ctx: CanvasRenderingContext2D, size: number, desk: BenchTheme['desk']): void {
+  const tone = rgb(desk.tone)
+  const dark = rgb(desk.dark)
+  const light = rgb(desk.light)
   const rand = mulberry32(19301)
   const plankCount = 6
   const plankH = size / plankCount
@@ -52,18 +65,18 @@ function buildWalnutTexture(maxAniso: number): THREE.CanvasTexture {
   for (let p = 0; p < plankCount; p++) {
     const y0 = p * plankH
     const shift = (rand() - 0.5) * 12
-    const r = Math.round(38 + shift)
-    const g = Math.round(25 + shift * 0.72)
-    const b = Math.round(18 + shift * 0.55)
+    const r = Math.round(tone[0] + shift)
+    const g = Math.round(tone[1] + shift * 0.72)
+    const b = Math.round(tone[2] + shift * 0.55)
     ctx.fillStyle = `rgb(${r}, ${g}, ${b})`
     ctx.fillRect(0, y0, size, plankH)
 
     for (let i = 0; i < 140; i++) {
       const gy = y0 + rand() * plankH
-      const dark = rand() < 0.55
-      ctx.strokeStyle = dark
-        ? `rgba(12, 7, 4, ${0.15 + rand() * 0.2})`
-        : `rgba(86, 56, 36, ${0.08 + rand() * 0.14})`
+      const isDark = rand() < 0.55
+      ctx.strokeStyle = isDark
+        ? rgba(dark, 0.15 + rand() * 0.2)
+        : rgba(light, 0.08 + rand() * 0.14)
       ctx.lineWidth = 0.8 + rand() * 2.0
       ctx.beginPath()
       ctx.moveTo(0, gy)
@@ -79,9 +92,85 @@ function buildWalnutTexture(maxAniso: number): THREE.CanvasTexture {
       ctx.stroke()
     }
 
-    ctx.fillStyle = 'rgba(7, 4, 3, 0.55)'
+    ctx.fillStyle = rgba(rgb(desk.joint), 0.55)
     ctx.fillRect(0, y0, size, 2)
   }
+}
+
+/**
+ * Dressed slabs: mottled, veined, and on obsidian flecked with gold. The
+ * joints are kept off the middle, which is where the rack stands.
+ */
+function paintSlabs(ctx: CanvasRenderingContext2D, size: number, desk: BenchTheme['desk']): void {
+  const tone = rgb(desk.tone)
+  const dark = rgb(desk.dark)
+  const light = rgb(desk.light)
+  const rand = mulberry32(28411)
+  const cols = 3
+  const rows = 3
+  const w = size / cols
+  const h = size / rows
+
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const x0 = col * w
+      const y0 = row * h
+      const shift = (rand() - 0.5) * 10
+      ctx.fillStyle = `rgb(${Math.round(tone[0] + shift)}, ${Math.round(tone[1] + shift)}, ${Math.round(tone[2] + shift)})`
+      ctx.fillRect(x0, y0, w, h)
+
+      for (let i = 0; i < 3600; i++) {
+        ctx.fillStyle = rand() < 0.5 ? rgba(dark, 0.1 + rand() * 0.18) : rgba(light, 0.05 + rand() * 0.1)
+        const d = 1 + rand() * 3
+        ctx.fillRect(x0 + rand() * w, y0 + rand() * h, d, d)
+      }
+
+      for (let i = 0; i < 4; i++) {
+        ctx.strokeStyle = rgba(light, 0.12 + rand() * 0.16)
+        ctx.lineWidth = 0.6 + rand() * 1.2
+        ctx.beginPath()
+        const sx = x0 + rand() * w
+        const sy = y0
+        ctx.moveTo(sx, sy)
+        ctx.bezierCurveTo(
+          x0 + rand() * w,
+          y0 + h * 0.35,
+          x0 + rand() * w,
+          y0 + h * 0.7,
+          x0 + rand() * w,
+          y0 + h,
+        )
+        ctx.stroke()
+      }
+
+      if (desk.fleck) {
+        const fleck = rgb(desk.fleck)
+        for (let i = 0; i < 90; i++) {
+          ctx.fillStyle = rgba(fleck, 0.25 + rand() * 0.4)
+          const d = 1 + rand()
+          ctx.fillRect(x0 + rand() * w, y0 + rand() * h, d, d)
+        }
+      }
+    }
+  }
+
+  ctx.fillStyle = rgba(rgb(desk.joint), 0.7)
+  for (let i = 1; i < cols; i++) ctx.fillRect(i * w - 1, 0, 2, size)
+  for (let i = 1; i < rows; i++) ctx.fillRect(0, i * h - 1, size, 2)
+}
+
+function buildDeskTexture(maxAniso: number, desk: BenchTheme['desk']): THREE.CanvasTexture {
+  // Stone is drawn at twice the walnut's resolution: a fleck or speck one
+  // pixel across at 512 is a tenth of a unit, and the near desk showed it as
+  // a tile.
+  const size = desk.surface === 'stone' ? 1024 : 512
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+
+  if (desk.surface === 'wood') paintPlanks(ctx, size, desk)
+  else paintSlabs(ctx, size, desk)
 
   const vig = ctx.createRadialGradient(
     size / 2,
@@ -97,30 +186,28 @@ function buildWalnutTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.fillStyle = vig
   ctx.fillRect(0, 0, size, size)
 
-  const tex = new THREE.CanvasTexture(canvas)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = Math.min(8, Math.max(1, maxAniso))
-  tex.needsUpdate = true
-  return tex
+  return finishTexture(canvas, maxAniso, false)
 }
 
-function buildShelfWoodTexture(maxAniso: number): THREE.CanvasTexture {
+function buildShelfWoodTexture(maxAniso: number, shelf: BenchTheme['shelf']): THREE.CanvasTexture {
   const size = 256
   const canvas = document.createElement('canvas')
   canvas.width = size
   canvas.height = size
   const ctx = canvas.getContext('2d')!
 
-  ctx.fillStyle = '#5a3a24'
+  ctx.fillStyle = shelf.tone
   ctx.fillRect(0, 0, size, size)
 
+  const dark = rgb(shelf.dark)
+  const light = rgb(shelf.light)
   const rand = mulberry32(19327)
   for (let i = 0; i < 200; i++) {
     const y = rand() * size
-    const dark = rand() < 0.52
-    ctx.strokeStyle = dark
-      ? `rgba(34, 19, 10, ${0.15 + rand() * 0.22})`
-      : `rgba(136, 94, 58, ${0.1 + rand() * 0.16})`
+    const isDark = rand() < 0.52
+    ctx.strokeStyle = isDark
+      ? rgba(dark, 0.15 + rand() * 0.22)
+      : rgba(light, 0.1 + rand() * 0.16)
     ctx.lineWidth = 0.8 + rand() * 1.8
     ctx.beginPath()
     ctx.moveTo(0, y)
@@ -129,13 +216,7 @@ function buildShelfWoodTexture(maxAniso: number): THREE.CanvasTexture {
     ctx.stroke()
   }
 
-  const tex = new THREE.CanvasTexture(canvas)
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = Math.min(8, Math.max(1, maxAniso))
-  tex.needsUpdate = true
-  return tex
+  return finishTexture(canvas, maxAniso, true)
 }
 
 function buildParchmentTexture(): THREE.CanvasTexture {
@@ -169,6 +250,7 @@ function buildParchmentTexture(): THREE.CanvasTexture {
   return tex
 }
 
+
 interface Sparkle {
   x: number
   y: number
@@ -196,6 +278,8 @@ export interface PotionScenery {
     levelIndex: number,
     levelName: string,
   ): void
+  /** The name of the bench now on screen, for the QA suites. */
+  benchName(): string
   burstCork(x: number, y: number, z: number, colorHex: number): void
   burstWin(x: number, y: number, z: number): void
   clearBursts(): void
@@ -211,31 +295,15 @@ export function createPotionScenery(
   scene.add(root)
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy()
-  const walnutTex = buildWalnutTexture(maxAniso)
-  const shelfTex = buildShelfWoodTexture(maxAniso)
   const parchmentTex = buildParchmentTexture()
 
   const mats = {
-    desk: new THREE.MeshStandardMaterial({
-      map: walnutTex,
-      roughness: 0.85,
-      metalness: 0.04,
-    }),
-    shelf: new THREE.MeshStandardMaterial({
-      map: shelfTex,
-      roughness: 0.7,
-      metalness: 0.04,
-    }),
-    woodDark: new THREE.MeshStandardMaterial({
-      color: 0x3b2416,
-      roughness: 0.78,
-      metalness: 0.04,
-    }),
-    brass: new THREE.MeshStandardMaterial({
-      color: 0xc9a55b,
-      roughness: 0.36,
-      metalness: 0.48,
-    }),
+    desk: new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.04 }),
+    shelf: new THREE.MeshStandardMaterial({ roughness: 0.7, metalness: 0.04 }),
+    /** Back wall, coasters, the shelf's trim: the bench's frame. */
+    woodDark: new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.04 }),
+    /** Every metal part, in the bench's own metal. */
+    metal: new THREE.MeshStandardMaterial(),
     stone: new THREE.MeshStandardMaterial({
       color: 0x4b535d,
       roughness: 0.88,
@@ -257,6 +325,11 @@ export function createPotionScenery(
       roughness: 0.76,
       metalness: 0.05,
     }),
+    leatherC: new THREE.MeshStandardMaterial({
+      color: 0x2a3560,
+      roughness: 0.76,
+      metalness: 0.05,
+    }),
     parchment: new THREE.MeshLambertMaterial({ map: parchmentTex }),
     wax: new THREE.MeshStandardMaterial({
       color: 0xf2e8d2,
@@ -270,6 +343,25 @@ export function createPotionScenery(
       opacity: 0.32,
       depthWrite: false,
     }),
+    glass: new THREE.MeshStandardMaterial({
+      color: 0xd8eef5,
+      roughness: 0.08,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0.35,
+      depthWrite: false,
+    }),
+    sand: new THREE.MeshLambertMaterial({ color: 0xe2c27a }),
+    // Lit from within, which is emissive colour and not a light.
+    crystal: new THREE.MeshStandardMaterial({
+      color: 0xa58cff,
+      emissive: 0x5a3cc0,
+      emissiveIntensity: 0.7,
+      roughness: 0.2,
+      metalness: 0.1,
+    }),
+    planetA: new THREE.MeshStandardMaterial({ color: 0x2584f4, roughness: 0.5 }),
+    planetB: new THREE.MeshStandardMaterial({ color: 0xd93644, roughness: 0.5 }),
   }
 
   const geos = {
@@ -298,9 +390,60 @@ export function createPotionScenery(
     candleHalo: new THREE.SphereGeometry(0.16, 12, 10),
     weight: new THREE.CylinderGeometry(0.16, 0.19, 0.3, 12),
     weightKnob: new THREE.SphereGeometry(0.07, 8, 6),
+    scrollRoll: new THREE.CylinderGeometry(0.1, 0.1, 0.9, 14),
+    scrollKnob: new THREE.SphereGeometry(0.06, 8, 6),
+    scrollRibbon: new THREE.CylinderGeometry(0.108, 0.108, 0.08, 14),
+    retortBulb: new THREE.SphereGeometry(0.34, 18, 14),
+    retortNeck: new THREE.CylinderGeometry(0.035, 0.1, 0.78, 10),
+    retortRing: new THREE.TorusGeometry(0.26, 0.025, 8, 20),
+    hourPlate: new THREE.CylinderGeometry(0.3, 0.3, 0.05, 16),
+    hourBulb: new THREE.ConeGeometry(0.22, 0.38, 16, 1, true),
+    hourSand: new THREE.ConeGeometry(0.17, 0.16, 14),
+    hourPost: new THREE.CylinderGeometry(0.018, 0.018, 0.82, 6),
+    crystal: new THREE.ConeGeometry(0.11, 0.6, 5),
+    crystalRock: new THREE.DodecahedronGeometry(0.28, 0),
+    orreryPost: new THREE.CylinderGeometry(0.03, 0.05, 0.62, 8),
+    orreryRing: new THREE.TorusGeometry(0.42, 0.016, 6, 40),
+    orrerySun: new THREE.SphereGeometry(0.11, 14, 10),
+    orreryPlanet: new THREE.SphereGeometry(0.05, 10, 8),
   }
   geos.desk.rotateX(-Math.PI / 2)
   geos.coasterTrim.rotateX(Math.PI / 2)
+
+  // Each bench's textures are painted the first time its chapter is shown and
+  // kept, at most one pair per chapter, so going back and forth between
+  // chapters paints and uploads nothing new. `dispose` gives them all back.
+  let bench: BenchTheme | null = null
+  const painted = new Map<BenchTheme, { desk: THREE.CanvasTexture; shelf: THREE.CanvasTexture }>()
+
+  function applyBench(next: BenchTheme): void {
+    if (bench === next) return
+    // The first bench gives both materials a map they did not have, which
+    // changes their shader. After that a chapter only swaps the texture, and
+    // flagging the materials again would recompile them for nothing.
+    const firstMap = bench === null
+    bench = next
+    let tex = painted.get(next)
+    if (!tex) {
+      tex = {
+        desk: buildDeskTexture(maxAniso, next.desk),
+        shelf: buildShelfWoodTexture(maxAniso, next.shelf),
+      }
+      painted.set(next, tex)
+    }
+    mats.desk.map = tex.desk
+    mats.desk.roughness = next.desk.roughness
+    mats.desk.metalness = next.desk.metalness
+    mats.shelf.map = tex.shelf
+    mats.woodDark.color.set(next.frame)
+    mats.metal.color.set(next.metal.color)
+    mats.metal.roughness = next.metal.roughness
+    mats.metal.metalness = next.metal.metalness
+    if (firstMap) {
+      mats.desk.needsUpdate = true
+      mats.shelf.needsUpdate = true
+    }
+  }
 
   // Static apothecary workbench surface & far back wainscot.
   const deskMesh = new THREE.Mesh(geos.desk, mats.desk)
@@ -317,7 +460,7 @@ export function createPotionScenery(
   wainscot.position.set(0, 1.15, -10.2)
   root.add(wainscot)
 
-  // Batched InstancedMesh for wooden coasters + brass rim rings under flasks.
+  // Batched InstancedMesh for coasters + metal rim rings under flasks.
   const coasterMesh = new THREE.InstancedMesh(
     geos.coaster,
     mats.woodDark,
@@ -329,7 +472,7 @@ export function createPotionScenery(
 
   const coasterTrimMesh = new THREE.InstancedMesh(
     geos.coasterTrim,
-    mats.brass,
+    mats.metal,
     MAX_COASTERS,
   )
   coasterTrimMesh.count = 0
@@ -479,78 +622,203 @@ export function createPotionScenery(
     candleHalos = []
   }
 
+  /** A mesh that casts and takes shadow, placed in its group. */
+  function part(
+    g: THREE.Group,
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+  ): THREE.Mesh {
+    const m = new THREE.Mesh(geo, mat)
+    m.position.set(x, y, z)
+    m.castShadow = true
+    m.receiveShadow = true
+    g.add(m)
+    return m
+  }
+
   function makeCorkBowl(rand: () => number): THREE.Group {
     const g = new THREE.Group()
-    const outer = new THREE.Mesh(geos.bowlOuter, mats.shelf)
-    outer.position.y = 0.14
-    outer.castShadow = true
-    outer.receiveShadow = true
-    const inner = new THREE.Mesh(geos.bowlInner, mats.woodDark)
-    inner.position.y = 0.22
-    g.add(outer, inner)
-
+    part(g, geos.bowlOuter, mats.shelf, 0, 0.14, 0)
+    part(g, geos.bowlInner, mats.woodDark, 0, 0.22, 0).castShadow = false
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2 + rand() * 0.4
       const r = i === 0 ? 0 : 0.22
-      const cork = new THREE.Mesh(geos.spareCork, mats.cork)
-      cork.position.set(Math.cos(a) * r, 0.27, Math.sin(a) * r)
+      const cork = part(g, geos.spareCork, mats.cork, Math.cos(a) * r, 0.27, Math.sin(a) * r)
       cork.rotation.set(Math.PI / 2 + (rand() - 0.5) * 0.5, rand() * Math.PI, 0)
-      cork.castShadow = true
-      g.add(cork)
     }
     return g
   }
 
   function makeMortar(rand: () => number): THREE.Group {
     const g = new THREE.Group()
-    const body = new THREE.Mesh(geos.mortarBody, mats.stone)
-    body.position.y = 0.22
-    body.castShadow = true
-    body.receiveShadow = true
-    const cavity = new THREE.Mesh(geos.mortarCavity, mats.stoneInner)
-    cavity.position.y = 0.37
-    const pestle = new THREE.Mesh(geos.pestle, mats.shelf)
-    pestle.position.set(0.14, 0.45, 0)
+    part(g, geos.mortarBody, mats.stone, 0, 0.22, 0)
+    part(g, geos.mortarCavity, mats.stoneInner, 0, 0.37, 0).castShadow = false
+    const pestle = part(g, geos.pestle, mats.shelf, 0.14, 0.45, 0)
     pestle.rotation.z = -0.58 + (rand() - 0.5) * 0.12
     pestle.rotation.y = rand() * 0.8
-    pestle.castShadow = true
-    g.add(body, cavity, pestle)
     return g
   }
 
-  function makeNotebook(useAltLeather: boolean): THREE.Group {
+  function makeNotebook(leather: THREE.Material): THREE.Group {
     const g = new THREE.Group()
-    const cover = new THREE.Mesh(
-      geos.bookCover,
-      useAltLeather ? mats.leatherB : mats.leatherA,
-    )
-    cover.position.y = 0.07
-    cover.castShadow = true
-    cover.receiveShadow = true
-    const pages = new THREE.Mesh(geos.bookPages, mats.parchment)
-    pages.position.set(0.02, 0.095, 0)
-    const clasp = new THREE.Mesh(geos.bookClasp, mats.brass)
-    clasp.position.set(0.57, 0.08, 0)
-    g.add(cover, pages, clasp)
+    part(g, geos.bookCover, leather, 0, 0.07, 0)
+    part(g, geos.bookPages, mats.parchment, 0.02, 0.095, 0).castShadow = false
+    part(g, geos.bookClasp, mats.metal, 0.57, 0.08, 0)
+    return g
+  }
+
+  /** Three closed books, each a little smaller and turned on the last. */
+  function makeBookStack(): THREE.Group {
+    const g = new THREE.Group()
+    const leathers = [mats.leatherC, mats.leatherA, mats.leatherB]
+    let y = 0
+    for (let i = 0; i < 3; i++) {
+      const b = new THREE.Group()
+      part(b, geos.bookCover, leathers[i], 0, 0.07, 0)
+      part(b, geos.bookPages, mats.parchment, 0.05, 0.07, 0).castShadow = false
+      b.scale.set(0.88 - i * 0.08, 1, 0.82 - i * 0.07)
+      b.position.y = y
+      b.rotation.y = (i - 1) * 0.22
+      y += 0.14
+      g.add(b)
+    }
+    return g
+  }
+
+  function makeScroll(): THREE.Group {
+    const g = new THREE.Group()
+    const roll = part(g, geos.scrollRoll, mats.parchment, 0, 0.1, 0)
+    roll.rotation.z = Math.PI / 2
+    const ribbon = part(g, geos.scrollRibbon, mats.leatherA, 0.12, 0.1, 0)
+    ribbon.rotation.z = Math.PI / 2
+    for (const sx of [-1, 1]) part(g, geos.scrollKnob, mats.woodDark, sx * 0.48, 0.1, 0)
+    return g
+  }
+
+  /** A still's bulb on a ring stand, its neck reaching out to one side. */
+  function makeRetort(): THREE.Group {
+    const g = new THREE.Group()
+    part(g, geos.candlePlate, mats.metal, 0, 0.035, 0)
+    const ring = part(g, geos.retortRing, mats.metal, 0, 0.2, 0)
+    ring.rotation.x = Math.PI / 2
+    part(g, geos.retortBulb, mats.metal, 0, 0.44, 0)
+    const neck = part(g, geos.retortNeck, mats.metal, 0.28, 0.86, 0)
+    neck.rotation.z = -1.05
+    return g
+  }
+
+  function makeHourglass(): THREE.Group {
+    const g = new THREE.Group()
+    part(g, geos.hourPlate, mats.metal, 0, 0.025, 0)
+    part(g, geos.hourPlate, mats.metal, 0, 0.865, 0)
+    const lower = part(g, geos.hourBulb, mats.glass, 0, 0.24, 0)
+    lower.castShadow = false
+    const upper = part(g, geos.hourBulb, mats.glass, 0, 0.65, 0)
+    upper.rotation.x = Math.PI
+    upper.castShadow = false
+    part(g, geos.hourSand, mats.sand, 0, 0.13, 0)
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2
+      part(g, geos.hourPost, mats.metal, Math.cos(a) * 0.25, 0.44, Math.sin(a) * 0.25)
+    }
+    return g
+  }
+
+  function makeCrystals(): THREE.Group {
+    const g = new THREE.Group()
+    const rock = part(g, geos.crystalRock, mats.stone, 0, 0.12, 0)
+    rock.scale.set(1.1, 0.55, 1)
+    const spikes = [
+      { x: 0, z: 0, s: 1.15, lean: 0, turn: 0 },
+      { x: 0.14, z: 0.06, s: 0.8, lean: 0.42, turn: 0.4 },
+      { x: -0.13, z: 0.08, s: 0.7, lean: 0.48, turn: 2.6 },
+      { x: 0.02, z: -0.15, s: 0.62, lean: 0.5, turn: 4.4 },
+    ]
+    for (const c of spikes) {
+      const m = part(g, geos.crystal, mats.crystal, c.x, 0.2 + 0.3 * c.s, c.z)
+      m.scale.setScalar(c.s)
+      m.rotation.set(0, c.turn, c.lean)
+    }
+    return g
+  }
+
+  /** An armillary of the bench's metal: a sun, two rings and their planets. */
+  function makeOrrery(): THREE.Group {
+    const g = new THREE.Group()
+    part(g, geos.candlePlate, mats.metal, 0, 0.035, 0).scale.set(0.7, 1, 0.7)
+    part(g, geos.orreryPost, mats.metal, 0, 0.38, 0)
+    const top = 0.84
+    part(g, geos.orrerySun, mats.metal, 0, top, 0)
+    const tilts = [
+      { x: Math.PI / 2 - 0.35, z: 0.2, planet: mats.planetA, at: 0.6 },
+      { x: Math.PI / 2 + 0.5, z: -0.4, planet: mats.planetB, at: 2.4 },
+    ]
+    for (const t of tilts) {
+      const ring = new THREE.Group()
+      ring.position.y = top
+      ring.rotation.set(t.x, 0, t.z)
+      part(ring, geos.orreryRing, mats.metal, 0, 0, 0).castShadow = false
+      part(ring, geos.orreryPlanet, t.planet, Math.cos(t.at) * 0.42, Math.sin(t.at) * 0.42, 0)
+      g.add(ring)
+    }
     return g
   }
 
   function makeCandle(): THREE.Group {
     const g = new THREE.Group()
-    const plate = new THREE.Mesh(geos.candlePlate, mats.brass)
-    plate.position.y = 0.035
-    plate.castShadow = true
-    plate.receiveShadow = true
-    const wax = new THREE.Mesh(geos.candleWax, mats.wax)
-    wax.position.y = 0.38
-    wax.castShadow = true
+    part(g, geos.candlePlate, mats.metal, 0, 0.035, 0)
+    part(g, geos.candleWax, mats.wax, 0, 0.38, 0).receiveShadow = false
     const flame = new THREE.Mesh(geos.candleFlame, mats.flame)
     flame.position.y = 0.82
     const halo = new THREE.Mesh(geos.candleHalo, mats.flameHalo)
     halo.position.y = 0.81
     candleHalos.push(halo)
-    g.add(plate, wax, flame, halo)
+    g.add(flame, halo)
     return g
+  }
+
+  /** A large and a small weight side by side. */
+  function makeWeights(): THREE.Group {
+    const g = new THREE.Group()
+    for (let i = 0; i < 2; i++) {
+      const w = new THREE.Group()
+      part(w, geos.weight, mats.metal, 0, 0.15, 0)
+      part(w, geos.weightKnob, mats.metal, 0, 0.33, 0)
+      w.scale.setScalar(i === 0 ? 1 : 0.78)
+      w.position.set(i === 0 ? -0.21 : 0.21, 0, 0)
+      g.add(w)
+    }
+    return g
+  }
+
+  function makeProp(kind: PropKind, rand: () => number, levelIndex: number): THREE.Group {
+    switch (kind) {
+      case 'corkBowl':
+        return makeCorkBowl(rand)
+      case 'mortar':
+        return makeMortar(rand)
+      case 'notebook':
+        return makeNotebook(levelIndex % 2 === 1 ? mats.leatherB : mats.leatherA)
+      case 'candle':
+        return makeCandle()
+      case 'weights':
+        return makeWeights()
+      case 'bookStack':
+        return makeBookStack()
+      case 'scroll':
+        return makeScroll()
+      case 'retort':
+        return makeRetort()
+      case 'hourglass':
+        return makeHourglass()
+      case 'crystals':
+        return makeCrystals()
+      case 'orrery':
+        return makeOrrery()
+    }
   }
 
   function rebuild(
@@ -559,6 +827,7 @@ export function createPotionScenery(
     levelName: string,
   ): void {
     clearLevel()
+    applyBench(benchFor(levelIndex))
 
     // Position coasters beneath every active flask slot.
     const count = Math.min(MAX_COASTERS, slots.length)
@@ -579,7 +848,7 @@ export function createPotionScenery(
     coasterMesh.instanceMatrix.needsUpdate = true
     coasterTrimMesh.instanceMatrix.needsUpdate = true
 
-    // Stepped wooden riser shelf beneath elevated back-row flasks.
+    // Stepped riser shelf beneath elevated back-row flasks.
     const backSlots = slots.filter((s) => s.row === 0 && s.y > 0.05)
     if (backSlots.length > 0) {
       let minX = backSlots[0].x
@@ -593,7 +862,7 @@ export function createPotionScenery(
       const shelfD = 1.44
       const centerX = (minX + maxX) / 2
       const shelfY = shelfH / 2 - 0.02
-      const shelfZ = -ROW_SPACING_Z / 2
+      const shelfZ = backRowZ(slots)
 
       const shelfGeo = new THREE.BoxGeometry(shelfW, shelfH, shelfD)
       const trimGeo = new THREE.BoxGeometry(shelfW + 0.08, 0.07, shelfD + 0.08)
@@ -612,66 +881,21 @@ export function createPotionScenery(
       levelGroup.add(trim)
 
       for (const sx of [-1, 1]) {
-        const cap = new THREE.Mesh(capGeo, mats.brass)
+        const cap = new THREE.Mesh(capGeo, mats.metal)
         cap.position.set(centerX + sx * (shelfW / 2), shelfY, shelfZ)
         levelGroup.add(cap)
       }
     }
 
-    // Seeded stationary background props kept well behind the playable rack.
-    const rand = mulberry32(hashSeed(levelIndex, levelName))
-    const backZ = backSlots.length > 0 ? -ROW_SPACING_Z / 2 : 0
-    const propZ = backZ - 2.35
-    const flip = rand() < 0.5 ? 1 : -1
-
-    const bowl = makeCorkBowl(rand)
-    bowl.position.set(flip * (1.85 + rand() * 0.55), -0.02, propZ - rand() * 0.45)
-    levelGroup.add(bowl)
-
-    const mortar = makeMortar(rand)
-    mortar.position.set(
-      -flip * (1.85 + rand() * 0.55),
-      -0.02,
-      propZ - 0.1 - rand() * 0.4,
-    )
-    levelGroup.add(mortar)
-
-    const book = makeNotebook(levelIndex % 2 === 1)
-    book.position.set(
-      (rand() - 0.5) * 1.1,
-      -0.02,
-      propZ - 0.95 - rand() * 0.35,
-    )
-    book.rotation.y = (rand() - 0.5) * 0.35
-    levelGroup.add(book)
-
-    if (levelIndex >= 4) {
-      const candle = makeCandle()
-      candle.position.set(
-        flip * (3.05 + rand() * 0.4),
-        -0.02,
-        propZ - 0.65 - rand() * 0.4,
-      )
-      levelGroup.add(candle)
-    }
-
-    if (levelIndex >= 9) {
-      for (let i = 0; i < 2; i++) {
-        const w = new THREE.Group()
-        const body = new THREE.Mesh(geos.weight, mats.brass)
-        body.position.y = 0.15
-        body.castShadow = true
-        const knob = new THREE.Mesh(geos.weightKnob, mats.brass)
-        knob.position.y = 0.33
-        w.add(body, knob)
-        w.scale.setScalar(i === 0 ? 1 : 0.78)
-        w.position.set(
-          -flip * (2.85 + i * 0.42),
-          -0.02,
-          propZ - 0.7 - i * 0.15,
-        )
-        levelGroup.add(w)
-      }
+    // Stationary props behind the rack, where `propLayout` puts them. The
+    // cork bowl and mortar take their own small turns from a second stream,
+    // so how a prop is made never moves where another one stands.
+    const detail = mulberry32(levelIndex * 7919 + 13)
+    for (const p of propLayout(slots, levelIndex, levelName)) {
+      const g = makeProp(p.kind, detail, levelIndex)
+      g.position.set(p.x, -0.02, p.z)
+      g.rotation.y = p.turn
+      levelGroup.add(g)
     }
   }
 
@@ -720,8 +944,11 @@ export function createPotionScenery(
     clearLevel()
     clearBursts()
     scene.remove(root)
-    walnutTex.dispose()
-    shelfTex.dispose()
+    for (const tex of painted.values()) {
+      tex.desk.dispose()
+      tex.shelf.dispose()
+    }
+    painted.clear()
     parchmentTex.dispose()
     for (const g of Object.values(geos)) g.dispose()
     for (const m of Object.values(mats)) m.dispose()
@@ -731,5 +958,13 @@ export function createPotionScenery(
     sparkleMat.dispose()
   }
 
-  return { rebuild, burstCork, burstWin, clearBursts, update, dispose }
+  return {
+    rebuild,
+    benchName: () => bench?.name ?? '',
+    burstCork,
+    burstWin,
+    clearBursts,
+    update,
+    dispose,
+  }
 }

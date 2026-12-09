@@ -1029,6 +1029,37 @@ only the content, and on a landscape phone the card ran off the screen by its
 own padding. `goTo` keeps the Daily board when Level Select jumps from it, as
 switching modes does.
 
+**Potion Sort's five chapters are five benches, and a prop behind a flask is
+not seen (#201).** `bench.ts` says what each chapter's bench is made of and
+where its props stand; it is pure, and `scenery.ts` only builds it. Walnut is
+the bench as it shipped, colour for colour. `bench_test.ts` holds the five
+tops apart, every potion clear of every top and riser shelf, and every prop
+out of the rack and out of every other prop at 100 levels and four screen
+shapes. The old layout is its control: its candle could stand in its cork
+bowl on 4 of the first 15 levels. Two things came out of the screenshots:
+
+- **Perspective hides what stands behind the rack.** Props placed straight
+  behind it, as #193 did, were covered by the flasks, and the first try at
+  this ticket hid the Distillery's still the same way. Something further back
+  is drawn nearer the middle, so each chapter's own props stand well past the
+  rack's ends. On an upright phone they are off screen; the bench's colours
+  carry the chapter there.
+- **The reddish woods sit near crimson.** The shipped walnut's riser was
+  25.8 from crimson, the nearest any potion came. Oak and cedar shelves at
+  first came to 16 and 19, so they were darkened.
+
+Each bench's textures are painted the first time its chapter is shown and
+kept. Repainting on every change stalled the first frame after a sweep through
+the levels by a quarter of a second, and that was enough to make the touch
+suite's sound check hear nothing. Flagging the materials for an update on each
+change recompiled their shaders too; only the first bench needs it.
+
+The touch suite reads the drawn desk per chapter and counts the renderer's
+textures over three tours of the chapters. Both go red, on one bench for every
+chapter and on painting afresh at every change. `shared/stage3d_test.ts` now scans
+every three.js module beside a file that imports the stage. `scenery.ts`
+imports three and not the stage, so a light built there was never checked.
+
 **Make a check prove it can fail.** Several checks in this repo passed for the
 wrong reason when first written — asserting a fall speed was capped, against a
 player standing still on the ground. Where the defect is known, reintroduce it
