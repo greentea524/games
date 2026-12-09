@@ -79,10 +79,10 @@ export function timeToDistance(distance: number): number {
 /**
  * The inverse of `timeToDistance`: how far a run gets in `seconds`.
  *
- * A respawn is asked for in time — "a second of clear road before the thing
- * that killed me" is what a player needs — and the course is laid out in
- * distance, so the placement is worked out on the ramp's clock and turned
- * back into a distance here.
+ * A coin window is stated in time — `COIN_GAP` after the demand before it and
+ * `COIN_LEAD` before the next — while the course is laid out in distance, so
+ * the window is worked out on the ramp's clock and turned back into a
+ * distance here.
  */
 export function distanceAtTime(seconds: number): number {
   const t = Math.max(seconds, 0)
@@ -474,21 +474,6 @@ export const BEAT = 0.8
  */
 export const FIRST_HAZARD_LEAD = 2
 
-/**
- * How much clear road a respawn point is given before the next demand.
- *
- * A respawn is a cold look at a hazard, the same problem the run's first
- * hazard has, so it gets the course's own minimum instead of a beat picked by
- * feel: `BEAT` is the least time between two demands anywhere on the course,
- * and `REACTION` is the turn-around every bound already keeps out of its
- * numbers.
- *
- * A hazard that needs a new lane spends `LANE_TIME` of it, and 1.05 - 0.267 is
- * 0.78 s, which is still above the beat — the same argument the course makes
- * for every gap between two demands, applied to the first one after a death.
- */
-export const RESPAWN_LEAD = BEAT + REACTION
-
 /** How far past a demand a crash puts the runner, in `s`. */
 export const RESPAWN_GAP = 0.5
 
@@ -713,14 +698,6 @@ export interface DemandSpan {
   end: number
 }
 
-/**
- * Which way a respawn places the runner.
- *
- * 'retry' puts them in front of the demand that killed them, to try again;
- * 'past' puts them just beyond it, which is where the game answers a crash.
- */
-export type RespawnMode = 'retry' | 'past'
-
 // -------------------------------------------------------------------- coins
 //
 // Coins are optional pickups, not demands: they cost no input and cannot be
@@ -860,11 +837,10 @@ export interface Course {
   /**
    * The distance to come back to after a crash at `at`.
    *
-   * `RESPAWN_LEAD` seconds of clear road before the next demand, and never
-   * inside one. In 'past' mode the demand at `at` is left behind instead —
-   * see `respawnAt` inside `createCourse`.
+   * Just past the demand that took the life, with at least a beat before the
+   * next one — see `respawnAt` inside `createCourse`.
    */
-  respawnAt(at: number, mode?: RespawnMode): number
+  respawnAt(at: number): number
 }
 
 /** Binds the path and the obstacle schedule to one track's layout. */
@@ -1033,11 +1009,9 @@ export function createCourse(track: Track): Course {
   //
   // Where a life puts the runner back. A demand is a span of `s`: an
   // obstacle's body, a bend's gate for its first three units, and a fork for
-  // its whole bend (the middle lane is a hole the length of it). The respawn
-  // goes `RESPAWN_LEAD` seconds before the next demand on the ramp's own
-  // clock, so the lead is the same at 7 u/s and at the cap, and it never lands
-  // inside a demand — the runner comes back in front of the thing that killed
-  // them, not behind it.
+  // its whole bend (the middle lane is a hole the length of it). A crash is
+  // answered on the spot: the respawn goes just past the demand that took the
+  // life, so the run carries on instead of meeting the same wall again.
 
   /** Which obstacle slot a straight holds, or null for a bend. */
   function slotOf(ref: ChunkRef): number | null {
@@ -1076,58 +1050,33 @@ export function createCourse(track: Track): Course {
   }
 
   /**
-   * The distance a life comes back to.
+   * The distance a crash comes back to.
    *
-   * 'retry' is the placement in front of the demand, `RESPAWN_LEAD` seconds
-   * before it, never forward and never inside one. The game does not use it
-   * any more — a crash is answered on the spot, 'past' — but the course still
-   * answers it, and `course_test.ts` holds it clear of every demand.
-   *
-        * 'past' is the game's placement: the runner comes back just beyond the
-     * demand, so the run carries on from the spot rather than re-running what
-     * it has already failed. Where the next demand is closer than a beat, that
-     * one is stepped over too, so the placement always has the lead a demand
-     * needs.
+   * The runner comes back just beyond the demand that took the life, so the
+   * run carries on from the spot rather than re-running what it has already
+   * failed. Where the next demand is closer than a beat — the gap after a
+   * fork's exit is the only one — that one is stepped over too, and no
+   * further: the score does not take the ground either move covers. A crash
+   * is always inside a demand; anywhere else returns the spot itself.
    */
-  function respawnAt(at: number, mode: RespawnMode = 'retry'): number {
+  function respawnAt(at: number): number {
     if (at <= 0) return 0
     const spans = demandsNear(Math.max(0, at - 2 * period), at + 3 * period)
-    if (mode === 'past') {
-      const killer = spans.find((span) => at >= span.start && at <= span.end)
-      if (killer) {
-        // Normally just past the demand: a life moves the runner on, it does
-        // not carry them through the course. Where the next demand is closer
-        // than a beat — the gap after a fork's exit is the only one — that one
-        // is stepped over too, and no further: the score does not take the
-        // ground either move covers.
-        let p = killer.end + RESPAWN_GAP
-        for (let step = 0; step < 8; step++) {
-          const next = spans.find((span) => span.start >= p - 1e-9)
-          if (!next) return p
-          if (timeToDistance(next.start) - timeToDistance(p) >= BEAT - 1e-9) return p
-          p = next.end + RESPAWN_GAP
-        }
-        return p
-      }
+    const killer = spans.find((span) => at >= span.start && at <= span.end)
+    if (!killer) return at
+    // Normally just past the demand: a life moves the runner on, it does not
+    // carry them through the course. Where the next demand is closer than a
+    // beat — the gap after a fork's exit is the only one — that one is stepped
+    // over too, and no further: the score does not take the ground either move
+    // covers.
+    let p = killer.end + RESPAWN_GAP
+    for (let step = 0; step < 8; step++) {
+      const next = spans.find((span) => span.start >= p - 1e-9)
+      if (!next) return p
+      if (timeToDistance(next.start) - timeToDistance(p) >= BEAT - 1e-9) return p
+      p = next.end + RESPAWN_GAP
     }
-    // The demand that killed them, or the next one they would have met.
-    let target = spans.find((span) => span.end > at)?.start
-    for (let guard = 0; guard < 24 && target !== undefined; guard++) {
-      // Never forward: a crash before the first demand would otherwise be
-      // given the lead and come back past where it died, skipping ground.
-      const p = Math.min(at, Math.max(0, distanceAtTime(timeToDistance(target) - RESPAWN_LEAD)))
-      // If that point sits inside an earlier demand, that demand is the one
-      // the runner meets first, so the lead is measured from it instead.
-      let earlier: DemandSpan | null = null
-      for (const span of spans) {
-        if (span.start >= target) break
-        if (span.end <= p) continue
-        if (!earlier || span.start > earlier.start) earlier = span
-      }
-      if (!earlier) return p
-      target = earlier.start
-    }
-    return 0
+    return p
   }
 
   return {

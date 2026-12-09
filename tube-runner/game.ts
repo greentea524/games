@@ -1694,7 +1694,7 @@ export function createGame(
    */
   function respawn() {
     const lane = player.lane
-    const s = course.respawnAt(player.s, 'past')
+    const s = course.respawnAt(player.s)
     skipped = Math.max(skipped, s - furthest)
     player = { ...createPlayer(), s, x: lane * LANE_WIDTH, lane, goal: lane }
     jumpQueued = false

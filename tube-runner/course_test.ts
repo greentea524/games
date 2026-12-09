@@ -13,12 +13,10 @@ import {
   BARREL_HEIGHT,
   BARREL_REACH,
   BEAT,
-  BENDS,
   DECK_HALF,
   EDGE_MARGIN,
   FIRST_HAZARD_LEAD,
   GRAVITY,
-  RESPAWN_LEAD,
   HURDLE_HEIGHT,
   JUMP_V0,
   LANE_RATE,
@@ -409,11 +407,10 @@ check(
 
 // -------------------------------------------------------------- the respawn
 //
-// 'retry' puts the runner back in front of the demand that killed them, with
-// `RESPAWN_LEAD` seconds of clear road; 'past' puts them just beyond it, which
-// is where the game answers a crash. Both are checkable without a browser:
-// where the point lands for every crash distance, and that a naive placement
-// fails the same checks.
+// A crash is answered on the spot: the runner comes back just beyond the
+// demand that took the life, so the run carries on from there. Two things are
+// checkable without a browser: where the point lands for every crash distance,
+// and that it leaves at least a beat before the next demand.
 
 {
   check(
@@ -454,48 +451,8 @@ check(
     return spans.sort((a, b) => a.start - b.start)
   }
 
-  for (const [name, track] of [
-    ['opening', OPENING],
-    ['alternate', ALT],
-  ] as const) {
-    const course = createCourse(track)
-    let worst = Infinity
-    let points = 0
-    let misplaced = ''
-    let short = ''
-
-    for (let at = 0; at <= 2 * course.period; at += 0.25) {
-      const p = course.respawnAt(at)
-      const spans = demandsIn(course, Math.max(0, p - 1), p + 60)
-      const inside = spans.find((span) => p > span.start + 1e-9 && p < span.end - 1e-9)
-      const next = spans.find((span) => span.start >= p - 1e-9)
-      const lead = next ? timeToDistance(next.start) - timeToDistance(p) : Infinity
-      points++
-      if (lead < worst) worst = lead
-      if (!misplaced && (p < 0 || p > at + 1e-9 || inside)) {
-        misplaced = `at ${at.toFixed(2)} u came back to ${p.toFixed(2)} u${
-          inside ? `, inside ${inside.start.toFixed(1)}-${inside.end.toFixed(1)} u` : ''
-        }`
-      }
-      if (!short && lead < RESPAWN_LEAD - 1e-6) {
-        short = `at ${at.toFixed(2)} u: ${lead.toFixed(2)} s to ${next?.start.toFixed(1)} u`
-      }
-    }
-
-    check(
-      `${name}: every crash point comes back behind it and clear of every demand`,
-      !misplaced,
-      misplaced || `${points} crash points across two periods`,
-    )
-    check(
-      `${name}: and with the respawn's lead of clear road`,
-      !short,
-      short || `${worst.toFixed(2)} s at the tightest, against ${RESPAWN_LEAD} s`,
-    )
-  }
-
-  // 'past' is the game's placement: just beyond the demand that took the life,
-  // so the run carries on from the spot instead of meeting the same wall.
+  // Just beyond the demand that took the life, so the run carries on from
+  // the spot instead of meeting the same wall.
   for (const [name, track] of [
     ['opening', OPENING],
     ['alternate', ALT],
@@ -508,7 +465,7 @@ check(
       const killer = course.demandAt(at)
       if (!killer) continue
       seen++
-      const past = course.respawnAt(at, 'past')
+      const past = course.respawnAt(at)
       const spans = demandsIn(course, Math.max(0, past - 1), past + 60)
       const next = spans.find((span) => span.start >= past - 1e-9)
       const lead = next ? timeToDistance(next.start) - timeToDistance(past) : Infinity
@@ -527,7 +484,7 @@ check(
       }
     }
     check(
-      `${name}: 'past' answers a crash just past the demand that took the life`,
+      `${name}: a crash comes back just past the demand that took the life`,
       !behind,
       behind || `${seen} deaths at a demand, none left in front of the killer`,
     )
@@ -538,24 +495,6 @@ check(
     )
   }
 
-  const openingCourse = createCourse(OPENING)
-  const forkEntry = openingCourse.period + BENDS[0].start
-
-  // Controls: placements a first draft would write, and the checks above fail
-  // them. A fixed distance back is short of the lead at the first hurdle, and
-  // two units back from inside a fork lands in the split.
-  check(
-    'control: a fixed 2 u back is short of the lead at the first hurdle',
-    timeToDistance(OBSTACLE_FIRST) - timeToDistance(OBSTACLE_FIRST - 2) < RESPAWN_LEAD,
-    `${(timeToDistance(OBSTACLE_FIRST) - timeToDistance(OBSTACLE_FIRST - 2)).toFixed(2)} s`,
-  )
-  check(
-    'control: and 2 u back from inside a fork lands in the split',
-    demandsIn(openingCourse, forkEntry + 3, forkEntry + 8).some(
-      (span) => forkEntry + 3 > span.start && forkEntry + 3 < span.end,
-    ),
-    `${(forkEntry + 3).toFixed(2)} u, fork ${forkEntry.toFixed(2)}-${(forkEntry + BENDS[0].length).toFixed(2)} u`,
-  )
 }
 
 console.log(ok ? '\nALL COURSE CHECKS PASS' : '\nFAILURES ABOVE')
