@@ -920,6 +920,29 @@ still, and settled at less than half the lag at 12 frames a second;
 `follow_test.ts` steps it from 240 down to 12 and keeps that version as a
 control.
 
+**The zoom guard sends the click it cancels.** `shared/noZoom.ts` cancels
+the `touchend` of a tap within 300 ms of the last, which is what stops iOS
+double-tap zoom. That also cancels the tap's `click`, and its comment said
+this cost nothing, because the d-pad, A and B act on `touchstart`. But every
+HUD button in the seven three.js games acts on `click`. So two quick taps on
+Potion Sort's Undo undid once, and a tile tapped just after a Level Select tab
+was lost. The suites hid it: they waited out the window between taps.
+
+The guard now sends that click itself, from inside `touchend`, with
+`detail: 1` as a pointer's has. It does not for a tap whose `touchstart` was
+cancelled: Cart & Crate's Start acts on that and would act twice. It does not
+for a pinch or a drag either, and it drops a click the browser sends for the
+same tap anyway. Two cheaper fixes look right and are not:
+
+- **Exempting buttons from the cancel** relies on Safari honouring
+  `touch-action` for double-tap. It does, except on absolutely positioned
+  elements (WebKit bug 218015, open), and the three.js overlay is one.
+- **Cancelling only when the two taps are close** still loses the click of two
+  taps on one button.
+
+`qa/touch/clicks.mjs` holds it, and each of its checks fails on the old guard
+or with one rule removed.
+
 **The CSP hashes an inline script, and a stale hash fails silently.** Editing
 the pre-init sizing script in any `index.html` changes its hash; the browser
 then declines to run it, nothing throws, and every functional check goes on

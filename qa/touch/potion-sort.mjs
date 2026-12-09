@@ -200,8 +200,6 @@ async function run() {
       afterInvalid.selected === null,
   )
 
-  // Wait past noZoom's 300ms double-tap window so synthetic button click fires.
-  await page.waitForTimeout(350)
   const undoBtn = await centreOf(page, '.ps-actions button:nth-child(1)')
   await hand.tap(PAD, undoBtn.x, undoBtn.y)
   await hand.settle()
@@ -760,19 +758,16 @@ async function run() {
   // `settle` waits on a slow renderer, so wait for the click itself. A tap
   // the page answers with no click at all gives up after a second.
   //
-  // And no tap within 300 ms of the last: `shared/noZoom.ts` cancels such a
-  // touchend to stop iOS double-tap zoom, which also swallows its click. On a
-  // fast machine the tap after a backdrop tap came 2 ms later and was lost.
-  let lastTap = 0
+  // Taps here may follow each other as fast as a player's. They used to be
+  // spaced 320 ms apart, because `shared/noZoom.ts` swallowed the click of a
+  // tap inside its double-tap window. It delivers that click itself now, and
+  // `clicks.mjs` holds it to that.
   const tapAt = async (pos) => {
-    const wait = lastTap + 320 - Date.now()
-    if (wait > 0) await page.waitForTimeout(wait)
     await page.evaluate(() => {
       window.__tapClicked = false
       window.addEventListener('click', () => (window.__tapClicked = true), { once: true, capture: true })
     })
     await hand.tap(PAD, pos.x, pos.y)
-    lastTap = Date.now()
     await page.waitForFunction(() => window.__tapClicked, null, { timeout: 1000 }).catch(() => {})
     await hand.settle()
   }

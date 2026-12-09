@@ -260,8 +260,8 @@ fails its own check.
 The two buttons are also held to the phone's screen, by their rects and by
 `elementFromPoint` at each centre, because a button that overflows the viewport
 or sits under another control still has a box. The tap is a thumb on the DOM
-button, so it meets `shared/noZoom.ts`'s 300 ms window: a second tap inside it
-has its `touchend` cancelled, and the synthesised `click` goes with it.
+button, driven by `click`; `clicks.mjs` covers what the zoom guard does to
+a second tap inside its 300 ms window.
 
 Its tone checks are the `qa:contrast` stand-in for this game. In four tones
 the claim was "obstacle rings hold `lightest` and nothing else does". In full
@@ -345,8 +345,23 @@ games. The zoom itself cannot be reproduced here, because Chromium honours
 `user-scalable=no` and never zooms; it is iOS Safari, which ignores that meta,
 where players hit it. What is testable is the mechanism: the second `touchend`
 of a double tap is cancelled, the first is not, and — the half that could
-regress silently — a rapid double tap still registers as two button presses,
-since cancelling `touchend` suppresses the synthesised `click`.
+regress silently — a rapid double tap still registers as two button presses.
+A is driven from `touchstart`, so this half could not see what cancelling
+`touchend` did to a button driven by `click`; `clicks.mjs` does that.
+
+**`clicks.mjs`** — a quick second tap on a DOM button still clicks it. The
+guard cancels the second `touchend` of a double tap, which also cancels that
+tap's `click`. Every HUD button in the three.js games acts on `click`, so two
+quick taps on Potion Sort's Undo undid once, and a Level Select tile tapped
+just after a tab was lost. The guard now sends that click itself. This taps
+Undo twice 100 ms apart and requires two undos. It taps a tab and then a tile,
+and taps one button in each of the other six three.js games. Each check
+also requires the second `touchend` to have been cancelled. That shows the taps
+fell inside the window, which a slow round trip could otherwise stretch past,
+and that the zoom is still blocked. Two controls hold the redelivery's limits.
+Cart & Crate's Start cancels its own `touchstart` and acts on it, so it must
+get no click. And a browser click for the same tap, staged with the mouse, is
+dropped at once but counted half a second later.
 
 The hover-dependent prompt strings are checked where a summary is already
 open: `shared/runSummary.ts` picks "Tap to continue" over "Z: continue" off
@@ -446,12 +461,13 @@ with its hint untouched (*not consumed: ArrowLeft*).
   bottom-up, so a HUD line drawn across the top of the screen is in the
   *high* rows. Measuring the wrong end of the frame found a 160px-wide
   "tower" that was really the footer bar.
-- **A tap that follows other touches too closely does nothing.**
+- **A tap that followed other touches too closely used to do nothing.**
   `shared/noZoom.ts` cancels a `touchend` within 300ms of the previous one, and
-  a cancelled `touchend` takes the synthesised `click` with it — so a tap on a
-  DOM button wired to `click`, sent straight after d-pad work, reaches the page
-  and has no effect. Lift every contact and let the window lapse first. The
-  palette toggle failed exactly this way and looked like a broken button.
+  a cancelled `touchend` takes the synthesised `click` with it. The palette
+  toggle failed this way after d-pad work and looked like a broken button, and
+  suites learned to wait out the window. That hid the same bug from players,
+  whose second tap on a button was lost. The guard sends the click itself now
+  (`clicks.mjs`), so a check needs no wait.
 - **Wait on the thing you are claiming, not on a proxy for it.** Tube Runner's
   ring-clearing helper first returned as soon as the player was lined up with
   the gap — but a run opens with the gap already dead ahead, so it returned

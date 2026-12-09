@@ -899,12 +899,6 @@ async function run() {
       .join('; '),
   )
 
-  // A DOM button is driven by `click`, and `shared/noZoom.ts` cancels the
-  // `touchend` of a second tap inside 300 ms — taking the synthesised click
-  // with it, the trap `static.mjs` records for the palette toggle. The reload
-  // leaves the page quiet, and the wait keeps this tap the first in its window
-  // whatever the reload's own timing did.
-  await page.waitForTimeout(350)
   const alternate = picker[1]
   if (!alternate) throw new Error('the title has no alternate button to tap')
   await hand.tap(
