@@ -31,12 +31,19 @@
 // something built. The vines and the orbit's points of light stay discrete,
 // because they are growth and distance rather than structure.
 //
+// The rails must stay continuous, but everything else is dealt from the hash
+// of its absolute slot: vines differ in length and lean, stars in size, pipe
+// runs in thickness. The old golden-angle walk gave every vine the same
+// length and every star the same size, which made the 76.8 u pool read as one
+// stamped pattern (#201).
+//
 // One `InstancedMesh` per kind, all allocated at load. `update` recycles only
 // what is behind the runner, so a prop is fixed in the world once placed; the
 // zone it belongs to is the zone at its own `s`, which is what puts the next
 // place's pipes or vines in view before the wall has finished changing colour.
 import * as THREE from 'three'
 import { DECK_HALF } from './course'
+import { hash01 } from './roadgen'
 import { ZONES, zoneAt, zoneProp, type PropKind } from './zones'
 
 /** The tunnel's radius, the same figure `game.ts` builds the walls with. */
@@ -127,11 +134,9 @@ function propGeometry(kind: PropKind): THREE.BufferGeometry {
 export function createScenery(scene: THREE.Scene, poseAt: PoseAt): Scenery {
   const props: Prop[] = []
   for (let i = 0; i < PROP_COUNT; i++) {
-    // A golden-ratio walk across the upper wall for the kinds that are not
-    // rails: no two neighbours share an angle, and the pattern does not
-    // repeat within the pool. The rail kinds override this in `rebuild`.
-    const theta = THETA_MIN + ((i * 0.6180339887498949) % 1) * (THETA_MAX - THETA_MIN)
-    props.push({ s: START + i * PROP_SPACING, theta })
+    // The angle is dealt from the prop's absolute slot in `rebuild`, so it
+    // follows the prop when the pool recycles. The rail kinds override it.
+    props.push({ s: START + i * PROP_SPACING, theta: 0 })
   }
 
   /** One instanced mesh per kind, with its zone's colour. */
@@ -168,20 +173,25 @@ export function createScenery(scene: THREE.Scene, poseAt: PoseAt): Scenery {
 
       // The structural kinds sit on one of two fixed overhead rails, chosen
       // by the prop's position in the run so the sides alternate along the
-      // path even after recycling. The vines and stars keep the golden walk.
+      // path even after recycling. The vines and stars are dealt an angle of
+      // their own from the same absolute slot.
+      const index = Math.round((prop.s - START) / PROP_SPACING)
       const rail = kind === 'panels' || kind === 'pipes' || kind === 'grid'
-      const onRightRail = Math.round((prop.s - START) / PROP_SPACING) % 2 === 0
+      const onRightRail = index % 2 === 0
       const theta = rail
         ? onRightRail
           ? RAIL_THETA
           : Math.PI - RAIL_THETA
-        : prop.theta
+        : THETA_MIN + hash01(index, 0x7a11) * (THETA_MAX - THETA_MIN)
 
       const pose = poseAt(prop.s)
+      const stretch = kind === 'vines' ? 0.7 + hash01(index, 0x7a12) * 0.8 : 1
+      const star = kind === 'stars' ? 0.7 + hash01(index, 0x7a14) * 0.9 : 1
+      const pipe = kind === 'pipes' ? 0.8 + hash01(index, 0x7a15) * 0.5 : 1
       // A vine hangs inward from the wall: shift its centre in by half its
       // length, so its outer end meets the wall instead of half the box being
       // hidden behind it. Every other prop is surface-mounted at the radius.
-      const r = kind === 'vines' ? radius - 0.55 : radius
+      const r = kind === 'vines' ? radius - 0.55 * stretch : radius
       const lx = Math.cos(theta) * r
       const y = TUBE_AXIS + Math.sin(theta) * r
       dummy.position.set(
@@ -189,11 +199,20 @@ export function createScenery(scene: THREE.Scene, poseAt: PoseAt): Scenery {
         y,
         pose.z - Math.sin(pose.heading) * lx,
       )
+      dummy.scale.set(1, 1, 1)
       if (kind === 'pipes') {
         // The cylinder's local +y is its length. Stand it along the path.
         dummy.rotation.set(Math.PI / 2, pose.heading, 0)
+        dummy.scale.set(pipe, 1, pipe)
       } else if (kind === 'stars') {
         dummy.rotation.set(0, pose.heading, 0)
+        dummy.scale.setScalar(star)
+      } else if (kind === 'vines') {
+        // Local x tangent, local y radial, local z down the path. The small x
+        // turn is the vine's lean along the wall, not a change to its root.
+        const lean = (hash01(index, 0x7a13) * 2 - 1) * 0.22
+        dummy.rotation.set(lean, pose.heading, theta + Math.PI / 2)
+        dummy.scale.set(1, stretch, 1)
       } else {
         // Local x tangent, local y radial, local z down the path.
         dummy.rotation.set(0, pose.heading, theta + Math.PI / 2)
@@ -211,6 +230,7 @@ export function createScenery(scene: THREE.Scene, poseAt: PoseAt): Scenery {
     nextS = START + PROP_COUNT * PROP_SPACING
     for (let i = 0; i < props.length; i++) {
       props[i].s = START + i * PROP_SPACING
+      props[i].theta = 0
     }
     rebuild()
   }

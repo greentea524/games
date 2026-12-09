@@ -60,6 +60,7 @@ import {
 } from './course'
 import { OUTLINE } from './constants'
 import { loadTubeSave, recordRun } from './save'
+import { createRoadDetail } from './detail'
 import { createScenery } from './scenery'
 import {
   HAZARD_COLOUR,
@@ -315,6 +316,16 @@ export interface TubeGame {
   /** Where the runner is on screen, in normalised device coordinates. */
   runnerScreen(): { x: number; y: number }
   /**
+   * How many pieces of the generated road detail are live, for the touch
+   * suite. It is a count of what is in the scene, not of what is on screen.
+   */
+  roadDetail(): { deck: number; wall: number; lamps: number; landmarks: number; kerb: number }
+  /**
+   * For the touch suite's picture check: hide or show the road detail without
+   * moving it. The run, the collision and the framing are untouched.
+   */
+  roadDetailVisible(visible: boolean): void
+  /**
    * Everything drawn here that is decoration, as `qa:motion` reads it: the
    * spin on the first visible coin, the runner's bob, and how many coins are
    * on the deck to be seen spinning at all.
@@ -459,6 +470,16 @@ export function createGame(
    * is, so the next place's structures arrive as the road reaches them.
    */
   const scenery = createScenery(scene, (s) => course.poseAt(s))
+
+  /**
+   * The generated road detail: wear, wall seams, lamp pools, kerb studs and
+   * the rare wall landmark. It reads only the player's distance, so a
+   * respawn or a track switch cannot move a mark.
+   */
+  const roadDetail = createRoadDetail(scene, {
+    poseAt: (s) => course.poseAt(s),
+    demandAt: (s) => course.demandAt(s),
+  })
 
   /** The saved best: a band across the deck, under the hole planes. */
   const bestLine = new THREE.Mesh(
@@ -1474,6 +1495,7 @@ export function createGame(
     bestPassed = false
     applyZone(0, 0)
     scenery.reset()
+    roadDetail.reset()
   }
 
   function showTitle() {
@@ -1633,6 +1655,7 @@ export function createGame(
     // and the wall follows them: the world is where they are, not the score.
     applyZone(zoneIndexAt(player.s), zoneTransitionAt(player.s))
     scenery.update(player.s)
+    roadDetail.update(player.s)
 
     // The chunks and the obstacles follow the player; the collision is then
     // tested against what is actually in front of them, not a second copy of
@@ -1758,6 +1781,14 @@ export function createGame(
       camera.updateMatrixWorld()
       const p = runner.position.clone().project(camera)
       return { x: p.x, y: p.y }
+    },
+    roadDetail: () => roadDetail.counts(),
+    roadDetailVisible(visible) {
+      roadDetail.setVisible(visible)
+      // The touch check reads two frames to prove the detail is painted. Draw
+      // one here so the camera has not moved between the pair; this method is
+      // only called by QA, never by the game.
+      stage.render(scene, camera)
     },
     motionSample() {
       const shown = coinPool.filter((mesh) => mesh.visible)

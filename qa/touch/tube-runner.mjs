@@ -315,6 +315,7 @@ const runToCap = (page, { events, stopIndex, untilLoss = false }) =>
       let jumps = 0
       let slides = 0
       let lanes = 0
+      let landmarks = 0
       let forkEntry = -1
       let forkPixels = null
       /**
@@ -386,6 +387,7 @@ const runToCap = (page, { events, stopIndex, untilLoss = false }) =>
           }
         }
         if (forkEntry >= 0 && !forkPixels && g.position() >= forkEntry) forkPixels = countFork()
+        landmarks = Math.max(landmarks, g.roadDetail().landmarks)
         await new Promise((r) => requestAnimationFrame(r))
       }
       return {
@@ -395,6 +397,7 @@ const runToCap = (page, { events, stopIndex, untilLoss = false }) =>
         jumps,
         slides,
         lanes,
+        landmarks,
         forkPixels,
       }
     },
@@ -498,6 +501,57 @@ async function run() {
     painted.mint > 600 && painted.amber > 400,
     `${painted.mint} mint runner pixels, ${painted.amber} amber lane pixels ` +
       `in the lower 60% of ${painted.width}x${painted.height}`,
+  )
+
+  // ------------------------------------------------------- the road's detail
+  //
+  // The road used to be a flat blue ribbon for its whole length. These are the
+  // generated marks, seams, lamps and kerb studs, and they are checked twice:
+  // the scene must hold them, and the frame must show them. The pixel pair
+  // hides the detail and reads the same strips again, so a feature that is in
+  // the scene graph but not on the deck fails.
+
+  const detail = await page.evaluate(() => window.__game.roadDetail())
+  check(
+    'the road carries wear, wall seams, lamps and kerb studs, not one flat colour',
+    detail.deck >= 8 && detail.wall >= 4 && detail.lamps >= 1 && detail.kerb >= 4,
+    JSON.stringify(detail),
+  )
+
+  const wear = await page.evaluate(() => {
+    const g = window.__game
+    const read = () => g.stage.readPixels()
+    // `roadDetailVisible` draws its own frame, so the two reads are the same
+    // camera pose. Anything that differs is the detail and nothing else — not
+    // a frame of travel, not the runner's lean, not the fog.
+    g.roadDetailVisible(false)
+    const without = read()
+    g.roadDetailVisible(true)
+    const withDetail = read()
+
+    let lower = 0
+    let all = 0
+    const lowerRows = Math.floor(without.height * 0.6)
+    for (let y = 0; y < without.height; y++) {
+      for (let x = 0; x < without.width; x++) {
+        const i = (y * without.width + x) * 4
+        const diff =
+          Math.abs(withDetail.data[i] - without.data[i]) +
+          Math.abs(withDetail.data[i + 1] - without.data[i + 1]) +
+          Math.abs(withDetail.data[i + 2] - without.data[i + 2])
+        if (diff > 18) {
+          all++
+          if (y < lowerRows) lower++
+        }
+      }
+    }
+    return { lower, all, width: without.width, height: without.height }
+  })
+  check(
+    'and the generated detail is painted on the road, not only in the scene',
+    wear.lower > 250 && wear.all > 500,
+    `${wear.lower} changed pixels in the lower 60%, ${wear.all} in the frame, ` +
+      `of ${wear.width}x${wear.height}`,
   )
 
   // -------------------------------------------------------------- the lanes
@@ -1763,6 +1817,11 @@ async function run() {
     cap.screen === 'run' && cap.speed >= 13.99 && cap.jumps === capJumps && cap.lanes === 4,
     `screen=${cap.screen}, speed ${cap.speed.toFixed(2)} u/s at ${cap.distance.toFixed(1)} u, ` +
       `${cap.jumps}/${capJumps} jumps, ${cap.slides} slides and ${cap.lanes} lane moves`,
+  )
+  check(
+    'and the rare wall landmark is in the run, not only in the generator',
+    cap.landmarks >= 1,
+    `${cap.landmarks} landmark${cap.landmarks === 1 ? '' : 's'} seen`,
   )
   check(
     'the fork is drawn — its inside wall, middle gap and lips, not a gate',
