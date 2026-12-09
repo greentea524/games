@@ -95,8 +95,8 @@ const drawStats = (page) =>
  * speed and this container runs game time at about half wall time, so a late
  * call is a missed hurdle. 2.2 u before the hurdle is inside the window at
  * every speed from 7 to 14 (`jump_test.ts` measures the ends). `position()`,
- * not `distance()`: the score is the furthest point of the run now that a
- * respawn moves the runner backwards.
+ * not `distance()`: the score is the furthest point of the run, and a crash
+ * moves the runner past the hazard without running that step.
  */
 const jumpAt = (page, distance) =>
   page.evaluate(async (at) => {
@@ -322,6 +322,55 @@ const waitOverAfterFall = (page, seconds = 25) =>
   }, seconds)
 
 /**
+ * Holds the page until a fall costs a life, then reads the climb out of it.
+ *
+ * A fall that is not the last life comes back at the hole's far lip with the
+ * get-up played from under the deck. Three reads: the lowest the drawn body
+ * went, the first frame of the get-up (below the deck), and the body standing
+ * on it. `ran` is past all of them, which is the run moving again.
+ */
+const waitClimbOut = (page, seconds = 25) =>
+  page.evaluate(async (limit) => {
+    const g = window.__game
+    const before = g.lives()
+    const deadline = g.clock() + limit
+    while (g.screen() === 'run' && g.lives() === before && g.clock() < deadline) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    const lost = { lives: g.lives(), position: g.position(), screen: g.screen() }
+    // The fall pose is half a second; sample all of it, for the drop.
+    let bottom = Infinity
+    const start = g.clock()
+    while (g.screen() === 'run' && g.clock() - start < 0.55) {
+      bottom = Math.min(bottom, g.motionSample().bob)
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    // The placement is the climb's first frame, so wait for it and read it.
+    const until = g.clock() + 3
+    while (g.screen() === 'run' && g.position() === lost.position && g.clock() < until) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    const getUp = { position: g.position(), bob: g.motionSample().bob, tilt: g.bodyTilt() }
+    // Upright is the end of the get-up; the run starts on the next frame.
+    const up = g.clock() + 1.5
+    while (g.screen() === 'run' && g.bodyTilt() > 0.02 && g.clock() < up) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    const after = {
+      bob: g.motionSample().bob,
+      tilt: g.bodyTilt(),
+      position: g.position(),
+      lives: g.lives(),
+      screen: g.screen(),
+    }
+    const runUntil = g.clock() + 1.5
+    while (g.screen() === 'run' && g.position() < after.position + 0.5 && g.clock() < runUntil) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    return { lost, bottom, getUp, after, ran: g.position(), screen: g.screen() }
+  }, seconds)
+
+/**
  * Runs to the speed cap, answering every demand on the way.
  *
  * The plan is the course's own schedule in distance order. A jump is taken
@@ -338,10 +387,8 @@ const waitOverAfterFall = (page, seconds = 25) =>
  * reaction at best.
  *
  * `untilLoss` stops at the first life lost instead. A run that takes a demand
- * the wrong way dies more than once inside the few units the cap rule waits
- * for — the first death's catch-up puts the runner in front of the thing and
- * the next puts them past it — so anything reading the respawn has to leave
- * the moment it happens, not at the cap.
+ * the wrong way is put back on the deck just past it and runs on, so a notice
+ * read has to leave the moment it happens, not at the cap.
  */
 const runToCap = (page, { events, stopIndex, untilLoss = false }) =>
   page.evaluate(
@@ -642,17 +689,17 @@ async function run() {
   }
 
   /**
-   * Spends a run's first two lives at the opening hurdle and leaves it running
-   * on its last one.
+   * Spends a run's first two lives on the opening hurdles and leaves it
+   * running on the last one, just past the second.
    *
-   * The first miss at a demand comes back in front of it and the second past
-   * it, so a run that answers nothing loses two lives at the 16 u hurdle and
-   * the third at the one at 50 u. Every "ends the run" check below starts
-   * here: a miss that is the third one ends the run on the demand under test,
-   * which is what the panel can still name. The two hits are read as they
-   * happen, and their placements are the respawn rule itself.
+   * A crash resumes on the spot, half a unit past the demand that took the
+   * life, so a run that answers nothing loses the 16 u hurdle, then the 50 u
+   * one, and goes on. Every check that needs a run on its last life starts
+   * here. The two hits are read as they happen, and their placements are the
+   * rule itself: the runner is back on the deck just past what took the life,
+   * not carried down the road.
    */
-  const lastLifePastFirstHurdle = () =>
+  const lastLifePastTwoHurdles = () =>
     page.evaluate(async () => {
       const g = window.__game
       const hits = []
@@ -671,13 +718,13 @@ async function run() {
             top = Math.max(top, g.motionSample().bob)
             await new Promise((r) => requestAnimationFrame(r))
           }
-          // The respawn waits for the pose, so the placement is where the
-          // runner is put down after it — not where the crash stopped them.
+          // The get-up waits for the pose, so the placement is where the
+          // runner is put back — just past the hazard, not where it stopped.
           const until = g.clock() + 1.5
           while (g.screen() === 'run' && g.position() === at.position && g.clock() < until) {
             await new Promise((r) => requestAnimationFrame(r))
           }
-          // The get-up starts on the frame the respawn lands, so the drawn
+          // The get-up starts on the frame the placement lands, so the drawn
           // tilt is read here: a runner put back on the road is over their
           // knees for a moment, not standing as if nothing happened.
           hits.push({ ...at, position: g.position(), top, tilt: g.bodyTilt() })
@@ -1138,6 +1185,9 @@ async function run() {
   )
   const firstHurdle = openingObstacles[0].s
   const secondHurdle = openingObstacles[1].s
+  // The first arch, at 86 u: the third demand a run that misses both hurdles
+  // meets, and where that run ends once its lives are gone.
+  const firstArch = openingObstacles[2].s
 
   // The jump, through the real keyboard. The other jumps in this suite call
   // `game.jump()` in the page so they can be timed against the distance; this
@@ -1236,55 +1286,63 @@ async function run() {
       `speed ${afterFirst.speed.toFixed(2)} u/s`,
   )
 
-  // A missed hurdle no longer ends the run on its first hit. Three lives, and
-  // each demand gets two: the first miss comes back in front of it and the
-  // second past it. So a run that answers nothing spends both at the opening
-  // hurdle and the third at the next one, which is where the panel has to name
-  // a hurdle. The first bend in between (a left 30 at 30 u) is passed in the
-  // middle lane, which the gate leaves open.
+  // A missed hurdle does not end the run. A crash costs a life and the runner
+  // is back on the deck just past the demand that took it, so a run that
+  // answers nothing loses the 16 u hurdle, then the 50 u one, and ends at the
+  // 86 u arch it did not slide — the third demand it missed. The first bend in
+  // between (a left 30 at 30 u) is passed in the middle lane, which the gate
+  // leaves open.
   await freshRun()
-  const twoMisses = await lastLifePastFirstHurdle()
+  const twoMisses = await lastLifePastTwoHurdles()
   check(
-    'a missed hurdle costs one of three lives, and the next miss comes back past it',
+    'a missed hurdle costs one of three lives, and the run goes on just past it',
     twoMisses.hits.length === 2 &&
       twoMisses.hits[0].lives === 2 &&
-      twoMisses.hits[0].position < firstHurdle &&
+      Math.abs(twoMisses.hits[0].distance - firstHurdle) < 2.5 &&
+      twoMisses.hits[0].position > firstHurdle &&
+      twoMisses.hits[0].position < firstHurdle + 2.5 &&
       twoMisses.hits[1].lives === 1 &&
-      twoMisses.hits[1].position > firstHurdle &&
+      Math.abs(twoMisses.hits[1].distance - secondHurdle) < 2.5 &&
+      twoMisses.hits[1].position > secondHurdle &&
+      twoMisses.hits[1].position < secondHurdle + 2.5 &&
       twoMisses.screen === 'run',
     twoMisses.hits
       .map(
         (hit) =>
           `${hit.lives} lives at ${hit.distance.toFixed(1)} u, ` +
-          `back to ${hit.position.toFixed(1)} u`,
+          `on from ${hit.position.toFixed(1)} u`,
       )
       .join('; ') || 'no life was lost',
   )
   // The pose is what says a life was taken, and it plays on the spot: the
-  // body is off the deck before the respawn moves it back down the road. A
-  // crash with no pose leaves the drawn height at the run's own 0.04 u, and
-  // this is red.
+  // body is off the deck before the get-up puts it back. A crash with no pose
+  // leaves the drawn height at the run's own 0.04 u, and this is red.
   check(
-    'a crash throws the runner off the deck before the respawn',
+    'a crash throws the runner off the deck before it gets up',
     twoMisses.hits.length === 2 && twoMisses.hits.every((hit) => hit.top > 0.2),
     twoMisses.hits.map((hit) => `${hit.top.toFixed(2)} u up`).join('; ') || 'no life was lost',
   )
   check(
-    'and the runner gets up from the respawn instead of standing there',
+    'and the runner gets up from the deck instead of standing there',
     twoMisses.hits.length === 2 && twoMisses.hits.every((hit) => hit.tilt > 0.3),
     twoMisses.hits.map((hit) => `${hit.tilt.toFixed(2)} rad at the get-up`).join('; ') ||
       'no life was lost',
   )
   const crashed = await waitOver(page, 25)
+  // The score is the ground the run actually covered. A crash placement is not
+  // run, so with two of them behind it the score sits a few units short of the
+  // demand it ended at; six still names that demand, which is 30 u from its
+  // neighbour. Positions, not the score, are what the placement checks read.
   check(
-    'a hurdle that is not jumped ends the run once all three lives are gone',
-    crashed.screen === 'over' && Math.abs(crashed.distance - secondHurdle) < 2.5,
+    'the run carries on past both hurdles and ends at the arch it did not slide',
+    crashed.screen === 'over' && Math.abs(crashed.distance - firstArch) < 6,
     `screen=${crashed.screen} at ${crashed.distance.toFixed(1)} u, ` +
-      `hurdle ${secondHurdle}`,
+      `first arch ${firstArch}`,
   )
   check(
     'and the over panel says what happened',
-    crashed.title === 'Hit a hurdle' && crashed.body.includes(`${Math.floor(crashed.distance)} m`),
+    crashed.title === 'Clipped an arch' &&
+      crashed.body.includes(`${Math.floor(crashed.distance)} m`),
     `"${crashed.title}" / "${crashed.body}"`,
   )
 
@@ -1302,13 +1360,12 @@ async function run() {
   // panel waits for the third; the checks on either side of this one are the
   // run that did end.
   //
-  // The life that goes is also the only mid-run sight of a cause, so the notice
-  // is read as it arrives and again as it leaves. It is held for a couple of
-  // seconds of wall time while the road runs on, so the wait is for the second
-  // death at the same hurdle to restart the hold and then let it go; the run is
-  // still going at 50 u (the next hurdle) either side of that. `screen ===
-  // 'run'` at the moment it clears is what tells a brief notice from the over
-  // panel clearing it.
+  // The life that goes is the only mid-run sight of a cause, so the notice is
+  // read as it arrives and again as it leaves. It is held for a couple of
+  // seconds of wall time while the road runs on, and the next hurdle at 50 u
+  // is far enough away that the hold ends first, so the wait is for it to
+  // clear on its own. `screen === 'run'` at the moment it clears is what tells
+  // a brief notice from the over panel clearing it.
   const firstLife = await page.evaluate(async () => {
     const g = window.__game
     const before = g.lives()
@@ -1356,19 +1413,20 @@ async function run() {
     `${firstLife.before} -> ${firstLife.after} lives, screen=${firstLife.screen} ` +
       `at ${firstLife.distance.toFixed(1)} u`,
   )
-  // The words are the over panel's, read above from the panel that named this
-  // same hurdle. A copy of the sentence in the check would pass on a notice
-  // whose text had drifted from the panel's.
+  // The words are the HUD's own cause table, the one the over panel draws
+  // from. No run can end at this first hurdle now — there is no second demand
+  // before it to take the other lives — so the notice is where they are seen,
+  // and a copy written in the check would pass on drift the table would not.
   check(
     'and the lost life says what took it, then leaves while the run goes on',
     firstLife.after === 2 &&
       firstLife.noticeAtLoss.shown &&
-      firstLife.noticeAtLoss.title === crashed.title &&
+      firstLife.noticeAtLoss.title === 'Hit a hurdle' &&
       !firstLife.noticeAtLoss.hintShown &&
       firstLife.cleared?.screen === 'run',
     `"${firstLife.noticeAtLoss.title}" (${firstLife.noticeAtLoss.shown ? 'shown' : 'not shown'}, ` +
       `hint ${firstLife.noticeAtLoss.hintShown ? `"${firstLife.noticeAtLoss.hint}"` : 'none'}) ` +
-      `against the panel's "${crashed.title}", ` +
+      `against the cause table's "Hit a hurdle", ` +
       `${firstLife.cleared ? `cleared with the run at ${firstLife.cleared.screen}` : 'never cleared'}`,
   )
 
@@ -1378,18 +1436,19 @@ async function run() {
   // at most three to a run. The opening run meets two runs before the second
   // hurdle — three coins at 18.8-21.2 u and three at 35.2-37.6 u — and the
   // runner is already in the middle for the first bend's gate on the way. The
-  // second hurdle at 50 u is then left unjumped: the first death puts the
-  // runner back in front of it, the second moves them *past* it, and the third
-  // life goes at the arch at 86 u. The pill has to count 0, 3 and 6 as those
-  // coins land; the count has to be the same either side of both respawns,
-  // because a respawn is not a reset and the skipped ground was never run; and
-  // the over panel has to report the run's final total, not the count the
-  // respawn interrupted. Bounds and controls are in `coin_test.ts`.
+  // second hurdle at 50 u is then left unjumped, so it takes the first life
+  // and the run goes on just past it; the arch at 86 u takes the second, and
+  // the barrel at 127 u the third, which is where the panel comes up. The pill
+  // has to count 0, 3 and 6 as those coins land; the count has to be the same
+  // either side of both crashes, because a crash is not a reset and the step
+  // it skipped was never run; and the over panel has to report the run's final
+  // total, not the count a crash interrupted. Bounds and controls are in
+  // `coin_test.ts`.
   //
   // Each reading is staged so it can fail: a pill that hardcodes its text
-  // never reaches 3 or 6, a `respawn` that zeroed `coins` drops the retry and
-  // past readings, and an over panel that reports the interrupted count
-  // fails because the run takes six more coins before the arch. The 6 is
+  // never reaches 3 or 6, a crash that zeroed `coins` drops the first and
+  // second readings, and an over panel that reports the interrupted count
+  // fails because the run takes more coins after the first crash. The 6 is
   // written down, not merely compared with the game, so a run that collected
   // nothing cannot pass by agreeing with itself.
 
@@ -1416,8 +1475,9 @@ async function run() {
     // the game reaches it. The next coin is at least 14 u away at both reads,
     // so the run cannot take another one in that beat.
     const settle = () => new Promise((r) => setTimeout(r, 300))
-    // A life goes on the hit; the respawn waits for the crash pose. The
-    // placement is read once the runner has moved again.
+    // A life goes on the hit; the placement waits for the crash pose. The
+    // position is read once the runner has moved again, which is the placement
+    // itself: just past the hazard.
     const settleRespawn = async (position) => {
       const until = g.clock() + 1.5
       while (g.screen() === 'run' && g.position() === position && g.clock() < until) {
@@ -1429,8 +1489,8 @@ async function run() {
     let jumped = false
     let at3 = null
     let at6 = null
-    let retry = null
-    let past = null
+    let first = null
+    let second = null
     let over = null
     let lives = g.lives()
     const deadline = g.clock() + 120
@@ -1459,15 +1519,15 @@ async function run() {
       }
       const now = g.lives()
       if (lives === 3 && now === 2) {
-        retry = { coins: g.coins(), position: await settleRespawn(g.position()), pill: pill() }
+        first = { coins: g.coins(), position: await settleRespawn(g.position()), pill: pill() }
       }
       if (lives === 2 && now === 1) {
-        past = { coins: g.coins(), position: await settleRespawn(g.position()), pill: pill() }
+        second = { coins: g.coins(), position: await settleRespawn(g.position()), pill: pill() }
       }
       lives = now
       await new Promise((r) => requestAnimationFrame(r))
     }
-    return { start, jumped, at3, at6, retry, past, over, screen: g.screen() }
+    return { start, jumped, at3, at6, first, second, over, screen: g.screen() }
   }, { hurdle: firstHurdle })
 
   check(
@@ -1499,36 +1559,37 @@ async function run() {
       `(${coinRun.at6?.position.toFixed(1)} u)`,
   )
   check(
-    'a crash puts the runner back in front of the hurdle with the coins already taken',
-    coinRun.retry !== null &&
-      coinRun.retry.position < secondHurdle &&
-      coinRun.retry.coins === 6,
-    coinRun.retry
-      ? `${coinRun.retry.position.toFixed(2)} u against the hurdle at ${secondHurdle} u, ` +
-        `${coinRun.retry.coins} coins`
-      : 'no retry respawn was seen',
+    'a crash puts the runner back on the road just past the hurdle, with the coins already taken',
+    coinRun.first !== null &&
+      coinRun.first.position > secondHurdle &&
+      coinRun.first.position < secondHurdle + 2.5 &&
+      coinRun.first.coins === 6,
+    coinRun.first
+      ? `${coinRun.first.position.toFixed(2)} u against the hurdle at ${secondHurdle} u, ` +
+        `${coinRun.first.coins} coins`
+      : 'no crash at the second hurdle was seen',
   )
   check(
-    "and a second crash at the same hurdle is a 'past' respawn with the count intact",
-    coinRun.past !== null &&
-      coinRun.past.position > secondHurdle &&
-      coinRun.past.coins === coinRun.retry?.coins &&
-      coinRun.past.coins === 6 &&
-      coinRun.past.pill.count === String(coinRun.past.coins),
-    coinRun.past
-      ? `${coinRun.past.position.toFixed(2)} u past the hurdle at ${secondHurdle} u, ` +
-        `${coinRun.past.coins} coins, pill "${coinRun.past.pill.count}"`
-      : 'no past respawn was seen',
+    'and the next crash leaves it running past the arch with the count intact',
+    coinRun.second !== null &&
+      coinRun.second.position > firstArch &&
+      coinRun.second.position < firstArch + 2.5 &&
+      coinRun.second.coins > (coinRun.first?.coins ?? 0) &&
+      coinRun.second.pill.count === String(coinRun.second.coins),
+    coinRun.second
+      ? `${coinRun.second.position.toFixed(2)} u past the arch at ${firstArch} u, ` +
+        `${coinRun.second.coins} coins, pill "${coinRun.second.pill.count}"`
+      : 'no crash at the arch was seen',
   )
   check(
     'the over panel says how many coins the run took',
     coinRun.over !== null &&
-      coinRun.past !== null &&
+      coinRun.second !== null &&
       coinRun.over.body.includes(`ran ${Math.floor(coinRun.over.distance)} m`) &&
       coinRun.over.body.includes(
         `and took ${coinRun.over.coins} ${coinRun.over.coins === 1 ? 'coin' : 'coins'}.`,
       ) &&
-      coinRun.over.coins > (coinRun.past?.coins ?? 0) &&
+      coinRun.over.coins > (coinRun.second?.coins ?? 0) &&
       coinRun.over.pill.hidden,
     coinRun.over
       ? `"${coinRun.over.body}", ${coinRun.over.coins} coins at ` +
@@ -1688,30 +1749,73 @@ async function run() {
   )
 
   await freshRun()
-  const gateMisses = await lastLifePastFirstHurdle()
+  // One missed hurdle, then the outside lane: the gate is the second demand,
+  // so it costs the second life. The gate cannot end a run now — the only
+  // demand before it is the 16 u hurdle — so its words are read from the brief
+  // loss notice, which draws them from the same cause table as the panel.
+  const gateMiss = await page.evaluate(async () => {
+    const g = window.__game
+    const before = g.lives()
+    const deadline = g.clock() + 15
+    while (g.screen() === 'run' && g.lives() === before && g.clock() < deadline) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    // The pose plays on the spot; the placement comes after it. The placement
+    // is a fresh player built from the lane the crash happened in, so a lane
+    // request inside the pose would be dropped: ask after this read.
+    const at = g.position()
+    const until = g.clock() + 3
+    while (g.screen() === 'run' && g.position() === at && g.clock() < until) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    return { lives: g.lives(), position: g.position(), screen: g.screen() }
+  })
   const outsideLane = await moveAt(page, firstBend.start, 1, 6)
-  const gateHit = await waitOver(page, 15)
-  // The lane is read after the crash, not after the request: a lane request
-  // starts a walk across the deck, so `lane()` at the request is still the old
-  // one. The death lane is the one the gate walls.
-  const gateState = await state(page)
+  const gateHit = await page.evaluate(async () => {
+    const g = window.__game
+    const before = g.lives()
+    const deadline = g.clock() + 12
+    while (g.screen() === 'run' && g.lives() === before && g.clock() < deadline) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    // Read with the loss: the hold is wall time and only a couple of seconds.
+    const notice = document.querySelector('.tr-loss-title')?.textContent ?? ''
+    const lane = g.lane()
+    const crashAt = g.position()
+    // The pose plays on the spot; the placement lands just past the gate.
+    const until = g.clock() + 3
+    while (g.screen() === 'run' && g.position() === crashAt && g.clock() < until) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    const placed = { position: g.position(), tilt: g.bodyTilt() }
+    const after = g.clock() + 1.5
+    while (g.screen() === 'run' && g.clock() < after) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    return { lives: g.lives(), notice, lane, crashAt, placed, ran: g.position(), screen: g.screen() }
+  })
   check(
     'and the same run in the outside lane hits the gate',
-    gateMisses.lives === 1 &&
-      gateMisses.screen === 'run' &&
+    gateMiss.lives === 2 &&
+      gateMiss.screen === 'run' &&
       outsideLane.ok &&
-      gateState.lane === 1 &&
-      gateHit.screen === 'over' &&
-      Math.abs(gateHit.distance - firstBend.start) < 2.5,
-    `lane ${gateState.lane}, screen=${gateHit.screen} at ` +
-      `${gateHit.distance.toFixed(1)} u, gate ${firstBend.start}, ` +
+      gateHit.lives === 1 &&
+      gateHit.lane === 1 &&
+      gateHit.notice === 'Clipped a gate',
+    `${gateMiss.lives} lives after the hurdle, lane ${gateHit.lane}, ` +
+      `${gateHit.lives} lives after the gate, "${gateHit.notice}", ` +
       `outside lane ${firstBend.outside}`,
   )
   check(
-    'and the panel names the gate, not a hurdle',
-    gateHit.title === 'Clipped a gate' &&
-      gateHit.body.includes(`${Math.floor(gateHit.distance)} m`),
-    `"${gateHit.title}" / "${gateHit.body}"`,
+    'and the gate costs a life, not the run: the runner is put back just past it',
+    gateHit.screen === 'run' &&
+      gateHit.placed.position > firstBend.start + 3 &&
+      gateHit.placed.position < firstBend.start + 6 &&
+      gateHit.placed.tilt > 0.3 &&
+      gateHit.ran > gateHit.placed.position + 0.5,
+    `screen=${gateHit.screen} at ${gateHit.crashAt.toFixed(1)} u, ` +
+      `on from ${gateHit.placed.position.toFixed(1)} u at ${gateHit.placed.tilt.toFixed(2)} rad, ` +
+      `gate ${firstBend.start}-${firstBend.start + 3}, on to ${gateHit.ran.toFixed(1)} u`,
   )
 
   // ------------------------------------------------------------- the arches
@@ -1722,11 +1826,6 @@ async function run() {
   // the release lands inside the 0.1 s duck and the window (about 0.27 s at
   // 10 u/s) rather than before it. The same run without the swipe is the
   // control.
-  const firstArchObstacle = await page.evaluate(
-    async (path) => (await import(path)).obstacleAt(2),
-    '/games/tube-runner/course.ts',
-  )
-  const firstArch = firstArchObstacle.s
 
   await page.reload({ waitUntil: 'load' })
   await page.waitForSelector('#stage canvas')
@@ -1750,16 +1849,14 @@ async function run() {
   )
 
   await freshRun()
-  const archMisses = await lastLifePastFirstHurdle()
-  const archJump = await jumpAt(page, secondHurdle - 2.2)
+  const archMisses = await lastLifePastTwoHurdles()
   const archHit = await waitOver(page, 25)
   check(
     'and the same arch without a slide ends the run',
     archMisses.lives === 1 &&
       archMisses.screen === 'run' &&
-      archJump.ok &&
       archHit.screen === 'over' &&
-      Math.abs(archHit.distance - firstArch) < 2.5 &&
+      Math.abs(archHit.distance - firstArch) < 6 &&
       archHit.title === 'Clipped an arch',
     `screen=${archHit.screen} at ${archHit.distance.toFixed(1)} u, arch ${firstArch}, ` +
       `"${archHit.title}"`,
@@ -1783,26 +1880,23 @@ async function run() {
   const firstBarrel = hazards.barrel
   const firstPit = hazards.pit
 
-  // The arch control's over panel is up; this run starts from it. Two lives
-  // go at the opening hurdle again, so the barrel is the third miss and the
-  // panel still names it.
+  // The arch control's over panel is up; this run starts from it. Both
+  // hurdles are left unjumped, so they cost two lives and the barrel is the
+  // third miss, which is where the panel comes up.
   await hand.tap(PAD, right.x, right.y)
   await page.waitForTimeout(350)
-  const barrelMisses = await lastLifePastFirstHurdle()
-  const barrelJump = await jumpAt(page, secondHurdle - 2.2)
+  const barrelMisses = await lastLifePastTwoHurdles()
   const barrelSlide = await slideBefore(page, firstArch)
   const barrelHit = await waitOver(page, 25)
   check(
     'staying in the middle ends the run at the first barrel',
     barrelMisses.lives === 1 &&
       barrelMisses.screen === 'run' &&
-      barrelJump.ok &&
       barrelSlide.ok &&
       barrelHit.screen === 'over' &&
-      Math.abs(barrelHit.distance - firstBarrel.s) < 2.5 &&
+      Math.abs(barrelHit.distance - firstBarrel.s) < 6 &&
       barrelHit.title === 'Hit a barrel',
-    `${barrelJump.ok ? 'hurdle cleared' : 'missed the hurdle'}, ` +
-      `slide ${barrelSlide.ok ? 'cleared the arch' : 'missed the arch'}, ` +
+    `${barrelSlide.ok ? 'cleared the arch' : 'missed the arch'}, ` +
       `screen=${barrelHit.screen} at ${barrelHit.distance.toFixed(1)} u, ` +
       `barrel ${firstBarrel.s}, "${barrelHit.title}"`,
   )
@@ -1810,8 +1904,7 @@ async function run() {
   // The same run, but leaving the middle before the barrel. The gate at 141.4
   // walls the right lane, so the left lane is the one that answers both.
   await freshRun()
-  const passMisses = await lastLifePastFirstHurdle()
-  const passJump = await jumpAt(page, secondHurdle - 2.2)
+  const passMisses = await lastLifePastTwoHurdles()
   const passSlide = await slideBefore(page, firstArch)
   await moveAt(page, firstBarrel.s, -1)
   const passBarrel = await waitPast(page, firstBarrel.s + 3, 5)
@@ -1819,11 +1912,9 @@ async function run() {
     'moving left before the barrel clears it and the gate after it',
     passMisses.lives === 1 &&
       passMisses.screen === 'run' &&
-      passJump.ok &&
       passSlide.ok &&
       passBarrel.screen === 'run' &&
       passBarrel.lane === -1 &&
-      passBarrel.distance > firstBarrel.s &&
       passBarrel.position > firstBarrel.s + 2,
     `lane ${passBarrel.lane}, screen=${passBarrel.screen} at ` +
       `${passBarrel.position.toFixed(1)} u (score ${passBarrel.distance.toFixed(1)}), ` +
@@ -1833,7 +1924,7 @@ async function run() {
   check(
     'and the same run falls in the pit it does not jump',
     pitHit.screen === 'over' &&
-      Math.abs(pitHit.distance - firstPit.s) < 3 &&
+      Math.abs(pitHit.distance - firstPit.s) < 6 &&
       pitHit.title === 'Fell in a pit',
     `screen=${pitHit.screen} at ${pitHit.distance.toFixed(1)} u, pit ${firstPit.s}, ` +
       `"${pitHit.title}"`,
@@ -1851,10 +1942,43 @@ async function run() {
     `"${pitHit.body}"`,
   )
 
-  // The pit is a jump: the cap run below takes it. From this over panel, a
-  // fresh run for the cap.
-  await hand.tap(PAD, right.x, right.y)
-  await page.waitForTimeout(400)
+  // A pit that is not the last life is a climb out, not an end. This run
+  // answers the two hurdles, the arch and the barrel, so it reaches the pit
+  // with all three lives and falls in it with two left.
+  await freshRun()
+  const climbJump1 = await jumpAt(page, firstHurdle - 2.2)
+  const climbJump2 = await jumpAt(page, secondHurdle - 2.2)
+  const climbSlide = await slideBefore(page, firstArch)
+  await moveAt(page, firstBarrel.s, -1)
+  const pitClimb = await waitClimbOut(page, 25)
+  check(
+    'a fall that is not the last life is climbed out of, not ended',
+    climbJump1.ok &&
+      climbJump2.ok &&
+      climbSlide.ok &&
+      pitClimb.lost.lives === 2 &&
+      pitClimb.lost.screen === 'run' &&
+      Math.abs(pitClimb.lost.position - firstPit.s) < 2 &&
+      pitClimb.bottom < -0.15 &&
+      pitClimb.getUp.bob < -0.5 &&
+      pitClimb.getUp.tilt > 0.3,
+    `${pitClimb.lost.lives} lives at ${pitClimb.lost.position.toFixed(1)} u, ` +
+      `down ${pitClimb.bottom.toFixed(2)} u, up from ${pitClimb.getUp.bob.toFixed(2)} u ` +
+      `at ${pitClimb.getUp.tilt.toFixed(2)} rad, pit ${firstPit.s}`,
+  )
+  check(
+    'and the climb ends standing on the deck, with the run going on',
+    pitClimb.after.bob > -0.05 &&
+      pitClimb.after.tilt < 0.02 &&
+      pitClimb.after.screen === 'run' &&
+      pitClimb.screen === 'run' &&
+      pitClimb.ran > pitClimb.after.position + 0.5,
+    `on the deck at ${pitClimb.after.bob.toFixed(2)} u, ${pitClimb.after.tilt.toFixed(2)} rad, ` +
+      `on from ${pitClimb.after.position.toFixed(1)} to ${pitClimb.ran.toFixed(1)} u`,
+  )
+
+  // The pit is a jump: the cap run below takes it. A fresh run for the cap.
+  await freshRun()
 
   // ------------------------------------------------------ the cap, 14 u/s
   //
@@ -1981,7 +2105,7 @@ async function run() {
   // the bend's exit. The run must end there with the fork's own name — not a
   // silent merge and not a gate — which is the milestone's fatal-branch check.
   await freshRun()
-  const wrongMisses = await lastLifePastFirstHurdle()
+  const wrongMisses = await lastLifePastTwoHurdles()
 
   const wrongPlan = plan.map((e) => (e.verb === 'fork' ? { ...e, lane: -e.lane } : e))
   const wrongFork = wrongPlan.find((e) => e.verb === 'fork')
@@ -1997,7 +2121,7 @@ async function run() {
       wrongMisses.screen === 'run' &&
       wrongRun.screen === 'over' &&
       wrong.screen === 'over' &&
-      Math.abs(wrong.distance - wrongFork.wall) < 2.5 &&
+      Math.abs(wrong.distance - wrongFork.wall) < 6 &&
       wrong.title === 'Took the dead branch',
     `screen=${wrong.screen} at ${wrong.distance.toFixed(1)} u, wall ${wrongFork.wall}, ` +
       `"${wrong.title}"`,
@@ -2017,7 +2141,7 @@ async function run() {
   // the bend's gate or the wall.
   await hand.tap(PAD, right.x, right.y)
   await page.waitForTimeout(400)
-  const gapMisses = await lastLifePastFirstHurdle()
+  const gapMisses = await lastLifePastTwoHurdles()
   const gapPlan = plan.map((e) => (e.verb === 'fork' ? { ...e, lane: 0 } : e))
   const gapFork = gapPlan.find((e) => e.verb === 'fork')
   if (!gapFork) throw new Error('the plan has no fork to take through the gap')
@@ -2032,7 +2156,7 @@ async function run() {
       gapMisses.screen === 'run' &&
       gapRun.screen === 'over' &&
       gap.screen === 'over' &&
-      Math.abs(gap.distance - gapFork.s) < 2.5 &&
+      Math.abs(gap.distance - gapFork.s) < 6 &&
       gap.title === 'Fell through the split',
     `screen=${gap.screen} at ${gap.distance.toFixed(1)} u, entry ${gapFork.s}, ` +
       `"${gap.title}"`,

@@ -409,10 +409,11 @@ check(
 
 // -------------------------------------------------------------- the respawn
 //
-// A life puts the runner back in front of the demand that killed them, with
-// `RESPAWN_LEAD` seconds of clear road. Both halves are checkable without a
-// browser: where the point lands for every crash distance in two periods, and
-// that a naive placement fails the same checks.
+// 'retry' puts the runner back in front of the demand that killed them, with
+// `RESPAWN_LEAD` seconds of clear road; 'past' puts them just beyond it, which
+// is where the game answers a crash. Both are checkable without a browser:
+// where the point lands for every crash distance, and that a naive placement
+// fails the same checks.
 
 {
   check(
@@ -493,9 +494,8 @@ check(
     )
   }
 
-  // A second death at the same demand comes back *past* it. Without that, a
-  // player who does not read one hazard spends all three lives on it, which
-  // is the loop this check exists to catch.
+  // 'past' is the game's placement: just beyond the demand that took the life,
+  // so the run carries on from the spot instead of meeting the same wall.
   for (const [name, track] of [
     ['opening', OPENING],
     ['alternate', ALT],
@@ -527,7 +527,7 @@ check(
       }
     }
     check(
-      `${name}: a second death at one demand comes back just past it`,
+      `${name}: 'past' answers a crash just past the demand that took the life`,
       !behind,
       behind || `${seen} deaths at a demand, none left in front of the killer`,
     )

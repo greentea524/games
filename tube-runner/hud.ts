@@ -6,8 +6,8 @@
 // best-distance run. Every obstacle and a bend's gate ends a run, so the over
 // panel is where the distance is read and the cause named, and it says when the
 // run set a new best. A run carries three lives, and a crash that only costs
-// one names its cause in the same words for a couple of seconds, so a respawn
-// is not silent. The fork's two ways out also get a
+// one names its cause in the same words for a couple of seconds, so a crash is
+// not silent. The fork's two ways out also get a
 // line of advice: both end at the same bend, and the title alone says which
 // one happened, not what the branch was. In a run the saved best sits beside
 // the distance, and reaching it is the one celebration on the panel: a short
@@ -299,7 +299,7 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
       route.setAttribute('aria-valuetext', `${place.name}, ${Math.floor(travelled)} metres`)
 
       // The banner follows the furthest place the run has reached, so a
-      // respawn back down the deck does not announce the previous zone again.
+      // crash placement does not announce the zone it steps into.
       if (placeIndex !== shownZone) {
         shownZone = placeIndex
         bannerName.textContent = ZONES[placeIndex].name
@@ -372,10 +372,10 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   /**
    * Says what took a life, in the over panel's own headline and advice.
    *
-   * The pip going out was the only sign a crash had cost something, and the
-   * respawn says less about it than the thing the runner hit. It is held for a
-   * couple of seconds; a second death restarts the hold, so the cause left on
-   * screen is the last one.
+        * The pip going out was the only sign a crash had cost something, and the
+     * run going on says less about it than the thing the runner hit. It is held
+     * for a couple of seconds; a later death restarts the hold, so the cause
+     * left on screen is the last one.
    */
   let lossTimer = 0
   game.onLifeLost((why) => {

@@ -241,8 +241,8 @@ const LEAN_RATE = 14
  * The course asks for one demand per beat and one mistake ends a run, which
  * on a phone is a lot of endings for one thumb. Three is the smallest number
  * that lets a player learn a demand they have only just met without turning
- * the run into a walk: every respawn puts them back in front of the thing
- * that killed them, so nothing is skipped.
+ * the run into a walk: a crash costs one, and the runner is back on the deck
+ * just past it, so no hazard can take a second life.
  */
 export const LIVES = 3
 
@@ -250,7 +250,7 @@ export const LIVES = 3
 export type CrashCause = 'hurdle' | 'arch' | 'pit' | 'barrel' | 'gate' | 'fork' | 'gap'
 
 /**
- * How long the crash pose plays before the respawn, or the over panel.
+ * How long the crash pose plays before the get-up, or the over panel.
  *
  * A fall is shorter than a hit: gravity does most of it, and the hole is
  * under the runner within a fifth of a second. Both are shorter than the
@@ -261,14 +261,23 @@ const HIT_CRASH_TIME = 0.62
 const FALL_CRASH_TIME = 0.5
 
 /**
- * How long the runner takes to get up once the respawn has put them back.
+ * How long the runner takes to get up once the crash has put them back.
  *
- * The respawn moves a dead runner down the road, which used to be a cut to a
- * standing figure. It is a body pushing itself up off the deck now, so the
- * run continues from someone who has just fallen rather than from someone
- * who was never off their feet. The road is stopped for it, as for the pose.
+ * A crash used to cut to a standing figure further down the road. It is a
+ * body pushing itself up off the deck now, so the run continues from someone
+ * who has just fallen rather than from someone who was never off their feet.
+ * The road is stopped for it, as for the pose.
  */
 const RECOVER_TIME = 0.38
+
+/**
+ * How far below the deck a climb out of a hole starts.
+ *
+ * The placement after a fall is the hole's far lip, so the get-up is the
+ * climb: the body rises this far as the push-up straightens. The deck hides
+ * the start of it, which is what makes it a climb and not a pop.
+ */
+const CLIMB_DEPTH = 1.1
 
 /** A crash that goes through the deck rather than across it. */
 const isHole = (why: CrashCause | null): boolean => why === 'pit' || why === 'gap'
@@ -282,7 +291,7 @@ export interface TubeGame {
   setTrack(id: TrackId): void
   /** Metres down the deck: the furthest this run has reached. The score. */
   distance(): number
-  /** Where the runner is on the deck, which a respawn moves backwards. */
+  /** Where the runner is on the deck, which a crash moves on without running. */
   position(): number
   /** Lives left in this run, the one being played included. */
   lives(): number
@@ -315,7 +324,7 @@ export interface TubeGame {
   stridePhase(): number
   /**
    * The drawn body's forward tilt, in radians. It is the get-up pose just
-   * after a respawn and 0 once the runner is on their feet; the touch suite
+   * after a crash and 0 once the runner is on their feet; the touch suite
    * reads it to tell a recovering body from one put back standing.
    */
   bodyTilt(): number
@@ -502,9 +511,9 @@ export function createGame(
   const scenery = createScenery(scene, (s) => course.poseAt(s))
 
   /**
-   * The generated road detail: wear, wall seams, lamp pools, kerb studs and
-   * the rare wall landmark. It reads only the player's distance, so a
-   * respawn or a track switch cannot move a mark.
+       * The generated road detail: wear, wall seams, lamp pools, kerb studs and
+    * the rare wall landmark. It reads only the player's distance, so a crash
+    * placement or a track switch cannot move a mark.
    */
   const roadDetail = createRoadDetail(scene, {
     poseAt: (s) => course.poseAt(s),
@@ -1410,13 +1419,13 @@ export function createGame(
     const low = player.slideTime >= SLIDE_DUCK
     const swing = Math.sin(phase) * STRIDE
     // The crash pose, if one is playing. The rules have already taken the
-    // life; the drawn body is what waits for the respawn.
+    // life; the drawn body is what waits for the get-up.
     const crashing = crashKind !== null
     const fall = isHole(crashKind)
     const crashT = crashing
       ? Math.min(1, Math.max(0, crashAge) / (fall ? FALL_CRASH_TIME : HIT_CRASH_TIME))
       : 0
-    // The get-up at the respawn: the same pivot, from the deck to standing.
+    // The get-up after the crash: the same pivot, from the deck to standing.
     const recovering = recoverAge >= 0
     const recoverT = recovering ? Math.min(1, recoverAge / RECOVER_TIME) : 0
     const recoverEase = 1 - (1 - recoverT) * (1 - recoverT)
@@ -1490,9 +1499,9 @@ export function createGame(
         roll = reduced ? 0 : 0.14 * crashT
       } else {
         // Knocked back toward the camera and up, over in one backward
-        // somersault, then below the deck as the respawn takes over. Under
-        // the preference the body still leaves the road and sinks; only the
-        // spin is dropped.
+        // somersault, then below the deck as the get-up takes over. Under the
+        // preference the body still leaves the road and sinks; only the spin
+        // is dropped.
         const thrown = 1 - (1 - crashT) * (1 - crashT)
         const lift = 0.9 * Math.sin(Math.PI * crashT)
         const sink = 1.8 * Math.max(0, (crashT - 0.55) / 0.45) ** 2
@@ -1506,6 +1515,11 @@ export function createGame(
       // The get-up's own lean: the body starts over its knees and stands up.
       pitch = (reduced ? 0.3 : 0.85) * (1 - recoverEase)
       roll = reduced ? 0 : 0.18 * (1 - recoverEase)
+      // A fall comes back at the hole's far lip, and this is the climb: the
+      // body rises out of the deck as the push-up straightens. Below the deck
+      // it is hidden, so the first thing the player sees is a head and hands
+      // coming over the edge — a climb, not a cut.
+      if (climbOut) y -= CLIMB_DEPTH * (1 - recoverEase)
     }
     runner.position.set(x, y, z)
     runner.rotation.set(0, pose.heading, crashing || recovering || reduced ? 0 : -lean * 0.18)
@@ -1542,21 +1556,16 @@ export function createGame(
   /**
    * The furthest this run has reached: the score.
    *
-   * A death puts the runner back down the deck, so `player.s` is not the
+   * A death moves the runner just past what took it, so `player.s` is not the
    * distance any more — a run that gets to 300 and dies twice still ran 300.
    */
   let furthest = 0
   /**
-   * The demand that killed the last life, so a second death at the same one
-   * can move the runner past it instead of handing them the same wall again.
-   */
-  let lastCrash: { start: number; end: number } | null = null
-  /**
-   * Ground a 'past' respawn moved the runner over without running it.
+   * Ground the crash placement moved the runner over without running it.
    *
-   * The score is the furthest point reached, so a placement ahead of the crash
-   * would otherwise hand out free metres — and a death could set a best. The
-   * credit is the position less this, so the skipped ground has to be run
+   * The score is the furthest point reached, so a placement past the crash
+   * would otherwise hand out free centimetres — and a death could set a best.
+   * The credit is the position less this, so the skipped ground has to be run
    * before it counts.
    */
   let skipped = 0
@@ -1577,18 +1586,19 @@ export function createGame(
   let jumpQueued = false
   let slideQueued = false
   /**
-   * The crash pose: seconds into it, what it plays, and whether the respawn
-   * goes past the demand.
+   * The crash pose: seconds into it, and what it plays.
    *
-   * The life is taken when the pose starts; what waits for it is the respawn,
-   * or the over panel on the last one. `crashKind` is left set on the over
-   * panel, so the runner stays where the crash put them until the next run.
+   * The life is taken when the pose starts; what waits for it is the placement
+   * back on the deck, or the over panel on the last one. `crashKind` is left
+   * set on the over panel, so the runner stays where the crash put them until
+   * the next run.
    */
   let crashAge = -1
   let crashKind: CrashCause | null = null
-  let crashAgain = false
-  /** Seconds into the get-up at the respawn, or -1 when the runner is up. */
+  /** Seconds into the get-up after the crash placement, or -1 when upright. */
   let recoverAge = -1
+  /** Whether the get-up in progress is a climb out of a hole. */
+  let climbOut = false
 
   const listeners: (() => void)[] = []
   const bestListeners: (() => void)[] = []
@@ -1602,7 +1612,6 @@ export function createGame(
     coins = 0
     takenCoins.clear()
     furthest = 0
-    lastCrash = null
     skipped = 0
     cause = null
     lean = 0
@@ -1613,8 +1622,8 @@ export function createGame(
     bestPassed = false
     crashAge = -1
     crashKind = null
-    crashAgain = false
     recoverAge = -1
+    climbOut = false
     applyZone(0, 0)
     scenery.reset()
     roadDetail.reset()
@@ -1674,16 +1683,18 @@ export function createGame(
   }
 
   /**
-   * Puts the runner back for another go, in the lane they died in.
+   * Puts the runner back on their feet, in the lane they died in.
    *
-   * The point comes from the course, which measures it in seconds before the
-   * next demand, so it is clear of everything at any speed. A first death
-   * comes back in front of what killed them; a second at the same demand
-   * comes back past it, so one hazard cannot take every life.
+   * A crash is answered on the spot: the placement is just past the demand
+   * that took the life, half a unit of clear road at any speed, so the run
+   * carries on from where it happened instead of being carried down the
+   * course. The get-up plays there, and the score does not take the step the
+   * placement skips (see `skipped`). A fall's placement is the hole's far
+   * lip, which the get-up climbs out of.
    */
-  function respawn(past: boolean) {
+  function respawn() {
     const lane = player.lane
-    const s = course.respawnAt(player.s, past ? 'past' : 'retry')
+    const s = course.respawnAt(player.s, 'past')
     skipped = Math.max(skipped, s - furthest)
     player = { ...createPlayer(), s, x: lane * LANE_WIDTH, lane, goal: lane }
     jumpQueued = false
@@ -1691,12 +1702,12 @@ export function createGame(
   }
 
   /**
-   * Credits the coins this frame crossed, before a crash can respawn.
+   * Credits the coins this frame crossed, before a crash can move the runner.
    *
-   * Called with the distance the frame started at, so a respawn later in the
+   * Called with the distance the frame started at, so a crash later in the
    * same frame cannot credit a run it skipped — the `skipped` rule, applied to
    * pickups. `takenCoins` keeps a run's coins to one credit each, and a step
-   * that does not move (a respawn frame) takes nothing.
+   * that does not move (the crash pose and the get-up) takes nothing.
    */
   function collectCoins(from: number, to: number, lane: Lane): void {
     for (const run of runsBetween(course, from, to)) {
@@ -1719,11 +1730,13 @@ export function createGame(
   function endCrash() {
     const why = crashKind ?? 'hurdle'
     if (lives > 0) {
-      respawn(crashAgain)
+      respawn()
       crashAge = -1
       crashKind = null
-      // The respawn is where the get-up plays; the run starts moving again
-      // when the runner is on their feet, not on the frame they are put back.
+      // The placement is where the get-up plays; the run starts moving again
+      // when the runner is on their feet, not on the frame they land. A hole
+      // starts the get-up under the deck, so it reads as a climb out.
+      climbOut = isHole(why)
       recoverAge = 0
       notify()
       return
@@ -1737,12 +1750,6 @@ export function createGame(
   function crash(why: CrashCause) {
     if (screen !== 'run' || crashAge >= 0) return
     playCrash()
-    // A second death at the same demand comes back past it. Otherwise a
-    // player who does not read one hazard spends all three lives on it, which
-    // is worse than the single life it replaced.
-    const here = course.demandAt(player.s)
-    crashAgain = here !== null && lastCrash !== null && Math.abs(here.start - lastCrash.start) < 1e-9
-    lastCrash = here
     // The pose plays at the point of the hit, with the runner's own place and
     // lane frozen: a crash is the one moment the runner does not run on.
     crashKind = why
@@ -1792,12 +1799,15 @@ export function createGame(
         // The run resumes the frame the runner is upright again; a body still
         // pushing itself up must not be carried down the road.
         recoverAge += dt
-        if (recoverAge >= RECOVER_TIME) recoverAge = -1
+        if (recoverAge >= RECOVER_TIME) {
+          recoverAge = -1
+          climbOut = false
+        }
       } else {
         const before = player.s
         stepPlayer(player, speed, dt, jumpQueued, slideQueued)
-        // Before the collision: a crash can respawn this same frame, and a
-        // pickup must not credit the ground the respawn skipped.
+        // Before the collision: a crash moves the runner after this step, and
+        // a pickup must not credit the ground the placement skips.
         collectCoins(before, player.s, player.lane)
         const credit = player.s - skipped
         if (credit > furthest) furthest = credit
@@ -1813,8 +1823,8 @@ export function createGame(
     }
 
     // The palette follows the runner's own place on the road, including the
-    // title's slow drift. A respawn can take them back into the previous zone,
-    // and the wall follows them: the world is where they are, not the score.
+    // title's slow drift. A crash moves them a step past the hazard, and the
+    // wall follows them: the world is where they are, not the score.
     applyZone(zoneIndexAt(player.s), zoneTransitionAt(player.s))
     scenery.update(player.s)
     roadDetail.update(player.s)

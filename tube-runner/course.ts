@@ -489,7 +489,7 @@ export const FIRST_HAZARD_LEAD = 2
  */
 export const RESPAWN_LEAD = BEAT + REACTION
 
-/** How far past a demand a second death at it puts the runner, in `s`. */
+/** How far past a demand a crash puts the runner, in `s`. */
 export const RESPAWN_GAP = 0.5
 
 /** Half the span of `s` a demand occupies, for the respawn placement. */
@@ -717,7 +717,7 @@ export interface DemandSpan {
  * Which way a respawn places the runner.
  *
  * 'retry' puts them in front of the demand that killed them, to try again;
- * 'past' puts them beyond it, for a second death at the same one.
+ * 'past' puts them just beyond it, which is where the game answers a crash.
  */
 export type RespawnMode = 'retry' | 'past'
 
@@ -1078,14 +1078,16 @@ export function createCourse(track: Track): Course {
   /**
    * The distance a life comes back to.
    *
-   * 'retry' is the normal placement: `RESPAWN_LEAD` seconds before the demand
-   * that killed them, never forward and never inside one.
+   * 'retry' is the placement in front of the demand, `RESPAWN_LEAD` seconds
+   * before it, never forward and never inside one. The game does not use it
+   * any more — a crash is answered on the spot, 'past' — but the course still
+   * answers it, and `course_test.ts` holds it clear of every demand.
    *
-   * 'past' is for a second death at the same demand: the runner comes back
-   * before the first later demand that can still be given the full lead, so
-   * what they have already failed is behind them. Without it a player who
-   * does not understand one hazard spends every life on it — three lives,
-   * three crashes, all at the same barrel.
+        * 'past' is the game's placement: the runner comes back just beyond the
+     * demand, so the run carries on from the spot rather than re-running what
+     * it has already failed. Where the next demand is closer than a beat, that
+     * one is stepped over too, so the placement always has the lead a demand
+     * needs.
    */
   function respawnAt(at: number, mode: RespawnMode = 'retry'): number {
     if (at <= 0) return 0
