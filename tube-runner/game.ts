@@ -282,6 +282,18 @@ const CLIMB_DEPTH = 1.1
 /** A crash that goes through the deck rather than across it. */
 const isHole = (why: CrashCause | null): boolean => why === 'pit' || why === 'gap'
 
+/**
+ * The longest placement a get-up will walk to, in deck units.
+ *
+ * The score does not take the ground a placement skips, so a crash is put just
+ * past its demand — or past the next one too where that is less than a beat
+ * away, which the fork's exit can make a dozen units. A get-up that strolled
+ * that far would cross half the course while the road stood still, so a step
+ * longer than this is the old cut: the body is put at the placement and gets
+ * up there.
+ */
+const RECOVER_STEP = 4
+
 /** The handle `exposeForQA` publishes. */
 export interface TubeGame {
   screen(): Screen
@@ -293,6 +305,14 @@ export interface TubeGame {
   distance(): number
   /** Where the runner is on the deck, which a crash moves on without running. */
   position(): number
+  /**
+   * Where the body is drawn this frame, in world space.
+   *
+   * A crash pose and the get-up it hands over to can be away from
+   * `position()`, which is the rule's own place: the touch suite reads this to
+   * hold the hand-off to one frame's motion.
+   */
+  drawn(): { x: number; y: number; z: number }
   /** Lives left in this run, the one being played included. */
   lives(): number
   /** Coins taken this run. They never touch the distance score or best distance. */
@@ -1404,6 +1424,350 @@ export function createGame(
   shadow.rotation.x = -Math.PI / 2
   scene.add(shadow)
 
+  // ---------------------------------------------------------- run effects
+  //
+  // A jump and a slide are read from the body; these are the marks they leave.
+  // A jump leaves a puff of dust at take-off and a ring at the landing, and a
+  // slide trails speed lines beside the low body. Everything is
+  // drawn from a fixed pool made here, so a run allocates nothing: a spawn
+  // takes the next dead slot and reuses it. They are decoration, like the
+  // bob, so the reduced-motion preference skips them.
+
+  const SPARK_MAX = 32
+  const RING_MAX = 4
+  /** Dim, because the quads are additive over a pale deck. */
+  const DUST_COLOUR = 0x5f7580
+  const DASH_COLOUR = 0x9fe8d8
+  /** Seconds between the slide's speed lines. */
+  const DASH_EVERY = 0.055
+
+  /**
+   * A soft round mark, white in the middle and clear at the edge.
+   *
+   * The quads are drawn additively, so the alpha is the shape and the colour
+   * is the fade: one texture serves both the dust and the speed lines, which
+   * are the same quad scaled long.
+   */
+  function effectTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas')
+    canvas.width = 64
+    canvas.height = 64
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('2D canvas is unavailable for the runner effects')
+    const gradient = ctx.createRadialGradient(32, 32, 2, 32, 32, 30)
+    gradient.addColorStop(0, 'rgba(255,255,255,0.95)')
+    gradient.addColorStop(0.5, 'rgba(255,255,255,0.4)')
+    gradient.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, 64, 64)
+    const texture = new THREE.CanvasTexture(canvas)
+    texture.minFilter = THREE.LinearMipmapLinearFilter
+    texture.magFilter = THREE.LinearFilter
+    return texture
+  }
+
+  interface Spark {
+    live: boolean
+    age: number
+    life: number
+    x: number
+    y: number
+    z: number
+    vx: number
+    vy: number
+    vz: number
+    size: number
+    grow: number
+    long: number
+    heading: number
+    /** A speed line stands up beside the body; dust lies on the deck. */
+    upright: boolean
+    tint: number
+  }
+
+  const sparks: Spark[] = Array.from({ length: SPARK_MAX }, () => ({
+    live: false,
+    age: 0,
+    life: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    size: 0,
+    grow: 0,
+    long: 1,
+    heading: 0,
+    upright: false,
+    tint: DUST_COLOUR,
+  }))
+
+  const sparkMesh = new THREE.InstancedMesh(
+    new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({
+      map: effectTexture(),
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+    SPARK_MAX,
+  )
+  sparkMesh.frustumCulled = false
+  sparkMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  scene.add(sparkMesh)
+
+  const effectDummy = new THREE.Object3D()
+  const effectColour = new THREE.Color()
+  {
+    // Every slot starts dead, below the deck, and coloured white; creating
+    // `instanceColor` here keeps the first spawn from allocating it.
+    const white = new THREE.Color(1, 1, 1)
+    for (let i = 0; i < SPARK_MAX; i++) {
+      sparkMesh.setColorAt(i, white)
+      effectDummy.position.set(0, -1000, 0)
+      effectDummy.scale.setScalar(0.0001)
+      effectDummy.updateMatrix()
+      sparkMesh.setMatrixAt(i, effectDummy.matrix)
+    }
+    sparkMesh.instanceMatrix.needsUpdate = true
+    if (sparkMesh.instanceColor) sparkMesh.instanceColor.needsUpdate = true
+  }
+
+  interface Ring {
+    mesh: THREE.Mesh
+    material: THREE.MeshBasicMaterial
+    age: number
+    life: number
+    from: number
+    to: number
+  }
+
+  const effectRingGeometry = new THREE.RingGeometry(0.3, 0.37, 28).rotateX(-Math.PI / 2)
+  const effectRings: Ring[] = Array.from({ length: RING_MAX }, () => {
+    const material = new THREE.MeshBasicMaterial({
+      color: 0x7fc8b6,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+    const mesh = new THREE.Mesh(effectRingGeometry, material)
+    mesh.frustumCulled = false
+    mesh.visible = false
+    scene.add(mesh)
+    return { mesh, material, age: 0, life: 0, from: 0, to: 0 }
+  })
+
+  let sparkCursor = 0
+  let ringCursor = 0
+  let effectSeed = 0x2f6e2b1
+  /** A fixed scatter in [-1, 1): a recycled pool still draws a repeatable run. */
+  function scatter(): number {
+    effectSeed = (Math.imul(effectSeed, 1664525) + 1013904223) >>> 0
+    return (effectSeed / 0xffffffff) * 2 - 1
+  }
+
+  /** The next dead spark, or the oldest one once the pool is full. */
+  function takeSpark(): Spark {
+    for (let i = 0; i < SPARK_MAX; i++) {
+      const spark = sparks[(sparkCursor + i) % SPARK_MAX]
+      if (!spark.live) {
+        sparkCursor = (sparkCursor + i + 1) % SPARK_MAX
+        return spark
+      }
+    }
+    const spark = sparks[sparkCursor]
+    sparkCursor = (sparkCursor + 1) % SPARK_MAX
+    return spark
+  }
+
+  /** The next ring that has finished, or the oldest one once all four are out. */
+  function takeRing(): Ring {
+    for (let i = 0; i < RING_MAX; i++) {
+      const ring = effectRings[(ringCursor + i) % RING_MAX]
+      if (!ring.mesh.visible) {
+        ringCursor = (ringCursor + i + 1) % RING_MAX
+        return ring
+      }
+    }
+    const ring = effectRings[ringCursor]
+    ringCursor = (ringCursor + 1) % RING_MAX
+    return ring
+  }
+
+  /**
+   * A puff of dust at the runner's place on the deck.
+   *
+   * `spread` is how fast it goes out and `lift` how high it goes. The scatter
+   * is taken in the path's own frame, so on a bend the puff leaves the deck
+   * square to the road rather than square to the world.
+   */
+  function dustBurst(at: number, lateral: number, count: number, spread: number, lift: number): void {
+    const pose = course.poseAt(at)
+    const rightX = Math.cos(pose.heading)
+    const rightZ = -Math.sin(pose.heading)
+    const forwardX = -Math.sin(pose.heading)
+    const forwardZ = -Math.cos(pose.heading)
+    const x = pose.x + rightX * lateral
+    const z = pose.z + rightZ * lateral
+    for (let n = 0; n < count; n++) {
+      const spark = takeSpark()
+      const angle = scatter() * Math.PI
+      const out = spread * (0.55 + Math.abs(scatter()) * 0.45)
+      spark.live = true
+      spark.age = 0
+      spark.life = 0.26 + Math.abs(scatter()) * 0.18
+      spark.x = x + rightX * scatter() * 0.09 + forwardX * scatter() * 0.09
+      spark.z = z + rightZ * scatter() * 0.09 + forwardZ * scatter() * 0.09
+      spark.y = 0.02
+      spark.vx = (rightX * Math.cos(angle) + forwardX * Math.sin(angle)) * out
+      spark.vz = (rightZ * Math.cos(angle) + forwardZ * Math.sin(angle)) * out
+      spark.vy = lift * (0.5 + Math.abs(scatter()) * 0.5)
+      spark.size = 0.1 + Math.abs(scatter()) * 0.06
+      spark.grow = 0.18
+      spark.long = 1
+      spark.heading = scatter() * Math.PI
+      spark.upright = false
+      spark.tint = DUST_COLOUR
+    }
+  }
+
+  /** A ring standing off the deck, for the eye to catch at a landing. */
+  function ringBurst(at: number, lateral: number, from: number, to: number, life: number): void {
+    const pose = course.poseAt(at)
+    const ring = takeRing()
+    ring.mesh.position.set(
+      pose.x + Math.cos(pose.heading) * lateral,
+      0.024,
+      pose.z - Math.sin(pose.heading) * lateral,
+    )
+    ring.mesh.scale.setScalar(from)
+    ring.mesh.visible = true
+    ring.material.opacity = 0.55
+    ring.age = 0
+    ring.life = life
+    ring.from = from
+    ring.to = to
+  }
+
+  /**
+   * A speed line beside the sliding body.
+   *
+   * It stands up across the road rather than lying on it: from a chase camera
+   * a flat line is a foreshortened smear, and the line has to read at a glance
+   * while the body is low.
+   */
+  function dashLine(at: number, side: number): void {
+    const lateral = player.x + side
+    const pose = course.poseAt(at)
+    const spark = takeSpark()
+    spark.live = true
+    spark.age = 0
+    spark.life = 0.14 + Math.abs(scatter()) * 0.06
+    spark.x = pose.x + Math.cos(pose.heading) * lateral
+    spark.z = pose.z - Math.sin(pose.heading) * lateral
+    spark.y = 0.16 + Math.abs(scatter()) * 0.1
+    spark.vx = 0
+    spark.vy = 0.1
+    spark.vz = 0
+    spark.size = 0.03 + Math.abs(scatter()) * 0.015
+    spark.grow = 0
+    spark.long = 0.22 + Math.abs(scatter()) * 0.14
+    spark.heading = pose.heading
+    spark.upright = true
+    spark.tint = DASH_COLOUR
+  }
+
+  /**
+   * Taking off leaves a small puff at the feet, which the runner rises away
+   * from. A ring there would be a hoop filling the bottom of the frame: the
+   * chase camera is only a few units back, and a take-off is under it.
+   */
+  function jumpEffect(): void {
+    dustBurst(player.s, player.x, 5, 0.8, 0.7)
+  }
+
+  /** The landing is in view, under the runner, so it takes the ring. */
+  function landEffect(): void {
+    dustBurst(player.s, player.x, 7, 1.1, 0.6)
+    ringBurst(player.s, player.x, 0.4, 1.3, 0.24)
+  }
+
+  /** The duck's first frame: one small puff, then a pair of lines a beat. */
+  function slideEffect(): void {
+    dustBurst(player.s, player.x, 2, 0.45, 0.25)
+    dashLine(player.s - 0.4, -0.24)
+    dashLine(player.s - 0.4, 0.24)
+  }
+
+  function clearEffects(): void {
+    for (let i = 0; i < SPARK_MAX; i++) {
+      if (!sparks[i].live) continue
+      sparks[i].live = false
+      effectDummy.position.set(0, -1000, 0)
+      effectDummy.scale.setScalar(0.0001)
+      effectDummy.rotation.set(0, 0, 0)
+      effectDummy.updateMatrix()
+      sparkMesh.setMatrixAt(i, effectDummy.matrix)
+    }
+    sparkMesh.instanceMatrix.needsUpdate = true
+    for (const ring of effectRings) {
+      ring.age = ring.life
+      ring.mesh.visible = false
+      ring.material.opacity = 0
+    }
+  }
+
+  function updateEffects(dt: number, reduced: boolean): void {
+    let wrote = false
+    for (let i = 0; i < SPARK_MAX; i++) {
+      const spark = sparks[i]
+      if (!spark.live) continue
+      spark.age += dt
+      if (reduced || spark.age >= spark.life) {
+        spark.live = false
+        effectDummy.position.set(0, -1000, 0)
+        effectDummy.scale.setScalar(0.0001)
+        effectDummy.rotation.set(0, 0, 0)
+      } else {
+        spark.x += spark.vx * dt
+        spark.y += spark.vy * dt
+        spark.z += spark.vz * dt
+        spark.vy -= 1.3 * dt
+        const t = spark.age / spark.life
+        const fade = (1 - t) * (1 - t)
+        const size = spark.size + spark.grow * t
+        effectDummy.position.set(spark.x, Math.max(0.01, spark.y), spark.z)
+        effectDummy.rotation.set(0, spark.heading, 0)
+        if (spark.upright) effectDummy.scale.set(size, spark.long * (1 - t * 0.5), 1)
+        else effectDummy.scale.set(size, 1, size * spark.long)
+        effectColour.setHex(spark.tint).multiplyScalar(fade)
+        sparkMesh.setColorAt(i, effectColour)
+      }
+      effectDummy.updateMatrix()
+      sparkMesh.setMatrixAt(i, effectDummy.matrix)
+      wrote = true
+    }
+    if (wrote) {
+      sparkMesh.instanceMatrix.needsUpdate = true
+      if (sparkMesh.instanceColor) sparkMesh.instanceColor.needsUpdate = true
+    }
+    for (const ring of effectRings) {
+      if (!ring.mesh.visible) continue
+      ring.age += dt
+      if (reduced || ring.age >= ring.life) {
+        ring.mesh.visible = false
+        ring.material.opacity = 0
+        continue
+      }
+      const t = ring.age / ring.life
+      const grow = 1 - (1 - t) * (1 - t)
+      ring.mesh.scale.setScalar(ring.from + (ring.to - ring.from) * grow)
+      ring.material.opacity = 0.55 * (1 - t)
+    }
+  }
+
   /**
    * Advances the run cycle and stands the runner on the deck at `pose`.
    *
@@ -1474,8 +1838,8 @@ export function createGame(
     // The bob is the one part that is decoration: nothing is read from it, so
     // `shared/motion.ts` takes it and leaves the cycle. In the air the figure
     // is driven by the jump, and a bob on top of it would be a second lie; a
-    // sliding figure is crouched and bob is the last thing it needs.
-    const bob = reduced || airborne || low ? 0 : Math.abs(Math.cos(phase)) * 0.04
+    // sliding figure is crouched, and a body getting up is not running.
+    const bob = reduced || airborne || low || recovering ? 0 : Math.abs(Math.cos(phase)) * 0.04
     const rightX = Math.cos(pose.heading)
     const rightZ = -Math.sin(pose.heading)
     // Forward is -z in the path's own frame, so the two offsets below move
@@ -1499,28 +1863,43 @@ export function createGame(
         roll = reduced ? 0 : 0.14 * crashT
       } else {
         // Knocked back toward the camera and up, over in one backward
-        // somersault, then below the deck as the get-up takes over. Under the
-        // preference the body still leaves the road and sinks; only the spin
-        // is dropped.
+        // somersault, then back onto the deck in the lean the get-up starts
+        // from. The turn is a whole one plus that lean, so its last frame is
+        // the get-up's first: the hand-off is a frame of the same motion. Under
+        // the preference the spin is dropped and the lean is all that is left.
         const thrown = 1 - (1 - crashT) * (1 - crashT)
         const lift = 0.9 * Math.sin(Math.PI * crashT)
-        const sink = 1.8 * Math.max(0, (crashT - 0.55) / 0.45) ** 2
-        y = player.y + lift - sink
+        y = player.y + lift
         x -= forwardX * 0.75 * thrown
         z -= forwardZ * 0.75 * thrown
-        pitch = reduced ? 0.3 * thrown : 5.1 * thrown
+        // The last life has no get-up to hand over to, so it keeps the tumble's
+        // own end, face down; a crash that will be got up from ends in the
+        // lean the get-up starts on.
+        const endPitch = lives > 0 ? Math.PI * 2 + 0.85 : 5.1
+        pitch = (reduced ? 0.3 : endPitch) * thrown
         roll = reduced ? 0 : 0.4 * Math.sin(Math.PI * crashT)
       }
     } else if (recovering) {
       // The get-up's own lean: the body starts over its knees and stands up.
+      // The roll starts and ends at nothing, because the crash pose ends at
+      // nothing: a lean that is already there on the first frame would be a
+      // second cut inside the smoothing.
       pitch = (reduced ? 0.3 : 0.85) * (1 - recoverEase)
-      roll = reduced ? 0 : 0.18 * (1 - recoverEase)
+      roll = reduced ? 0 : 0.18 * Math.sin(Math.PI * recoverEase)
       // A fall comes back at the hole's far lip, and this is the climb: the
       // body rises out of the deck as the push-up straightens. Below the deck
       // it is hidden, so the first thing the player sees is a head and hands
       // coming over the edge — a climb, not a cut.
       if (climbOut) y -= CLIMB_DEPTH * (1 - recoverEase)
+      // The get-up starts exactly where the crash pose left the body and
+      // reaches the placement as it stands, so the placement is a move the
+      // player watches rather than a cut to a new spot. The road is stopped
+      // for the get-up, so one shift in world space serves all of it.
+      x += recoverShift.x * (1 - recoverEase)
+      y += recoverShift.y * (1 - recoverEase)
+      z += recoverShift.z * (1 - recoverEase)
     }
+    drawnAt.set(x, y, z)
     runner.position.set(x, y, z)
     runner.rotation.set(0, pose.heading, crashing || recovering || reduced ? 0 : -lean * 0.18)
     body.rotation.set(pitch, 0, roll)
@@ -1599,6 +1978,18 @@ export function createGame(
   let recoverAge = -1
   /** Whether the get-up in progress is a climb out of a hole. */
   let climbOut = false
+  /** Where the last drawn frame of the crash put the body. */
+  const drawnAt = new THREE.Vector3()
+  /** How far the get-up's drawn body starts from its placement, eased to zero. */
+  const recoverShift = new THREE.Vector3()
+  /** Where the crash left the camera and its look point. */
+  const camFrom = new THREE.Vector3()
+  const lookFrom = new THREE.Vector3()
+  const camBase = new THREE.Vector3()
+  const lookBase = new THREE.Vector3()
+  let camFromSet = false
+  /** Seconds until the slide's next speed line. */
+  let slideFx = 0
 
   const listeners: (() => void)[] = []
   const bestListeners: (() => void)[] = []
@@ -1624,6 +2015,9 @@ export function createGame(
     crashKind = null
     recoverAge = -1
     climbOut = false
+    camFromSet = false
+    slideFx = 0
+    clearEffects()
     applyZone(0, 0)
     scenery.reset()
     roadDetail.reset()
@@ -1737,6 +2131,29 @@ export function createGame(
       // when the runner is on their feet, not on the frame they land. A hole
       // starts the get-up under the deck, so it reads as a climb out.
       climbOut = isHole(why)
+      // The get-up starts at the crash pose's last drawn spot and arrives at
+      // the placement as it stands. The offset is measured against the pose
+      // the get-up begins from — the placement, less the climb's own start —
+      // so the first frame is the last crash frame and not a step off it.
+      const pose = course.poseAt(player.s)
+      recoverShift.set(
+        drawnAt.x - (pose.x + Math.cos(pose.heading) * player.x),
+        drawnAt.y - (climbOut ? -CLIMB_DEPTH : 0),
+        drawnAt.z - (pose.z - Math.sin(pose.heading) * player.x),
+      )
+      // A placement further than a step is a cut, as it was before; see
+      // RECOVER_STEP. The camera cuts with it instead of sailing across the
+      // course to catch up.
+      const step = Math.hypot(recoverShift.x, recoverShift.z)
+      if (step > RECOVER_STEP) recoverShift.set(0, 0, 0)
+      // The camera travels the same road, from where the crash left it to
+      // where the placement puts it: the body's own move then reads as a
+      // stumble in frame, and the road does not jump under it.
+      camFromSet = step <= RECOVER_STEP
+      if (camFromSet) {
+        camFrom.copy(camera.position)
+        lookFrom.copy(lookAt)
+      }
       recoverAge = 0
       notify()
       return
@@ -1805,7 +2222,27 @@ export function createGame(
         }
       } else {
         const before = player.s
+        const wasAirborne = player.airborne
+        const wasLow = player.slideTime >= SLIDE_DUCK
         stepPlayer(player, speed, dt, jumpQueued, slideQueued)
+        // The body's own state is the trigger: a take-off, a landing and the
+        // frame the slide ducks each leave their mark. Under the preference
+        // the marks are skipped, as the bob is.
+        if (!reduced) {
+          if (player.airborne && !wasAirborne) jumpEffect()
+          else if (!player.airborne && wasAirborne) landEffect()
+          if (player.slideTime >= SLIDE_DUCK) {
+            if (!wasLow) slideEffect()
+            slideFx -= dt
+            if (slideFx <= 0) {
+              dashLine(player.s - 0.4 - Math.abs(scatter()) * 0.45, -0.24)
+              dashLine(player.s - 0.4 - Math.abs(scatter()) * 0.45, 0.24)
+              slideFx = DASH_EVERY
+            }
+          } else {
+            slideFx = 0
+          }
+        }
         // Before the collision: a crash moves the runner after this step, and
         // a pickup must not credit the ground the placement skips.
         collectCoins(before, player.s, player.lane)
@@ -1864,6 +2301,7 @@ export function createGame(
     lean += (strafe - lean) * (1 - Math.exp(-LEAN_RATE * dt))
     const pose = course.poseAt(player.s)
     poseRunner(runPhase, reduced, pose)
+    updateEffects(dt, reduced)
 
     // The lamp hangs ahead of the runner along the path, so a bend does not
     // slide the light off the road the player is on.
@@ -1887,6 +2325,14 @@ export function createGame(
     const camX = back.x + Math.cos(back.heading) * player.x * CAM_LATERAL
     const camZ = back.z - Math.sin(back.heading) * player.x * CAM_LATERAL
     camera.position.set(camX, CAM_HEIGHT, camZ)
+    // The get-up's camera: from the crash's framing to the placement's, at
+    // the get-up's own rate.
+    const getUpT = recoverAge >= 0 ? Math.min(1, recoverAge / RECOVER_TIME) : 0
+    const getUpEase = getUpT * (2 - getUpT)
+    if (getUpEase > 0 && camFromSet) {
+      camBase.copy(camera.position)
+      camera.position.lerpVectors(camFrom, camBase, getUpEase)
+    }
 
     // The chord is between the two *path* points, not the two bodies: on a
     // straight that keeps the old look exactly, with the runner still swinging
@@ -1901,6 +2347,10 @@ export function createGame(
       CAM_LOOK_HEIGHT,
       camZ + (dz / span) * (CAM_BACK + CAM_LOOK_AHEAD) + Math.sin(back.heading) * inward,
     )
+    if (getUpEase > 0 && camFromSet) {
+      lookBase.copy(lookAt)
+      lookAt.lerpVectors(lookFrom, lookBase, getUpEase)
+    }
     camera.lookAt(lookAt)
 
     stage.render(scene, camera)
@@ -1916,6 +2366,7 @@ export function createGame(
     setTrack,
     distance: () => furthest,
     position: () => player.s,
+    drawn: () => ({ x: drawnAt.x, y: drawnAt.y, z: drawnAt.z }),
     lives: () => lives,
     coins: () => coins,
     speed: () => speedAt(player.s),

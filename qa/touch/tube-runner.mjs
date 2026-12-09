@@ -338,19 +338,24 @@ const waitClimbOut = (page, seconds = 25) =>
       await new Promise((r) => requestAnimationFrame(r))
     }
     const lost = { lives: g.lives(), position: g.position(), screen: g.screen() }
-    // The fall pose is half a second; sample all of it, for the drop.
+    // The pose waits for the placement. Sample it to its last drawn frame —
+    // what the get-up has to begin from — and take the lowest bob on the way
+    // for the drop.
     let bottom = Infinity
-    const start = g.clock()
-    while (g.screen() === 'run' && g.clock() - start < 0.55) {
-      bottom = Math.min(bottom, g.motionSample().bob)
-      await new Promise((r) => requestAnimationFrame(r))
-    }
-    // The placement is the climb's first frame, so wait for it and read it.
+    let lastDrawn = null
     const until = g.clock() + 3
     while (g.screen() === 'run' && g.position() === lost.position && g.clock() < until) {
+      bottom = Math.min(bottom, g.motionSample().bob)
+      lastDrawn = g.drawn()
       await new Promise((r) => requestAnimationFrame(r))
     }
-    const getUp = { position: g.position(), bob: g.motionSample().bob, tilt: g.bodyTilt() }
+    // The placement is the climb's first frame, so read it before the next one.
+    const getUp = {
+      position: g.position(),
+      bob: g.motionSample().bob,
+      tilt: g.bodyTilt(),
+      drawn: g.drawn(),
+    }
     // Upright is the end of the get-up; the run starts on the next frame.
     const up = g.clock() + 1.5
     while (g.screen() === 'run' && g.bodyTilt() > 0.02 && g.clock() < up) {
@@ -367,7 +372,7 @@ const waitClimbOut = (page, seconds = 25) =>
     while (g.screen() === 'run' && g.position() < after.position + 0.5 && g.clock() < runUntil) {
       await new Promise((r) => requestAnimationFrame(r))
     }
-    return { lost, bottom, getUp, after, ran: g.position(), screen: g.screen() }
+    return { lost, bottom, lastDrawn, getUp, after, ran: g.position(), screen: g.screen() }
   }, seconds)
 
 /**
@@ -1975,6 +1980,16 @@ async function run() {
       pitClimb.ran > pitClimb.after.position + 0.5,
     `on the deck at ${pitClimb.after.bob.toFixed(2)} u, ${pitClimb.after.tilt.toFixed(2)} rad, ` +
       `on from ${pitClimb.after.position.toFixed(1)} to ${pitClimb.ran.toFixed(1)} u`,
+  )
+  const handOff = Math.hypot(
+    pitClimb.getUp.drawn.x - pitClimb.lastDrawn.x,
+    pitClimb.getUp.drawn.y - pitClimb.lastDrawn.y,
+    pitClimb.getUp.drawn.z - pitClimb.lastDrawn.z,
+  )
+  check(
+    "and the climb begins at the fall's last drawn frame, not at a cut",
+    handOff < 0.5,
+    `${handOff.toFixed(2)} u from the last frame of the fall`,
   )
 
   // The pit is a jump: the cap run below takes it. A fresh run for the cap.
