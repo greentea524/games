@@ -285,6 +285,43 @@ const waitOver = (page, seconds = 8) =>
   }, seconds)
 
 /**
+ * Holds the page until the run ends, reading the crash pose as it plays.
+ *
+ * A life is taken the instant the hit happens; the panel waits for the pose.
+ * `bottom` is the lowest the drawn figure went below the deck, read from
+ * `motionSample().bob` — `height()` is the rule's deck height and stays zero
+ * for a fall. A run that skips the pose ends the screen on the drop frame, so
+ * the window never runs and `bottom` stays at its initial value.
+ */
+const waitOverAfterFall = (page, seconds = 25) =>
+  page.evaluate(async (limit) => {
+    const g = window.__game
+    const from = g.lives()
+    const deadline = g.clock() + limit
+    while (g.screen() === 'run' && g.lives() === from && g.clock() < deadline) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    let bottom = Infinity
+    const start = g.clock()
+    while (g.screen() === 'run' && g.clock() - start < 0.3) {
+      bottom = Math.min(bottom, g.motionSample().bob)
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    while (g.screen() === 'run' && g.clock() < deadline) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    return {
+      bottom,
+      screen: g.screen(),
+      distance: g.distance(),
+      title: document.querySelector('.tr-panel-title')?.textContent ?? '',
+      body: document.querySelector('.tr-panel-body')?.textContent ?? '',
+      hint: document.querySelector('.tr-panel-hint')?.textContent ?? '',
+      button: document.querySelector('.tr-btn-primary')?.textContent ?? '',
+    }
+  }, seconds)
+
+/**
  * Runs to the speed cap, answering every demand on the way.
  *
  * The plan is the course's own schedule in distance order. A jump is taken
@@ -623,7 +660,27 @@ async function run() {
       const deadline = g.clock() + 40
       while (g.screen() === 'run' && g.clock() < deadline) {
         if (g.lives() !== lives) {
-          hits.push({ lives: g.lives(), distance: g.distance(), position: g.position() })
+          const at = { lives: g.lives(), distance: g.distance(), position: g.position() }
+          // The crash pose plays before the respawn. Sample it for a third of
+          // a second of game time, which covers the top of the throw, and
+          // read the drawn height rather than the rule's `height()`, which
+          // is the deck's and does not move for a hit.
+          const start = g.clock()
+          let top = -Infinity
+          while (g.screen() === 'run' && g.clock() - start < 0.35) {
+            top = Math.max(top, g.motionSample().bob)
+            await new Promise((r) => requestAnimationFrame(r))
+          }
+          // The respawn waits for the pose, so the placement is where the
+          // runner is put down after it — not where the crash stopped them.
+          const until = g.clock() + 1.5
+          while (g.screen() === 'run' && g.position() === at.position && g.clock() < until) {
+            await new Promise((r) => requestAnimationFrame(r))
+          }
+          // The get-up starts on the frame the respawn lands, so the drawn
+          // tilt is read here: a runner put back on the road is over their
+          // knees for a moment, not standing as if nothing happened.
+          hits.push({ ...at, position: g.position(), top, tilt: g.bodyTilt() })
           lives = g.lives()
           if (lives <= 1) break
         }
@@ -1203,6 +1260,21 @@ async function run() {
       )
       .join('; ') || 'no life was lost',
   )
+  // The pose is what says a life was taken, and it plays on the spot: the
+  // body is off the deck before the respawn moves it back down the road. A
+  // crash with no pose leaves the drawn height at the run's own 0.04 u, and
+  // this is red.
+  check(
+    'a crash throws the runner off the deck before the respawn',
+    twoMisses.hits.length === 2 && twoMisses.hits.every((hit) => hit.top > 0.2),
+    twoMisses.hits.map((hit) => `${hit.top.toFixed(2)} u up`).join('; ') || 'no life was lost',
+  )
+  check(
+    'and the runner gets up from the respawn instead of standing there',
+    twoMisses.hits.length === 2 && twoMisses.hits.every((hit) => hit.tilt > 0.3),
+    twoMisses.hits.map((hit) => `${hit.tilt.toFixed(2)} rad at the get-up`).join('; ') ||
+      'no life was lost',
+  )
   const crashed = await waitOver(page, 25)
   check(
     'a hurdle that is not jumped ends the run once all three lives are gone',
@@ -1344,6 +1416,15 @@ async function run() {
     // the game reaches it. The next coin is at least 14 u away at both reads,
     // so the run cannot take another one in that beat.
     const settle = () => new Promise((r) => setTimeout(r, 300))
+    // A life goes on the hit; the respawn waits for the crash pose. The
+    // placement is read once the runner has moved again.
+    const settleRespawn = async (position) => {
+      const until = g.clock() + 1.5
+      while (g.screen() === 'run' && g.position() === position && g.clock() < until) {
+        await new Promise((r) => requestAnimationFrame(r))
+      }
+      return g.position()
+    }
     const start = { screen: g.screen(), coins: g.coins(), pill: pill() }
     let jumped = false
     let at3 = null
@@ -1378,10 +1459,10 @@ async function run() {
       }
       const now = g.lives()
       if (lives === 3 && now === 2) {
-        retry = { coins: g.coins(), position: g.position(), pill: pill() }
+        retry = { coins: g.coins(), position: await settleRespawn(g.position()), pill: pill() }
       }
       if (lives === 2 && now === 1) {
-        past = { coins: g.coins(), position: g.position(), pill: pill() }
+        past = { coins: g.coins(), position: await settleRespawn(g.position()), pill: pill() }
       }
       lives = now
       await new Promise((r) => requestAnimationFrame(r))
@@ -1748,7 +1829,7 @@ async function run() {
       `${passBarrel.position.toFixed(1)} u (score ${passBarrel.distance.toFixed(1)}), ` +
       `barrel ${firstBarrel.s}`,
   )
-  const pitHit = await waitOver(page, 25)
+  const pitHit = await waitOverAfterFall(page, 25)
   check(
     'and the same run falls in the pit it does not jump',
     pitHit.screen === 'over' &&
@@ -1756,6 +1837,13 @@ async function run() {
       pitHit.title === 'Fell in a pit',
     `screen=${pitHit.screen} at ${pitHit.distance.toFixed(1)} u, pit ${firstPit.s}, ` +
       `"${pitHit.title}"`,
+  )
+  check(
+    'and falling in the pit takes the runner below the deck before the panel',
+    pitHit.bottom < -0.15,
+    Number.isFinite(pitHit.bottom)
+      ? `${pitHit.bottom.toFixed(2)} u below the deck`
+      : 'the run ended without a fall pose',
   )
   check(
     'and the panel shows the distance with the best beside it',

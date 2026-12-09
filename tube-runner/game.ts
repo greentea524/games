@@ -249,6 +249,30 @@ export const LIVES = 3
 /** Why a run ended, for the over panel. */
 export type CrashCause = 'hurdle' | 'arch' | 'pit' | 'barrel' | 'gate' | 'fork' | 'gap'
 
+/**
+ * How long the crash pose plays before the respawn, or the over panel.
+ *
+ * A fall is shorter than a hit: gravity does most of it, and the hole is
+ * under the runner within a fifth of a second. Both are shorter than the
+ * course's 0.8 s beat, so a crash reads as an event and not as a pause — and
+ * the world is stopped for it, so no ground is credited while it plays.
+ */
+const HIT_CRASH_TIME = 0.62
+const FALL_CRASH_TIME = 0.5
+
+/**
+ * How long the runner takes to get up once the respawn has put them back.
+ *
+ * The respawn moves a dead runner down the road, which used to be a cut to a
+ * standing figure. It is a body pushing itself up off the deck now, so the
+ * run continues from someone who has just fallen rather than from someone
+ * who was never off their feet. The road is stopped for it, as for the pose.
+ */
+const RECOVER_TIME = 0.38
+
+/** A crash that goes through the deck rather than across it. */
+const isHole = (why: CrashCause | null): boolean => why === 'pit' || why === 'gap'
+
 /** The handle `exposeForQA` publishes. */
 export interface TubeGame {
   screen(): Screen
@@ -289,6 +313,12 @@ export interface TubeGame {
    * with time, so it is also the check that the legs are driven by the run.
    */
   stridePhase(): number
+  /**
+   * The drawn body's forward tilt, in radians. It is the get-up pose just
+   * after a respawn and 0 once the runner is on their feet; the touch suite
+   * reads it to tell a recovering body from one put back standing.
+   */
+  bodyTilt(): number
   /** Seconds since load. */
   clock(): number
   stage: Stage3D
@@ -1341,8 +1371,12 @@ export function createGame(
   const legRight = leg(1)
   const armLeft = arm(-1)
   const armRight = arm(1)
-  runner.add(torso, hips, head, helmetBand, neck, pack, ...shoulders, ...straps)
-  runner.add(legLeft, legRight, armLeft, armRight)
+  // The figure hangs from one pivot, so a tumble turns it about its own feet
+  // and not about the world's x axis: on a bend the two are 45 degrees apart.
+  const body = new THREE.Group()
+  body.add(torso, hips, head, helmetBand, neck, pack, ...shoulders, ...straps)
+  body.add(legLeft, legRight, armLeft, armRight)
+  runner.add(body)
   const RUNNER_SCALE = 0.5 / RUNNER_MESH_HEIGHT
   runner.scale.setScalar(RUNNER_SCALE)
   scene.add(runner)
@@ -1375,6 +1409,17 @@ export function createGame(
     // collision is still tall would tell a player a late slide had worked.
     const low = player.slideTime >= SLIDE_DUCK
     const swing = Math.sin(phase) * STRIDE
+    // The crash pose, if one is playing. The rules have already taken the
+    // life; the drawn body is what waits for the respawn.
+    const crashing = crashKind !== null
+    const fall = isHole(crashKind)
+    const crashT = crashing
+      ? Math.min(1, Math.max(0, crashAge) / (fall ? FALL_CRASH_TIME : HIT_CRASH_TIME))
+      : 0
+    // The get-up at the respawn: the same pivot, from the deck to standing.
+    const recovering = recoverAge >= 0
+    const recoverT = recovering ? Math.min(1, recoverAge / RECOVER_TIME) : 0
+    const recoverEase = 1 - (1 - recoverT) * (1 - recoverT)
     // A stride in mid-air reads as floating, so the jump has its own pose:
     // one knee up, one leg trailing, arms away from the body. Both snap at
     // take-off and landing, which at this frame rate is a beat, not a glitch.
@@ -1385,7 +1430,22 @@ export function createGame(
     // survive the squash — the arms drag back past the hips and splay at two
     // different angles, and the left leg trails out behind and to the side,
     // so the low silhouette still has three limbs on it.
-    if (low) {
+    if (crashing) {
+      // A body that is not running any more: everything flung outward, so
+      // the silhouette says hit before any of the travel does.
+      legLeft.rotation.set(fall ? -0.5 : 0.9, 0, fall ? -0.35 : -0.55)
+      legRight.rotation.set(fall ? 0.4 : -0.7, 0, fall ? 0.35 : 0.55)
+      armLeft.rotation.set(fall ? -2.2 : -1.5, 0, fall ? -0.4 : -0.9)
+      armRight.rotation.set(fall ? -2.2 : -1.5, 0, fall ? 0.4 : 0.9)
+    } else if (recovering) {
+      // One knee under the body and both hands on the deck, straightening
+      // into the stride: the limbs blend from the push-up to the run, so the
+      // first step after it is the same cycle as every other.
+      legLeft.rotation.set(-0.95 * (1 - recoverEase) + swing * recoverEase, 0, -0.3 * (1 - recoverEase))
+      legRight.rotation.set(0.55 * (1 - recoverEase) - swing * recoverEase, 0, 0.22 * (1 - recoverEase))
+      armLeft.rotation.set(-1.15 * (1 - recoverEase) - swing * 0.75 * recoverEase, 0, -0.3 * (1 - recoverEase))
+      armRight.rotation.set(-1.15 * (1 - recoverEase) + swing * 0.75 * recoverEase, 0, 0.3 * (1 - recoverEase))
+    } else if (low) {
       legLeft.rotation.set(-0.6, 0, -1.15)
       legRight.rotation.set(0.7, 0, 0.5)
       armLeft.rotation.set(-1.25, 0, -0.3)
@@ -1409,20 +1469,65 @@ export function createGame(
     const bob = reduced || airborne || low ? 0 : Math.abs(Math.cos(phase)) * 0.04
     const rightX = Math.cos(pose.heading)
     const rightZ = -Math.sin(pose.heading)
-    const x = pose.x + rightX * player.x
-    const z = pose.z + rightZ * player.x
-    runner.position.set(x, player.y + bob, z)
-    runner.rotation.set(0, pose.heading, reduced ? 0 : -lean * 0.18)
+    // Forward is -z in the path's own frame, so the two offsets below move
+    // the body along the road and not along the world's axes.
+    const forwardX = -Math.sin(pose.heading)
+    const forwardZ = -Math.cos(pose.heading)
+    let x = pose.x + rightX * player.x
+    let z = pose.z + rightZ * player.x
+    let y = player.y + bob
+    let pitch = 0
+    let roll = 0
+    if (crashing) {
+      if (fall) {
+        // Down through the hole: the body tips forward into it and the run's
+        // speed carries it a little ahead. It is hidden by the deck as it
+        // goes, which is what a hole in the road is for.
+        y = player.y - 2.1 * crashT * crashT
+        x += forwardX * 0.3 * crashT
+        z += forwardZ * 0.3 * crashT
+        pitch = reduced ? 0 : -0.55 * crashT
+        roll = reduced ? 0 : 0.14 * crashT
+      } else {
+        // Knocked back toward the camera and up, over in one backward
+        // somersault, then below the deck as the respawn takes over. Under
+        // the preference the body still leaves the road and sinks; only the
+        // spin is dropped.
+        const thrown = 1 - (1 - crashT) * (1 - crashT)
+        const lift = 0.9 * Math.sin(Math.PI * crashT)
+        const sink = 1.8 * Math.max(0, (crashT - 0.55) / 0.45) ** 2
+        y = player.y + lift - sink
+        x -= forwardX * 0.75 * thrown
+        z -= forwardZ * 0.75 * thrown
+        pitch = reduced ? 0.3 * thrown : 5.1 * thrown
+        roll = reduced ? 0 : 0.4 * Math.sin(Math.PI * crashT)
+      }
+    } else if (recovering) {
+      // The get-up's own lean: the body starts over its knees and stands up.
+      pitch = (reduced ? 0.3 : 0.85) * (1 - recoverEase)
+      roll = reduced ? 0 : 0.18 * (1 - recoverEase)
+    }
+    runner.position.set(x, y, z)
+    runner.rotation.set(0, pose.heading, crashing || recovering || reduced ? 0 : -lean * 0.18)
+    body.rotation.set(pitch, 0, roll)
     // Half the body's height is the rule's 0.5 -> 0.25, from the same instant
     // `bodyHeight` switches; the feet stay on the deck because the scale is
-    // about the origin.
-    runner.scale.set(RUNNER_SCALE, RUNNER_SCALE * (low ? 0.5 : 1), RUNNER_SCALE)
+    // about the origin. A crash is not squashed: the tumble is the pose. The
+    // get-up is: a body on the deck is shorter than one on its feet.
+    const squash = recovering
+      ? 0.62 + 0.38 * recoverEase
+      : !crashing && low
+        ? 0.5
+        : 1
+    runner.scale.set(RUNNER_SCALE, RUNNER_SCALE * squash, RUNNER_SCALE)
     // The shadow stays on the deck while the runner leaves it: shrinking and
-    // fading with height is what says how high the jump is.
+    // fading with height is what says how high the jump is. A body that has
+    // gone below the deck has no shadow on it.
     shadow.position.set(x, 0.004, z)
-    const shrink = 1 / (1 + player.y * 1.6)
+    const shrink = 1 / (1 + Math.max(0, y) * 1.6)
+    shadow.visible = y > -0.05
     shadow.scale.setScalar(reduced ? shrink : shrink * (1 + bob * 1.2))
-    shadowMaterial.opacity = 0.4 / (1 + player.y * 2.5)
+    shadowMaterial.opacity = 0.4 / (1 + Math.max(0, y) * 2.5)
   }
 
   // ------------------------------------------------------------- run state
@@ -1471,6 +1576,19 @@ export function createGame(
   /** Jump and slide requests from the input, consumed by the next frame. */
   let jumpQueued = false
   let slideQueued = false
+  /**
+   * The crash pose: seconds into it, what it plays, and whether the respawn
+   * goes past the demand.
+   *
+   * The life is taken when the pose starts; what waits for it is the respawn,
+   * or the over panel on the last one. `crashKind` is left set on the over
+   * panel, so the runner stays where the crash put them until the next run.
+   */
+  let crashAge = -1
+  let crashKind: CrashCause | null = null
+  let crashAgain = false
+  /** Seconds into the get-up at the respawn, or -1 when the runner is up. */
+  let recoverAge = -1
 
   const listeners: (() => void)[] = []
   const bestListeners: (() => void)[] = []
@@ -1493,6 +1611,10 @@ export function createGame(
     slideQueued = false
     lastRecord = false
     bestPassed = false
+    crashAge = -1
+    crashKind = null
+    crashAgain = false
+    recoverAge = -1
     applyZone(0, 0)
     scenery.reset()
     roadDetail.reset()
@@ -1586,26 +1708,54 @@ export function createGame(
     }
   }
 
+  /**
+   * Ends the crash pose: back onto the deck for another go, or the over panel.
+   *
+   * The life was taken when the pose started; this is only what waited for
+   * it. With no lives left the last frame is kept, so the panel comes up over
+   * a road the runner is no longer standing on. The next run's `reset` clears
+   * it, and the title's slow drift starts from an upright figure again.
+   */
+  function endCrash() {
+    const why = crashKind ?? 'hurdle'
+    if (lives > 0) {
+      respawn(crashAgain)
+      crashAge = -1
+      crashKind = null
+      // The respawn is where the get-up plays; the run starts moving again
+      // when the runner is on their feet, not on the frame they are put back.
+      recoverAge = 0
+      notify()
+      return
+    }
+    crashAge = isHole(why) ? FALL_CRASH_TIME : HIT_CRASH_TIME
+    screen = 'over'
+    cause = why
+    notify()
+  }
+
   function crash(why: CrashCause) {
-    if (screen !== 'run') return
+    if (screen !== 'run' || crashAge >= 0) return
     playCrash()
     // A second death at the same demand comes back past it. Otherwise a
     // player who does not read one hazard spends all three lives on it, which
     // is worse than the single life it replaced.
     const here = course.demandAt(player.s)
-    const again = here !== null && lastCrash !== null && Math.abs(here.start - lastCrash.start) < 1e-9
+    crashAgain = here !== null && lastCrash !== null && Math.abs(here.start - lastCrash.start) < 1e-9
     lastCrash = here
+    // The pose plays at the point of the hit, with the runner's own place and
+    // lane frozen: a crash is the one moment the runner does not run on.
+    crashKind = why
+    crashAge = 0
     if (lives > 1) {
       lives--
-      respawn(again)
-      // The HUD says what this was, briefly: the pip going out and the runner
-      // moving back are the only other signs a life cost anything.
+      // The HUD says what this was, briefly: the pip going out and the crash
+      // pose are the other signs a life cost anything.
       lossListeners.forEach((fn) => fn(why))
       notify()
       return
     }
     lives = 0
-    screen = 'over'
     cause = why
     bestLine.visible = false
     // The run's distance is what it reached, not where the last life ended.
@@ -1633,16 +1783,28 @@ export function createGame(
     const speed = speedAt(player.s)
 
     if (screen === 'run') {
-      const before = player.s
-      stepPlayer(player, speed, dt, jumpQueued, slideQueued)
-      // Before the collision: a crash can respawn this same frame, and a
-      // pickup must not credit the ground the respawn skipped.
-      collectCoins(before, player.s, player.lane)
-      const credit = player.s - skipped
-      if (credit > furthest) furthest = credit
-      jumpQueued = false
-      slideQueued = false
-      runPhase += speed * CADENCE * dt
+      if (crashAge >= 0) {
+        // The road is stopped for the pose. Nothing is stepped, so no ground
+        // and no coin is credited while the runner is not running.
+        crashAge += dt
+        if (crashAge >= (isHole(crashKind) ? FALL_CRASH_TIME : HIT_CRASH_TIME)) endCrash()
+      } else if (recoverAge >= 0) {
+        // The run resumes the frame the runner is upright again; a body still
+        // pushing itself up must not be carried down the road.
+        recoverAge += dt
+        if (recoverAge >= RECOVER_TIME) recoverAge = -1
+      } else {
+        const before = player.s
+        stepPlayer(player, speed, dt, jumpQueued, slideQueued)
+        // Before the collision: a crash can respawn this same frame, and a
+        // pickup must not credit the ground the respawn skipped.
+        collectCoins(before, player.s, player.lane)
+        const credit = player.s - skipped
+        if (credit > furthest) furthest = credit
+        jumpQueued = false
+        slideQueued = false
+        runPhase += speed * CADENCE * dt
+      }
     } else if (screen === 'title') {
       // The title's slow drift, so the deck is alive behind the panel.
       const drift = speedAt(0) * dt * 0.45
@@ -1663,7 +1825,7 @@ export function createGame(
     placeChunks()
     placeObstacles()
     placeCoins(reduced)
-    if (screen === 'run') {
+    if (screen === 'run' && crashAge < 0) {
       let hit: CrashCause | null = null
       for (const obstacle of liveObstacles) {
         if (hitsObstacle(player, obstacle)) {
@@ -1757,6 +1919,7 @@ export function createGame(
     lastRecord: () => lastRecord,
     passedBest: () => bestPassed,
     stridePhase: () => runPhase,
+    bodyTilt: () => body.rotation.x,
     clock: () => elapsed,
     stage,
     onChange(fn) {
