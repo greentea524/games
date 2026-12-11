@@ -322,6 +322,43 @@ const waitOverAfterFall = (page, seconds = 25) =>
   }, seconds)
 
 /**
+ * Waits out a crash pose's skid, then takes the placement.
+ *
+ * A crash's first moment moves the runner while the road stops, so "the place
+ * has not changed" no longer separates the pose from the get-up: it breaks on
+ * the skid's first frame and reports that as the placement. The gate check
+ * read 30.7 u that way instead of the 33 it comes back to, which is why this
+ * is one helper rather than a loop in each check. It waits for the place to
+ * settle for 0.15 s, then for the next change of place, which is the
+ * placement. `onFrame` sees every frame before it, so the climb-out checks
+ * keep their lowest bob and last drawn frame.
+ *
+ * Installed on the page once and again for every reload; the game's handle is
+ * passed in, because a reload makes a new one.
+ */
+const SETTLE_CRASH = () => {
+  window.__settleCrash = async (g, limit = 3, onFrame = () => {}) => {
+    let lastPos = g.position()
+    let stillSince = g.clock()
+    const until = g.clock() + limit
+    while (g.screen() === 'run' && g.clock() - stillSince < 0.15 && g.clock() < until) {
+      onFrame()
+      await new Promise((r) => requestAnimationFrame(r))
+      const pos = g.position()
+      if (pos !== lastPos) {
+        lastPos = pos
+        stillSince = g.clock()
+      }
+    }
+    while (g.screen() === 'run' && g.position() === lastPos && g.clock() < until) {
+      onFrame()
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    return { last: lastPos, placed: g.position() }
+  }
+}
+
+/**
  * Holds the page until a fall costs a life, then reads the climb out of it.
  *
  * A fall that is not the last life comes back at the hole's far lip with the
@@ -344,30 +381,14 @@ const waitClimbOut = (page, seconds = 25) =>
     }
     const lost = { lives: g.lives(), position: g.position(), screen: g.screen() }
     // The road skids to a stop over the first moment of the pose, so the place
-    // still moves after the life is gone. Wait for it to settle; the still
-    // stretch is the rest of the crash pose.
+    // still moves after the life is gone. Sample every frame up to the
+    // placement, which is the state the get-up has to begin from.
     let bottom = Infinity
     let lastDrawn = null
-    let lastPos = g.position()
-    let stillSince = g.clock()
-    const until = g.clock() + 3
-    while (g.screen() === 'run' && g.clock() - stillSince < 0.15 && g.clock() < until) {
+    await window.__settleCrash(g, 3, () => {
       bottom = Math.min(bottom, g.motionSample().bob)
       lastDrawn = g.drawn()
-      await new Promise((r) => requestAnimationFrame(r))
-      const pos = g.position()
-      if (pos !== lastPos) {
-        lastPos = pos
-        stillSince = g.clock()
-      }
-    }
-    // The placement is the next change of place. Sample to it, so the last
-    // drawn frame is the one the get-up hands over from.
-    while (g.screen() === 'run' && g.position() === lastPos && g.clock() < until) {
-      bottom = Math.min(bottom, g.motionSample().bob)
-      lastDrawn = g.drawn()
-      await new Promise((r) => requestAnimationFrame(r))
-    }
+    })
     // The placement is the climb's first frame, so read it before the next one.
     const getUp = {
       position: g.position(),
@@ -518,6 +539,9 @@ async function run() {
   const { page, hand } = t
   await page.waitForSelector('#stage canvas')
   await page.waitForTimeout(1200)
+  // Every crash pose skids before its placement; one helper waits it out.
+  await page.addInitScript(SETTLE_CRASH)
+  await page.evaluate(SETTLE_CRASH)
 
   // ------------------------------------------------- the stage's contract
 
@@ -742,12 +766,9 @@ async function run() {
             top = Math.max(top, g.motionSample().bob)
             await new Promise((r) => requestAnimationFrame(r))
           }
-          // The get-up waits for the pose, so the placement is where the
+          // The pose skids first, so wait it out: the placement is where the
           // runner is put back — just past the hazard, not where it stopped.
-          const until = g.clock() + 1.5
-          while (g.screen() === 'run' && g.position() === at.position && g.clock() < until) {
-            await new Promise((r) => requestAnimationFrame(r))
-          }
+          await window.__settleCrash(g, 1.5)
           // The get-up starts on the frame the placement lands, so the drawn
           // tilt is read here: a runner put back on the road is over their
           // knees for a moment, not standing as if nothing happened.
@@ -1502,11 +1523,8 @@ async function run() {
     // A life goes on the hit; the placement waits for the crash pose. The
     // position is read once the runner has moved again, which is the placement
     // itself: just past the hazard.
-    const settleRespawn = async (position) => {
-      const until = g.clock() + 1.5
-      while (g.screen() === 'run' && g.position() === position && g.clock() < until) {
-        await new Promise((r) => requestAnimationFrame(r))
-      }
+    const settleRespawn = async () => {
+      await window.__settleCrash(g, 1.5)
       return g.position()
     }
     const start = { screen: g.screen(), coins: g.coins(), pill: pill() }
@@ -1543,10 +1561,10 @@ async function run() {
       }
       const now = g.lives()
       if (lives === 3 && now === 2) {
-        first = { coins: g.coins(), position: await settleRespawn(g.position()), pill: pill() }
+        first = { coins: g.coins(), position: await settleRespawn(), pill: pill() }
       }
       if (lives === 2 && now === 1) {
-        second = { coins: g.coins(), position: await settleRespawn(g.position()), pill: pill() }
+        second = { coins: g.coins(), position: await settleRespawn(), pill: pill() }
       }
       lives = now
       await new Promise((r) => requestAnimationFrame(r))
@@ -1787,11 +1805,8 @@ async function run() {
     // The pose plays on the spot; the placement comes after it. The placement
     // is a fresh player built from the lane the crash happened in, so a lane
     // request inside the pose would be dropped: ask after this read.
-    const at = g.position()
-    const until = g.clock() + 3
-    while (g.screen() === 'run' && g.position() === at && g.clock() < until) {
-      await new Promise((r) => requestAnimationFrame(r))
-    }
+    // The pose skids first; the placement is the change of place after it.
+    await window.__settleCrash(g, 3)
     return { lives: g.lives(), position: g.position(), screen: g.screen() }
   })
   const outsideLane = await moveAt(page, firstBend.start, 1, 6)
@@ -1806,12 +1821,10 @@ async function run() {
     const notice = document.querySelector('.tr-loss-title')?.textContent ?? ''
     const lane = g.lane()
     const crashAt = g.position()
-    // The pose plays on the spot; the placement lands just past the gate.
-    const until = g.clock() + 3
-    while (g.screen() === 'run' && g.position() === crashAt && g.clock() < until) {
-      await new Promise((r) => requestAnimationFrame(r))
-    }
-    const placed = { position: g.position(), tilt: g.bodyTilt() }
+    // The pose plays on the spot and skids; the placement lands just past the
+    // gate, on the frame the get-up begins from.
+    const { placed: placedAt } = await window.__settleCrash(g, 3)
+    const placed = { position: placedAt, tilt: g.bodyTilt() }
     const after = g.clock() + 1.5
     while (g.screen() === 'run' && g.clock() < after) {
       await new Promise((r) => requestAnimationFrame(r))
