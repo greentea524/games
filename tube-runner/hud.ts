@@ -13,7 +13,7 @@
 // the distance, and reaching it is the one celebration on the panel: a short
 // tint and a chime, keyed off the game's crossing callback.
 import { LIVES, type CrashCause, type TubeGame } from './game'
-import { TRACKS, type TrackId } from './course'
+import { SPEED_CAP, TRACKS, type TrackId } from './course'
 import { ZONES, ZONE_LENGTH, zoneAt, zoneIndexAt } from './zones'
 
 /** One full five-place route, in metres. */
@@ -115,6 +115,57 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   coins.append(coinDot, coinCount)
   score.append(distance, bestLabel, coins)
   overlay.append(score)
+
+  // The speedometer, left under the route: the road's real pace against its
+  // cap. The distance says how far the run got, not how fast it is going, and
+  // the rate is what gives a hazard its notice. It falls to nothing while the
+  // runner is down and builds back after a crash, so the dial and the deck
+  // agree. A dial rather than one more word in the pill, because the arc shows
+  // the climb to the cap at a glance.
+  const speedo = el('div', 'tr-speedo')
+  speedo.setAttribute('role', 'meter')
+  speedo.setAttribute('aria-label', 'Speed')
+  speedo.setAttribute('aria-valuemin', '0')
+  speedo.setAttribute('aria-valuemax', String(SPEED_CAP))
+  const dial = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  dial.setAttribute('class', 'tr-speedo-dial')
+  dial.setAttribute('viewBox', '0 0 88 58')
+  dial.setAttribute('aria-hidden', 'true')
+  const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs')
+  const ramp = document.createElementNS('http://www.w3.org/2000/svg', 'linearGradient')
+  ramp.setAttribute('id', 'tr-speedo-ramp')
+  ramp.setAttribute('x1', '0')
+  ramp.setAttribute('y1', '0')
+  ramp.setAttribute('x2', '1')
+  ramp.setAttribute('y2', '0')
+  for (const [offset, colour] of [
+    ['0', '#8fd3ff'],
+    ['1', '#ffcf99'],
+  ] as const) {
+    const stop = document.createElementNS('http://www.w3.org/2000/svg', 'stop')
+    stop.setAttribute('offset', offset)
+    stop.setAttribute('stop-color', colour)
+    ramp.append(stop)
+  }
+  defs.append(ramp)
+  dial.append(defs)
+  // A half circle from the left end to the right, drawn as one path with
+  // `pathLength` 100 so the fill's offset is the rate's share of the cap and
+  // does not depend on the arc's real length.
+  const arc = 'M10 46 A34 34 0 0 1 78 46'
+  const arcPath = (className: string): SVGPathElement => {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    path.setAttribute('class', className)
+    path.setAttribute('d', arc)
+    path.setAttribute('pathLength', '100')
+    return path
+  }
+  const speedFill = arcPath('tr-speedo-fill')
+  dial.append(arcPath('tr-speedo-track'), speedFill)
+  const speedValue = el('span', 'tr-speedo-value', '0.0')
+  const speedUnit = el('span', 'tr-speedo-unit', 'm/s')
+  speedo.append(dial, speedValue, speedUnit)
+  overlay.append(speedo)
 
   // Lives, under the score: one pip each, the spent ones dimmed. The over
   // panel is the only place a run's end is explained, so during a run the pips
@@ -270,6 +321,18 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     const showBest = screen === 'run' && bestDistance > 0
     bestLabel.hidden = !showBest
     bestLabel.textContent = showBest ? `best ${bestDistance} m` : ''
+    speedo.hidden = screen !== 'run'
+    if (screen === 'run') {
+      const rate = game.speed()
+      const metres = Math.round(rate * 10) / 10
+      speedValue.textContent = metres.toFixed(1)
+      // A share of the cap. A crash empties it; a fresh run starts at the
+      // opening speed, a half dial.
+      const share = Math.min(1, Math.max(0, rate / SPEED_CAP))
+      speedFill.style.strokeDashoffset = String(100 - share * 100)
+      speedo.setAttribute('aria-valuenow', String(metres))
+      speedo.setAttribute('aria-valuetext', `${metres.toFixed(1)} metres per second`)
+    }
     const taken = game.coins()
     coins.hidden = screen !== 'run'
     coinCount.textContent = String(taken)

@@ -288,6 +288,14 @@ holds the migration, including a v1 save being overwritten by the next run.
 `SAVE_KEY` and the `/games/tube-runner/` URL do not change unless the game is
 renamed, and renaming breaks both.
 
+A crash does not cut the road to a stop: the road skids to nothing over 0.22 s
+while the pose plays, holds while the runner gets up, then builds back to the
+course pace over 0.8 s once they are on their feet. The speedometer reads this
+real pace, so it empties at a crash and climbs back. The skid is a third of
+0.22 s of the hit's pace, at most 1.03 u at the cap, and `pace_test.ts` holds
+it short of the next demand on both tracks; the build is never faster than
+the course pace, so a crash cannot shorten the beat the course promises.
+
 While a run is going, the best travels with the live distance in the score
 pill, and a cool-white band crosses the deck at the saved best. The band is
 flat at `BEST_LINE_Y`, above the lane dashes and below the gap and pit planes,

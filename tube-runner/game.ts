@@ -78,6 +78,7 @@ import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d
 import type { Screen } from './hud'
 import { playBest, playBlip, playCoin, playCrash, playJump, ensureCtx } from './audio'
 import { prefersReducedMotion } from '../shared/motion'
+import { RELAUNCH_TIME, relaunchShare, skidShare } from './pace'
 
 /**
  * The lighting, and the tone separation the deck is read by.
@@ -317,7 +318,13 @@ export interface TubeGame {
   lives(): number
   /** Coins taken this run. They never touch the distance score or best distance. */
   coins(): number
-  /** Forward speed, units per second. */
+  /**
+   * The road's forward speed this frame, in units per second.
+   *
+   * This is the speed the runner is actually moving at: the course's pace on
+   * the deck, nothing while they are down, and the build back up after a
+   * crash (see `pace.ts`).
+   */
   speed(): number
   /** Lateral offset from the deck's centre, positive to the right. */
   lateral(): number
@@ -1978,6 +1985,12 @@ export function createGame(
   let recoverAge = -1
   /** Whether the get-up in progress is a climb out of a hole. */
   let climbOut = false
+  /** The road's pace when the crash started, which the skid falls from. */
+  let crashPace = 0
+  /** Seconds into the build back to the course pace, or -1 when at it. */
+  let launchAge = -1
+  /** The road's real speed this frame, which the speedometer reads. */
+  let paceNow = 0
   /** Where the last drawn frame of the crash put the body. */
   const drawnAt = new THREE.Vector3()
   /** How far the get-up's drawn body starts from its placement, eased to zero. */
@@ -2015,6 +2028,9 @@ export function createGame(
     crashKind = null
     recoverAge = -1
     climbOut = false
+    crashPace = 0
+    launchAge = -1
+    paceNow = 0
     camFromSet = false
     slideFx = 0
     clearEffects()
@@ -2026,6 +2042,9 @@ export function createGame(
   function showTitle() {
     reset()
     screen = 'title'
+    // The title's slow drift is what the deck is doing, so the QA handle
+    // reports it as the speed even though the gauge is hidden.
+    paceNow = speedAt(0) * 0.45
     bestLine.visible = false
     notify()
   }
@@ -2033,6 +2052,9 @@ export function createGame(
   function startRun() {
     reset()
     screen = 'run'
+    // A fresh run starts on the deck and at the course's pace; only a crash
+    // makes the road build back up.
+    paceNow = speedAt(player.s)
     placeBestLine()
     notify()
   }
@@ -2168,7 +2190,10 @@ export function createGame(
     if (screen !== 'run' || crashAge >= 0) return
     playCrash()
     // The pose plays at the point of the hit, with the runner's own place and
-    // lane frozen: a crash is the one moment the runner does not run on.
+    // lane frozen: a crash is the one moment the runner does not run on. The
+    // road skids to a stop from the speed it had at the hit (see `pace.ts`).
+    crashPace = paceNow
+    launchAge = -1
     crashKind = why
     crashAge = 0
     if (lives > 1) {
@@ -2204,27 +2229,40 @@ export function createGame(
     elapsed += dt
 
     const reduced = prefersReducedMotion()
-    const speed = speedAt(player.s)
+    // The road's real pace this frame. Normally the course's own rate at the
+    // runner's place; a crash skids it to a stop, and the get-up and the first
+    // steps after it build it back (see `pace.ts`).
+    let pace = speedAt(player.s)
 
     if (screen === 'run') {
       if (crashAge >= 0) {
-        // The road is stopped for the pose. Nothing is stepped, so no ground
-        // and no coin is credited while the runner is not running.
+        // The road skids to a stop while the pose plays. The body moves on,
+        // but nothing is collected or credited while it is not running.
+        pace = crashPace * skidShare(crashAge)
+        if (pace > 0) player.s += pace * dt
         crashAge += dt
         if (crashAge >= (isHole(crashKind) ? FALL_CRASH_TIME : HIT_CRASH_TIME)) endCrash()
       } else if (recoverAge >= 0) {
         // The run resumes the frame the runner is upright again; a body still
         // pushing itself up must not be carried down the road.
+        pace = 0
         recoverAge += dt
         if (recoverAge >= RECOVER_TIME) {
           recoverAge = -1
           climbOut = false
+          // On their feet: the road builds back from nothing.
+          launchAge = 0
         }
       } else {
+        if (launchAge >= 0) {
+          launchAge += dt
+          if (launchAge >= RELAUNCH_TIME) launchAge = -1
+          else pace *= relaunchShare(launchAge)
+        }
         const before = player.s
         const wasAirborne = player.airborne
         const wasLow = player.slideTime >= SLIDE_DUCK
-        stepPlayer(player, speed, dt, jumpQueued, slideQueued)
+        stepPlayer(player, pace, dt, jumpQueued, slideQueued)
         // The body's own state is the trigger: a take-off, a landing and the
         // frame the slide ducks each leave their mark. Under the preference
         // the marks are skipped, as the bob is.
@@ -2250,14 +2288,17 @@ export function createGame(
         if (credit > furthest) furthest = credit
         jumpQueued = false
         slideQueued = false
-        runPhase += speed * CADENCE * dt
+        runPhase += pace * CADENCE * dt
       }
     } else if (screen === 'title') {
       // The title's slow drift, so the deck is alive behind the panel.
-      const drift = speedAt(0) * dt * 0.45
-      player.s += drift
-      runPhase += speedAt(0) * CADENCE * dt * 0.45
+      pace = speedAt(0) * 0.45
+      player.s += pace * dt
+      runPhase += pace * CADENCE * dt
+    } else {
+      pace = 0
     }
+    paceNow = pace
 
     // The palette follows the runner's own place on the road, including the
     // title's slow drift. A crash moves them a step past the hazard, and the
@@ -2369,7 +2410,7 @@ export function createGame(
     drawn: () => ({ x: drawnAt.x, y: drawnAt.y, z: drawnAt.z }),
     lives: () => lives,
     coins: () => coins,
-    speed: () => speedAt(player.s),
+    speed: () => paceNow,
     lateral: () => player.x,
     height: () => player.y,
     lane: () => player.lane,

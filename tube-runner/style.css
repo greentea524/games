@@ -85,6 +85,66 @@
   box-shadow: 0 0 6px rgba(255, 201, 77, 0.5);
 }
 
+/* The speedometer, left under the route strip. The dial is the deck's rate
+   against its cap and the number is the same rate in metres per second.
+   Off the middle line, so it clears the score pill, the lives and the zone
+   banner, which all sit on the centre. */
+.tr-speedo {
+  position: absolute;
+  top: 112px;
+  left: 12px;
+  width: 88px;
+  height: 58px;
+  pointer-events: none;
+}
+.tr-speedo[hidden] { display: none; }
+.tr-speedo-dial {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.tr-speedo-track,
+.tr-speedo-fill {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+.tr-speedo-track { stroke: rgba(206, 224, 245, 0.22); }
+/* The fill is the share of the cap, so the offset is in `pathLength` units.
+   The ramp runs pale blue to amber, warming as the cap comes up. */
+.tr-speedo-fill {
+  stroke: url(#tr-speedo-ramp);
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+}
+.tr-speedo-value {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 16px;
+  text-align: center;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
+  color: #eef5ff;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+.tr-speedo-unit {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  text-align: center;
+  font-size: 0.5rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #8fa6c0;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
 /* Lives under the score pill: one pip per life, spent ones dimmed. Small
    enough not to compete with the distance, and clear of the pill's bottom
    edge at the phone's width. */

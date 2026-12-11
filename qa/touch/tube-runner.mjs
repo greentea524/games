@@ -328,6 +328,11 @@ const waitOverAfterFall = (page, seconds = 25) =>
  * get-up played from under the deck. Three reads: the lowest the drawn body
  * went, the first frame of the get-up (below the deck), and the body standing
  * on it. `ran` is past all of them, which is the run moving again.
+ *
+ * The pose starts with a skid, so the runner's place still moves for a moment
+ * after the life is gone. The helper follows that, then the still stretch,
+ * and takes the last drawn frame before the placement — the state the get-up
+ * has to begin from.
  */
 const waitClimbOut = (page, seconds = 25) =>
   page.evaluate(async (limit) => {
@@ -338,13 +343,27 @@ const waitClimbOut = (page, seconds = 25) =>
       await new Promise((r) => requestAnimationFrame(r))
     }
     const lost = { lives: g.lives(), position: g.position(), screen: g.screen() }
-    // The pose waits for the placement. Sample it to its last drawn frame —
-    // what the get-up has to begin from — and take the lowest bob on the way
-    // for the drop.
+    // The road skids to a stop over the first moment of the pose, so the place
+    // still moves after the life is gone. Wait for it to settle; the still
+    // stretch is the rest of the crash pose.
     let bottom = Infinity
     let lastDrawn = null
+    let lastPos = g.position()
+    let stillSince = g.clock()
     const until = g.clock() + 3
-    while (g.screen() === 'run' && g.position() === lost.position && g.clock() < until) {
+    while (g.screen() === 'run' && g.clock() - stillSince < 0.15 && g.clock() < until) {
+      bottom = Math.min(bottom, g.motionSample().bob)
+      lastDrawn = g.drawn()
+      await new Promise((r) => requestAnimationFrame(r))
+      const pos = g.position()
+      if (pos !== lastPos) {
+        lastPos = pos
+        stillSince = g.clock()
+      }
+    }
+    // The placement is the next change of place. Sample to it, so the last
+    // drawn frame is the one the get-up hands over from.
+    while (g.screen() === 'run' && g.position() === lastPos && g.clock() < until) {
       bottom = Math.min(bottom, g.motionSample().bob)
       lastDrawn = g.drawn()
       await new Promise((r) => requestAnimationFrame(r))
