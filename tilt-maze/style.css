@@ -77,6 +77,9 @@
 }
 
 .tm-panel-title { margin: 0; font-size: clamp(1.6rem, 6vw, 2.4rem); font-weight: 700; }
+
+/* Replay a chapter, once every board is done (#198). */
+.tm-chapters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
 .tm-panel-body { margin: 0 0 8px; color: #9fb0c4; }
 
 @media (prefers-reduced-motion: reduce) {

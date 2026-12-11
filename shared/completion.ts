@@ -11,6 +11,8 @@ import { LEVELS } from '../potion-sort/levels'
 import { reviveProgress } from '../potion-sort/progress'
 import { SCORE_UNIT } from '../voxel-digger/dig'
 import { loadTubeSave } from '../tube-runner/save'
+import { LEVELS as TILT_LEVELS } from '../tilt-maze/levels'
+import { KEY as TILT_KEY, reviveTiltSave } from '../tilt-maze/save'
 import { loadSave } from './storage'
 
 export interface GameStatus {
@@ -152,18 +154,19 @@ function tubeRunnerStatus(): GameStatus {
  * Tilt Maze: a campaign, so progress is a position rather than a record.
  *
  * Unlike the two endless 3D games, this one has an end — so `completed` means
- * something here and the badge can finally say so.
+ * something here and the badge can finally say so. Read through the game's
+ * own reviver (#198): a save that finished the eight boards there were before
+ * the campaign grew reads as Level 9, not Finished.
  */
-const TILT_MAZE_LEVELS = 8
 function tiltMazeStatus(): GameStatus {
-  const d = readPayload('tilt_maze_save')
-  if (!d) return NONE
-  const completed = d.completed === true
-  const reached = typeof d.reached === 'number' ? d.reached : 0
+  const d = readPayload(TILT_KEY)
+  const save = d ? reviveTiltSave(d) : null
+  if (!save) return NONE
+  const { completed, reached } = save
   if (!completed && reached <= 0) return NONE
   return {
     completed,
-    progress: completed ? 'Finished' : `Level ${reached + 1}/${TILT_MAZE_LEVELS}`,
+    progress: completed ? 'Finished' : `Level ${reached + 1}/${TILT_LEVELS.length}`,
   }
 }
 

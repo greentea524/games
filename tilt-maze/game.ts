@@ -15,32 +15,23 @@ import {
   BALL_RADIUS,
   CELL,
   FLOOR_THICKNESS,
-  MAX_TILT,
-  REST_SPEED,
-  REST_TIME,
-  TILT_RATE,
-  TILT_RETURN,
   WALL_HEIGHT,
   cellAt,
   cellCentre,
-  createSim,
+  createRun,
+  surfaceOf,
+  type Run,
   type Sim,
+  type Surface,
 } from './physics'
-import { LEVELS, type Cell } from './levels'
+import { CHAPTERS, LEVELS, chapterOf, type Cell, type Theme } from './levels'
+import { BALL, CAP_INSET, GOAL, TERRAINS } from './terrain'
+import { createCellArt } from './cells'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 import { fitDistance, reachableCorners, FOV, VIEW_DIR } from './framing'
-import { createTiltScenery, DESK_BG_COLOR } from './scenery'
+import { createTiltScenery } from './scenery'
 
-const COLOURS = {
-  background: DESK_BG_COLOR,
-  floor: 0x53627a,
-  floorAlt: 0x45536a,
-  wall: 0x8496ae,
-  goal: 0x35d6a4,
-  ball: 0xffc94a,
-}
-
-
+// The board's colours are each chapter's, in `terrain.ts` (#198).
 export type Phase = 'playing' | 'won' | 'complete'
 
 export interface TiltGame {
@@ -48,6 +39,17 @@ export interface TiltGame {
   /** Index into LEVELS. */
   level(): number
   levelName(): string
+  /** Index into CHAPTERS of the board in play. */
+  chapter(): number
+  /** What the board in play is drawn as. */
+  theme(): Theme
+  /** What the ball is on now: what its damping is (#198). */
+  surface(): Surface
+  /**
+   * The drifting specks over the bench, for `qa:motion`: how many there are,
+   * and a number that changes whenever any of them moves.
+   */
+  motes(): { count: number; sample: number }
   phase(): Phase
   /** Board lean, in radians, as the renderer currently has it. */
   tilt(): { x: number; z: number }
@@ -78,6 +80,11 @@ export interface TiltGame {
    * out by `framing.ts`'s own projection, and this is three's.
    */
   cornersOnScreen(): { x: number; y: number }[]
+  /**
+   * Where the middle of cell (col, row) is drawn, in normalised device
+   * coordinates: for a hole, the point the player looks down through (#198).
+   */
+  cellOnScreen(col: number, row: number): { x: number; y: number }
   dispose(): void
 }
 
@@ -86,9 +93,9 @@ export function createGame(parent: HTMLElement): TiltGame {
   // side, or a window resized, kept the framing of the shape it loaded in.
   // The first resize comes before a board exists, so it is let pass.
   let framed = false
-  const stage = createStage3D({ parent, background: COLOURS.background, onResize: () => framed && frameCamera() })
+  const stage = createStage3D({ parent, background: TERRAINS.workshop.background, onResize: () => framed && frameCamera() })
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(COLOURS.background)
+  scene.background = new THREE.Color(TERRAINS.workshop.background)
 
   stage.renderer.shadowMap.enabled = true
   stage.renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -122,29 +129,27 @@ export function createGame(parent: HTMLElement): TiltGame {
 
   const floorGeometry = new THREE.BoxGeometry(CELL, FLOOR_THICKNESS, CELL)
   const wallGeometry = new THREE.BoxGeometry(CELL, WALL_HEIGHT, CELL)
-  const materials = {
-    floor: new THREE.MeshLambertMaterial({ color: COLOURS.floor }),
-    floorAlt: new THREE.MeshLambertMaterial({ color: COLOURS.floorAlt }),
-    wall: new THREE.MeshLambertMaterial({ color: COLOURS.wall }),
-    goal: new THREE.MeshLambertMaterial({ color: COLOURS.goal, emissive: COLOURS.goal, emissiveIntensity: 0.5 }),
-  }
+  /** A wall's cap, a unit square scaled to each wall's inset. */
+  const CAP_HEIGHT = 0.06
+  const capGeometry = new THREE.BoxGeometry(1, CAP_HEIGHT, 1)
+  const cellArt = createCellArt(stage.renderer.capabilities.getMaxAnisotropy())
+  const goalMaterial = new THREE.MeshLambertMaterial({ color: GOAL, emissive: GOAL, emissiveIntensity: 0.5 })
 
   const ballMesh = new THREE.Mesh(
     new THREE.SphereGeometry(BALL_RADIUS, 24, 16),
-    new THREE.MeshLambertMaterial({ color: COLOURS.ball, emissive: COLOURS.ball, emissiveIntensity: 0.12 }),
+    new THREE.MeshLambertMaterial({ color: BALL, emissive: BALL, emissiveIntensity: 0.12 }),
   )
   ballMesh.castShadow = true
   board.add(ballMesh)
 
+  let run: Run
   let sim: Sim
   let grid: string[]
   let levelIndex = 0
+  let theme: Theme = 'workshop'
   let phase: Phase = 'playing'
-  let tiltX = 0
-  let tiltZ = 0
   let wantX = 0
   let wantZ = 0
-  let restFor = 0
   let dropCount = 0
   const listeners: (() => void)[] = []
   const notify = () => listeners.forEach((fn) => fn())
@@ -159,20 +164,26 @@ export function createGame(parent: HTMLElement): TiltGame {
 
   function buildBoard() {
     clearBoard()
+    const materials = cellArt.materials(theme)
+    const isWall = (col: number, row: number) => grid[row]?.[col] === '#'
     for (let row = 0; row < grid.length; row++) {
       for (let col = 0; col < grid[row].length; col++) {
         const cell = grid[row][col] as Cell
         if (cell === 'o') continue // a hole is the absence of floor
         const { x, z } = cellCentre(col, row, grid)
 
-        // A checker on the floor. Without it a large board is one flat slab and
-        // there is no way to judge how far the ball has travelled or how fast.
-        const isGoal = cell === 'G'
-        const material = isGoal
-          ? materials.goal
-          : (col + row) % 2 === 0
-            ? materials.floor
-            : materials.floorAlt
+        // A checker on every surface. Without it a large board is one flat
+        // slab and there is no way to judge how far the ball has travelled or
+        // how fast.
+        const even = (col + row) % 2 === 0
+        const material =
+          cell === 'G'
+            ? goalMaterial
+            : cell === 'i'
+              ? even ? materials.ice : materials.iceAlt
+              : cell === 's'
+                ? even ? materials.snow : materials.snowAlt
+                : even ? materials.floor : materials.floorAlt
         const floor = new THREE.Mesh(floorGeometry, material)
         floor.position.set(x, -FLOOR_THICKNESS / 2, z)
         floor.receiveShadow = true
@@ -186,6 +197,30 @@ export function createGame(parent: HTMLElement): TiltGame {
           wall.receiveShadow = true
           board.add(wall)
           built.push(wall)
+
+          // The cap runs on along a line of walls and stands in from any side
+          // that faces open floor, so the wall's own colour rims it there:
+          // `terrain.ts` says why.
+          if (materials.cap) {
+            const west = isWall(col - 1, row) ? 0 : CAP_INSET
+            const east = isWall(col + 1, row) ? 0 : CAP_INSET
+            const north = isWall(col, row - 1) ? 0 : CAP_INSET
+            const south = isWall(col, row + 1) ? 0 : CAP_INSET
+            const cap = new THREE.Mesh(capGeometry, materials.cap)
+            // A quarter-turn chosen by the cell, so a run of walls does not
+            // repeat one picture. The scale is set in the cap's own frame,
+            // before the turn, so an odd turn swaps the two lengths.
+            const turn = (col * 7 + row * 13) % 4
+            const across = (1 - west - east) * CELL
+            const along = (1 - north - south) * CELL
+            cap.rotation.y = (turn * Math.PI) / 2
+            if (turn % 2) cap.scale.set(along, 1, across)
+            else cap.scale.set(across, 1, along)
+            cap.position.set(x + ((west - east) / 2) * CELL, WALL_HEIGHT + CAP_HEIGHT / 2, z + ((north - south) / 2) * CELL)
+            cap.receiveShadow = true
+            board.add(cap)
+            built.push(cap)
+          }
         }
       }
     }
@@ -217,15 +252,17 @@ export function createGame(parent: HTMLElement): TiltGame {
   function load(index: number) {
     levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index))
     grid = LEVELS[levelIndex].grid
-    sim = createSim(grid)
+    theme = CHAPTERS[chapterOf(levelIndex)].theme
+    const terrain = TERRAINS[theme]
+    ;(scene.background as THREE.Color).setHex(terrain.background)
+    key.color.setHex(terrain.light)
+    run = createRun(grid)
+    sim = run.sim
     buildBoard()
-    scenery.rebuild(grid[0].length, grid.length, levelIndex, LEVELS[levelIndex].name)
+    scenery.rebuild(grid[0].length, grid.length, levelIndex, LEVELS[levelIndex].name, theme)
     frameCamera()
-    tiltX = 0
-    tiltZ = 0
     wantX = 0
     wantZ = 0
-    restFor = 0
     dropCount = 0
     phase = 'playing'
     notify()
@@ -245,46 +282,26 @@ export function createGame(parent: HTMLElement): TiltGame {
     last = now
 
     if (phase === 'playing') {
-      // Ease toward the requested lean rather than snapping. Instant tilt makes
-      // the ball jerk, and a player cannot feel their way to a small correction
-      // if every press is a full deflection.
-      const rate = wantX === 0 && wantZ === 0 ? TILT_RETURN : TILT_RATE
-      tiltX += (wantX * MAX_TILT - tiltX) * Math.min(1, dt * rate)
-      tiltZ += (wantZ * MAX_TILT - tiltZ) * Math.min(1, dt * rate)
-
-      sim.setTilt(tiltX, tiltZ)
-      sim.step(dt)
-
-      if (sim.fallen()) {
+      // The lean, the step and the judging are `createRun`'s, so the solver in
+      // `tilt_test.ts` plays by the same rules.
+      const outcome = run.frame(dt, wantX, wantZ)
+      if (outcome === 'fell') {
         dropCount++
-        sim.reset()
-        tiltX = 0
-        tiltZ = 0
         notify()
-      } else {
-        // The goal wants the ball *at rest* on it, not merely over it: a
-        // trigger would clear the level for a ball about to roll off the far
-        // side, which is the difference between arriving and passing through.
-        const over = cellAt(sim.ball.position.x, sim.ball.position.z, grid)
-        const speed = sim.ball.velocity.length()
-        if (over === 'G' && speed < REST_SPEED) {
-          restFor += dt
-          if (restFor >= REST_TIME) {
-            phase = levelIndex >= LEVELS.length - 1 ? 'complete' : 'won'
-            board.updateMatrixWorld()
-            const winPos = new THREE.Vector3(
-              sim.ball.position.x,
-              sim.ball.position.y,
-              sim.ball.position.z,
-            ).applyMatrix4(board.matrixWorld)
-            scenery.burstWin(winPos.x, winPos.y, winPos.z)
-            notify()
-          }
-        } else {
-          restFor = 0
-        }
+      } else if (outcome === 'rested') {
+        phase = levelIndex >= LEVELS.length - 1 ? 'complete' : 'won'
+        board.updateMatrixWorld()
+        const winPos = new THREE.Vector3(
+          sim.ball.position.x,
+          sim.ball.position.y,
+          sim.ball.position.z,
+        ).applyMatrix4(board.matrixWorld)
+        scenery.burstWin(winPos.x, winPos.y, winPos.z)
+        notify()
       }
     }
+    const tiltX = run.tilt.x
+    const tiltZ = run.tilt.z
 
     ballMesh.position.set(sim.ball.position.x, sim.ball.position.y, sim.ball.position.z)
     ballMesh.quaternion.set(
@@ -309,8 +326,14 @@ export function createGame(parent: HTMLElement): TiltGame {
     stage,
     level: () => levelIndex,
     levelName: () => LEVELS[levelIndex].name,
+    chapter: () => chapterOf(levelIndex),
+    theme: () => theme,
+    surface() {
+      return surfaceOf(cellAt(sim.ball.position.x, sim.ball.position.z, grid))
+    },
+    motes: () => scenery.motes(),
     phase: () => phase,
-    tilt: () => ({ x: tiltX, z: tiltZ }),
+    tilt: () => ({ x: run.tilt.x, z: run.tilt.z }),
     ball: () => ({ x: sim.ball.position.x, y: sim.ball.position.y, z: sim.ball.position.z }),
     ballSpeed: () => sim.ball.velocity.length(),
     velocity: () => ({ x: sim.ball.velocity.x, z: sim.ball.velocity.z }),
@@ -338,15 +361,21 @@ export function createGame(parent: HTMLElement): TiltGame {
         return { x: v.x, y: v.y }
       })
     },
+    cellOnScreen(col, row) {
+      camera.updateMatrixWorld()
+      board.updateMatrixWorld()
+      const { x, z } = cellCentre(col, row, grid)
+      const v = new THREE.Vector3(x, 0, z).applyMatrix4(board.matrixWorld).project(camera)
+      return { x: v.x, y: v.y }
+    },
     dispose() {
       running = false
       scenery.dispose()
       floorGeometry.dispose()
       wallGeometry.dispose()
-      materials.floor.dispose()
-      materials.floorAlt.dispose()
-      materials.wall.dispose()
-      materials.goal.dispose()
+      capGeometry.dispose()
+      cellArt.dispose()
+      goalMaterial.dispose()
       ballMesh.geometry.dispose()
       ;(ballMesh.material as THREE.Material).dispose()
       stage.dispose()

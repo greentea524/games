@@ -503,6 +503,36 @@ const GAMES = [
       }
     },
   },
+  {
+    // #198. Snow drifts down over the Alpine bench, and dust across the
+    // Desert's. Decoration, so it holds still under the preference: the
+    // specks are there, which is the denominator, and none of them moves.
+    game: 'tilt-maze',
+    what: 'snow drifts over the Alpine bench',
+    async measure({ page }) {
+      await page.waitForSelector('#stage canvas')
+      await page.waitForTimeout(1200)
+      await page.evaluate(() => window.__game.goTo(8))
+      const out = await page.evaluate(async () => {
+        const g = window.__game
+        let changes = 0
+        let last = g.motes().sample
+        const t0 = performance.now()
+        while (performance.now() - t0 < 900) {
+          await new Promise((r) => requestAnimationFrame(r))
+          const now = g.motes().sample
+          if (now !== last) changes++
+          last = now
+        }
+        return { changes, count: g.motes().count, theme: g.theme() }
+      })
+      return {
+        value: out.changes,
+        note: `${out.changes} frame(s) with snow moving, ${out.count} flakes on the ${out.theme} bench`,
+        busy: out.count,
+      }
+    },
+  },
 ]
 
 const server = await startDevServer({ port: process.env.QA_PORT ?? '5178' })

@@ -153,7 +153,7 @@ const GAME_SECTIONS: GameSection[] = [
         image: thumbTiltMaze,
         href: `${import.meta.env.BASE_URL}tilt-maze/`,
         description:
-          "Lean the whole board and roll a marble to the goal, past holes that will happily swallow it. Eight boards, drag or arrow keys.",
+          "Lean the whole board and roll a marble to the goal, past holes that will happily swallow it. Sixteen boards in three chapters, with ice that will not let go and snow that will not let you hurry. Drag or arrow keys.",
       },
       {
         title: "Deck Runner",

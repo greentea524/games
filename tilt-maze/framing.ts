@@ -13,7 +13,7 @@
 // away. It is a search over the projection rather than a formula, because the
 // view looks down at an angle and a tilted box's corners do not reduce to one.
 //
-// No three.js here, so `framing_test.ts` can hold all eight boards to it at
+// No three.js here, so `framing_test.ts` can hold every board to it at
 // any screen shape. The projection is written out, not borrowed: a check that
 // shared three's maths with the game could not catch the game misusing it.
 

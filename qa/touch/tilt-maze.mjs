@@ -77,6 +77,153 @@ function dragRadius(page) {
   })
 }
 
+/**
+ * Plays board `index` to its end through the game's own `steer()`, the same
+ * careful controller `tilt-maze/levels_test.ts` plays every board with
+ * headless (#198). Here it plays the real page, for what only the page has:
+ * the panels the HUD puts up when a board is won.
+ *
+ * Steering past the drag is deliberate. The drag is checked above; holding a
+ * thumb to a route for twenty seconds through CDP round trips would test the
+ * round trips.
+ */
+function playBoard(page, index, limitMs = 120000) {
+  return page.evaluate(
+    async ({ index, limitMs }) => {
+      const g = window.__game
+      const { LEVELS, findCell } = await import('/games/tilt-maze/levels.ts')
+      const { cellCentre, GRAVITY, MAX_TILT, TILT_RATE } = await import('/games/tilt-maze/physics.ts')
+      g.goTo(index)
+      const grid = LEVELS[index].grid
+      const start = findCell(grid, 'S')
+      const goal = findCell(grid, 'G')
+      const open = (c, r) => grid[r]?.[c] !== undefined && grid[r][c] !== '#' && grid[r][c] !== 'o'
+      const steps = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+      const dist = new Map([[`${goal.col},${goal.row}`, 0]])
+      const queue = [goal]
+      while (queue.length) {
+        const { col, row } = queue.shift()
+        const d = dist.get(`${col},${row}`)
+        for (const [dc, dr] of steps) {
+          const c = col + dc
+          const r = row + dr
+          if (!open(c, r) || dist.has(`${c},${r}`)) continue
+          dist.set(`${c},${r}`, d + 1)
+          queue.push({ col: c, row: r })
+        }
+      }
+      const cells = [start]
+      for (let cur = start; dist.get(`${cur.col},${cur.row}`) > 0; ) {
+        const d = dist.get(`${cur.col},${cur.row}`)
+        const [dc, dr] = steps.find(([dc, dr]) => dist.get(`${cur.col + dc},${cur.row + dr}`) === d - 1)
+        cur = { col: cur.col + dc, row: cur.row + dr }
+        cells.push(cur)
+      }
+      const pts = cells.map((c) => cellCentre(c.col, c.row, grid))
+      const seg = pts.slice(1).map((b, i) => ({ a: pts[i], b, len: Math.hypot(b.x - pts[i].x, b.z - pts[i].z) }))
+      const along = [0]
+      for (const sg of seg) along.push(along[along.length - 1] + sg.len)
+      const total = along[along.length - 1]
+      const turns = pts
+        .slice(1, -1)
+        .map((_, k) => k + 1)
+        .filter((i) => pts[i].x - pts[i - 1].x !== pts[i + 1].x - pts[i].x || pts[i].z - pts[i - 1].z !== pts[i + 1].z - pts[i].z)
+        .map((i) => along[i])
+      const at = (d) => {
+        d = Math.max(0, Math.min(total, d))
+        let i = 0
+        while (i < seg.length - 1 && along[i + 1] < d) i++
+        const u = (d - along[i]) / seg[i].len
+        return { x: seg[i].a.x + (seg[i].b.x - seg[i].a.x) * u, z: seg[i].a.z + (seg[i].b.z - seg[i].a.z) * u }
+      }
+      const accel = (GRAVITY * Math.sin(MAX_TILT) * 5) / 7
+      const lead = 1 / (TILT_RATE * 0.08)
+      const clamp = (n) => Math.max(-1, Math.min(1, n))
+      let segment = 0
+      let drops = 0
+      const t0 = performance.now()
+      while (performance.now() - t0 < limitMs) {
+        await new Promise((r) => requestAnimationFrame(r))
+        if (g.phase() !== 'playing') {
+          g.steer(0, 0)
+          return { won: true, phase: g.phase(), drops: g.drops(), seconds: (performance.now() - t0) / 1000 }
+        }
+        if (g.drops() !== drops) {
+          drops = g.drops()
+          segment = 0
+        }
+        const p = g.ball()
+        const v = g.velocity()
+        const tilt = g.tilt()
+        let best = Infinity
+        let s = along[segment]
+        for (let i = Math.max(0, segment - 2); i < Math.min(seg.length, segment + 4); i++) {
+          const { a, b, len } = seg[i]
+          const u = Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.z - a.z) * (b.z - a.z)) / (len * len)))
+          const d = Math.hypot(p.x - (a.x + (b.x - a.x) * u), p.z - (a.z + (b.z - a.z) * u))
+          if (d < best) {
+            best = d
+            s = along[i] + u * len
+            segment = i
+          }
+        }
+        const near = at(s)
+        const ahead = at(s + 0.45)
+        const left = total - s
+        let target = Math.min(2.2, Math.sqrt(3 * left))
+        const turn = turns.find((d) => d > s + 0.05)
+        if (turn !== undefined) target = Math.min(target, Math.sqrt(0.36 + 3 * (turn - s)))
+        const dl = Math.hypot(ahead.x - near.x, ahead.z - near.z) || 1
+        const want =
+          left < 0.05
+            ? { x: (near.x - p.x) * 2, z: (near.z - p.z) * 2 }
+            : {
+                x: ((ahead.x - near.x) / dl) * target + (near.x - p.x) * 2.5,
+                z: ((ahead.z - near.z) / dl) * target + (near.z - p.z) * 2.5,
+              }
+        const lx = clamp((3 * (want.x - v.x)) / accel) * MAX_TILT
+        const lz = clamp((3 * (want.z - v.z)) / accel) * MAX_TILT
+        g.steer(clamp((tilt.x + (lx - tilt.x) * lead) / MAX_TILT), clamp((tilt.z + (lz - tilt.z) * lead) / MAX_TILT))
+      }
+      g.steer(0, 0)
+      return { won: false, phase: g.phase(), drops: g.drops(), seconds: limitMs / 1000 }
+    },
+    { index, limitMs },
+  )
+}
+
+/**
+ * How bright the frame is where cell (col, row) is drawn: the mean of a 5x5
+ * patch, 0 to 255. Two frames on, so the board has been drawn as loaded.
+ */
+function brightnessAt(page, col, row) {
+  return page.evaluate(
+    ({ col, row }) =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            const g = window.__game
+            const { data, width, height } = g.stage.readPixels()
+            const at = g.cellOnScreen(col, row)
+            const px = Math.round(((at.x + 1) / 2) * width)
+            const py = Math.round(((at.y + 1) / 2) * height)
+            let sum = 0
+            let n = 0
+            for (let dy = -2; dy <= 2; dy++) {
+              for (let dx = -2; dx <= 2; dx++) {
+                const i = ((py + dy) * width + (px + dx)) * 4
+                sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+                n++
+              }
+            }
+            resolve(sum / n)
+          }),
+        ),
+      ),
+    { col, row },
+  )
+}
+
 async function run() {
   console.log('\n### tilt-maze ###\n')
   const t = await launchTouch(gameUrl('tilt-maze'))
@@ -303,6 +450,114 @@ async function run() {
     }),
   )
 
+  // ------------------------------------------------------- chapters (#198)
+
+  const boards = await page.evaluate(async () => {
+    const { LEVELS, CHAPTERS, chapterOf } = await import('/games/tilt-maze/levels.ts')
+    return LEVELS.map((l, i) => ({ name: l.name, grid: l.grid, theme: CHAPTERS[chapterOf(i)].theme }))
+  })
+  check('there are sixteen boards', boards.length === 16, `${boards.length}`)
+
+  // Every board is drawn as its chapter, with snow over the Alpine bench and
+  // dust over the Desert's, and nothing over the Workshop's.
+  const drawn = []
+  for (let i = 0; i < boards.length; i++) {
+    drawn.push(await page.evaluate((i) => {
+      window.__game.goTo(i)
+      return { theme: window.__game.theme(), motes: window.__game.motes().count }
+    }, i))
+  }
+  const misdrawn = boards.filter((b, i) => drawn[i].theme !== b.theme || (b.theme === 'workshop') !== (drawn[i].motes === 0))
+  check('each board is drawn as its chapter, motes and all', misdrawn.length === 0, misdrawn.map((b) => b.name).join(', ') || 'Workshop 1-8, Alpine 9-12, Desert 13-16')
+
+  // A hole reads as a hole: the farthest one on each board, looked down into
+  // through the real camera, is dark, and the floor beside it is not. The far
+  // rows are where it failed: the view through them runs past the well's
+  // floor onto the housing's inside, and a pale birch housing showed there.
+  const holes = []
+  for (let i = 0; i < boards.length; i++) {
+    const grid = boards[i].grid
+    const row = grid.findIndex((r) => r.includes('o'))
+    if (row < 0) continue
+    const col = grid[row].indexOf('o')
+    const beside = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+      .map(([dc, dr]) => [col + dc, row + dr])
+      .find(([c, r]) => '.SGis'.includes(grid[r]?.[c] ?? '#'))
+    await page.evaluate((i) => window.__game.goTo(i), i)
+    const hole = await brightnessAt(page, col, row)
+    const floor = beside ? await brightnessAt(page, beside[0], beside[1]) : null
+    holes.push({ name: boards[i].name, hole, floor })
+  }
+  const lit = holes.filter((h) => h.hole > 40 || (h.floor !== null && h.floor < h.hole + 40))
+  check(
+    'the farthest hole on every board reads as a hole, against the floor beside it',
+    lit.length === 0,
+    lit.map((h) => `${h.name} ${h.hole.toFixed(0)} by ${h.floor?.toFixed(0)}`).join(', ') ||
+      `${holes.length} boards, holes at most ${Math.max(...holes.map((h) => h.hole)).toFixed(0)} of 255`,
+  )
+
+  // The ice is ice in the page, not only in the sim: Black Ice's marble,
+  // leaned right off its start, is on ice and says so.
+  await page.evaluate(() => window.__game.goTo(8))
+  const onIce = await page.evaluate(async () => {
+    const g = window.__game
+    const seen = new Set([g.surface()])
+    g.steer(1, 0)
+    const t0 = performance.now()
+    while (performance.now() - t0 < 2500 && !seen.has('ice')) {
+      await new Promise((r) => requestAnimationFrame(r))
+      seen.add(g.surface())
+    }
+    g.steer(0, 0)
+    return [...seen]
+  })
+  check('a marble rolled off Black Ice\'s start is on ice', onIce.includes('floor') && onIce.includes('ice'), onIce.join(' -> '))
+
+  // A chapter's first board says what its surfaces do.
+  const intro = await page.evaluate(() => {
+    const h = document.querySelector('.tm-hint')
+    return { hidden: h.hidden, text: h.textContent }
+  })
+  check('and its hint says what ice and snow do', !intro.hidden && /ice/i.test(intro.text) && /snow/i.test(intro.text), intro.text)
+  await page.evaluate(() => window.__game.goTo(9))
+  check('the next board has no hint', await page.evaluate(() => document.querySelector('.tm-hint').hidden))
+
+  // Played to the end of the Workshop, the panel says where the next board is.
+  const needle = await playBoard(page, 7)
+  const boundary = await page.evaluate(() => document.querySelector('.tm-panel .tm-btn-primary').textContent)
+  check(
+    'winning the last Workshop board offers the Alpine chapter',
+    needle.won && needle.phase === 'won' && /Alpine/.test(boundary),
+    `${needle.won ? `won in ${needle.seconds.toFixed(1)} s` : 'not won'}, button "${boundary}"`,
+  )
+  await page.evaluate(() => document.querySelector('.tm-panel .tm-btn-primary').click())
+  check('and it goes there', (await state(page)).name === 'Black Ice', (await state(page)).name)
+
+  // Played to the end of the last board, every chapter can be played again.
+  const last = await playBoard(page, 15)
+  const finale = await page.evaluate(() => [...document.querySelectorAll('.tm-chapters .tm-btn')].map((b) => ({ text: b.textContent, shown: b.offsetParent !== null })))
+  check(
+    'winning the last board finishes the game and offers each chapter again',
+    last.won && last.phase === 'complete' && finale.length === 3 && finale.every((b) => b.shown),
+    `${last.won ? `won in ${last.seconds.toFixed(1)} s` : 'not won'}; ${finale.map((b) => b.text).join(', ')}`,
+  )
+  await page.evaluate(() => [...document.querySelectorAll('.tm-chapters .tm-btn')].find((b) => b.textContent === 'Desert').click())
+  const replay = await state(page)
+  check('and a chapter button starts that chapter', replay.name === 'Dune' && replay.phase === 'playing', replay.name)
+  check(
+    'the chapter buttons are gone again in play',
+    await page.evaluate(() => document.querySelector('.tm-chapters').offsetParent === null),
+  )
+
+  // A save from before the campaign grew: the player who finished the eighth
+  // board resumes on the ninth.
+  await page.evaluate(() => localStorage.setItem('tilt_maze_save', JSON.stringify({ v: 1, d: { reached: 7, completed: true } })))
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(1200)
+  const resumed = await state(page)
+  check('a save that finished the old eight boards resumes on the ninth', resumed.name === 'Black Ice', resumed.name)
+
   // ------------------------------------------------------------ framing (#186)
   //
   // Every board's every reachable corner, through the real camera's
@@ -311,7 +566,8 @@ async function run() {
   // upright phone, and never reframed.
   const framing = async () => {
     const out = []
-    for (let i = 0; i < 8; i++) {
+    const count = await page.evaluate(async () => (await import('/games/tilt-maze/levels.ts')).LEVELS.length)
+    for (let i = 0; i < count; i++) {
       out.push(await page.evaluate((i) => {
         const g = window.__game
         g.goTo(i)

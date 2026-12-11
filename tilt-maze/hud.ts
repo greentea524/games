@@ -5,7 +5,7 @@
 // with, text is crisp at any size, a button is a real button, and a screen
 // reader can find both. The GameBoy games have to paint their HUD into the
 // render target; this one does not.
-import { LEVELS } from './levels'
+import { CHAPTERS, LEVELS, chapterOf } from './levels'
 import type { TiltGame } from './game'
 
 export interface Hud {
@@ -39,11 +39,9 @@ export function createHud(game: TiltGame, onNext: () => void): Hud {
   status.append(levelLabel, dropLabel, restart)
   overlay.append(status)
 
-  const hint = el(
-    'p',
-    'tm-hint',
-    'Drag to tilt the board — or use the arrow keys. Bring the marble to rest on the green tile.',
-  )
+  const FIRST_HINT =
+    'Drag to tilt the board — or use the arrow keys. Bring the marble to rest on the green tile.'
+  const hint = el('p', 'tm-hint', FIRST_HINT)
   overlay.append(hint)
 
   const panel = el('div', 'tm-panel')
@@ -51,7 +49,15 @@ export function createHud(game: TiltGame, onNext: () => void): Hud {
   const panelBody = el('p', 'tm-panel-body')
   const panelBtn = el('button', 'tm-btn tm-btn-primary')
   panelBtn.type = 'button'
-  panel.append(panelTitle, panelBody, panelBtn)
+  // Once every board is done, any chapter can be played again from its start.
+  const chapters = el('div', 'tm-chapters')
+  for (const chapter of CHAPTERS) {
+    const btn = el('button', 'tm-btn', chapter.name)
+    btn.type = 'button'
+    btn.addEventListener('click', () => game.goTo(chapter.start))
+    chapters.append(btn)
+  }
+  panel.append(panelTitle, panelBody, panelBtn, chapters)
   overlay.append(panel)
 
   function refresh() {
@@ -60,8 +66,13 @@ export function createHud(game: TiltGame, onNext: () => void): Hud {
     const drops = game.drops()
     dropLabel.textContent = drops ? `${drops} drop${drops === 1 ? '' : 's'}` : ''
     // The hint earns its place on the first level and stops earning it after,
-    // so it goes rather than lingering as furniture.
-    hint.hidden = level > 0
+    // so it goes rather than lingering as furniture. A chapter that brings a
+    // new surface says what it does on its first board, and only there.
+    const chapter = CHAPTERS[chapterOf(level)]
+    if (level === 0) hint.textContent = FIRST_HINT
+    else if (level === chapter.start && chapter.intro) hint.textContent = `${chapter.name}. ${chapter.intro}`
+    hint.hidden = !(level === 0 || (level === chapter.start && chapter.intro))
+    chapters.hidden = true
 
     const phase = game.phase()
     panel.hidden = phase === 'playing'
@@ -70,13 +81,17 @@ export function createHud(game: TiltGame, onNext: () => void): Hud {
       panelBody.textContent = drops
         ? `${LEVELS[level].name} — ${drops} drop${drops === 1 ? '' : 's'}`
         : `${LEVELS[level].name} — clean run`
-      panelBtn.textContent = 'Next level'
+      // Crossing into a new chapter is said, since the board is about to
+      // change under the player.
+      const next = CHAPTERS[chapterOf(level + 1)]
+      panelBtn.textContent = next.start === level + 1 ? `On to the ${next.name}` : 'Next level'
       panelBtn.onclick = onNext
     } else if (phase === 'complete') {
       panelTitle.textContent = 'All clear'
       panelBody.textContent = `Every one of the ${LEVELS.length} boards, done.`
       panelBtn.textContent = 'Play again'
       panelBtn.onclick = () => game.goTo(0)
+      chapters.hidden = false
     }
   }
 

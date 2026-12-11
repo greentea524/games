@@ -75,6 +75,39 @@ const LINEAR_DAMPING = 0.3
 const ANGULAR_DAMPING = 0.35
 
 /**
+ * What the ball is rolling on (#198), by cell.
+ *
+ * Damping is cannon's per-body `linearDamping`, a fraction of speed lost per
+ * second, so it is set on the ball after every step from the cell its centre
+ * is over. Ice also has no friction, so the ball slides on it instead of
+ * rolling: a sliding ball takes all of `g sin(tilt)` where a rolling one takes
+ * 5/7 of it, which is what makes ice feel quick as well as slippery.
+ */
+export const SURFACES = {
+  floor: { damping: LINEAR_DAMPING, friction: 0.1 },
+  /**
+   * Nearly nothing: let go at 4 units a second, a marble on ice is still
+   * going after 30 units, where the floor stops it in 5.
+   */
+  ice: { damping: 0.04, friction: 0 },
+  /**
+   * A braking zone: let go at 4 units a second, a marble on snow stops in
+   * about 2 cells, and held at full tilt it crawls at about half the
+   * floor's speed.
+   */
+  snow: { damping: 0.75, friction: 0.1 },
+} as const
+
+export type Surface = keyof typeof SURFACES
+
+/** The surface of a cell, or of the floor around a hole. */
+export function surfaceOf(cell: Cell | null): Surface {
+  if (cell === 'i') return 'ice'
+  if (cell === 's') return 'snow'
+  return 'floor'
+}
+
+/**
  * The fastest the ball can go under its own steam, in world units per second.
  *
  * Derived, because the tunnelling argument depends on it and a guessed number
@@ -89,6 +122,23 @@ const ANGULAR_DAMPING = 0.35
 export function terminalSpeed(): number {
   return (GRAVITY * Math.sin(MAX_TILT)) / LINEAR_DAMPING
 }
+
+/**
+ * The fastest the ball is ever allowed to go (#198).
+ *
+ * Ice broke the argument above. At its damping the same balance comes out
+ * near 170 units a second, past the speed a wall is known to stop, so a ball
+ * circling a sheet of ice could in principle be thrown through one. Rather
+ * than re-derive the timestep from the iciest surface, the ball's speed is
+ * held to the floor's terminal speed after every step. "The game cannot
+ * exceed terminal" stops being a derivation and becomes a rule, and the
+ * timestep's three-fold margin over it is unchanged.
+ *
+ * On the floor the cap is never met: damping holds the ball under it. On ice
+ * it takes about 40 units of unbroken acceleration to reach, and the longest
+ * straight run of ice on any board is 9.
+ */
+export const MAX_SPEED = terminalSpeed()
 
 /**
  * Fixed physics timestep, and the most substeps one frame may spend catching
@@ -162,6 +212,12 @@ export interface SimOptions {
   /** Overridable so `tilt_test.ts` can degrade them and watch a wall fail. */
   fixedStep?: number
   maxSubsteps?: number
+  /**
+   * Overridable for the same reason. The tunnelling checks fire the ball well
+   * past `MAX_SPEED` with the cap off, since a capped ball would never reach
+   * the speed they mean to test; the cap is checked on its own.
+   */
+  speedCap?: number
 }
 
 /**
@@ -172,7 +228,7 @@ export interface SimOptions {
  * leans.
  */
 export function createSim(grid: string[], options: SimOptions = {}): Sim {
-  const { fixedStep = FIXED_STEP, maxSubsteps = MAX_SUBSTEPS } = options
+  const { fixedStep = FIXED_STEP, maxSubsteps = MAX_SUBSTEPS, speedCap = MAX_SPEED } = options
 
   const world = new World({ gravity: new Vec3(0, -GRAVITY, 0) })
   // A little above the default. One sphere on static boxes is a cheap solve,
@@ -187,15 +243,21 @@ export function createSim(grid: string[], options: SimOptions = {}): Sim {
 
   const ballMaterial = new Material('ball')
   const boardMaterial = new Material('board')
-  world.addContactMaterial(
-    new ContactMaterial(ballMaterial, boardMaterial, {
-      // A marble on a wooden board, not a rubber ball. Restitution much above
-      // this makes a ball that has rolled into a wall rattle back across the
-      // level, which reads as the game fighting the player.
-      friction: 0.1,
-      restitution: 0.12,
-    }),
-  )
+  const surfaceMaterials = {} as Record<Surface, Material>
+  for (const surface of Object.keys(SURFACES) as Surface[]) {
+    // The floor is the board's own material, shared with the walls, as it was.
+    const material = surface === 'floor' ? boardMaterial : new Material(surface)
+    surfaceMaterials[surface] = material
+    world.addContactMaterial(
+      new ContactMaterial(ballMaterial, material, {
+        // A marble on a wooden board, not a rubber ball. Restitution much
+        // above this makes a ball that has rolled into a wall rattle back
+        // across the level, which reads as the game fighting the player.
+        friction: SURFACES[surface].friction,
+        restitution: 0.12,
+      }),
+    )
+  }
 
   const half = CELL / 2
   for (let row = 0; row < grid.length; row++) {
@@ -210,7 +272,7 @@ export function createSim(grid: string[], options: SimOptions = {}): Sim {
         world.addBody(
           new Body({
             mass: 0,
-            material: boardMaterial,
+            material: surfaceMaterials[surfaceOf(cell)],
             shape: new Box(new Vec3(half, FLOOR_THICKNESS / 2, half)),
             position: new Vec3(x, -FLOOR_THICKNESS / 2, z),
           }),
@@ -239,6 +301,17 @@ export function createSim(grid: string[], options: SimOptions = {}): Sim {
   })
   world.addBody(ball)
 
+  // After every fixed step, not every frame: a frame is several steps, and a
+  // ball crossing from ice to snow within one must start dragging at once.
+  // cannon applies damping before its `preStep` event, so a value set here is
+  // the one the next step uses.
+  world.addEventListener('postStep', () => {
+    const over = cellAt(ball.position.x, ball.position.z, grid)
+    ball.linearDamping = SURFACES[surfaceOf(over)].damping
+    const speed = ball.velocity.length()
+    if (speed > speedCap) ball.velocity.scale(speedCap / speed, ball.velocity)
+  })
+
   const start = findCell(grid, 'S')
   const startAt = start ? cellCentre(start.col, start.row, grid) : { x: 0, z: 0 }
 
@@ -261,6 +334,7 @@ export function createSim(grid: string[], options: SimOptions = {}): Sim {
     },
     reset() {
       ball.position.set(startAt.x, BALL_RADIUS + 0.02, startAt.z)
+      ball.linearDamping = SURFACES.floor.damping
       ball.velocity.setZero()
       ball.angularVelocity.setZero()
       ball.force.setZero()
@@ -272,4 +346,73 @@ export function createSim(grid: string[], options: SimOptions = {}): Sim {
 
   sim.reset()
   return sim
+}
+
+/** What one frame of play came to. */
+export type Outcome = 'rolling' | 'fell' | 'rested'
+
+/**
+ * A board being played: the lean as the player eases it, the simulation, and
+ * the two things that end an attempt (#198).
+ *
+ * This was the game's frame loop. It lives here so `tilt_test.ts` can play a
+ * board headless under exactly the rules the game plays it by: the same
+ * easing of the lean, the same drop, the same rest on the goal. A solver
+ * driving a copy of the loop could pass a board the game itself would not.
+ */
+export interface Run {
+  readonly sim: Sim
+  /** The board's lean now, in radians. */
+  readonly tilt: { readonly x: number; readonly z: number }
+  /**
+   * One frame of `dt` seconds with the player asking for a lean of
+   * (`wantX`, `wantZ`), each -1 to 1. A fall puts the ball back at the start.
+   */
+  frame(dt: number, wantX: number, wantZ: number): Outcome
+  reset(): void
+}
+
+export function createRun(grid: string[], options: SimOptions = {}): Run {
+  const sim = createSim(grid, options)
+  const tilt = { x: 0, z: 0 }
+  let restFor = 0
+
+  const reset = () => {
+    sim.reset()
+    tilt.x = 0
+    tilt.z = 0
+    restFor = 0
+  }
+
+  return {
+    sim,
+    tilt,
+    reset,
+    frame(dt, wantX, wantZ) {
+      // Ease toward the requested lean rather than snapping. Instant tilt makes
+      // the ball jerk, and a player cannot feel their way to a small correction
+      // if every press is a full deflection.
+      const rate = wantX === 0 && wantZ === 0 ? TILT_RETURN : TILT_RATE
+      tilt.x += (wantX * MAX_TILT - tilt.x) * Math.min(1, dt * rate)
+      tilt.z += (wantZ * MAX_TILT - tilt.z) * Math.min(1, dt * rate)
+      sim.setTilt(tilt.x, tilt.z)
+      sim.step(dt)
+
+      if (sim.fallen()) {
+        reset()
+        return 'fell'
+      }
+      // The goal wants the ball *at rest* on it, not merely over it: a
+      // trigger would clear the level for a ball about to roll off the far
+      // side, which is the difference between arriving and passing through.
+      const over = cellAt(sim.ball.position.x, sim.ball.position.z, grid)
+      if (over === 'G' && sim.ball.velocity.length() < REST_SPEED) {
+        restFor += dt
+        if (restFor >= REST_TIME) return 'rested'
+      } else {
+        restFor = 0
+      }
+      return 'rolling'
+    },
+  }
 }

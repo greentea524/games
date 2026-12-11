@@ -29,14 +29,18 @@ import {
   BALL_RADIUS,
   CELL,
   FIXED_STEP,
+  GRAVITY,
+  MAX_SPEED,
   MAX_TILT,
+  SURFACES,
   THINNEST_WALL,
   cellAt,
   createSim,
+  surfaceOf,
   terminalSpeed,
   type SimOptions,
 } from './physics'
-import { LEVELS, findCell } from './levels'
+import { LEVELS, findCell, type Cell } from './levels'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -51,15 +55,23 @@ const check = (name: string, pass: boolean, note?: string) => {
  * wall at a known place, with somewhere to end up if the ball gets through.
  */
 const CORRIDOR = ['#############', '#S.....#....#', '#############']
+/** The same corridor glazed: no friction, and next to no damping (#198). */
+const ICE_CORRIDOR = CORRIDOR.map((row) => row.replaceAll('.', 'i'))
 const CORRIDOR_WIDTH = CORRIDOR[1].length
 const WALL_COL = 7
 const WALL_X = (WALL_COL - (CORRIDOR_WIDTH - 1) / 2) * CELL
 /** Past this and the ball is unambiguously on the far side. */
 const PAST_WALL = WALL_X + CELL / 2 + BALL_RADIUS
 
-/** Fires the ball at the wall and says whether it got through. */
-function launch(speed: number, options: SimOptions = {}) {
-  const sim = createSim(CORRIDOR, options)
+/**
+ * Fires the ball at the wall and says whether it got through.
+ *
+ * With the speed cap off (#198). The cap would hold a ball fired at three
+ * times terminal to terminal on the first step, and the wall would hold for a
+ * reason that is not the timestep. The cap is checked on its own, below.
+ */
+function launch(speed: number, options: SimOptions = {}, corridor = CORRIDOR) {
+  const sim = createSim(corridor, { speedCap: Infinity, ...options })
   // Gravity off — see the note at the top. The ball flies level down the
   // corridor and the only question left is the one being asked.
   sim.world.gravity.set(0, 0, 0)
@@ -127,6 +139,141 @@ const terminal = terminalSpeed()
   )
 }
 
+// --- ice (#198) ----------------------------------------------------------
+//
+// Ice has no friction, so the ball slides and takes all of g sin(tilt) where a
+// rolling ball takes 5/7 of it, and it has next to no damping. Balanced the
+// way `terminalSpeed()` balances the floor, that is far past the speed a wall
+// is known to stop. So the ball is capped at the floor's terminal speed, and
+// the walls are checked on ice as well as on the floor.
+
+{
+  // cannon applies damping as v *= (1 - d)^dt, a decay rate of -ln(1 - d).
+  const slide = GRAVITY * Math.sin(MAX_TILT)
+  const iceBalance = slide / -Math.log(1 - SURFACES.ice.damping)
+  check(
+    "ice's own balance is past anything a wall is known to stop, so the cap is needed",
+    iceBalance > 3 * terminal,
+    `${iceBalance.toFixed(0)} u/s on ice against walls held to ${(3 * terminal).toFixed(0)}`,
+  )
+  check('and the cap is the floor\'s terminal speed', MAX_SPEED === terminal, `${MAX_SPEED.toFixed(1)} u/s`)
+
+  for (const multiple of [1, 2, 3]) {
+    const result = launch(terminal * multiple, {}, ICE_CORRIDOR)
+    check(
+      `on ice, a ball at ${multiple}x terminal speed does not pass through a wall`,
+      !result.escaped,
+      `${(terminal * multiple).toFixed(1)} u/s, reached x=${result.maxX.toFixed(2)}`,
+    )
+  }
+  const degraded = launch(terminal * 2, { fixedStep: 1 / 30, maxSubsteps: 1 }, ICE_CORRIDOR)
+  check('and on ice too, a coarse step lets it through', degraded.escaped, `reached x=${degraded.maxX.toFixed(2)}`)
+
+  // The cap at work: a hundred cells of ice, held at full lean.
+  const sheet = ['#'.repeat(102), '#S' + 'i'.repeat(99) + '#', '#'.repeat(102)]
+  const topSpeed = (options: SimOptions) => {
+    const sim = createSim(sheet, options)
+    let top = 0
+    sim.setTilt(MAX_TILT, 0)
+    for (let t = 0; t < 6; t += 1 / 60) {
+      sim.step(1 / 60)
+      top = Math.max(top, sim.ball.velocity.length())
+    }
+    return top
+  }
+  const capped = topSpeed({})
+  const uncapped = topSpeed({ speedCap: Infinity })
+  check(
+    'held at full lean down a long sheet of ice, the ball never passes the cap',
+    capped <= MAX_SPEED + 1e-6,
+    `top speed ${capped.toFixed(2)} u/s`,
+  )
+  check(
+    'control: without the cap, the same run does',
+    uncapped > MAX_SPEED * 1.2,
+    `top speed ${uncapped.toFixed(2)} u/s`,
+  )
+}
+
+// --- what each surface does (#198) ----------------------------------------
+//
+// Measured on a strip of one surface, against the same run on the floor:
+// a surface that was not wired up would measure the same as the floor, so
+// each comparison is its own control.
+
+{
+  const strip = (c: string) => ['#'.repeat(64), '#S' + c.repeat(61) + '#', '#'.repeat(64)]
+  /** How far a ball let go at 4 u/s travels before it is under 0.5 u/s. */
+  const coast = (grid: string[]) => {
+    const sim = createSim(grid)
+    for (let i = 0; i < 30; i++) sim.step(1 / 60) // settle onto the floor
+    const from = sim.ball.position.x
+    sim.ball.velocity.set(4, 0, 0)
+    for (let t = 0; t < 20 && sim.ball.velocity.length() > 0.5; t += 1 / 60) sim.step(1 / 60)
+    return sim.ball.position.x - from
+  }
+  /** The speed after three seconds at full lean, from rest. */
+  const lean = (grid: string[]) => {
+    const sim = createSim(grid)
+    for (let i = 0; i < 30; i++) sim.step(1 / 60)
+    sim.setTilt(MAX_TILT, 0)
+    for (let t = 0; t < 3; t += 1 / 60) sim.step(1 / 60)
+    return sim.ball.velocity.length()
+  }
+  const floor = { coast: coast(strip('.')), lean: lean(strip('.')) }
+  const ice = { coast: coast(strip('i')), lean: lean(strip('i')) }
+  const snow = { coast: coast(strip('s')), lean: lean(strip('s')) }
+  check(
+    'let go on ice, the ball runs on far past where the floor stops it',
+    ice.coast > floor.coast * 4,
+    `${ice.coast.toFixed(1)} units against ${floor.coast.toFixed(1)}`,
+  )
+  check(
+    'held at full lean, ice is quicker than the floor',
+    ice.lean > floor.lean * 1.5,
+    `${ice.lean.toFixed(1)} u/s after 3 s against ${floor.lean.toFixed(1)}`,
+  )
+  check(
+    'let go on snow, the ball stops within two and a half cells',
+    snow.coast < 2.5 * CELL && snow.coast < floor.coast / 2,
+    `${snow.coast.toFixed(1)} units against the floor's ${floor.coast.toFixed(1)}`,
+  )
+  check(
+    'held at full lean, snow is a crawl',
+    snow.lean < floor.lean * 0.6,
+    `${snow.lean.toFixed(1)} u/s after 3 s against ${floor.lean.toFixed(1)}`,
+  )
+
+  // The ticket's braking zone: a drift of three cells across an ice lane
+  // stops a ball sliding at 4 u/s. The damping is the cell's, set after every
+  // step, so it takes hold where the drift begins.
+  const across = (band: string) => {
+    const grid = ['#'.repeat(20), '#S.iiii' + band + 'iiiiiiiii#', '#'.repeat(20)]
+    const sim = createSim(grid)
+    for (let i = 0; i < 30; i++) sim.step(1 / 60)
+    sim.ball.velocity.set(4, 0, 0)
+    for (let t = 0; t < 6; t += 1 / 60) sim.step(1 / 60)
+    const bandEnd = 9.5 - (grid[1].length - 1) / 2
+    return { x: sim.ball.position.x, bandEnd }
+  }
+  const drift = across('sss')
+  const bare = across('iii')
+  check(
+    'a drift of three cells across an ice lane stops a sliding ball',
+    drift.x < drift.bandEnd,
+    `came to rest at x=${drift.x.toFixed(2)}, the drift ends at ${drift.bandEnd.toFixed(2)}`,
+  )
+  check('control: without the drift it slides on through', bare.x > bare.bandEnd, `reached x=${bare.x.toFixed(2)}`)
+
+  check(
+    'every cell kind has the surface it should',
+    surfaceOf('i') === 'ice' &&
+      surfaceOf('s') === 'snow' &&
+      (['.', 'S', 'G', '#', 'o'] as Cell[]).every((c) => surfaceOf(c) === 'floor') &&
+      surfaceOf(null) === 'floor',
+  )
+}
+
 // --- the boards themselves ------------------------------------------------
 
 {
@@ -138,12 +285,20 @@ const terminal = terminalSpeed()
       level.grid.every((r) => r.startsWith('#') && r.endsWith('#'))
     const start = findCell(level.grid, 'S')
     const goal = findCell(level.grid, 'G')
+    const count = (c: string) => level.grid.join('').split(c).length - 1
     check(
       `${level.name}: rectangular, walled, one start and one goal`,
-      widths.size === 1 && walled && start !== null && goal !== null,
+      widths.size === 1 && walled && count('S') === 1 && count('G') === 1 && start !== null && goal !== null,
       `${level.grid[0].length}x${level.grid.length}`,
     )
   }
+
+  // A cell the sim does not know is drawn as nothing and played as floor. A
+  // capital I for ice would pass every other check here.
+  const known = (grid: string[]) => grid.every((row) => /^[#.oSGis]+$/.test(row))
+  const unknown = LEVELS.filter((l) => !known(l.grid)).map((l) => l.name)
+  check('every cell on every board is one the game knows', unknown.length === 0, unknown.join(', ') || `${LEVELS.length} boards`)
+  check('control: a capital I is not', !known(['#####', '#SIG#', '#####']))
 }
 
 // --- every board can actually be finished ---------------------------------
@@ -198,7 +353,7 @@ const terminal = terminalSpeed()
 
   // And the check discriminates: a board whose goal is sealed off fails it.
   // Without this, a flood fill with a bug that always returned true would pass
-  // all eight above and guard nothing.
+  // every board above and guard nothing.
   const sealed = ['#######', '#S...##', '#####G#', '#######']
   check('and a walled-off goal is rejected', !reachable(sealed), 'the check can say no')
 }

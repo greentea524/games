@@ -224,11 +224,44 @@ wall landed at 1.88 against the screen's ±1. `framing.ts` finds the nearest
 distance at which every corner the board can reach is on screen and clear of
 the HUD: the floor's underside and the walls' tops, at every lean to
 `MAX_TILT`. It is a search over its own projection, and has no three.js in
-it. `framing_test.ts` holds all eight boards at five screen shapes, fitted and
+it. `framing_test.ts` holds every board at five screen shapes, fitted and
 no further back than needed, with the old rule as the control. The game
 reframes from the stage's `onResize`. The touch suite reads `cornersOnScreen`,
 which uses three's own projection, upright and after turning the phone on its
 side; both checks fail on the old framing.
+
+**Tilt Maze has three chapters, and its surfaces are a damping each (#198).**
+The Workshop is the eight boards as they shipped; Alpine (9–12) and Desert
+(13–16) add `i` and `s` cells. `SURFACES` in `physics.ts` gives ice almost
+no damping and no friction, and snow or sand a heavy damping. cannon applies
+damping *before* `preStep`, so the damping for the cell under the ball is set
+in `postStep`, for the next step. Ice lets the ball reach speeds the old
+anti-tunnelling margin never met, so `MAX_SPEED` caps it at the floor's
+terminal speed; `tilt_test.ts` launches at three times that with the cap off,
+and holds the cap to it on a hundred cells of ice.
+
+- **Every board is played, not searched.** Reachability alone passed boards
+  a player could not stop on. `levels_test.ts` plays each through
+  `createRun`, the game's own frame loop, at 60 and 20 frames a second, and a
+  player who does not brake for turns must lose most of the new ones.
+- **A save from the eight-board game is not "finished".** It said
+  `completed`, which would have hidden boards 9 to 16 from the player who
+  earned them. Saves carry `boards` now; `reviveTiltSave` turns an old
+  completed save into one standing on board 9, and the hub badge reads
+  through it.
+- **A hole is looked into, not at.** Through a far-row hole the camera sees
+  past the well's floor to the housing's inside, and a pale birch housing
+  made those holes pale. The well is lined with dark felt; the touch suite
+  reads the frame inside the farthest hole of every board, and fails with the
+  lining taken out.
+- **Colours are rules in `terrain.ts`.** `terrain_test.ts` holds the Workshop
+  to its shipped colours, every standable surface as far from the well as the
+  shipped floor, and far enough from the marble, the walls and each other.
+  Two first choices failed them: sand was too near the marble's gold, and the
+  Alpine wall too near the ice. A snow cap is a dusting, not a white top:
+  solid caps on Drift read as more snow field to stand on.
+- **Snow and dust are motes**, and stop under reduced motion; `qa:motion`
+  holds that as a pair.
 
 **Minigolf's solver measures how far the ball still has to *walk* (#141).**
 `course_test.ts` plays every hole greedily, and it used to score a resting ball
