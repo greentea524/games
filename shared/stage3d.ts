@@ -30,6 +30,24 @@ import * as THREE from 'three'
 const MAX_PIXEL_RATIO = 2
 
 /**
+ * Whether a stage on a screen of this pixel ratio asks for antialiasing.
+ *
+ * Multisampling was the largest cost the renderer's own settings controlled:
+ * measured on Deck Runner on an integrated GPU, it took 27% of the frame's
+ * GPU time (2.6 ms against 1.9). At a pixel ratio of two or more a stair-step
+ * is half a CSS pixel or less, which on a moving scene is very hard to see,
+ * and those screens are the phones that have least to spare. Below two, as on
+ * most laptops at 1 to 1.5, the edges show and it stays on.
+ *
+ * It is decided once, when the context is made, because a WebGL context
+ * cannot change it afterwards: a window dragged to another monitor keeps what
+ * it started with.
+ */
+export function antialiasFor(devicePixelRatio: number): boolean {
+  return Math.min(devicePixelRatio || 1, MAX_PIXEL_RATIO) < 2
+}
+
+/**
  * What a light's intensity must be multiplied by before it reaches three.
  *
  * `BRDF_Lambert` is `RECIPROCAL_PI * diffuseColor`, and three applies it to
@@ -99,7 +117,12 @@ export interface Stage3D {
    */
   track(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera): void
   render(scene: THREE.Scene, camera: THREE.Camera): void
-  /** The frame as RGBA, rows bottom-up, at drawing-buffer resolution. */
+  /**
+   * The frame as RGBA, rows bottom-up, at drawing-buffer resolution.
+   *
+   * It draws the last frame again to read it, since the stage does not keep
+   * the drawing buffer. So it shows the scene as it stands at the call.
+   */
   readPixels(): { data: Uint8Array; width: number; height: number }
   /** Releases the context and stops observing. */
   dispose(): void
@@ -108,12 +131,13 @@ export interface Stage3D {
 export function createStage3D(options: Stage3DOptions): Stage3D {
   const { parent, background = 0x0b0f14, onResize } = options
 
-  // `preserveDrawingBuffer` so `readPixels` can be called outside the render
-  // callback — the QA suites measure a frame after the fact, and without this
-  // the buffer is undefined by then and they would assert on nothing.
+  // No `preserveDrawingBuffer`. It was here so the QA suites could read a
+  // frame after the fact, and it made every player pay for that with a copy
+  // of the whole frame each time it was shown — on a phone's tiled GPU, a
+  // store and a load of every tile. `readPixels` draws the last frame again
+  // and reads it in the same task instead, before the browser can discard it.
   const renderer = new THREE.WebGLRenderer({
-    antialias: true,
-    preserveDrawingBuffer: true,
+    antialias: antialiasFor(window.devicePixelRatio),
   })
   renderer.setClearColor(background, 1)
 
@@ -132,6 +156,8 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
   parent.appendChild(overlay)
 
   const tracked: (THREE.PerspectiveCamera | THREE.OrthographicCamera)[] = []
+  /** What `render` last drew, so `readPixels` can draw it again. */
+  let last: { scene: THREE.Scene; camera: THREE.Camera } | null = null
   let width = 0
   let height = 0
 
@@ -194,9 +220,17 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
       }
     },
     render(scene, camera) {
+      last = { scene, camera }
       renderer.render(scene, camera)
     },
     readPixels() {
+      // The buffer is only defined until the frame is composited, and a check
+      // calls this from a task of its own, long after. So draw the last frame
+      // again here and read it before returning. It is the same scene through
+      // the same camera, so it is the picture the player was shown, as it
+      // stands now. Every game renders once a frame, to the screen, through
+      // `render`; one that drew several passes would need more than this.
+      if (last) renderer.render(last.scene, last.camera)
       const gl = renderer.getContext()
       const w = gl.drawingBufferWidth
       const h = gl.drawingBufferHeight

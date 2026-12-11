@@ -120,9 +120,10 @@ async function capture(game, page, baseUrl, size) {
   // The frame is taken with a page screenshot rather than by reading the
   // canvas back with `drawImage`.
   //
-  // Reading it back is what this tool did first, and it works for the three.js
-  // games only because `shared/stage3d.ts` asks for `preserveDrawingBuffer`.
-  // Phaser does not, so its WebGL buffer is undefined once the frame has been
+  // Reading it back is what this tool did first, and it worked for the three.js
+  // games only because `shared/stage3d.ts` asked for `preserveDrawingBuffer`,
+  // which it no longer does (it cost every player a copy of every frame).
+  // Phaser never did, so its WebGL buffer is undefined once the frame has been
   // composited, and `drawImage` returns a canvas of solid black. Every one of
   // the five GameBoy games would have been photographed as a black rectangle,
   // written to disk, and reported as `ok` — the tool had no way to tell.

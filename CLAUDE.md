@@ -136,6 +136,21 @@ is `shared/stage3d_test.ts` — it was called `lighting_test.ts` until #139, whi
 falsely implied the unrelated `shared/lighting.ts` was covered). The factor is
 right for the diffuse response of every lit material three ships.
 
+**The 3D stage antialiases only below a pixel ratio of 2, and keeps no
+frame.** Deck Runner's performance review measured its frame on an
+integrated GPU at about 3 ms of GPU time and 2.5 ms of CPU, so no game was
+slow on a desktop. The browser pane's 30 frames a second came from the pane:
+a frame that only cleared the screen ran no faster there. Two settings in
+`shared/stage3d.ts` cost every player for little. Multisampling was 27% of
+the GPU time, and on a screen of ratio 2 or more a stair-step is half a CSS
+pixel; `antialiasFor` decides it once, when the context is made.
+`preserveDrawingBuffer` was there so QA could read a frame later, and it
+copied every frame to do so. `readPixels` now draws the last frame again and
+reads it in the same task, which is the picture as it stands at the call.
+`shared/stage3d_test.ts` holds all three, and the touch suites' pixel checks
+fail without the redraw. The touch suite runs at ratio 3, so it plays the
+games without antialiasing; the desktop runs keep it.
+
 **Every other suite runs against `npm run dev`, which cannot 404 (#135).** Vite
 and `vite preview` both fall back to serving index.html for an unmatched path,
 so a missing asset, a wrong `base` or a filename whose case is only right on

@@ -76,6 +76,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { ROOT } from '../qa/harness.mjs'
+import { antialiasFor } from './stage3d'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -404,5 +405,35 @@ check(
   assigned.length ? assigned.join('; ') : 'no post-construction assignment',
 )
 
-console.log(ok ? '\nALL STAGE3D LIGHTING CHECKS PASS' : '\nFAILURES ABOVE')
+// ## What the stage asks of the renderer
+//
+// Deck Runner's performance review measured both settings below on an
+// integrated GPU. Multisampling was 27% of a frame's GPU time, and keeping the
+// frame for `readPixels` cost every player a copy of it each time it was shown.
+// Controls, each watched go red: `antialiasFor` returning true at every ratio;
+// `preserveDrawingBuffer: true` put back; the redraw in `readPixels` removed.
+console.log('\nrenderer settings')
+const ratios: [number, boolean][] = [[0, true], [1, true], [1.25, true], [1.5, true], [1.99, true], [2, false], [2.625, false], [3, false]]
+const wrongRatios = ratios.filter(([r, want]) => antialiasFor(r) !== want)
+check(
+  'antialiasing is asked for below a pixel ratio of 2, and not from 2 up',
+  wrongRatios.length === 0,
+  wrongRatios.length ? wrongRatios.map(([r, want]) => `${r}: want ${want}`).join('; ') : ratios.map(([r, w]) => `${r}→${w ? 'on' : 'off'}`).join(' '),
+)
+const stageSource = stripComments(readFileSync(join(ROOT, 'shared/stage3d.ts'), 'utf8'))
+check(
+  'the stage does not ask to keep the drawing buffer',
+  !/preserveDrawingBuffer/.test(stageSource),
+  'it costs a copy of every frame, for a QA read that can redraw instead',
+)
+const readBody = /readPixels\(\)\s*\{([\s\S]*?)\n {4}\},/.exec(stageSource)?.[1] ?? ''
+const redraw = readBody.search(/renderer\.render\(/)
+const read = readBody.search(/gl\.readPixels\(/)
+check(
+  '`readPixels` draws the last frame again before reading it',
+  redraw >= 0 && read > redraw,
+  read < 0 ? 'readPixels body not found' : redraw < 0 ? 'no redraw: it would read a discarded buffer' : 'redraw, then read',
+)
+
+console.log(ok ? '\nALL STAGE3D CHECKS PASS' : '\nFAILURES ABOVE')
 process.exit(ok ? 0 : 1)
