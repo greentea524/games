@@ -19,6 +19,7 @@ import { createGrassMaterials, createGreenGeometry, createHoledTop, createRailMa
 import { createScenery } from './scenery'
 import { CUP, TERRAINS, type Terrain } from './terrain'
 import { createConfetti } from './confetti'
+import { createClippings, type ClippingsState } from './clippings'
 import { prefersReducedMotion } from '../shared/motion'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 
@@ -66,6 +67,13 @@ export interface MinigolfGame {
   selectCourse(id: CourseId): void
   /** The falling snow, for checks: none on a course without it. */
   snow(): { flakes: number; first: { x: number; y: number; z: number } | null }
+  /** The grass clippings a rolling ball kicks up on turf, for checks. */
+  clippings(): ClippingsState
+  /**
+   * Draws the frame as it stands with the clippings shown or hidden and
+   * reads it back, for checks: what the clippings put on the screen.
+   */
+  readWithClippings(shown: boolean): { data: Uint8Array; width: number; height: number }
   holeName(): string
   par(): number
   strokes(): number
@@ -159,6 +167,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
 
   const scenery = createScenery(scene)
   const confetti = createConfetti(scene)
+  const clippings = createClippings(scene)
 
   const course = new THREE.Group()
   scene.add(course)
@@ -628,6 +637,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
     key.color.setHex(terrain.keyLight)
     fill.color.setHex(terrain.fillLight)
     ballMaterial.color.setHex(terrain.ball)
+    clippings.dress(terrain)
   }
 
   function load(index: number) {
@@ -637,6 +647,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
     buildHole()
     scenery.rebuild(hole, holeIndex, terrain)
     confetti.clear()
+    clippings.clear()
     viewMode = 'follow'
     computeOverviewFrame()
     camYaw = angleToCup(sim.ball.position.x, sim.ball.position.z)
@@ -726,6 +737,16 @@ export function createGame(parent: HTMLElement): MinigolfGame {
 
     scenery.update(dt, prefersReducedMotion())
     confetti.update(dt)
+    // Clippings only while a stroke is rolling: a ball settling onto a new
+    // tee is not one.
+    const v = sim.ball.velocity
+    const p = sim.ball.position
+    clippings.update(
+      dt,
+      hole,
+      phase === 'rolling' ? { x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z } : null,
+      prefersReducedMotion(),
+    )
     updateCamera(dt)
 
     stage.render(scene, camera)
@@ -746,6 +767,14 @@ export function createGame(parent: HTMLElement): MinigolfGame {
       load(0)
     },
     snow: () => scenery.snow(),
+    clippings: () => clippings.state(),
+    readWithClippings(shown) {
+      const was = clippings.mesh.visible
+      clippings.mesh.visible = shown
+      const out = stage.readPixels()
+      clippings.mesh.visible = was
+      return out
+    },
     holeName: () => hole.name,
     par: () => hole.par,
     strokes: () => strokes,
@@ -826,6 +855,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
       for (const mesh of built) mesh.geometry.dispose()
       scenery.dispose()
       confetti.dispose()
+      clippings.dispose()
       grass.dispose()
       for (const m of rails.values()) {
         ;(m.userData.texture as THREE.Texture | undefined)?.dispose()

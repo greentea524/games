@@ -403,6 +403,27 @@ each new one with a sealed copy that must fail. The solver moved to
   The hint check's Space press waits for it too: it failed once, run straight
   after the Minigolf suite.
 
+**Minigolf's ball kicks up grass clippings on turf, and works out the turf
+itself.** `clippings.ts` is one instanced mesh of 128 small blades: flicked up
+behind a rolling ball, landed on the green's own plane (a ramp's too), and
+shrunk away. `underfoot.ts` says what the ball is on from its position against
+the hole's boxes, not from the physics, so nothing the solver or
+`course_test.ts` uses was touched. Ice, snow and sand kick nothing. Under
+reduced motion nothing is kicked; `qa:motion` holds that as a pair, by the
+game's count and by drawing the same frame with the mesh shown and hidden.
+
+- **`underfoot_test.ts` plays every hole against cannon's contacts.** Its
+  first rule allowed 0.05 above the green and called a ball hopping off a
+  seam on Split "on turf"; it allows 0.012 above now. Laying the ramps flat
+  is the control.
+- **The colours are the blades' tips, from `terrain.ts`.** A clipping half
+  way to the Parkland's blade mid was its light stripe again, so the third
+  colour is a fifth of the way.
+- **On SwiftShader it costs nothing measurable.** Shown against hidden in
+  the same roll, 40 frames each: 389 ms a frame shown against 382 hidden at
+  phone size, 340 against 329 on a desktop, inside the run-to-run spread.
+  The whole game is that slow there.
+
 **Anomaly Room's models live inside their boxes, and a tap hits only what is
 drawn (#147).** The round picker decides what is out of view, shadow included,
 from each candidate's box in `room.ts`. So the models in `models.ts` are

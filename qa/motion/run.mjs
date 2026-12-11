@@ -32,7 +32,8 @@
 //
 // #138 asked whether Minigolf, Tilt Maze, Anomaly Room and Voxel Digger were
 // omissions. (Since then Tilt Maze's chapters, #198, and Minigolf's Alpine
-// course, #197, added weather, which is decoration; both have pairs below.) They are not, and the answer is not a matter of taste: none of
+// course, #197, added weather, and Minigolf's turf grass clippings, which
+// are decoration; all have pairs below.) They are not, and the answer is not a matter of taste: none of
 // them has any decorative motion to suppress. A putt rolling, a ball under a
 // tilt, a block turning under the player's finger — each is the simulation the
 // player is acting on, and suppressing it would suppress the game. Anomaly Room
@@ -562,6 +563,76 @@ const GAMES = [
         note: `${out.changes} frame(s) with snow moving, ${out.flakes} flakes on the ${out.course}`,
         busy: out.flakes,
       }
+    },
+  },
+  {
+    // A ball rolling on Minigolf's turf kicks up grass clippings. Decoration,
+    // so under the preference none is kicked up. The frames the ball spent
+    // rolling on turf are the denominator: the putt is the game, and it has to
+    // have rolled as far in both halves.
+    //
+    // The game's account is one half. The pixels are the other: the same
+    // frame drawn with the clippings and without them must differ by default,
+    // and not at all under the preference.
+    game: 'minigolf',
+    what: 'a ball rolling on turf kicks up grass clippings',
+    async measure({ page }) {
+      await page.waitForSelector('#stage canvas')
+      await page.waitForTimeout(1200)
+      await page.evaluate(() => window.__game.goTo(0))
+      await page.waitForFunction(() => window.__game.canPutt(), null, { timeout: 10_000 })
+      const out = await page.evaluate(async () => {
+        const g = window.__game
+        const frame = () => new Promise((r) => requestAnimationFrame(r))
+        /** How many pixels the clippings change in the frame as it stands. */
+        const drawn = () => {
+          const a = g.readWithClippings(true).data
+          const b = g.readWithClippings(false).data
+          let n = 0
+          for (let i = 0; i < a.length; i += 4) {
+            if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++
+          }
+          return n
+        }
+        // Up the Opener toward the cup, firmly enough to roll for a while.
+        g.setAim(0, -1, 0.6)
+        g.strike()
+        let changes = 0
+        let most = 0
+        let pixels = 0
+        let reads = 0
+        let last = g.clippings().sample
+        const t0 = performance.now()
+        while (performance.now() - t0 < 2000) {
+          await frame()
+          const s = g.clippings()
+          if (s.sample !== last) changes++
+          last = s.sample
+          most = Math.max(most, s.live)
+          // Read the screen at the same moments in both halves, while the
+          // ball is still rolling hard: two reads, since the spray thins.
+          const at = performance.now() - t0
+          if (reads < 2 && at > 400 + reads * 400) {
+            pixels = Math.max(pixels, drawn())
+            reads++
+          }
+        }
+        const s = g.clippings()
+        return { changes, most, pixels, turf: s.frames.turf ?? 0, emitted: s.emitted }
+      })
+      return {
+        value: out.changes,
+        note: `${out.changes} frame(s) with clippings moving, ${out.emitted} kicked up, ${out.most} at once, over ${out.turf} frame(s) rolling on turf`,
+        busy: out.turf,
+        pixels: out.pixels,
+        emitted: out.emitted,
+      }
+    },
+    also(moving, still) {
+      return [
+        ['minigolf: the clippings are on the screen', moving.pixels > 0, `${moving.pixels} pixel(s) differ with them hidden`],
+        ['minigolf: and none is kicked up or drawn under the preference', still.emitted === 0 && still.pixels === 0, `${still.emitted} kicked, ${still.pixels} pixel(s)`],
+      ]
     },
   },
   {
