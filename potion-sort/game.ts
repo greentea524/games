@@ -28,9 +28,11 @@ import {
   createFlaskAssets,
   createFlaskRig,
   createPourEffects,
+  disposeFlaskRig,
   syncFlaskRig,
   type FlaskRig,
 } from './flasks'
+import { createLiquidMotion, type LiquidSample } from './liquid'
 import { LEVELS } from './levels'
 import {
   FLASK_CAPACITY,
@@ -104,6 +106,8 @@ export interface PotionSortGame {
   activeHint(): PourMove | null
   hintNotice(): string | null
   decorativeOffset(): number
+  /** The liquid's slosh and bubbles as they stand, for the QA suites. */
+  liquidSample(): LiquidSample
   selectOrPour(index: number): boolean
   deselect(): void
   moveFocus(dx: number, dy: number): void
@@ -205,6 +209,9 @@ export function createGame(parent: HTMLElement): PotionSortGame {
   const pourFx = createPourEffects(assets)
   scene.add(pourFx.group)
 
+  const liquid = createLiquidMotion()
+  scene.add(liquid.mesh)
+
   let currentMode: GameMode = 'campaign'
   let levelIdx = 0
   let scenerySig = ''
@@ -221,6 +228,14 @@ export function createGame(parent: HTMLElement): PotionSortGame {
   let noticeText: string | null = null
   let slots: FlaskSlot[] = []
   let rigs: FlaskRig[] = []
+  // What each flask shows this frame, which a pour runs ahead of or behind
+  // the puzzle: its contents, and how full in layers, fractions mid-pour.
+  let drawnContents: Flask[] = []
+  let drawnLevels: number[] = []
+  // Which flasks were standing lifted, so a lift or a set-down rocks the
+  // liquid in it once.
+  let lifted: boolean[] = []
+  let inflowIdx: number | null = null
   let anim: PourAnim | null = null
   // A pour confirmed while another plays starts the moment that one ends, so
   // the next pick never waits on the animation.
@@ -256,6 +271,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
   function rebuildRigs() {
     for (const rig of rigs) {
       rackGroup.remove(rig.group)
+      disposeFlaskRig(rig)
     }
     rigs = []
     for (let i = 0; i < puzzleState.flasks.length; i++) {
@@ -263,6 +279,10 @@ export function createGame(parent: HTMLElement): PotionSortGame {
       rackGroup.add(rig.group)
       rigs.push(rig)
     }
+    drawnContents = []
+    drawnLevels = []
+    lifted = rigs.map(() => false)
+    liquid.reset(rigs.length)
     reframe()
     syncAllVisuals()
   }
@@ -302,12 +322,30 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     camera.updateMatrixWorld()
   }
 
+  /** Draws one flask's liquid, and notes what it shows for `liquid`. */
+  function drawFlask(
+    i: number,
+    flask: Flask,
+    options: {
+      readonly complete: boolean
+      readonly topFillScale?: number
+      readonly visibleCount?: number
+    },
+  ) {
+    const rig = rigs[i]
+    if (!rig) return
+    syncFlaskRig(rig, flask, assets, options)
+    const count = Math.min(options.visibleCount ?? flask.length, flask.length)
+    drawnContents[i] = flask
+    drawnLevels[i] = count <= 0 ? 0 : count - 1 + Math.min(1, options.topFillScale ?? 1)
+  }
+
   function syncAllVisuals() {
     const cap = puzzleState.capacity
     for (let i = 0; i < rigs.length; i++) {
       const rig = rigs[i]
       const flask = puzzleState.flasks[i]
-      syncFlaskRig(rig, flask, assets, {
+      drawFlask(i, flask, {
         complete: isFlaskComplete(flask, cap),
       })
       rig.selectRing.visible = selectedIdx === i
@@ -315,8 +353,13 @@ export function createGame(parent: HTMLElement): PotionSortGame {
       rig.hintFromRing.visible = hintMove !== null && hintMove.from === i
       rig.hintToRing.visible = hintMove !== null && hintMove.to === i
       if (!inPour(i)) {
-        rig.bodyGroup.position.set(0, selectedIdx === i ? 0.32 : 0, 0)
+        const up = selectedIdx === i
+        rig.bodyGroup.position.set(0, up ? 0.32 : 0, 0)
         rig.bodyGroup.rotation.set(0, 0, 0)
+        // A lift is a jump straight up, which tilts nothing: the liquid is
+        // set rocking instead, as a flask picked up does.
+        if (lifted[i] !== up) liquid.kick(i, 1)
+        lifted[i] = up
       }
     }
   }
@@ -398,12 +441,14 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     if (prefersReducedMotion() || inPour(index)) return
     shakeIdx = index
     shakeTimer = SHAKE_DUR
+    liquid.kick(index, 0.8)
   }
 
   function update(dt: number) {
     clockElapsed += dt
     const reduced = prefersReducedMotion()
     scenery.update(dt)
+    inflowIdx = null
 
     if (anim !== null) {
       anim.elapsed += dt
@@ -464,7 +509,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
         const srcVisible =
           srcTotal <= 1e-4 ? 0 : Math.max(0, Math.ceil(srcTotal - 1e-4))
         const srcTopScale = srcVisible === 0 ? 0 : srcTotal - (srcVisible - 1)
-        syncFlaskRig(srcRig, beforeSrc, assets, {
+        drawFlask(move.from, beforeSrc, {
           complete: false,
           visibleCount: srcVisible,
           topFillScale: srcTopScale,
@@ -476,11 +521,12 @@ export function createGame(parent: HTMLElement): PotionSortGame {
         const dstVisible =
           dstTotal <= 1e-4 ? 0 : Math.ceil(dstTotal - 1e-4)
         const dstTopScale = dstVisible === 0 ? 0 : dstTotal - (dstVisible - 1)
-        syncFlaskRig(dstRig, afterDst, assets, {
+        drawFlask(move.to, afterDst, {
           complete: false,
           visibleCount: dstVisible,
           topFillScale: dstTopScale,
         })
+        if (dstFlow > 0 && dstFlow < 1) inflowIdx = move.to
         if (dstFlow > 0 && dstFlow < 1 && dstRig.meniscusMesh.visible) {
           const ripple = Math.sin(clockElapsed * 24) * 0.04
           dstRig.meniscusMesh.scale.set(1 + ripple, 1 + ripple, 1)
@@ -537,10 +583,10 @@ export function createGame(parent: HTMLElement): PotionSortGame {
           startPos.z * (1 - u),
         )
         srcRig.bodyGroup.rotation.z = side * returnTilt * (1 - u)
-        syncFlaskRig(srcRig, nextState.flasks[move.from], assets, {
+        drawFlask(move.from, nextState.flasks[move.from], {
           complete: isFlaskComplete(nextState.flasks[move.from], nextState.capacity),
         })
-        syncFlaskRig(dstRig, nextState.flasks[move.to], assets, {
+        drawFlask(move.to, nextState.flasks[move.to], {
           complete: isFlaskComplete(nextState.flasks[move.to], nextState.capacity),
         })
       } else {
@@ -609,6 +655,14 @@ export function createGame(parent: HTMLElement): PotionSortGame {
       if (fromRig) fromRig.hintFromRing.scale.setScalar(hintScale)
       if (toRig) toRig.hintToRing.scale.setScalar(hintScale)
     }
+
+    // Last, once every flask has been moved for this frame.
+    liquid.update(dt, rigs, {
+      contents: drawnContents,
+      levels: drawnLevels,
+      inflow: inflowIdx,
+      reduced,
+    })
   }
 
   function loop(now: number) {
@@ -801,6 +855,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     activeHint: () => hintMove,
     hintNotice: () => noticeText,
     decorativeOffset: () => currentBob,
+    liquidSample: () => liquid.sample(),
     selectOrPour,
     deselect() {
       if (queued !== null || selectedIdx === null) return
@@ -988,6 +1043,8 @@ export function createGame(parent: HTMLElement): PotionSortGame {
       disposed = true
       cancelAnimationFrame(rafId)
       pourFx.dispose()
+      liquid.dispose()
+      for (const rig of rigs) disposeFlaskRig(rig)
       scenery.dispose()
       assets.dispose()
       stage.dispose()

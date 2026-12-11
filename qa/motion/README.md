@@ -38,6 +38,8 @@ later arrives after the decision has been made.
 | tower-stacker | a landing shakes the camera | peak 0.0062 | **0.0000** |
 | windup | the steam vents emit | 2 emitters | **0** |
 | lantern-keeper | the fireflies drift | 30 of 30 moved | **0** of 30 |
+| potion-sort | a lifted flask's liquid sloshes | lean 0.203 | **0.000**, lifted alike |
+| potion-sort | bubbles rise; the resting flasks change on screen | 7 bubbles, 35 frames changed | **0**, **0** |
 
 Lantern Keeper's fireflies are still *there* under the preference, and must be:
 its own comment says the sprites carry where the lanterns are and only the
@@ -93,3 +95,5 @@ the control changed the right thing.
 | `reduced ? 0 :` dropped from Tower Stacker's two `shake =` lines | peak 0.0058 |
 | the early `return` dropped from Windup's `renderVents` | 2 emitters |
 | the `if (still) continue` dropped from Lantern Keeper's fireflies | 30 of 30 moved |
+| the `frame.reduced` branch dropped from `potion-sort/liquid.ts` | lean 0.199, 7 bubbles, 39 frames changed |
+| Potion Sort's bubble mesh hidden, with no preference set | 0 frames changed while 7 bubbles were simulated: the pixels read what is drawn |

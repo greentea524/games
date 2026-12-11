@@ -1147,6 +1147,29 @@ chapter and on painting afresh at every change. `shared/stage3d_test.ts` now sca
 every three.js module beside a file that imports the stage. `scenery.ts`
 imports three and not the stage, so a light built there was never checked.
 
+**Potion Sort's liquid sloshes on a spring, and bubbles ride its skin.**
+`slosh.ts` is pure: each flask's surface is a plane whose slope is a damped
+spring, pulled level by gravity and kicked by the flask's change of velocity
+each frame, in substeps, so a carry sloshes within 15% from 240 frames a
+second down to 12. The liquid's materials lean every layer boundary by that
+same plane in the vertex shader, so layers stay parallel and colours cannot
+cross; only the bottom layer is a wedge, and `MAX_SLOPE` keeps 65% of it.
+`slosh_test.ts` holds both, each with a control. A lift is straight up and
+tilts nothing, so it kicks the spring instead.
+
+- **Each rig has its own five liquid materials.** The slope is a uniform, and
+  three only uploads a material's uniforms when the material changes between
+  draws, so shared per-colour materials would give every flask one slope.
+  They share one program through `customProgramCacheKey`, and
+  `disposeFlaskRig` gives them back on a rebuild.
+- **Bubbles sit on the liquid's front skin.** The liquid is opaque, so a
+  bubble inside it is never seen. They are one instanced mesh outside the
+  rigs, so no tap target changed and nothing raycasts against them.
+- **Under reduced motion the surface is level and there are no bubbles.**
+  `qa:motion`'s pair also reads the pixels inside the flasks nobody touched;
+  with the bubble mesh hidden that half goes red while the sample still
+  counts bubbles.
+
 **Make a check prove it can fail.** Several checks in this repo passed for the
 wrong reason when first written — asserting a fall speed was capped, against a
 player standing still on the ground. Where the defect is known, reintroduce it

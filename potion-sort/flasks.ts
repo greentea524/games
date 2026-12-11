@@ -8,12 +8,74 @@ import * as THREE from 'three'
 import { FLASK_HEIGHT, FLASK_RADIUS, FLASK_RIM_RADIUS } from './framing'
 import { POTION_PALETTE, type PaletteEntry } from './palette'
 import { FLASK_CAPACITY, POTION_COLORS, type Flask, type PotionColor } from './puzzle'
+import { LAYER_HEIGHT, LIQUID_BASE_Y, LIQUID_INNER_RADIUS, SLOSH_RAMP } from './slosh'
 
-export { POTION_PALETTE }
+export { POTION_PALETTE, LAYER_HEIGHT, LIQUID_BASE_Y, LIQUID_INNER_RADIUS }
 
-export const LIQUID_BASE_Y = 0.16
-export const LIQUID_INNER_RADIUS = FLASK_RADIUS * 0.84
-export const LAYER_HEIGHT = (FLASK_HEIGHT - 0.36) / FLASK_CAPACITY
+/**
+ * The uniforms one liquid material carries. `slope` is the rig's, shared by
+ * its five materials; the other two say where this mesh sits in the flask.
+ */
+interface LiquidUniforms {
+  readonly slope: { value: THREE.Vector2 }
+  readonly layerY: { value: number }
+  readonly scaleY: { value: number }
+}
+
+/**
+ * A liquid layer or surface whose vertices lean with the rig's slosh
+ * (`slosh.ts`). Every boundary is moved by the same plane, so the layers stay
+ * parallel and keep their colours apart; the floor stays flat through
+ * `leanWeight`, which this repeats.
+ *
+ * Each rig has its own materials so each flask has its own slope. They share
+ * one program: the cache key is fixed, and only the uniforms differ.
+ */
+function createLiquidMaterial(
+  params: THREE.MeshLambertMaterialParameters,
+  slope: { value: THREE.Vector2 },
+): { material: THREE.MeshLambertMaterial; uniforms: LiquidUniforms } {
+  const material = new THREE.MeshLambertMaterial(params)
+  const uniforms: LiquidUniforms = {
+    slope,
+    layerY: { value: 0 },
+    scaleY: { value: 1 },
+  }
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSlope = uniforms.slope
+    shader.uniforms.uLayerY = uniforms.layerY
+    shader.uniforms.uScaleY = uniforms.scaleY
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform vec2 uSlope;
+uniform float uLayerY;
+uniform float uScaleY;
+float psLean(float y) {
+  return clamp((uLayerY + y * uScaleY - ${LIQUID_BASE_Y.toFixed(5)}) / ${SLOSH_RAMP.toFixed(5)}, 0.0, 1.0);
+}`,
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `vec3 objectNormal = vec3( normal );
+if ( objectNormal.y > 0.5 ) {
+  float psW = psLean( position.y ) / uScaleY;
+  objectNormal = normalize( vec3( -uSlope.x * psW, 1.0, -uSlope.y * psW ) );
+}
+#ifdef USE_TANGENT
+  vec3 objectTangent = vec3( tangent.xyz );
+#endif`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `vec3 transformed = vec3( position );
+transformed.y += ( uSlope.x * position.x + uSlope.y * position.z ) * psLean( position.y ) / uScaleY;`,
+      )
+  }
+  material.customProgramCacheKey = () => 'potion-liquid'
+  return { material, uniforms }
+}
 
 function drawPatternTexture(entry: PaletteEntry): THREE.CanvasTexture {
   const size = 64
@@ -151,7 +213,6 @@ export interface FlaskAssets {
   readonly hintToRingMat: THREE.MeshBasicMaterial
   readonly hitMat: THREE.MeshBasicMaterial
   readonly liquidTextures: Record<PotionColor, THREE.CanvasTexture>
-  readonly liquidMats: Record<PotionColor, THREE.MeshLambertMaterial>
   readonly meniscusMats: Record<PotionColor, THREE.MeshLambertMaterial>
   dispose(): void
 }
@@ -278,14 +339,12 @@ export function createFlaskAssets(): FlaskAssets {
   const hitMat = new THREE.MeshBasicMaterial({ visible: false })
 
   const liquidTextures = {} as Record<PotionColor, THREE.CanvasTexture>
-  const liquidMats = {} as Record<PotionColor, THREE.MeshLambertMaterial>
   const meniscusMats = {} as Record<PotionColor, THREE.MeshLambertMaterial>
 
   for (const color of POTION_COLORS) {
     const entry = POTION_PALETTE[color]
     const tex = drawPatternTexture(entry)
     liquidTextures[color] = tex
-    liquidMats[color] = new THREE.MeshLambertMaterial({ map: tex })
     meniscusMats[color] = new THREE.MeshLambertMaterial({ color: entry.hex })
   }
 
@@ -310,7 +369,6 @@ export function createFlaskAssets(): FlaskAssets {
     hintToRingMat,
     hitMat,
     liquidTextures,
-    liquidMats,
     meniscusMats,
     dispose() {
       glassWallGeo.dispose()
@@ -334,7 +392,6 @@ export function createFlaskAssets(): FlaskAssets {
       hitMat.dispose()
       for (const color of POTION_COLORS) {
         liquidTextures[color].dispose()
-        liquidMats[color].dispose()
         meniscusMats[color].dispose()
       }
     },
@@ -355,6 +412,17 @@ export interface FlaskRig {
   readonly corkMesh: THREE.Mesh
   readonly layerMeshes: readonly THREE.Mesh[]
   readonly meniscusMesh: THREE.Mesh
+  /** The liquid's lean, rise over run in the flask's frame (`slosh.ts`). */
+  readonly slope: THREE.Vector2
+  /** This rig's own liquid materials, one per layer and the surface's. */
+  readonly layerLiquids: readonly LiquidSlot[]
+  readonly meniscusLiquid: LiquidSlot
+}
+
+interface LiquidSlot {
+  readonly material: THREE.MeshLambertMaterial
+  readonly uniforms: LiquidUniforms
+  color: PotionColor | null
 }
 
 export function createFlaskRig(index: number, assets: FlaskAssets): FlaskRig {
@@ -362,23 +430,28 @@ export function createFlaskRig(index: number, assets: FlaskAssets): FlaskRig {
   const bodyGroup = new THREE.Group()
   group.add(bodyGroup)
 
+  const slope = new THREE.Vector2()
+  const slopeUniform = { value: slope }
   const layerMeshes: THREE.Mesh[] = []
+  const layerLiquids: LiquidSlot[] = []
   for (let i = 0; i < FLASK_CAPACITY; i++) {
-    const layer = new THREE.Mesh(
-      assets.liquidLayerGeo,
-      assets.liquidMats.crimson,
-    )
+    const liquid = createLiquidMaterial({ map: assets.liquidTextures.crimson }, slopeUniform)
+    layerLiquids.push({ ...liquid, color: null })
+    const layer = new THREE.Mesh(assets.liquidLayerGeo, liquid.material)
     layer.position.y = LIQUID_BASE_Y + i * LAYER_HEIGHT
+    liquid.uniforms.layerY.value = layer.position.y
     layer.castShadow = true
     layer.visible = false
     bodyGroup.add(layer)
     layerMeshes.push(layer)
   }
 
-  const meniscusMesh = new THREE.Mesh(
-    assets.meniscusGeo,
-    assets.meniscusMats.crimson,
+  const meniscus = createLiquidMaterial(
+    { color: POTION_PALETTE.crimson.hex },
+    slopeUniform,
   )
+  const meniscusLiquid: LiquidSlot = { ...meniscus, color: null }
+  const meniscusMesh = new THREE.Mesh(assets.meniscusGeo, meniscus.material)
   meniscusMesh.visible = false
   bodyGroup.add(meniscusMesh)
 
@@ -452,7 +525,16 @@ export function createFlaskRig(index: number, assets: FlaskAssets): FlaskRig {
     corkMesh,
     layerMeshes,
     meniscusMesh,
+    slope,
+    layerLiquids,
+    meniscusLiquid,
   }
+}
+
+/** Gives back the rig's own materials; the geometry is the assets'. */
+export function disposeFlaskRig(rig: FlaskRig): void {
+  for (const slot of rig.layerLiquids) slot.material.dispose()
+  rig.meniscusLiquid.material.dispose()
 }
 
 /**
@@ -480,20 +562,31 @@ export function syncFlaskRig(
     if (i < count && i < flask.length) {
       const color = flask[i]
       topColor = color
-      mesh.material = assets.liquidMats[color]
+      const slot = rig.layerLiquids[i]
+      if (slot.color !== color) {
+        slot.color = color
+        slot.material.map = assets.liquidTextures[color]
+      }
       const scale = i === count - 1 ? Math.max(0.01, topScale) : 1
       mesh.scale.set(1, scale, 1)
+      slot.uniforms.scaleY.value = scale
       mesh.visible = scale > 0.01
       totalLiquidHeight += LAYER_HEIGHT * scale
     } else {
       mesh.visible = false
       mesh.scale.set(1, 1, 1)
+      rig.layerLiquids[i].uniforms.scaleY.value = 1
     }
   }
 
   if (count > 0 && topColor && totalLiquidHeight > 0.02) {
-    rig.meniscusMesh.material = assets.meniscusMats[topColor]
+    const surface = rig.meniscusLiquid
+    if (surface.color !== topColor) {
+      surface.color = topColor
+      surface.material.color.setHex(POTION_PALETTE[topColor].hex)
+    }
     rig.meniscusMesh.position.y = LIQUID_BASE_Y + totalLiquidHeight + 0.002
+    surface.uniforms.layerY.value = rig.meniscusMesh.position.y
     rig.meniscusMesh.scale.setScalar(1)
     rig.meniscusMesh.visible = true
   } else {

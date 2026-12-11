@@ -564,6 +564,88 @@ const GAMES = [
       }
     },
   },
+  {
+    // Potion Sort's liquid sloshes when a flask is lifted, and bubbles rise
+    // through it. Both are decoration: under the preference the surface is
+    // level and there are no bubbles. The flasks with liquid in them are the
+    // denominator, and the lift has to have happened in both halves.
+    //
+    // The sample is the game's own account. The pixels are the effect: the
+    // flasks nobody touched are read inside their liquid frame by frame, and by
+    // default their bubbles change them, where under the preference nothing does.
+    game: 'potion-sort',
+    what: 'a lifted flask’s liquid sloshes',
+    async measure({ page }) {
+      await page.waitForSelector('#stage canvas')
+      await page.waitForTimeout(1200)
+      const out = await page.evaluate(async () => {
+        const g = window.__game
+        g.goTo(0)
+        const frame = () => new Promise((r) => requestAnimationFrame(r))
+        for (let i = 0; i < 6; i++) await frame()
+        const lengths = g.state().flasks.map((f) => f.length)
+        const lift = lengths.findIndex((l) => l > 0)
+        const watch = lengths.flatMap((l, i) => (l > 0 && i !== lift ? [i] : []))
+        // Inside each watched flask's liquid: a strip down its middle, in the
+        // drawing buffer's pixels, whose rows run bottom-up.
+        const canvas = document.querySelector('#stage canvas')
+        const crop = () => {
+          const { data, width, height } = g.stage.readPixels()
+          const k = width / canvas.clientWidth
+          let sum = 0
+          for (const i of watch) {
+            const c = g.flaskScreenPos(i)
+            const x0 = Math.round((c.x - 14) * k)
+            const x1 = Math.round((c.x + 14) * k)
+            const yTop = Math.round(height - (c.y - 40) * k)
+            const yBot = Math.round(height - (c.y + 45) * k)
+            for (let y = yBot; y < yTop; y++) {
+              for (let x = x0; x < x1; x++) {
+                const p = (y * width + x) * 4
+                sum = (sum * 31 + data[p] * 7 + data[p + 1] * 3 + data[p + 2]) % 1000000007
+              }
+            }
+          }
+          return sum
+        }
+        g.selectOrPour(lift)
+        let lean = 0
+        let bubbles = 0
+        let changed = 0
+        let last = crop()
+        const t0 = performance.now()
+        while (performance.now() - t0 < 2500) {
+          await frame()
+          const s = g.liquidSample()
+          lean = Math.max(lean, s.lean)
+          bubbles = Math.max(bubbles, s.bubbles)
+          const now = crop()
+          if (now !== last) changed++
+          last = now
+        }
+        return { lean, bubbles, changed, filled: g.liquidSample().filled, lifted: g.selected() === lift }
+      })
+      return {
+        value: out.lean,
+        note: `surface leaned ${out.lean.toFixed(3)} with ${out.filled} flask(s) of liquid, lifted ${out.lifted}`,
+        busy: out.lifted ? out.filled : 0,
+        bubbles: out.bubbles,
+        changed: out.changed,
+      }
+    },
+    also(moving, still) {
+      return [
+        ['potion-sort: bubbles rise in the potions', moving.bubbles > 0, `${moving.bubbles} at most`],
+        ['potion-sort: and there are none under the preference', still.bubbles === 0, `${still.bubbles}`],
+        [
+          'potion-sort: the flasks nobody touched change on screen as their bubbles rise',
+          moving.changed > 0,
+          `${moving.changed} frame(s) changed`,
+        ],
+        ['potion-sort: and hold still under the preference', still.changed === 0, `${still.changed} frame(s) changed`],
+      ]
+    },
+  },
 ]
 
 const server = await startDevServer({ port: process.env.QA_PORT ?? '5178' })
