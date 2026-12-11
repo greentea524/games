@@ -66,7 +66,14 @@ const GAMES = [
   { name: 'tower-stacker', hint: '.ts-hint', start: '.ts-btn-primary' },
   { name: 'tube-runner', hint: '.tr-hint', start: '.tr-btn-primary' },
   { name: 'tilt-maze', hint: '.tm-hint' },
-  { name: 'minigolf', hint: '.mg-hint' },
+  // Space is taken only once the ball can be putted, and a new hole's ball
+  // settles for 14 to 17 frames: pressed sooner, on a slow frame rate, the
+  // key was refused and read as a dead key.
+  {
+    name: 'minigolf',
+    hint: '.mg-hint',
+    after: (page) => page.waitForFunction(() => window.__game?.canPutt?.()),
+  },
   {
     name: 'anomaly-room',
     hint: '.ar-hint',

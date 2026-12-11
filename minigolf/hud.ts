@@ -3,6 +3,24 @@
 import { COURSES, type Course } from './holes'
 import type { MinigolfGame } from './game'
 import { bestOn, loadGolfSave } from './save'
+import { TERRAINS } from './terrain'
+
+/**
+ * A course's swatch: its turf, and the ground it is known by. The Courses
+ * button shows all three, so there being more than one course is visible
+ * before it is pressed.
+ */
+function swatch(course: Course, current = false): HTMLSpanElement {
+  const t = TERRAINS[course.id]
+  const [r, g, b] = t.turf.light
+  const turf = `rgb(${r}, ${g}, ${b})`
+  const ground = Object.values(t.grounds)[0]
+  const other = ground === undefined ? t.turf.collar : ground
+  const dot = el('span', current ? 'mg-swatch mg-swatch-current' : 'mg-swatch')
+  dot.style.background = `linear-gradient(135deg, ${turf} 50%, #${other.toString(16).padStart(6, '0')} 50%)`
+  dot.setAttribute('aria-hidden', 'true')
+  return dot
+}
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -39,7 +57,7 @@ export const HOW_TO_PLAY: { heading: string; lines: string[] }[] = [
   {
     heading: 'Courses',
     lines: [
-      `${COURSES.map((c) => `${c.name} (${c.holes.length} holes)`).join(', ')}. Courses, or C, picks one.`,
+      `${COURSES.map((c) => `${c.name} (${c.holes.length} holes)`).join(', ')}. The Course button under How to play, or C, picks one.`,
       'Ice glides and snow drags the ball to a stop. Sand is a bunker: it takes a firm putt to get out.',
     ],
   },
@@ -98,9 +116,15 @@ export function createHud(game: MinigolfGame): Hud {
   helpBtn.title = 'How to play (H)'
   overlay.append(helpBtn)
 
-  const coursesBtn = el('button', 'mg-courses-btn', 'Courses')
+  // It names the course being played and shows a swatch for each, with a
+  // caret: a plain "Courses" read as one more page of help, not as a choice.
+  const coursesBtn = el('button', 'mg-courses-btn')
   coursesBtn.type = 'button'
   coursesBtn.title = 'Choose a course (C)'
+  coursesBtn.setAttribute('aria-haspopup', 'dialog')
+  const coursesName = el('span', 'mg-courses-name')
+  const coursesDots = el('span', 'mg-swatches')
+  coursesBtn.append(el('span', 'mg-courses-kicker', 'Course'), coursesName, coursesDots, el('span', 'mg-caret', '▾'))
   overlay.append(coursesBtn)
 
   const help = el('div', 'mg-help')
@@ -130,7 +154,7 @@ export function createHud(game: MinigolfGame): Hud {
   picker.setAttribute('aria-modal', 'true')
   picker.setAttribute('aria-labelledby', 'mg-picker-title')
   const pickerCard = el('div', 'mg-picker-card')
-  const pickerTitle = el('h2', 'mg-help-title', 'Courses')
+  const pickerTitle = el('h2', 'mg-help-title', 'Choose a course')
   pickerTitle.id = 'mg-picker-title'
   const pickerList = el('div', 'mg-picker-list')
   const pickerClose = el('button', 'mg-btn mg-picker-close', 'Close')
@@ -156,8 +180,10 @@ export function createHud(game: MinigolfGame): Hud {
           const best = bestOn(save, c)
           const playing = c.id === game.course().id
           b.setAttribute('aria-current', String(playing))
+          const name = el('span', 'mg-course-name')
+          name.append(swatch(c), c.name)
           b.append(
-            el('span', 'mg-course-name', c.name),
+            name,
             el('span', 'mg-course-meta', `${c.holes.length} holes · par ${parOf(c)}${best ? ` · best ${best}` : ''}`),
           )
           if (c.intro) b.append(el('span', 'mg-course-intro', c.intro))
@@ -247,6 +273,11 @@ export function createHud(game: MinigolfGame): Hud {
     const holeNo = game.hole()
     const par = game.par()
     const course = game.course()
+    if (coursesName.textContent !== course.name) {
+      coursesName.textContent = course.name
+      coursesBtn.setAttribute('aria-label', `Course: ${course.name}. Choose a course`)
+      coursesDots.replaceChildren(...COURSES.map((c) => swatch(c, c.id === course.id)))
+    }
     holeLabel.textContent = `${course.name} ${holeNo + 1}/${course.holes.length} · ${game.holeName()} · Par ${par}`
     const strokes = game.strokes()
     strokeLabel.textContent = strokes === 1 ? '1 stroke' : `${strokes} strokes`

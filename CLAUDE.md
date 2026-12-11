@@ -379,9 +379,14 @@ each new one with a sealed copy that must fail. The solver moved to
   the first time it is played and kept.
 - **The status pill names the course,** which ran it over the way back on a
   390-wide phone; below 480px it wraps to two rows.
+- **The course button names the course.** It read "Courses", styled like
+  How to play, and was taken for more help. It shows the course being played,
+  a swatch for each of the three and a caret, in the accent green.
 - **The touch suite's `putt` waits for `canPutt`.** A new hole's ball
   settles for 14 to 17 frames, and the Opener's putt waited a fixed 400 ms:
   enough at 40 frames a second, and a refused press, read as a miss, below.
+  The hint check's Space press waits for it too: it failed once, run straight
+  after the Minigolf suite.
 
 **Anomaly Room's models live inside their boxes, and a tap hits only what is
 drawn (#147).** The round picker decides what is out of view, shadow included,

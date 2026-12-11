@@ -194,8 +194,40 @@
   .mg-hole { width: 100%; text-align: right; }
 }
 
-/* The courses (#197): under How to play, and a card of the same kind. */
-.mg-courses-btn { top: 88px; }
+/* The courses (#197): under How to play, and a card of the same kind. The
+   button names the course, shows a swatch for each and carries a caret, in
+   the accent green, so it reads as a choice and not as more help. */
+.mg-courses-btn {
+  top: 88px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-color: rgba(53, 214, 138, 0.7);
+}
+.mg-courses-kicker {
+  color: #35d68a;
+  font-size: 0.66rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.mg-swatches { display: inline-flex; gap: 3px; }
+.mg-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(232, 241, 236, 0.35);
+  opacity: 0.55;
+}
+.mg-swatch-current { opacity: 1; border-color: #eaf3ee; }
+.mg-caret { color: #35d68a; font-size: 0.7rem; }
+.mg-course-name .mg-swatch {
+  width: 12px;
+  height: 12px;
+  margin-right: 8px;
+  vertical-align: -1px;
+  opacity: 1;
+}
 .mg-picker-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .mg-course {
   pointer-events: auto;
