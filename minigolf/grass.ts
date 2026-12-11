@@ -6,7 +6,8 @@
 // grain, organic colour mottling, a matching bump map, and a subtle sheen
 // difference between stripes.
 import * as THREE from 'three'
-import type { Box } from './holes'
+import type { Box, Ground } from './holes'
+import type { Terrain, TurfColours } from './terrain'
 
 /** Size of one full texture tile in world units (two mower stripes wide). */
 const TILE_SIZE = 2.4
@@ -84,12 +85,14 @@ interface TurfTextureSet {
 
 interface TurfPalette {
   /** Base RGB for the lighter mowed stripe. */
-  light: [number, number, number]
+  light: readonly [number, number, number]
   /** Base RGB for the darker mowed stripe. */
-  dark: [number, number, number]
+  dark: readonly [number, number, number]
   /** Stripe orientation: 'x' runs lengthwise along Z; 'z' runs across the slope. */
   stripeAxis: 'x' | 'z'
   seed: number
+  /** The blade strokes' colours (#197): the Parkland's, unless a course says. */
+  blades: TurfColours['blades']
 }
 
 function buildTurfTextures(palette: TurfPalette, maxAnisotropy: number): TurfTextureSet {
@@ -208,17 +211,18 @@ function buildTurfTextures(palette: TurfPalette, maxAnisotropy: number): TurfTex
     const tone = bladeRand()
     let stroke: string
     let bumpShade: number
+    const blades = palette.blades
     if (tone < 0.34) {
       // Deep turf crevice / shadow blade.
-      stroke = 'rgba(18, 66, 36, 0.28)'
+      stroke = blades.shadow
       bumpShade = 84
     } else if (tone < 0.78) {
       // Mid-green healthy blade.
-      stroke = inLightStripe ? 'rgba(72, 178, 96, 0.24)' : 'rgba(48, 146, 80, 0.24)'
+      stroke = inLightStripe ? blades.mid[0] : blades.mid[1]
       bumpShade = 152
     } else {
       // Sunlit warm yellow-green blade tip.
-      stroke = inLightStripe ? 'rgba(128, 212, 108, 0.26)' : 'rgba(92, 184, 96, 0.20)'
+      stroke = inLightStripe ? blades.tip[0] : blades.tip[1]
       bumpShade = 212
     }
 
@@ -254,7 +258,7 @@ function buildTurfTextures(palette: TurfPalette, maxAnisotropy: number): TurfTex
  * transitions into darker cut-turf / mossy earth below, so raised greens and
  * steps read as solid tiers rather than uniform blocks.
  */
-function buildSideTexture(maxAnisotropy: number): THREE.CanvasTexture {
+function buildSideTexture(maxAnisotropy: number, stops: TurfColours['side']): THREE.CanvasTexture {
   const w = 256
   const h = 128
   const canvas = document.createElement('canvas')
@@ -263,10 +267,10 @@ function buildSideTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!
 
   const grad = ctx.createLinearGradient(0, 0, 0, h)
-  grad.addColorStop(0.0, '#2e8850')
-  grad.addColorStop(0.16, '#236b3e')
-  grad.addColorStop(0.35, '#1d5233')
-  grad.addColorStop(1.0, '#163b26')
+  grad.addColorStop(0.0, stops[0])
+  grad.addColorStop(0.16, stops[1])
+  grad.addColorStop(0.35, stops[2])
+  grad.addColorStop(1.0, stops[3])
   ctx.fillStyle = grad
   ctx.fillRect(0, 0, w, h)
 
@@ -295,98 +299,269 @@ function buildSideTexture(maxAnisotropy: number): THREE.CanvasTexture {
   return tex
 }
 
-export interface GrassMaterials {
+export interface CourseMaterials {
   /** Multi-material array for flat green BoxGeometry (sides + mowed top). */
   flat: THREE.Material[]
   /** Multi-material array for sloped ramp BoxGeometry (sides + cross-mowed top). */
   slope: THREE.Material[]
   /** Trimmed turf collar material around the cup. */
   cupCollar: THREE.MeshStandardMaterial
+  /** Multi-material arrays for the course's other grounds, flat only (#197). */
+  grounds: Partial<Record<Exclude<Ground, 'turf'>, THREE.Material[]>>
+}
+
+export interface GrassMaterials {
+  /**
+   * A course's materials, painted the first time it is played and kept
+   * (#197). Potion Sort found the cost of the other way: repainting on every
+   * change stalled a frame long enough for a check to hear nothing.
+   */
+  forCourse(terrain: Terrain): CourseMaterials
   dispose(): void
 }
 
 export function createGrassMaterials(renderer: THREE.WebGLRenderer): GrassMaterials {
   const maxAniso = renderer.capabilities.getMaxAnisotropy()
+  const painted = new Map<Terrain, CourseMaterials>()
+  const owned: { dispose(): void }[] = []
 
-  const flatSet = buildTurfTextures(
-    {
-      light: [68, 168, 98],
-      dark: [50, 142, 82],
-      stripeAxis: 'x',
-      seed: 101,
-    },
-    maxAniso,
-  )
+  function paint(terrain: Terrain): CourseMaterials {
+    const turf = terrain.turf
+    // The Parkland's seeds are the ones it shipped with, so its turf is the
+    // same picture it always was.
+    const flatSet = buildTurfTextures(
+      { light: turf.light, dark: turf.dark, stripeAxis: 'x', seed: 101, blades: turf.blades },
+      maxAniso,
+    )
+    // Ramps keep a slightly deeper, cooler green tone and cross-slope mower
+    // stripes so every climb or drop reads immediately before the ball moves.
+    const slopeSet = buildTurfTextures(
+      { light: turf.slopeLight, dark: turf.slopeDark, stripeAxis: 'z', seed: 307, blades: turf.blades },
+      maxAniso,
+    )
+    const sideTex = buildSideTexture(maxAniso, turf.side)
 
-  // Ramps keep a slightly deeper, cooler green tone and cross-slope mower
-  // stripes so every climb or drop reads immediately before the ball moves.
-  const slopeSet = buildTurfTextures(
-    {
-      light: [54, 148, 88],
-      dark: [40, 124, 73],
-      stripeAxis: 'z',
-      seed: 307,
-    },
-    maxAniso,
-  )
+    const flatTop = new THREE.MeshStandardMaterial({
+      map: flatSet.color,
+      bumpMap: flatSet.bump,
+      bumpScale: 0.032,
+      roughnessMap: flatSet.roughness,
+      roughness: 1.0,
+      metalness: 0.0,
+    })
+    const slopeTop = new THREE.MeshStandardMaterial({
+      map: slopeSet.color,
+      bumpMap: slopeSet.bump,
+      bumpScale: 0.032,
+      roughnessMap: slopeSet.roughness,
+      roughness: 1.0,
+      metalness: 0.0,
+    })
+    const sideMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.94, metalness: 0.0 })
+    const bottomMat = new THREE.MeshLambertMaterial({ color: turf.bottom })
+    const cupCollar = new THREE.MeshStandardMaterial({ color: turf.collar, roughness: 0.9, metalness: 0.0 })
+    owned.push(
+      flatSet.color, flatSet.bump, flatSet.roughness,
+      slopeSet.color, slopeSet.bump, slopeSet.roughness,
+      sideTex, flatTop, slopeTop, sideMat, bottomMat, cupCollar,
+    )
 
-  const sideTex = buildSideTexture(maxAniso)
+    // The other grounds: a top painted for each, on the same sides. A drift
+    // or a sheet of ice is laid on the course like the turf, not a different
+    // kind of block.
+    const grounds: CourseMaterials['grounds'] = {}
+    for (const [ground, colour] of Object.entries(terrain.grounds) as [Exclude<Ground, 'turf'>, number][]) {
+      const tex = buildGroundTexture(ground, colour, maxAniso)
+      const top =
+        ground === 'ice'
+          ? // Glossy: it is the shine, as much as the colour, that says ice.
+            new THREE.MeshStandardMaterial({ map: tex.color, bumpMap: tex.bump, bumpScale: 0.01, roughness: 0.18, metalness: 0.05 })
+          : new THREE.MeshStandardMaterial({ map: tex.color, bumpMap: tex.bump, bumpScale: 0.05, roughness: 0.96, metalness: 0 })
+      owned.push(tex.color, tex.bump, top)
+      grounds[ground] = [sideMat, sideMat, top, bottomMat, sideMat, sideMat]
+    }
 
-  const flatTop = new THREE.MeshStandardMaterial({
-    map: flatSet.color,
-    bumpMap: flatSet.bump,
-    bumpScale: 0.032,
-    roughnessMap: flatSet.roughness,
-    roughness: 1.0,
-    metalness: 0.0,
-  })
-
-  const slopeTop = new THREE.MeshStandardMaterial({
-    map: slopeSet.color,
-    bumpMap: slopeSet.bump,
-    bumpScale: 0.032,
-    roughnessMap: slopeSet.roughness,
-    roughness: 1.0,
-    metalness: 0.0,
-  })
-
-  const sideMat = new THREE.MeshStandardMaterial({
-    map: sideTex,
-    roughness: 0.94,
-    metalness: 0.0,
-  })
-
-  const bottomMat = new THREE.MeshLambertMaterial({ color: 0x133320 })
-
-  const cupCollar = new THREE.MeshStandardMaterial({
-    color: 0x4db56c,
-    roughness: 0.9,
-    metalness: 0.0,
-  })
-
-  // BoxGeometry face group order: +X, -X, +Y (top), -Y (bottom), +Z, -Z.
-  const flat = [sideMat, sideMat, flatTop, bottomMat, sideMat, sideMat]
-  const slope = [sideMat, sideMat, slopeTop, bottomMat, sideMat, sideMat]
+    // BoxGeometry face group order: +X, -X, +Y (top), -Y (bottom), +Z, -Z.
+    return {
+      flat: [sideMat, sideMat, flatTop, bottomMat, sideMat, sideMat],
+      slope: [sideMat, sideMat, slopeTop, bottomMat, sideMat, sideMat],
+      cupCollar,
+      grounds,
+    }
+  }
 
   return {
-    flat,
-    slope,
-    cupCollar,
+    forCourse(terrain) {
+      let m = painted.get(terrain)
+      if (!m) {
+        m = paint(terrain)
+        painted.set(terrain, m)
+      }
+      return m
+    },
     dispose() {
-      flatSet.color.dispose()
-      flatSet.bump.dispose()
-      flatSet.roughness.dispose()
-      slopeSet.color.dispose()
-      slopeSet.bump.dispose()
-      slopeSet.roughness.dispose()
-      sideTex.dispose()
-      flatTop.dispose()
-      slopeTop.dispose()
-      sideMat.dispose()
-      bottomMat.dispose()
-      cupCollar.dispose()
+      for (const o of owned) o.dispose()
+      painted.clear()
     },
   }
+}
+
+/**
+ * The top of a green of ice, snow or sand (#197), tiling at the turf's scale
+ * so slabs of one ground meet without a seam. Greyscale detail over the
+ * ground's colour, and a bump map from the same strokes.
+ *
+ * - Ice: long pale streaks where skates have been, and a few hairline cracks.
+ * - Snow: soft drifts of light and shadow, and specks that catch the sun.
+ * - Sand: wind ripples, wavy and roughly parallel, with grains between.
+ */
+function buildGroundTexture(
+  ground: Exclude<Ground, 'turf'>,
+  colour: number,
+  maxAnisotropy: number,
+): { color: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const size = 256
+  const make = () => {
+    const c = document.createElement('canvas')
+    c.width = size
+    c.height = size
+    return c
+  }
+  const colorCanvas = make()
+  const bumpCanvas = make()
+  const cc = colorCanvas.getContext('2d')!
+  const bc = bumpCanvas.getContext('2d')!
+  const rand = mulberry32(ground === 'ice' ? 601 : ground === 'snow' ? 613 : 631)
+  const noise = makePeriodicNoise(6, ground.length * 97)
+  const r = (colour >> 16) & 255
+  const g = (colour >> 8) & 255
+  const b = colour & 255
+
+  // Base: the colour, mottled a little, and a grey bump to match.
+  const img = cc.createImageData(size, size)
+  const bimg = bc.createImageData(size, size)
+  const amp = ground === 'ice' ? 22 : ground === 'snow' ? 10 : 16
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const n = noise(x / size, y / size) - 0.5
+      const i = (y * size + x) * 4
+      const grain = ground === 'sand' ? (rand() - 0.5) * 18 : ground === 'snow' ? (rand() - 0.5) * 6 : 0
+      img.data[i] = Math.max(0, Math.min(255, r + n * amp + grain))
+      img.data[i + 1] = Math.max(0, Math.min(255, g + n * amp + grain))
+      img.data[i + 2] = Math.max(0, Math.min(255, b + n * amp * 0.8 + grain))
+      img.data[i + 3] = 255
+      const h = 128 + n * 60 + grain * 2
+      bimg.data[i] = bimg.data[i + 1] = bimg.data[i + 2] = Math.max(0, Math.min(255, h))
+      bimg.data[i + 3] = 255
+    }
+  }
+  cc.putImageData(img, 0, 0)
+  bc.putImageData(bimg, 0, 0)
+
+  const wrapped = (ctx: CanvasRenderingContext2D, draw: (ox: number, oy: number) => void) => {
+    for (const ox of [-size, 0, size]) for (const oy of [-size, 0, size]) draw(ox, oy)
+    void ctx
+  }
+
+  if (ground === 'ice') {
+    // Skate streaks: long, faint, nearly parallel.
+    for (let k = 0; k < 26; k++) {
+      const x = rand() * size
+      const y = rand() * size
+      const a = -0.35 + rand() * 0.7
+      const len = 60 + rand() * 120
+      cc.strokeStyle = `rgba(235, 248, 255, ${0.12 + rand() * 0.18})`
+      cc.lineWidth = 0.8 + rand() * 1.6
+      wrapped(cc, (ox, oy) => {
+        cc.beginPath()
+        cc.moveTo(x + ox, y + oy)
+        cc.lineTo(x + ox + Math.cos(a) * len, y + oy + Math.sin(a) * len)
+        cc.stroke()
+      })
+    }
+    // Hairline cracks, darker, in short jagged runs.
+    for (let k = 0; k < 7; k++) {
+      let x = rand() * size
+      let y = rand() * size
+      cc.strokeStyle = 'rgba(20, 60, 110, 0.35)'
+      bc.strokeStyle = 'rgba(60, 60, 60, 0.6)'
+      cc.lineWidth = bc.lineWidth = 0.8
+      const pts: [number, number][] = [[x, y]]
+      for (let s = 0; s < 6; s++) {
+        x += (rand() - 0.5) * 34
+        y += (rand() - 0.5) * 34
+        pts.push([x, y])
+      }
+      for (const ctx of [cc, bc]) {
+        wrapped(ctx, (ox, oy) => {
+          ctx.beginPath()
+          pts.forEach(([px, py], i) => (i ? ctx.lineTo(px + ox, py + oy) : ctx.moveTo(px + ox, py + oy)))
+          ctx.stroke()
+        })
+      }
+    }
+  } else if (ground === 'snow') {
+    // Soft drifts of shadow, then glints.
+    for (let k = 0; k < 40; k++) {
+      const x = rand() * size
+      const y = rand() * size
+      const rad = 10 + rand() * 30
+      wrapped(cc, (ox, oy) => {
+        const grad = cc.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, rad)
+        grad.addColorStop(0, 'rgba(170, 190, 215, 0.16)')
+        grad.addColorStop(1, 'rgba(170, 190, 215, 0)')
+        cc.fillStyle = grad
+        cc.fillRect(x + ox - rad, y + oy - rad, rad * 2, rad * 2)
+      })
+    }
+    for (let k = 0; k < 500; k++) {
+      cc.fillStyle = `rgba(255, 255, 255, ${0.5 + rand() * 0.5})`
+      cc.fillRect(rand() * size, rand() * size, 1, 1)
+    }
+  } else {
+    // Ripples: wavy bands across the tile, an even number of waves so it tiles.
+    for (let k = 0; k < 14; k++) {
+      const y0 = (k / 14) * size
+      for (const [ctx, style, width] of [
+        [cc, 'rgba(150, 100, 50, 0.22)', 2.2],
+        [bc, 'rgba(70, 70, 70, 0.5)', 2.2],
+      ] as const) {
+        ctx.strokeStyle = style
+        ctx.lineWidth = width
+        for (const oy of [-size, 0, size]) {
+          ctx.beginPath()
+          for (let x = 0; x <= size; x += 4) {
+            const y = y0 + oy + Math.sin((x / size) * Math.PI * 4 + k * 1.7) * 4
+            if (x === 0) ctx.moveTo(x, y)
+            else ctx.lineTo(x, y)
+          }
+          ctx.stroke()
+        }
+      }
+      cc.strokeStyle = 'rgba(255, 236, 200, 0.22)'
+      cc.lineWidth = 1.2
+      for (const oy of [-size, 0, size]) {
+        cc.beginPath()
+        for (let x = 0; x <= size; x += 4) {
+          const y = y0 + oy + 3 + Math.sin((x / size) * Math.PI * 4 + k * 1.7) * 4
+          if (x === 0) cc.moveTo(x, y)
+          else cc.lineTo(x, y)
+        }
+        cc.stroke()
+      }
+    }
+  }
+
+  const setup = (canvas: HTMLCanvasElement, isColor: boolean) => {
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.wrapS = THREE.RepeatWrapping
+    tex.wrapT = THREE.RepeatWrapping
+    tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy))
+    if (isColor) tex.colorSpace = THREE.SRGBColorSpace
+    tex.needsUpdate = true
+    return tex
+  }
+  return { color: setup(colorCanvas, true), bump: setup(bumpCanvas, false) }
 }
 
 /**
@@ -472,4 +647,77 @@ export function withoutTop(geo: THREE.BoxGeometry): THREE.BoxGeometry {
   // BoxGeometry face group order: +X, -X, +Y (top), -Y (bottom), +Z, -Z.
   geo.groups[2].count = 0
   return geo
+}
+
+/**
+ * A course's rails (#197). The Parkland's are painted, a plain colour as
+ * they always were; the Alpine's are timber planks and the Desert's adobe,
+ * each a texture over the course's rail colour. Draw them with
+ * `createGreenGeometry`, whose world-scaled UVs carry the grain along a rail
+ * without stretching it.
+ */
+export function createRailMaterial(kind: Terrain['railKind'], colour: number, renderer: THREE.WebGLRenderer): THREE.Material {
+  if (kind === 'painted') return new THREE.MeshLambertMaterial({ color: colour })
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const rand = mulberry32(kind === 'timber' ? 911 : 937)
+  const r = (colour >> 16) & 255
+  const g = (colour >> 8) & 255
+  const b = colour & 255
+  const shade = (k: number, a = 1) =>
+    `rgba(${Math.round(Math.min(255, r * k))}, ${Math.round(Math.min(255, g * k))}, ${Math.round(Math.min(255, b * k))}, ${a})`
+  ctx.fillStyle = shade(1)
+  ctx.fillRect(0, 0, size, size)
+  if (kind === 'timber') {
+    // Two planks a rail high, grain running along them, and a butt joint
+    // every so often with a nail head either side.
+    for (let y = 0; y < size; y++) {
+      const k = 0.9 + Math.sin(y * 0.9 + rand() * 0.6) * 0.06 + rand() * 0.06
+      ctx.fillStyle = shade(k, 0.55)
+      ctx.fillRect(0, y, size, 1)
+    }
+    for (let k = 0; k < 40; k++) {
+      ctx.fillStyle = shade(0.72, 0.5)
+      ctx.fillRect(rand() * size, rand() * size, 6 + rand() * 30, 1)
+    }
+    ctx.fillStyle = shade(0.55)
+    ctx.fillRect(0, size / 2 - 1, size, 2)
+    ctx.fillRect(0, 0, size, 1)
+    for (const x of [size * 0.3, size * 0.8]) {
+      ctx.fillRect(x, 0, 2, size)
+      ctx.fillStyle = shade(1.5)
+      for (const y of [size * 0.25, size * 0.75]) ctx.fillRect(x - 4, y, 2, 2)
+      ctx.fillStyle = shade(0.55)
+    }
+  } else {
+    // Mud brick under a rough plaster: mottled, with the courses showing
+    // faintly through and a few chips of a paler skim.
+    for (let k = 0; k < 900; k++) {
+      ctx.fillStyle = shade(0.85 + rand() * 0.3, 0.35)
+      ctx.fillRect(rand() * size, rand() * size, 2 + rand() * 3, 2 + rand() * 3)
+    }
+    ctx.fillStyle = shade(0.78, 0.6)
+    for (let row = 1; row < 4; row++) ctx.fillRect(0, (row * size) / 4, size, 1)
+    for (let row = 0; row < 4; row++) {
+      const off = row % 2 ? size / 4 : 0
+      for (let x = off; x < size; x += size / 2) ctx.fillRect(x, (row * size) / 4, 1, size / 4)
+    }
+    for (let k = 0; k < 12; k++) {
+      ctx.fillStyle = shade(1.22, 0.5)
+      ctx.beginPath()
+      ctx.ellipse(rand() * size, rand() * size, 3 + rand() * 6, 2 + rand() * 4, rand() * 3, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
+  const material = new THREE.MeshLambertMaterial({ map: tex })
+  material.userData.texture = tex
+  return material
 }

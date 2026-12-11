@@ -20,6 +20,20 @@
 
 export type Surface = 'green' | 'wall'
 
+/**
+ * What a green is made of (#197). Turf is every green before the Alpine and
+ * Desert courses; ice glides, and snow and sand drag. A ground is a property
+ * of a *green* rather than a third kind of surface, so everything that asks
+ * "can the ball roll here" — the physics, the route field, the cup checks —
+ * goes on asking `surface === 'green'` and is right.
+ *
+ * Only a flat green may be anything but turf. The at-rest detector depends on
+ * a ball on the gentlest ramp gathering speed at a known rate, and a ground
+ * that changes the ball's resistance on a slope would change that rate
+ * (`course_test.ts` holds this).
+ */
+export type Ground = 'turf' | 'ice' | 'snow' | 'sand'
+
 export interface Box {
   /** Centre, in world units. */
   x: number
@@ -33,6 +47,8 @@ export interface Box {
   tiltX?: number
   tiltZ?: number
   surface: Surface
+  /** For a green: what it is made of. Turf when absent. */
+  ground?: Ground
 }
 
 export interface Hole {
@@ -55,6 +71,20 @@ const WALL_H = 0.5
 /** A flat green slab with its top surface at `y`. */
 function green(x: number, z: number, w: number, d: number, y = 0): Box {
   return { x, y: y - GREEN_H / 2, z, w, h: GREEN_H, d, surface: 'green' }
+}
+
+/** A green of another ground: ice, snow or sand (#197). Flat only. */
+function on(ground: Ground, box: Box): Box {
+  return { ...box, ground }
+}
+
+/**
+ * A solid tier: a green whose top is at `top` and which is filled down to the
+ * floor, so a raised green reads as a step rather than a plank in the air.
+ * `Shelf` does the same with a plinth under its shelf.
+ */
+function block(x: number, z: number, w: number, d: number, top: number): Box {
+  return { x, y: (top - GREEN_H) / 2, z, w, h: top + GREEN_H, d, surface: 'green' }
 }
 
 /**
@@ -482,6 +512,332 @@ export const HOLES: Hole[] = [
   },
 ]
 
+// ------------------------------------------------------------ Alpine (#197)
+//
+// Ice and snow, and what each does to a putt. Ice takes the friction away and
+// the ball skids: it carries about three times as far as on turf. Snow drags it
+// to a stop in a couple of units. Both are flat; every ramp is turf.
+
+/** `Switchback`'s tiers are this far apart, and its ramps fall at `DROP_SLOPE`. */
+export const SWITCH_STEP = 0.6
+const SWITCH_RUN = rampRun(SWITCH_STEP, DROP_SLOPE)
+/** Where `Summit Frost`'s east leg crests, in the climbing frame before mirroring. */
+const FROST_CREST = 2 - SHELF_RUN
+
+export const ALPINE: Hole[] = [
+  {
+    name: 'Rink',
+    par: 2,
+    // A lane of ice down the middle of an ordinary fairway. On the ice a
+    // gentle tap carries the length of the hole; the same tap on the turf
+    // beside it stops a third of the way. The first thing to learn here is how
+    // little a putt on ice needs.
+    tee: { x: 0, z: 5.5 },
+    cup: { x: 0, y: 0, z: -5.5 },
+    boxes: [
+      on('ice', green(0, 1, 1.4, 10)),
+      green(-1.35, 1, 1.3, 10),
+      green(1.35, 1, 1.3, 10),
+      green(0, -5.5, 4, 3),
+      wall(-2.2, -0.5, 0.4, 13.8),
+      wall(2.2, -0.5, 0.4, 13.8),
+      wall(0, -7.2, 4.8, 0.4),
+      wall(0, 6.2, 4.8, 0.4),
+    ],
+  },
+  {
+    name: 'Snowbank',
+    par: 3,
+    // The Elbow, with snow where a bank shot lands. A firm putt off the far
+    // wall used to carry round the corner; here the corner is a drift and the
+    // ball stops in it. The east end of the short leg is a drift too, so a
+    // putt that runs past the cup is caught rather than sent back.
+    tee: { x: -4, z: 5 },
+    cup: { x: 3.5, y: 0, z: -3.3 },
+    boxes: [
+      green(-4, 1.7, 4, 12.6),
+      green(1.5, -3.3, 7, 2.6),
+      on('snow', green(5.5, -3.3, 1, 2.6)),
+      on('snow', green(0, -5.3, 12, 1.4)),
+      wall(-6.2, 1, 0.4, 14),
+      wall(-4, 8.2, 4.8, 0.4),
+      wall(0, -6.2, 12.8, 0.4),
+      wall(6.2, -4, 0.4, 4.8),
+      wall(-1.8, 3.1, 0.4, 9.8),
+      wall(2, -1.8, 8.4, 0.4),
+    ],
+  },
+  {
+    name: 'Glacier',
+    par: 3,
+    // Two ways across a crevasse. The west is a bridge of ice a metre wide,
+    // unrailed and in line with the cup: struck straight it glides the whole
+    // way, and a putt a little off it falls in. The east is a railed lane of
+    // turf between snow, slower and safe. `course_test.ts` holds both to be
+    // routes.
+    tee: { x: -1.5, z: 5.5 },
+    cup: { x: -1.5, y: 0, z: -5.5 },
+    boxes: [
+      green(0, 4.75, 6, 3.5),
+      green(0, -5.25, 6, 3.5),
+      on('ice', green(-1.5, -0.25, 1, 6.5)),
+      on('snow', green(0.75, -0.25, 0.5, 6.5)),
+      green(1.75, -0.25, 1.5, 6.5),
+      on('snow', green(2.75, -0.25, 0.5, 6.5)),
+      wall(-3.2, 4.75, 0.4, 3.9),
+      wall(-3.2, -5.25, 0.4, 3.9),
+      wall(3.2, -0.25, 0.4, 14.3),
+      wall(0, 6.7, 6.8, 0.4),
+      wall(0, -7.2, 6.8, 0.4),
+      // The lane's crevasse side.
+      wall(0.3, -0.25, 0.4, 6.5),
+      // Either side of the bridge's two ends, where the greens meet the drop.
+      wall(-2.5, 2.8, 1, 0.4),
+      wall(-0.25, 2.8, 1.5, 0.4),
+      wall(-2.5, -3.3, 1, 0.4),
+      wall(-0.25, -3.3, 1.5, 0.4),
+    ],
+  },
+  {
+    name: 'Switchback',
+    par: 4,
+    // Three tiers down the mountain, each ramp turning back on the last: down
+    // the west lane, across the middle tier, and down the east lane toward the
+    // camera to a green ringed with snow. Going down, the danger is speed, and
+    // the snow is there to take it off before the cup.
+    //
+    // The west ramp falls away from the camera, so it is authored climbing and
+    // mirrored, as `Drop` is. The east ramp falls toward it, which is the way
+    // `ramp` climbs, so it is not.
+    tee: { x: -3, z: SWITCH_RUN + 2, y: 2 * SWITCH_STEP },
+    cup: { x: 3, y: 0, z: SWITCH_RUN + 2.25 },
+    boxes: [
+      // Top tier, the tee's.
+      block(-3, SWITCH_RUN + 1, 4, 4, 2 * SWITCH_STEP),
+      ...[
+        ramp(-3, 4, 1, SWITCH_STEP, SWITCH_STEP, DROP_SLOPE),
+        ...[-5.2, -0.8].flatMap((x) => rampRails(x, 0.4, 1, SWITCH_STEP, SWITCH_STEP, DROP_SLOPE)),
+      ].map(mirrorZ),
+      wall(-5.2, SWITCH_RUN + 1, 0.4, 4, 0, 2 * SWITCH_STEP + WALL_H),
+      wall(-0.8, SWITCH_RUN + 1, 0.4, 4, 0, 2 * SWITCH_STEP + WALL_H),
+      wall(-3, SWITCH_RUN + 3.2, 4.8, 0.4, 0, 2 * SWITCH_STEP + WALL_H),
+      // Middle tier, across the back.
+      block(0, -3, 10, 4, SWITCH_STEP),
+      wall(0, -5.2, 10.8, 0.4, 0, SWITCH_STEP + WALL_H),
+      wall(-5.2, -3, 0.4, 4.4, 0, SWITCH_STEP + WALL_H),
+      wall(5.2, -3, 0.4, 4.4, 0, SWITCH_STEP + WALL_H),
+      // Between the lanes the middle tier's edge drops away.
+      wall(0, -1.2, 2, 0.4, SWITCH_STEP),
+      // The east ramp, down to the bottom tier.
+      ramp(3, 4, SWITCH_RUN - 1, 0, SWITCH_STEP, DROP_SLOPE),
+      ...[0.8, 5.2].flatMap((x) => rampRails(x, 0.4, SWITCH_RUN - 1, 0, SWITCH_STEP, DROP_SLOPE)),
+      // Bottom tier: a landing, a band of snow, then the cup's green with
+      // snow on its other three sides.
+      green(3, SWITCH_RUN - 0.5, 4, 1),
+      on('snow', green(3, SWITCH_RUN + 0.5, 4, 1)),
+      green(3, SWITCH_RUN + 2.25, 2, 2.5),
+      on('snow', green(1.5, SWITCH_RUN + 2.25, 1, 2.5)),
+      on('snow', green(4.5, SWITCH_RUN + 2.25, 1, 2.5)),
+      on('snow', green(3, SWITCH_RUN + 4, 4, 1)),
+      wall(0.8, SWITCH_RUN + 1.75, 0.4, 5.5),
+      wall(5.2, SWITCH_RUN + 1.75, 0.4, 5.5),
+      wall(3, SWITCH_RUN + 4.7, 4.8, 0.4),
+    ],
+  },
+  {
+    name: 'Blizzard Pass',
+    par: 4,
+    // A corridor closed by two baffles, from alternate sides, with a pad of
+    // ice and a drift of snow between them. Through the first gap the ice
+    // runs the ball on and the snow stops it short of the second; through the
+    // second, another pad carries it to the green.
+    tee: { x: -1, z: 7 },
+    cup: { x: 1, y: 0, z: -6.5 },
+    boxes: [
+      green(0, 5.75, 4, 4.5),
+      on('ice', green(0, 2, 4, 3)),
+      on('snow', green(0, -0.5, 4, 2)),
+      on('ice', green(0, -3, 4, 3)),
+      green(0, -6.25, 4, 3.5),
+      wall(-2.2, 0, 0.4, 16.4),
+      wall(2.2, 0, 0.4, 16.4),
+      wall(0, 8.2, 4.8, 0.4),
+      wall(0, -8.2, 4.8, 0.4),
+      // The baffles: the first open at the east, the second at the west.
+      wall(-0.6, 3.3, 2.8, 0.4),
+      wall(0.6, -1.7, 2.8, 0.4),
+    ],
+  },
+  {
+    name: 'Summit Frost',
+    par: 4,
+    // `Summit` in the snow: up the west leg, across an iced top leg that runs
+    // a ball on round the corner, and up the east leg's ramp toward the camera
+    // to a plateau with a drift along its far edge.
+    tee: { x: -3, z: 5 },
+    cup: { x: 3, y: SHELF_HEIGHT, z: SHELF_RUN + 1 },
+    boxes: [
+      green(-3, 2, 4, 8),
+      on('ice', green(-2, -4, 6, 4)),
+      green(3, -4, 4, 4),
+      wall(-5.2, 0, 0.4, 12.4),
+      wall(0, -6.2, 10.8, 0.4),
+      wall(-3, 6.2, 4.8, 0.4),
+      wall(-0.8, 2.1, 0.4, 8.2),
+      wall(0, -1.8, 2, 0.4),
+      wall(5.2, -4.1, 0.4, 4.2),
+      ...[
+        ramp(3, 4, 2, 0, SHELF_HEIGHT, MAX_SLOPE),
+        green(3, FROST_CREST - 1.7, 4, 3.4, SHELF_HEIGHT),
+        on('snow', green(3, FROST_CREST - 3.7, 4, 0.6, SHELF_HEIGHT)),
+        ...[0.8, 5.2].flatMap((x) => [
+          ...rampRails(x, 0.4, 2, 0, SHELF_HEIGHT, MAX_SLOPE),
+          wall(x, FROST_CREST - 2.25, 0.4, 4.6, SHELF_HEIGHT),
+        ]),
+        wall(3, FROST_CREST - 4.2, 4.8, 0.4, SHELF_HEIGHT),
+      ].map(mirrorZ),
+    ],
+  },
+]
+
+// ------------------------------------------------------------ Desert (#197)
+//
+// Turf baked pale, and sand. A bunker is a drag, as snow is: a ball that runs
+// into one stops there, and a firm putt gets it out. Each hole is a shape the
+// Parkland taught, with sand where the easy line used to be.
+
+export const DESERT: Hole[] = [
+  {
+    name: 'Mesa',
+    par: 2,
+    // The Opener with a bunker across the straight line, in front of the cup.
+    // The way in is round its open side.
+    tee: { x: 0.8, z: 4.5 },
+    cup: { x: -0.8, y: 0, z: -4.5 },
+    boxes: [
+      green(0, 2.4, 4, 7.2),
+      on('sand', green(-0.9, -2.1, 2.2, 1.8)),
+      green(1.1, -2.1, 1.8, 1.8),
+      green(0, -4.5, 4, 3),
+      wall(-2.2, 0, 0.4, 12),
+      wall(2.2, 0, 0.4, 12),
+      wall(0, -6.2, 4.8, 0.4),
+      wall(0, 6.2, 4.8, 0.4),
+    ],
+  },
+  {
+    name: 'Dune',
+    par: 3,
+    // The Elbow turned the other way, with a ridge of sand across the long
+    // leg and another at the far end of the short one. A putt hard enough to
+    // bank round the corner has to cross the ridge first.
+    tee: { x: 4, z: 5 },
+    cup: { x: -3.6, y: 0, z: -4 },
+    boxes: [
+      green(4, 4.75, 4, 6.5),
+      on('sand', green(4, 0.75, 4, 1.5)),
+      green(4, -3, 4, 6),
+      green(-1.5, -4, 7, 4),
+      on('sand', green(-5.5, -4, 1, 4)),
+      wall(6.2, 1, 0.4, 14),
+      wall(4, 8.2, 4.8, 0.4),
+      wall(0, -6.2, 12.8, 0.4),
+      wall(-6.2, -4, 0.4, 4.8),
+      wall(1.8, 3.1, 0.4, 9.8),
+      wall(-2, -1.8, 8.4, 0.4),
+    ],
+  },
+  {
+    name: 'Arroyo',
+    par: 3,
+    // `Drop`, down into a dry wash: the ramp lands the ball on a band of sand
+    // that takes the speed the descent gave it.
+    tee: { x: 0, z: DROP_RUN + 3, y: DROP_HEIGHT },
+    cup: { x: -1.3, y: 0, z: -4.3 },
+    boxes: [
+      green(0, 0.3, 4, 0.6),
+      on('sand', green(0, 1.3, 4, 1.4)),
+      green(0, 3.5, 4, 3),
+      ramp(0, 4, 0, 0, DROP_HEIGHT, DROP_SLOPE),
+      green(0, -DROP_RUN - 2, 4, 4, DROP_HEIGHT),
+      ...[-2.2, 2.2].flatMap((x) => [
+        wall(x, 2.5, 0.4, 5.4),
+        ...rampRails(x, 0.4, 0, 0, DROP_HEIGHT, DROP_SLOPE),
+        wall(x, -DROP_RUN - 2.25, 0.4, 4.6, DROP_HEIGHT),
+      ]),
+      wall(0, 5.2, 4.8, 0.4),
+      wall(0, -DROP_RUN - 4.2, 4.8, 0.4, DROP_HEIGHT),
+    ].map(mirrorZ),
+  },
+  {
+    name: 'Oasis',
+    par: 3,
+    // The cup on an island of turf in a ring of sand, with a standing stone in
+    // the straight line from the tee. Whichever way round, the last putt
+    // crosses sand, and has to be struck for it.
+    tee: { x: 0, z: 4.5 },
+    cup: { x: 0, y: 0, z: -1.5 },
+    boxes: [
+      green(0, 3.25, 8, 5.5),
+      green(-3, -1.5, 2, 4),
+      on('sand', green(-1.5, -1.5, 1, 4)),
+      on('sand', green(0, 0, 2, 1)),
+      green(0, -1.5, 2, 2),
+      on('sand', green(0, -3, 2, 1)),
+      on('sand', green(1.5, -1.5, 1, 4)),
+      green(3, -1.5, 2, 4),
+      green(0, -4.75, 8, 2.5),
+      wall(0, 2.2, 1.2, 0.6, 0, 0.8),
+      wall(-4.2, 0, 0.4, 12),
+      wall(4.2, 0, 0.4, 12),
+      wall(0, -6.2, 8.8, 0.4),
+      wall(0, 6.2, 8.8, 0.4),
+    ],
+  },
+  {
+    name: 'Canyon',
+    par: 3,
+    // `Bank` between canyon walls, with a pocket of sand in the corner the
+    // bank shot is played off. Too firm and the ball stops in it.
+    tee: { x: -1.5, z: 4.5 },
+    cup: { x: -1.5, y: 0, z: -4 },
+    boxes: [
+      green(0, 0.75, 6, 10.5),
+      green(-0.75, -5.25, 4.5, 1.5),
+      on('sand', green(2.25, -5.25, 1.5, 1.5)),
+      wall(-3.2, 0, 0.4, 12),
+      wall(3.2, 0, 0.4, 12),
+      wall(0, -6.2, 6.8, 0.4),
+      wall(0, 6.2, 6.8, 0.4),
+      wall(-0.75, 0, 4.5, 0.4),
+    ],
+  },
+  {
+    name: 'Sunset Ridge',
+    par: 3,
+    // `Shelf`, with sand at the shelf's far end past the cup: a putt along
+    // the shelf that would have run on is held.
+    tee: { x: -2, z: 4 },
+    cup: { x: 1.5, y: SHELF_HEIGHT, z: -SHELF_RUN - 1.5 },
+    boxes: [
+      green(0, 2.5, 6, 5),
+      green(1, -SHELF_RUN / 2, 4, SHELF_RUN),
+      ramp(-2, 2, 0, 0, SHELF_HEIGHT, MAX_SLOPE),
+      green(-0.4, -SHELF_RUN - 1.5, 5.2, 3, SHELF_HEIGHT),
+      on('sand', green(2.6, -SHELF_RUN - 1.5, 0.8, 3, SHELF_HEIGHT)),
+      green(0, -SHELF_RUN - 1.5, 6, 3, SHELF_HEIGHT - GREEN_H),
+      ...rampRails(-3.2, 0.4, 0, 0, SHELF_HEIGHT, MAX_SLOPE),
+      ...rampRails(-0.8, 0.4, 0, 0, SHELF_HEIGHT, MAX_SLOPE),
+      wall(-3.2, 2.5, 0.4, 5.4),
+      wall(3.2, (5.2 - SHELF_RUN + 0.1) / 2, 0.4, 5.1 + SHELF_RUN),
+      wall(0, 5.2, 6.8, 0.4),
+      wall(-3.2, -SHELF_RUN - 1.5, 0.4, 3.4, 0, SHELF_HEIGHT + WALL_H),
+      wall(3.2, -SHELF_RUN - 1.5, 0.4, 3.4, 0, SHELF_HEIGHT + WALL_H),
+      wall(0, -SHELF_RUN - 3.2, 6.8, 0.4, 0, SHELF_HEIGHT + WALL_H),
+    ],
+  },
+]
+
 /**
  * Which course a score was set on (#141).
  *
@@ -496,4 +852,41 @@ export const HOLES: Hole[] = [
  * start a fresh best. Re-authoring a hole's geometry without touching either
  * does not, which is deliberate: that is a fix, not a new course.
  */
-export const COURSE_KEY = HOLES.map((h) => `${h.name}/${h.par}`).join(' ')
+export function courseKey(holes: Hole[]): string {
+  return holes.map((h) => `${h.name}/${h.par}`).join(' ')
+}
+
+/** Parkland's key, exactly as it was before there were other courses. */
+export const COURSE_KEY = courseKey(HOLES)
+
+// ------------------------------------------------------------ courses (#197)
+
+export type CourseId = 'parkland' | 'alpine' | 'desert'
+
+export interface Course {
+  id: CourseId
+  name: string
+  /** Said on the course's first hole: what its new grounds do. */
+  intro: string | null
+  holes: Hole[]
+  /** `courseKey(holes)`: what a best on this course was set against. */
+  key: string
+}
+
+const course = (id: CourseId, name: string, intro: string | null, holes: Hole[]): Course => ({
+  id,
+  name,
+  intro,
+  holes,
+  key: courseKey(holes),
+})
+
+export const COURSES: Course[] = [
+  course('parkland', 'Parkland', null, HOLES),
+  course('alpine', 'Alpine', 'Ice glides: a gentle tap goes a long way. Snow drags the ball to a stop.', ALPINE),
+  course('desert', 'Desert', 'Sand is a bunker: the ball stops in it, and takes a firm putt to get out.', DESERT),
+]
+
+export function courseById(id: string): Course | undefined {
+  return COURSES.find((c) => c.id === id)
+}

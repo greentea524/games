@@ -1,4 +1,10 @@
-// Per-hole procedural parkland scenery for Minigolf.
+// Per-hole procedural scenery for Minigolf.
+//
+// #197 gave each course its own: the Parkland as it was, an Alpine course of
+// frosted pines, snow-capped rocks and a frozen pond under falling snow, and
+// a Desert canyon of cacti, boulders and red mesas at sunset. What differs is
+// read from the course's `Terrain`, and the Parkland draws the same random
+// numbers in the same order as before, so it is the same picture.
 //
 // Each of the nine holes gets its own deterministically seeded landscape —
 // sunlit gradient sky, rolling meadow hills, stylized pine & oak trees,
@@ -11,9 +17,8 @@
 // headless software WebGL alike.
 import * as THREE from 'three'
 import type { Box, Hole } from './holes'
+import type { Terrain } from './terrain'
 import { prefersReducedMotion } from '../shared/motion'
-
-export const SKY_HORIZON_COLOR = 0xcfe7dc
 
 /** Mulberry32 PRNG for deterministic per-hole layouts. */
 function mulberry32(seed: number): () => number {
@@ -63,7 +68,7 @@ function distToCourse(x: number, z: number, prints: Footprint[]): number {
   return best
 }
 
-function buildSkyTexture(): THREE.CanvasTexture {
+function buildSkyTexture(terrain: Terrain): THREE.CanvasTexture {
   const w = 512
   const h = 256
   const canvas = document.createElement('canvas')
@@ -72,21 +77,16 @@ function buildSkyTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!
 
   const grad = ctx.createLinearGradient(0, 0, 0, h)
-  grad.addColorStop(0.0, '#448fd0')
-  grad.addColorStop(0.28, '#6cb4e6')
-  grad.addColorStop(0.46, '#a9d7eb')
-  grad.addColorStop(0.53, '#d7ece2')
-  grad.addColorStop(0.62, '#b9d8c4')
-  grad.addColorStop(1.0, '#6e9c7c')
+  for (const [at, colour] of terrain.sky) grad.addColorStop(at, colour)
   ctx.fillStyle = grad
   ctx.fillRect(0, 0, w, h)
 
-  const sunX = w * 0.68
-  const sunY = h * 0.28
+  const sunX = w * terrain.sun.x
+  const sunY = h * terrain.sun.y
   const sun = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 96)
   sun.addColorStop(0.0, 'rgba(255, 253, 232, 0.92)')
-  sun.addColorStop(0.25, 'rgba(255, 247, 210, 0.42)')
-  sun.addColorStop(1.0, 'rgba(255, 245, 200, 0.0)')
+  sun.addColorStop(0.25, `rgba(${terrain.sun.glow}, 0.42)`)
+  sun.addColorStop(1.0, `rgba(${terrain.sun.fade}, 0.0)`)
   ctx.fillStyle = sun
   ctx.fillRect(0, 0, w, h)
 
@@ -149,22 +149,44 @@ interface CloudPuff {
 }
 
 export interface SceneryController {
-  rebuild(hole: Hole, holeIndex: number): void
+  rebuild(hole: Hole, holeIndex: number, terrain: Terrain): void
   update(dt: number, reducedMotion: boolean): void
+  /** The falling snow, for checks: how many flakes, and the first one's place. */
+  snow(): { flakes: number; first: { x: number; y: number; z: number } | null }
   dispose(): void
 }
 
 const FLOWER_COLORS = [0xf26d5b, 0xf6c94c, 0xc293e6, 0xf9f5eb]
 const PINE_COLORS = [0x266544, 0x2f7850, 0x3b8b5b]
+/** Pines in winter: darker, bluer, and dusted (#197). */
+const FROSTED_PINE_COLORS = [0x1f4a3e, 0x275848, 0x2f6652]
+const SNOW_CAP = 0xf4f8fb
+const ROCK_COLORS = { park: [0x8f9992, 0x9c988a], frosted: [0x8a929c, 0x9aa2ab], desert: [0xa0583a, 0xb8714a] }
+const CACTUS = [0x4f8a4a, 0x5f9a52]
+const MESA = [0xb0583a, 0xa04a32, 0xc06844]
+const DRY_SHRUB = [0x9a8a52, 0xa89660]
+
+/** Flakes in the snowfall, and the box round the course they fall through. */
+const FLAKES = 700
+const SNOW_SPAN = 26
+const SNOW_TOP = 16
 
 export function createScenery(scene: THREE.Scene): SceneryController {
   const root = new THREE.Group()
   scene.add(root)
 
-  const skyTex = buildSkyTexture()
+  // Each course's sky is painted the first time it is shown and kept.
+  const skies = new Map<Terrain, THREE.CanvasTexture>()
+  const skyTex = (terrain: Terrain) => {
+    let tex = skies.get(terrain)
+    if (!tex) {
+      tex = buildSkyTexture(terrain)
+      skies.set(terrain, tex)
+    }
+    return tex
+  }
   const skyGeo = new THREE.SphereGeometry(145, 20, 12)
   const skyMat = new THREE.MeshBasicMaterial({
-    map: skyTex,
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
@@ -172,7 +194,8 @@ export function createScenery(scene: THREE.Scene): SceneryController {
   const skyMesh = new THREE.Mesh(skyGeo, skyMat)
   root.add(skyMesh)
 
-  scene.fog = new THREE.Fog(SKY_HORIZON_COLOR, 36, 128)
+  const fog = new THREE.Fog(0xffffff, 36, 128)
+  scene.fog = fog
 
   // Shared geometries & materials for instanced batches.
   const geos = {
@@ -183,6 +206,7 @@ export function createScenery(scene: THREE.Scene): SceneryController {
     box: new THREE.BoxGeometry(1, 1, 1),
     disc: new THREE.CylinderGeometry(1.0, 1.0, 0.08, 14),
     cloud: new THREE.IcosahedronGeometry(1.0, 1),
+    mesa: new THREE.CylinderGeometry(0.82, 1.0, 1.0, 9),
   }
 
   const mats = {
@@ -194,7 +218,32 @@ export function createScenery(scene: THREE.Scene): SceneryController {
       metalness: 0.06,
     }),
     cloud: new THREE.MeshBasicMaterial({ color: 0xf7fbf9, fog: false }),
+    ice: new THREE.MeshStandardMaterial({ color: 0xc4e2f2, roughness: 0.1, metalness: 0.08 }),
+    flake: new THREE.PointsMaterial({ color: 0xffffff, size: 0.2, transparent: true, opacity: 0.9, depthWrite: false }),
   }
+
+  // The snowfall: one Points object, kept across holes and shown on the
+  // courses that have it. Each flake falls at its own speed and sways.
+  const flakeGeo = new THREE.BufferGeometry()
+  const flakePos = new Float32Array(FLAKES * 3)
+  const flakeFall = new Float32Array(FLAKES)
+  const flakePhase = new Float32Array(FLAKES)
+  {
+    const r = mulberry32(197)
+    for (let i = 0; i < FLAKES; i++) {
+      flakePos[i * 3] = (r() - 0.5) * 2 * SNOW_SPAN
+      flakePos[i * 3 + 1] = r() * SNOW_TOP
+      flakePos[i * 3 + 2] = (r() - 0.5) * 2 * SNOW_SPAN
+      flakeFall[i] = 0.7 + r() * 0.8
+      flakePhase[i] = r() * Math.PI * 2
+    }
+  }
+  flakeGeo.setAttribute('position', new THREE.BufferAttribute(flakePos, 3))
+  const snowfall = new THREE.Points(flakeGeo, mats.flake)
+  snowfall.frustumCulled = false
+  snowfall.visible = false
+  root.add(snowfall)
+  let snowTime = 0
 
   const holeGroup = new THREE.Group()
   root.add(holeGroup)
@@ -244,8 +293,15 @@ export function createScenery(scene: THREE.Scene): SceneryController {
     return mesh
   }
 
-  function rebuild(hole: Hole, holeIndex: number) {
+  function rebuild(hole: Hole, holeIndex: number, terrain: Terrain) {
     clearHole()
+    skyMat.map = skyTex(terrain)
+    skyMat.needsUpdate = true
+    fog.color.setHex(terrain.horizon)
+    mats.cloud.color.setHex(terrain.clouds ?? 0xffffff)
+    const rockColors = ROCK_COLORS[terrain.trees]
+    const winter = terrain.trees === 'frosted'
+    const desert = terrain.trees === 'desert'
 
     const rand = mulberry32(hashSeed(holeIndex, hole.name))
     const prints = boxFootprints(hole.boxes)
@@ -285,7 +341,7 @@ export function createScenery(scene: THREE.Scene): SceneryController {
 
     // Choose the pond location first so the ground mesh carves a level hollow.
     let pondPos: { x: number; z: number } | null = null
-    for (let attempt = 0; attempt < 24; attempt++) {
+    for (let attempt = 0; attempt < (terrain.pond ? 24 : 0); attempt++) {
       const angle = rand() * Math.PI * 2
       const dist = courseRad + 4.8 + rand() * 5.2
       const px = cx + Math.cos(angle) * dist
@@ -306,10 +362,7 @@ export function createScenery(scene: THREE.Scene): SceneryController {
 
     const pos = groundGeo.attributes.position
     const colors = new Float32Array(pos.count * 3)
-    const cApron = new THREE.Color(0x2a663f)
-    const cMeadow = new THREE.Color(0x3f844e)
-    const cHill = new THREE.Color(0x529758)
-    const cFar = new THREE.Color(0x68a671)
+    const [cApron, cMeadow, cHill, cFar] = terrain.land.map((c) => new THREE.Color(c))
     const tmp = new THREE.Color()
 
     for (let i = 0; i < pos.count; i++) {
@@ -352,6 +405,29 @@ export function createScenery(scene: THREE.Scene): SceneryController {
     const woodBoxes: InstanceEntry[] = []
     const pondBanks: InstanceEntry[] = []
     const pondWaters: InstanceEntry[] = []
+    const mesas: InstanceEntry[] = []
+
+    /** A saguaro: a ribbed column and one or two arms that turn up. */
+    function placeCactus(px: number, py: number, pz: number, near: boolean) {
+      const list = near ? trunksNear : trunksFar
+      const s = 0.8 + rand() * 0.5
+      const h = 2.2 + rand() * 1.4
+      const col = CACTUS[Math.floor(rand() * 2)]
+      list.push({ x: px, y: py + (h * s) / 2, z: pz, rx: 0, ry: 0, rz: 0, sx: 2.1 * s, sy: h * s, sz: 2.1 * s, color: col })
+      const arms = 1 + Math.floor(rand() * 2)
+      const a = rand() * Math.PI
+      for (let k = 0; k < arms; k++) {
+        const side = k === 0 ? 1 : -1
+        const ax = Math.cos(a) * side
+        const az = Math.sin(a) * side
+        const at = py + h * s * (0.4 + rand() * 0.2)
+        const out = 0.42 * s
+        const up = (0.7 + rand() * 0.5) * s
+        // The elbow, lying along the arm's direction, then the arm upright.
+        list.push({ x: px + ax * out * 0.5, y: at, z: pz + az * out * 0.5, rx: 0, ry: -a, rz: Math.PI / 2, sx: 1.6 * s, sy: out, sz: 1.6 * s, color: col })
+        list.push({ x: px + ax * out, y: at + up / 2, z: pz + az * out, rx: 0, ry: 0, rz: 0, sx: 1.6 * s, sy: up, sz: 1.6 * s, color: col })
+      }
+    }
 
     // 2. Garden pond in its carved hollow.
     if (pondPos) {
@@ -379,7 +455,7 @@ export function createScenery(scene: THREE.Scene): SceneryController {
           sx: rad + 0.22,
           sy: 0.85,
           sz: rad + 0.22,
-          color: 0x7d8b7d,
+          color: winter ? 0xc6d0da : 0x7d8b7d,
         })
         pondWaters.push({
           x: wx,
@@ -411,7 +487,7 @@ export function createScenery(scene: THREE.Scene): SceneryController {
           sx,
           sy,
           sz,
-          color: rand() < 0.55 ? 0x8f9992 : 0x9c988a,
+          color: rand() < 0.55 ? rockColors[0] : rockColors[1],
         })
       }
 
@@ -428,7 +504,8 @@ export function createScenery(scene: THREE.Scene): SceneryController {
           sx: 0.22,
           sy: 0.72,
           sz: 0.22,
-          color: 0x4f8246,
+          // Reeds: green in summer, dry and pale round the ice.
+          color: winter ? 0x9a8a68 : 0x4f8246,
         })
       }
     }
@@ -458,10 +535,11 @@ export function createScenery(scene: THREE.Scene): SceneryController {
             sx: sc * 1.15,
             sy: sc * 0.85,
             sz: sc * 1.1,
-            color: k === 0 ? 0x3a844c : 0x458f49,
+            // Shrubs under snow are drifts; in the desert, dry scrub.
+            color: winter ? (k === 0 ? 0xe6edf3 : SNOW_CAP) : desert ? DRY_SHRUB[k % 2] : k === 0 ? 0x3a844c : 0x458f49,
           })
         }
-        if (rand() < 0.65) {
+        if (rand() < 0.65 && !winter) {
           const fColor = FLOWER_COLORS[Math.floor(rand() * FLOWER_COLORS.length)]
           for (let k = 0; k < 3; k++) {
             const fa = rand() * Math.PI * 2
@@ -476,7 +554,8 @@ export function createScenery(scene: THREE.Scene): SceneryController {
               sx: 0.12,
               sy: 0.12,
               sz: 0.12,
-              color: fColor,
+              // Desert flowers are a cactus's blooms: pink and yellow.
+              color: desert && (fColor === 0xc293e6 || fColor === 0xf9f5eb) ? 0xf27ab0 : fColor,
             })
           }
         }
@@ -494,8 +573,12 @@ export function createScenery(scene: THREE.Scene): SceneryController {
           sx,
           sy,
           sz,
-          color: rand() < 0.55 ? 0x8f9992 : 0x9c988a,
+          color: rand() < 0.55 ? rockColors[0] : rockColors[1],
         })
+        // Snow lies on a rock's top.
+        if (winter) {
+          rocks.push({ x: px, y: py + sy * 0.62, z: pz, rx: 0, ry: 0, rz: 0, sx: sx * 0.78, sy: sy * 0.32, sz: sz * 0.78, color: SNOW_CAP })
+        }
       } else {
         const fy = angle + Math.PI / 2
         const cosF = Math.cos(fy)
@@ -511,7 +594,7 @@ export function createScenery(scene: THREE.Scene): SceneryController {
             sx: 0.12,
             sy: 0.52,
             sz: 0.12,
-            color: 0x8a6949,
+            color: desert ? 0xa8774e : winter ? 0x5a4636 : 0x8a6949,
           })
         }
         for (const ry of [0.22, 0.4]) {
@@ -525,7 +608,7 @@ export function createScenery(scene: THREE.Scene): SceneryController {
             sx: 1.4,
             sy: 0.07,
             sz: 0.06,
-            color: 0x8a6949,
+            color: desert ? 0xa8774e : winter ? 0x5a4636 : 0x8a6949,
           })
         }
       }
@@ -533,7 +616,8 @@ export function createScenery(scene: THREE.Scene): SceneryController {
     }
 
     // 4. Parkland trees (near ring casts shadows; far ring stays unshadowed).
-    const pineBias = 0.35 + (holeIndex % 3) * 0.2
+    // Winter is all pines; the desert's trees are cacti.
+    const pineBias = winter ? 1 : 0.35 + (holeIndex % 3) * 0.2
     for (let i = 0; i < 64; i++) {
       const angle = rand() * Math.PI * 2
       const ring = i < 28 ? 0 : 1
@@ -551,7 +635,9 @@ export function createScenery(scene: THREE.Scene): SceneryController {
       const near = ring === 0
       const tList = near ? trunksNear : trunksFar
 
-      if (rand() < pineBias) {
+      if (desert) {
+        placeCactus(px, py, pz, near)
+      } else if (rand() < pineBias) {
         const s = 0.78 + rand() * 0.55
         const sy = s * (0.92 + rand() * 0.22)
         const trunkH = 0.8 + rand() * 0.45
@@ -568,24 +654,42 @@ export function createScenery(scene: THREE.Scene): SceneryController {
           color: 0x6b4c35,
         })
         const cList = near ? conesNear : conesFar
+        const greens = winter ? FROSTED_PINE_COLORS : PINE_COLORS
         const tiers = [
-          { dy: trunkH + 0.65, r: 1.0, h: 1.0, col: PINE_COLORS[0] },
-          { dy: trunkH + 1.48, r: 0.78, h: 0.84, col: PINE_COLORS[1] },
-          { dy: trunkH + 2.2, r: 0.53, h: 0.66, col: PINE_COLORS[2] },
+          { dy: trunkH + 0.65, r: 1.0, h: 1.0, col: greens[0] },
+          { dy: trunkH + 1.48, r: 0.78, h: 0.84, col: greens[1] },
+          { dy: trunkH + 2.2, r: 0.53, h: 0.66, col: greens[2] },
         ]
         for (const t of tiers) {
+          const ry = rand() * Math.PI
           cList.push({
             x: px,
             y: py + t.dy * sy,
             z: pz,
             rx: 0,
-            ry: rand() * Math.PI,
+            ry,
             rz: 0,
             sx: t.r * s,
             sy: t.h * sy,
             sz: t.r * s,
             color: t.col,
           })
+          // Frost: a smaller white cone over the top of each tier, so the
+          // green shows at the hem of every branch.
+          if (winter) {
+            cList.push({
+              x: px,
+              y: py + (t.dy + t.h * 0.22) * sy,
+              z: pz,
+              rx: 0,
+              ry,
+              rz: 0,
+              sx: t.r * s * 0.66,
+              sy: t.h * sy * 0.58,
+              sz: t.r * s * 0.66,
+              color: SNOW_CAP,
+            })
+          }
         }
       } else {
         const s = 0.85 + rand() * 0.48
@@ -638,6 +742,24 @@ export function createScenery(scene: THREE.Scene): SceneryController {
       placed.push({ x: px, z: pz, r: 1.55 })
     }
 
+    // Mesas on the desert's horizon: flat-topped and banded, far beyond the
+    // trees, so the canyon has walls without a wall near the course.
+    if (desert) {
+      for (let i = 0; i < 9; i++) {
+        const angle = (i / 9) * Math.PI * 2 + rand() * 0.5
+        const dist = courseRad + 46 + rand() * 30
+        const px = cx + Math.cos(angle) * dist
+        const pz = cz + Math.sin(angle) * dist
+        const r = 6 + rand() * 7
+        const h = 7 + rand() * 9
+        const ry = rand() * Math.PI
+        const squash = 0.7 + rand() * 0.5
+        mesas.push({ x: px, y: h / 2 - 0.6, z: pz, rx: 0, ry, rz: 0, sx: r, sy: h, sz: r * squash, color: MESA[i % MESA.length] })
+        // A paler band of rock near the top.
+        mesas.push({ x: px, y: h * 0.8 - 0.6, z: pz, rx: 0, ry, rz: 0, sx: r * 0.88, sy: h * 0.1, sz: r * squash * 0.88, color: 0xd08a5c })
+      }
+    }
+
     // Commit all instanced batches (total ~10 draw calls for the whole park).
     addBatch(geos.trunk, mats.lambert, trunksNear, true, false)
     addBatch(geos.trunk, mats.lambert, trunksFar, false, false)
@@ -648,7 +770,8 @@ export function createScenery(scene: THREE.Scene): SceneryController {
     addBatch(geos.rock, mats.lambert, rocks, false, true)
     addBatch(geos.box, mats.lambert, woodBoxes, false, false)
     addBatch(geos.disc, mats.lambert, pondBanks, false, true)
-    addBatch(geos.disc, mats.pond, pondWaters, false, true)
+    addBatch(geos.disc, terrain.pond === 'ice' ? mats.ice : mats.pond, pondWaters, false, true)
+    addBatch(geos.mesa, mats.lambert, mesas, false, false)
 
     // 5. High drifting low-poly clouds (single InstancedMesh).
     cloudLimit = 78
@@ -672,7 +795,7 @@ export function createScenery(scene: THREE.Scene): SceneryController {
       }
     }
 
-    if (cloudPuffs.length > 0) {
+    if (cloudPuffs.length > 0 && terrain.clouds !== null) {
       cloudMesh = new THREE.InstancedMesh(geos.cloud, mats.cloud, cloudPuffs.length)
       cloudMesh.frustumCulled = false
       writeClouds()
@@ -680,6 +803,8 @@ export function createScenery(scene: THREE.Scene): SceneryController {
     }
 
     skyMesh.position.set(cx, 0, cz)
+    snowfall.visible = terrain.snowfall
+    snowfall.position.set(cx, 0, cz)
   }
 
   function writeClouds() {
@@ -696,7 +821,20 @@ export function createScenery(scene: THREE.Scene): SceneryController {
   }
 
   function update(dt: number, reducedMotion: boolean) {
-    if (!cloudMesh || reducedMotion || prefersReducedMotion()) return
+    if (reducedMotion || prefersReducedMotion()) return
+    if (snowfall.visible) {
+      // Falling, and swaying a little side to side; a flake that reaches the
+      // ground goes back to the top.
+      snowTime += dt
+      for (let i = 0; i < FLAKES; i++) {
+        let y = flakePos[i * 3 + 1] - flakeFall[i] * dt
+        if (y < -0.4) y += SNOW_TOP
+        flakePos[i * 3 + 1] = y
+        flakePos[i * 3] += Math.sin(snowTime * 0.9 + flakePhase[i]) * 0.25 * dt
+      }
+      flakeGeo.attributes.position.needsUpdate = true
+    }
+    if (!cloudMesh) return
     const minX = skyMesh.position.x - cloudLimit
     const maxX = skyMesh.position.x + cloudLimit
     for (const c of cloudPuffs) {
@@ -711,11 +849,20 @@ export function createScenery(scene: THREE.Scene): SceneryController {
     scene.fog = null
     skyGeo.dispose()
     skyMat.dispose()
-    skyTex.dispose()
+    for (const tex of skies.values()) tex.dispose()
+    flakeGeo.dispose()
     for (const g of Object.values(geos)) g.dispose()
     for (const m of Object.values(mats)) m.dispose()
     scene.remove(root)
   }
 
-  return { rebuild, update, dispose }
+  return {
+    rebuild,
+    update,
+    snow: () => ({
+      flakes: snowfall.visible ? FLAKES : 0,
+      first: snowfall.visible ? { x: flakePos[0], y: flakePos[1], z: flakePos[2] } : null,
+    }),
+    dispose,
+  }
 }

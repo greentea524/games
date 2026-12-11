@@ -6,7 +6,7 @@
 //
 // Kept out of App.tsx because the interesting part is not the rendering, it is
 // deciding what "progress" means per game, and that is worth testing.
-import { COURSE_KEY } from '../minigolf/holes'
+import { golfBadge, reviveGolfSave } from '../minigolf/save'
 import { LEVELS } from '../potion-sort/levels'
 import { reviveProgress } from '../potion-sort/progress'
 import { SCORE_UNIT } from '../voxel-digger/dig'
@@ -178,15 +178,14 @@ function tiltMazeStatus(): GameStatus {
  * direction would read as progress rather than as a round.
  */
 function minigolfStatus(): GameStatus {
-  const d = readPayload('minigolf_save')
-  if (!d) return NONE
-  // A best set on another course is not shown: #141 grew the course from par
-  // 8 to par 26, and a badge reading "Best 8" would be a score nobody can now
+  // Read through the game's own reviver (#197): a best is kept per course,
+  // and one set on holes that have since changed is not shown — #141 grew the
+  // course from par 8 to par 26, and "Best 8" would be a score nobody could
   // beat. Imported rather than copied, so it cannot drift from the game's.
-  const best = typeof d.best === 'number' && d.course === COURSE_KEY ? d.best : 0
-  const rounds = typeof d.rounds === 'number' ? d.rounds : 0
-  if (rounds === 0 || best === 0) return NONE
-  return { completed: true, progress: `Best ${best}` }
+  const save = reviveGolfSave(readPayload('minigolf_save'))
+  const badge = save ? golfBadge(save) : null
+  if (!badge) return NONE
+  return { completed: true, progress: badge }
 }
 
 /**

@@ -31,7 +31,8 @@
 // ## The four games that do not call it are correct
 //
 // #138 asked whether Minigolf, Tilt Maze, Anomaly Room and Voxel Digger were
-// omissions. They are not, and the answer is not a matter of taste: none of
+// omissions. (Since then Tilt Maze's chapters, #198, and Minigolf's Alpine
+// course, #197, added weather, which is decoration; both have pairs below.) They are not, and the answer is not a matter of taste: none of
 // them has any decorative motion to suppress. A putt rolling, a ball under a
 // tilt, a block turning under the player's finger — each is the simulation the
 // player is acting on, and suppressing it would suppress the game. Anomaly Room
@@ -530,6 +531,36 @@ const GAMES = [
         value: out.changes,
         note: `${out.changes} frame(s) with snow moving, ${out.count} flakes on the ${out.theme} bench`,
         busy: out.count,
+      }
+    },
+  },
+  {
+    // #197. Snow falls over Minigolf's Alpine course. The flakes are there
+    // either way, which is the denominator, and under the preference none of
+    // them moves; the putt and the ball are the game and are not touched.
+    game: 'minigolf',
+    what: 'snow falls over the Alpine course',
+    async measure({ page }) {
+      await page.waitForSelector('#stage canvas')
+      await page.waitForTimeout(1200)
+      await page.evaluate(() => window.__game.selectCourse('alpine'))
+      const out = await page.evaluate(async () => {
+        const g = window.__game
+        let changes = 0
+        let last = g.snow().first?.y
+        const t0 = performance.now()
+        while (performance.now() - t0 < 900) {
+          await new Promise((r) => requestAnimationFrame(r))
+          const now = g.snow().first?.y
+          if (now !== last) changes++
+          last = now
+        }
+        return { changes, flakes: g.snow().flakes, course: g.course().name }
+      })
+      return {
+        value: out.changes,
+        note: `${out.changes} frame(s) with snow moving, ${out.flakes} flakes on the ${out.course}`,
+        busy: out.flakes,
       }
     },
   },

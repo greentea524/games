@@ -25,7 +25,7 @@ const hud = createHud(game)
 game.onChange(() => {
   if (game.phase() === 'card') {
     const card = game.card()
-    recordRound(card.reduce((a, b) => a + b, 0))
+    recordRound(game.course(), card.reduce((a, b) => a + b, 0))
   }
 })
 void loadGolfSave

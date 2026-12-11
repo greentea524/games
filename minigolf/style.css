@@ -133,7 +133,7 @@
 .mg-card-score { font-weight: 700; min-width: 2ch; text-align: right; }
 
 /* How to play: a button under the way back, and a card over the course. */
-.mg-help-btn {
+.mg-help-btn, .mg-courses-btn {
   pointer-events: auto;
   position: absolute;
   top: 52px;
@@ -149,11 +149,12 @@
   cursor: pointer;
   backdrop-filter: blur(6px);
 }
-.mg-help-btn:hover, .mg-help-btn:focus-visible {
+.mg-help-btn:hover, .mg-help-btn:focus-visible,
+.mg-courses-btn:hover, .mg-courses-btn:focus-visible {
   background: rgba(53, 214, 138, 0.22);
   border-color: rgba(53, 214, 138, 0.6);
 }
-.mg-help {
+.mg-help, .mg-picker {
   position: absolute;
   inset: 0;
   display: flex;
@@ -164,8 +165,8 @@
   background: rgba(6, 14, 11, 0.74);
   backdrop-filter: blur(3px);
 }
-.mg-help[hidden] { display: none; }
-.mg-help-card {
+.mg-help[hidden], .mg-picker[hidden] { display: none; }
+.mg-help-card, .mg-picker-card {
   margin: auto;
   width: min(100%, 440px);
   padding: 16px 18px;
@@ -178,8 +179,49 @@
 .mg-help-title { margin: 0 0 6px; font-size: 1.4rem; }
 .mg-help-heading { margin: 12px 0 3px; font-size: 0.9rem; color: #35d68a; }
 .mg-help-line { margin: 0 0 4px; color: #cfe3d8; }
-.mg-help-close { display: block; margin: 14px auto 0; }
+.mg-help-close, .mg-picker-close { display: block; margin: 14px auto 0; }
+
+/* The label names the course since #197, and on a phone the pill ran over
+   the way back. Below 480px it keeps clear of it and wraps to two rows. */
+@media (max-width: 480px) {
+  .mg-status {
+    left: 106px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 4px;
+    border-radius: 16px;
+  }
+  .mg-hole { width: 100%; text-align: right; }
+}
+
+/* The courses (#197): under How to play, and a card of the same kind. */
+.mg-courses-btn { top: 88px; }
+.mg-picker-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.mg-course {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(232, 241, 236, 0.2);
+  background: rgba(232, 241, 236, 0.06);
+  color: #eaf3ee;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mg-course:hover, .mg-course:focus-visible {
+  background: rgba(53, 214, 138, 0.16);
+  border-color: rgba(53, 214, 138, 0.6);
+}
+.mg-course[aria-current='true'] { border-color: #35d68a; }
+.mg-course-name { font-weight: 700; font-size: 1rem; }
+.mg-course-meta { color: #9ec9b3; font-variant-numeric: tabular-nums; }
+.mg-course-intro { color: #cfe3d8; }
+.mg-panel-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.mg-panel-buttons [hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .mg-status, .mg-panel, .mg-help, .mg-help-btn { backdrop-filter: none; }
+  .mg-status, .mg-panel, .mg-help, .mg-help-btn, .mg-picker, .mg-courses-btn { backdrop-filter: none; }
 }

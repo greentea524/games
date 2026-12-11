@@ -67,6 +67,10 @@ async function settle(page, limitMs = 20_000) {
  * rather than through `setAim`.
  */
 async function putt(page, hand, dx, dz, power) {
+  // A new hole's ball settles onto the tee for 14 to 17 frames before it can
+  // be struck. A fixed wait covered that only at about 40 frames a second,
+  // and a press before then is refused: every try below it read as a miss.
+  await page.waitForFunction(() => window.__game.canPutt(), null, { timeout: 10_000 }).catch(() => {})
   const radius = await powerRadius(page)
   const start = await canvasPoint(page, 0.5, 0.62, '#stage canvas')
   await hand.down(PAD, start.x, start.y)
@@ -352,17 +356,19 @@ async function run() {
   const standing = await page.evaluate(() => window.__game.cupView())
   check('the flag stands in the cup before the putt', standing.flagLift === 0, `lift ${standing.flagLift}`)
   let sunk = null
+  const tries = []
   for (const power of [0.85, 0.8, 0.9, 0.75, 0.95, 0.7]) {
     await page.evaluate(() => window.__game.goTo(0))
     await page.waitForTimeout(400)
-    await putt(page, hand, 0, -1, power)
+    const held = await putt(page, hand, 0, -1, power)
     const after = await settle(page)
+    tries.push(`${held.aim.power.toFixed(2)} at ${held.aim.x.toFixed(2)},${held.aim.z.toFixed(2)} → ${after.phase} z ${after.ball.z.toFixed(2)}`)
     if (after.phase === 'holed') {
       sunk = after
       break
     }
   }
-  check('a straight putt on the Opener drops', sunk !== null)
+  check('a straight putt on the Opener drops', sunk !== null, tries.join('; '))
   if (sunk) {
     // Settled: time for the drop, and for the flag to finish lifting.
     await page.waitForTimeout(1500)
@@ -437,14 +443,16 @@ async function run() {
 
   await page.evaluate(async () => {
     const { recordRound } = await import('/games/minigolf/save.ts')
-    recordRound(7)
+    const { COURSES } = await import('/games/minigolf/holes.ts')
+    recordRound(COURSES[0], 7)
   })
   check(
-    'a finished round is stored through shared/storage, envelope and all',
-    await page.evaluate(() => {
+    'a finished round is stored through shared/storage, envelope and all, under its course',
+    await page.evaluate(async () => {
+      const { COURSES } = await import('/games/minigolf/holes.ts')
       try {
         const raw = JSON.parse(localStorage.getItem('minigolf_save'))
-        return raw && raw.v === 1 && raw.d?.best === 7 && raw.d?.rounds >= 1
+        return raw && raw.v === 1 && raw.d?.bests?.[COURSES[0].key] === 7 && raw.d?.rounds >= 1
       } catch {
         return false
       }
@@ -457,11 +465,16 @@ async function run() {
   // old game wrote it — no course key — and read back through both readers.
   const stale = await page.evaluate(async () => {
     localStorage.setItem('minigolf_save', JSON.stringify({ v: 1, d: { best: 5, rounds: 4 } }))
-    const { loadGolfSave, recordRound } = await import('/games/minigolf/save.ts')
+    const { bestOn, loadGolfSave, recordRound } = await import('/games/minigolf/save.ts')
+    const { COURSES } = await import('/games/minigolf/holes.ts')
     const { readStatuses } = await import('/games/shared/completion.ts')
-    const before = { save: loadGolfSave(), hub: readStatuses().minigolf.progress }
-    recordRound(29)
-    const after = { save: loadGolfSave(), hub: readStatuses().minigolf.progress }
+    const read = () => {
+      const save = loadGolfSave()
+      return { save: { best: bestOn(save, COURSES[0]), rounds: save.rounds }, hub: readStatuses().minigolf.progress }
+    }
+    const before = read()
+    recordRound(COURSES[0], 29)
+    const after = read()
     return { before, after }
   })
   check(
@@ -479,6 +492,153 @@ async function run() {
     stale.after.save.best === 29 && stale.after.hub === 'Best 29',
     `game best ${stale.after.save.best}, hub badge ${JSON.stringify(stale.after.hub)}`,
   )
+
+  // ------------------------------------------------------------ the courses
+  //
+  // #197. Three courses, picked from a card the Courses button opens. Each
+  // check reads what the player sees: the label, the hint, the ice on the
+  // screen and the snow in the air, with the Parkland as the control.
+
+  /** Pixels of the Alpine's glacier ice: a strong blue no sky here reaches. */
+  const ice = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              const { data } = window.__game.stage.readPixels()
+              let n = 0
+              for (let i = 0; i < data.length; i += 4) {
+                if (data[i] < 90 && data[i + 2] > 210 && data[i + 1] > 100 && data[i + 1] < 190) n++
+              }
+              resolve(n)
+            }),
+          ),
+        ),
+    )
+  const pickerShown = () =>
+    page.evaluate(() => {
+      const p = document.querySelector('.mg-picker')
+      return {
+        open: !!p && !p.hidden,
+        courses: [...document.querySelectorAll('.mg-course')].map((b) => b.dataset.course),
+      }
+    })
+  const playing = () =>
+    page.evaluate(() => {
+      const hint = document.querySelector('.mg-hint')
+      return {
+        course: window.__game.course().id,
+        hole: window.__game.hole(),
+        strokes: window.__game.strokes(),
+        label: document.querySelector('.mg-hole').textContent,
+        hint: hint.hidden ? null : hint.textContent,
+        snow: window.__game.snow(),
+      }
+    })
+
+  await page.evaluate(() => window.__game.goTo(0))
+  await page.waitForTimeout(400)
+  const parkland = { ...(await playing()), ice: await ice() }
+  check(
+    'the game opens on the Parkland, with no snow and no ice',
+    parkland.course === 'parkland' && parkland.snow.flakes === 0 && parkland.ice < 50,
+    `${parkland.label}; ${parkland.ice} ice pixels`,
+  )
+
+  const coursesBtn = await centreOf(page, '.mg-courses-btn')
+  await hand.tap(PAD, coursesBtn.x, coursesBtn.y)
+  await hand.settle()
+  const listed = await pickerShown()
+  check(
+    'Courses opens a card of the three courses',
+    listed.open && listed.courses.join() === 'parkland,alpine,desert',
+    listed.courses.join(', '),
+  )
+  const alpineBtn = await centreOf(page, '.mg-course[data-course="alpine"]')
+  await hand.tap(PAD, alpineBtn.x, alpineBtn.y)
+  await hand.settle()
+  await page.waitForTimeout(600)
+  const alpine = { ...(await playing()), ice: await ice(), open: (await pickerShown()).open }
+  check(
+    'and a tap on the Alpine starts it from its first tee',
+    !alpine.open && alpine.course === 'alpine' && alpine.hole === 0 && alpine.strokes === 0 && alpine.label.startsWith('Alpine 1/6'),
+    alpine.label,
+  )
+  check('and its first tee says what ice and snow do', /ice/i.test(alpine.hint ?? '') && /snow/i.test(alpine.hint ?? ''), String(alpine.hint))
+  check('and the ice is on the screen', alpine.ice > 2000, `${alpine.ice} ice pixels against ${parkland.ice} on the Parkland`)
+  await page.waitForTimeout(600)
+  const later = await playing()
+  check(
+    'and snow is falling',
+    alpine.snow.flakes > 0 && later.snow.first && later.snow.first.y !== alpine.snow.first.y,
+    `${alpine.snow.flakes} flakes; the first at y ${alpine.snow.first?.y.toFixed(2)} then ${later.snow.first?.y.toFixed(2)}`,
+  )
+
+  // By keyboard: C opens the card on the course being played; Space does
+  // not putt behind it; Escape closes it; Tab and Enter choose.
+  await page.keyboard.press('KeyC')
+  await hand.settle()
+  const cKey = await page.evaluate(() => ({ open: !document.querySelector('.mg-picker').hidden, focus: document.activeElement?.dataset?.course }))
+  await page.keyboard.down('Space')
+  await page.waitForTimeout(300)
+  await page.keyboard.up('Space')
+  await hand.settle()
+  const behind = await state(page)
+  check(
+    'C opens the card, with the course being played in focus, and Space does not putt behind it',
+    cKey.open && cKey.focus === 'alpine' && behind.strokes === 0 && behind.aim.power === 0,
+    `focus ${cKey.focus}, ${behind.strokes} strokes`,
+  )
+  await page.keyboard.press('Escape')
+  await hand.settle()
+  check('and Escape closes it, on the same course', !(await pickerShown()).open && (await playing()).course === 'alpine')
+  await page.keyboard.press('KeyC')
+  await hand.settle()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await hand.settle()
+  await page.waitForTimeout(600)
+  const desert = { ...(await playing()), ice: await ice() }
+  check(
+    'and Tab then Enter picks the next course: the Desert, without snow or ice',
+    desert.course === 'desert' && desert.label.startsWith('Desert 1/6') && desert.snow.flakes === 0 && desert.ice < 50,
+    `${desert.label}; ${desert.ice} ice pixels`,
+  )
+  check('and its first tee says what sand does', /sand/i.test(desert.hint ?? ''), String(desert.hint))
+
+  // The Desert's scorecard: one row per Desert hole, and a way to another course.
+  const desertHoles = await page.evaluate(() => window.__game.course().holes.length)
+  await page.evaluate((n) => {
+    for (let i = 0; i < n; i++) window.__game.nextHole()
+  }, desertHoles)
+  await page.waitForTimeout(400)
+  const card = await page.evaluate(() => ({
+    title: document.querySelector('.mg-panel-title').textContent,
+    rows: document.querySelectorAll('.mg-card-row').length,
+    other: (() => {
+      const b = [...document.querySelectorAll('.mg-panel-buttons button')].find((n) => n.textContent === 'Choose a course')
+      return !!b && !b.hidden
+    })(),
+  }))
+  check(
+    "the Desert's scorecard has its own six holes, and offers another course",
+    card.title === 'Desert scorecard' && card.rows === desertHoles && card.other,
+    `${card.title}, ${card.rows} rows`,
+  )
+  const other = await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.mg-panel-buttons button')].find((n) => n.textContent === 'Choose a course')
+    const r = b.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+  await hand.tap(PAD, other.x, other.y)
+  await hand.settle()
+  check('and Choose a course opens the card', (await pickerShown()).open)
+  const parkBtn = await centreOf(page, '.mg-course[data-course="parkland"]')
+  await hand.tap(PAD, parkBtn.x, parkBtn.y)
+  await hand.settle()
+  const home = await playing()
+  check('and the Parkland is a tap away again', home.course === 'parkland' && home.hole === 0, home.label)
 
   // ------------------------------------------------------- back to the hub
 

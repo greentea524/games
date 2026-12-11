@@ -1,6 +1,8 @@
-// Minigolf's HUD and scorecard, as DOM (#113, #118).
-import { COURSE } from './physics'
+// Minigolf's HUD and scorecard, as DOM (#113, #118), and since #197 the
+// course picker.
+import { COURSES, type Course } from './holes'
 import type { MinigolfGame } from './game'
+import { bestOn, loadGolfSave } from './save'
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -32,7 +34,14 @@ function scoreName(strokes: number, par: number): string {
 export const HOW_TO_PLAY: { heading: string; lines: string[] }[] = [
   {
     heading: 'The aim',
-    lines: [`Sink the ball in the cup in as few strokes as you can. Each of the ${COURSE.length} holes has a par: the strokes a good player takes.`],
+    lines: ['Sink the ball in the cup in as few strokes as you can. Each hole has a par: the strokes a good player takes.'],
+  },
+  {
+    heading: 'Courses',
+    lines: [
+      `${COURSES.map((c) => `${c.name} (${c.holes.length} holes)`).join(', ')}. Courses, or C, picks one.`,
+      'Ice glides and snow drags the ball to a stop. Sand is a bunker: it takes a firm putt to get out.',
+    ],
   },
   {
     heading: 'By touch or mouse',
@@ -43,7 +52,7 @@ export const HOW_TO_PLAY: { heading: string; lines: string[] }[] = [
   },
   {
     heading: 'By keyboard',
-    lines: ['← → or A D aim. Hold Space and let go when the power is right. V shows the whole hole; H opens this.'],
+    lines: ['← → or A D aim. Hold Space and let go when the power is right. V shows the whole hole; C picks a course; H opens this.'],
   },
   {
     heading: 'Rules',
@@ -51,14 +60,19 @@ export const HOW_TO_PLAY: { heading: string; lines: string[] }[] = [
   },
   {
     heading: 'Scoring',
-    lines: ['One under par is a birdie, two an eagle; one over is a bogey. Your best round is kept.'],
+    lines: ['One under par is a birdie, two an eagle; one over is a bogey. Your best round on each course is kept.'],
   },
 ]
 
 export interface Hud {
-  /** Whether the how-to-play panel is open, so the keyboard does not putt behind it. */
+  /**
+   * Whether a panel over the course is open — how to play, or the courses —
+   * so the keyboard does not putt behind it.
+   */
   helpOpen(): boolean
 }
+
+const parOf = (course: Course) => course.holes.reduce((a, h) => a + h.par, 0)
 
 export function createHud(game: MinigolfGame): Hud {
   const overlay = game.stage.overlay
@@ -84,6 +98,11 @@ export function createHud(game: MinigolfGame): Hud {
   helpBtn.title = 'How to play (H)'
   overlay.append(helpBtn)
 
+  const coursesBtn = el('button', 'mg-courses-btn', 'Courses')
+  coursesBtn.type = 'button'
+  coursesBtn.title = 'Choose a course (C)'
+  overlay.append(coursesBtn)
+
   const help = el('div', 'mg-help')
   help.dataset.interactive = ''
   help.setAttribute('role', 'dialog')
@@ -103,8 +122,68 @@ export function createHud(game: MinigolfGame): Hud {
   help.append(helpCard)
   help.hidden = true
 
+  // The courses: a card like how to play's, with a button for each course
+  // saying what it is and the best round on it.
+  const picker = el('div', 'mg-picker')
+  picker.dataset.interactive = ''
+  picker.setAttribute('role', 'dialog')
+  picker.setAttribute('aria-modal', 'true')
+  picker.setAttribute('aria-labelledby', 'mg-picker-title')
+  const pickerCard = el('div', 'mg-picker-card')
+  const pickerTitle = el('h2', 'mg-help-title', 'Courses')
+  pickerTitle.id = 'mg-picker-title'
+  const pickerList = el('div', 'mg-picker-list')
+  const pickerClose = el('button', 'mg-btn mg-picker-close', 'Close')
+  pickerClose.type = 'button'
+  pickerCard.append(pickerTitle, pickerList, pickerClose)
+  picker.append(pickerCard)
+  picker.hidden = true
+
+  let pickerShown = false
+  const setPicker = (open: boolean) => {
+    if (open && helpShown) setHelp(false)
+    pickerShown = open
+    picker.hidden = !open
+    coursesBtn.setAttribute('aria-expanded', String(open))
+    if (open) {
+      game.cancelAim()
+      const save = loadGolfSave()
+      pickerList.replaceChildren(
+        ...COURSES.map((c) => {
+          const b = el('button', 'mg-course')
+          b.type = 'button'
+          b.dataset.course = c.id
+          const best = bestOn(save, c)
+          const playing = c.id === game.course().id
+          b.setAttribute('aria-current', String(playing))
+          b.append(
+            el('span', 'mg-course-name', c.name),
+            el('span', 'mg-course-meta', `${c.holes.length} holes · par ${parOf(c)}${best ? ` · best ${best}` : ''}`),
+          )
+          if (c.intro) b.append(el('span', 'mg-course-intro', c.intro))
+          b.onclick = () => {
+            setPicker(false)
+            game.selectCourse(c.id)
+          }
+          return b
+        }),
+      )
+      ;(pickerList.querySelector<HTMLButtonElement>('[aria-current="true"]') ?? pickerClose).focus()
+    } else {
+      ;(document.activeElement as HTMLElement | null)?.blur()
+    }
+  }
+  coursesBtn.onclick = () => setPicker(!pickerShown)
+  pickerClose.onclick = () => setPicker(false)
+  // On the backdrop's click, not its pointerdown: closed on pointerdown, the
+  // tap's click lands on whatever is behind (#200).
+  picker.addEventListener('click', (e) => {
+    if (e.target === picker) setPicker(false)
+  })
+
   let helpShown = false
   const setHelp = (open: boolean) => {
+    if (open && pickerShown) setPicker(false)
     helpShown = open
     help.hidden = !open
     helpBtn.setAttribute('aria-expanded', String(open))
@@ -127,17 +206,19 @@ export function createHud(game: MinigolfGame): Hud {
     if (e.code === 'KeyH') {
       setHelp(!helpShown)
       e.preventDefault()
-    } else if (e.code === 'Escape' && helpShown) {
+    } else if (e.code === 'KeyC') {
+      setPicker(!pickerShown)
+      e.preventDefault()
+    } else if (e.code === 'Escape' && (helpShown || pickerShown)) {
       setHelp(false)
+      setPicker(false)
       e.preventDefault()
     }
   })
 
-  const hint = el(
-    'p',
-    'mg-hint',
-    'Drag back from the ball like a slingshot and let go to putt — or aim with the arrow keys and hold Space for power. H for how to play.',
-  )
+  const HINT =
+    'Drag back from the ball like a slingshot and let go to putt — or aim with the arrow keys and hold Space for power. H for how to play.'
+  const hint = el('p', 'mg-hint', HINT)
   overlay.append(hint)
 
   // Shown while the ball is still moving, because the commonest confusion in a
@@ -152,21 +233,30 @@ export function createHud(game: MinigolfGame): Hud {
   const cardList = el('ul', 'mg-card')
   const panelBtn = el('button', 'mg-btn mg-btn-primary')
   panelBtn.type = 'button'
-  panel.append(panelTitle, panelBody, cardList, panelBtn)
+  const panelOther = el('button', 'mg-btn', 'Choose a course')
+  panelOther.type = 'button'
+  panelOther.onclick = () => setPicker(true)
+  const panelButtons = el('div', 'mg-panel-buttons')
+  panelButtons.append(panelBtn, panelOther)
+  panel.append(panelTitle, panelBody, cardList, panelButtons)
   overlay.append(panel)
-  // Last, so it lies over the hint, the waiting line and the hole's panel.
-  overlay.append(help)
+  // Last, so they lie over the hint, the waiting line and the hole's panel.
+  overlay.append(help, picker)
 
   function refresh() {
     const holeNo = game.hole()
     const par = game.par()
-    holeLabel.textContent = `Hole ${holeNo + 1}/${COURSE.length} · ${game.holeName()} · Par ${par}`
+    const course = game.course()
+    holeLabel.textContent = `${course.name} ${holeNo + 1}/${course.holes.length} · ${game.holeName()} · Par ${par}`
     const strokes = game.strokes()
     strokeLabel.textContent = strokes === 1 ? '1 stroke' : `${strokes} strokes`
     const isOverview = game.viewMode() === 'overview'
     viewBtn.textContent = isOverview ? 'Ball view' : 'Overview'
     viewBtn.setAttribute('aria-pressed', String(isOverview))
     hint.hidden = holeNo > 0 || strokes > 0
+    // On a new course's first tee, say what its ground does (#197).
+    const hintText = course.intro ?? HINT
+    if (hint.textContent !== hintText) hint.textContent = hintText
 
     const phase = game.phase()
     // "Rolling" is not the same as "cannot putt": the ball can come to rest
@@ -181,17 +271,18 @@ export function createHud(game: MinigolfGame): Hud {
     if (phase === 'holed') {
       panelTitle.textContent = scoreName(strokes, par)
       panelBody.textContent = `${game.holeName()} in ${strokes} — par ${par}`
-      panelBtn.textContent = holeNo >= COURSE.length - 1 ? 'See the card' : 'Next hole'
+      panelBtn.textContent = holeNo >= course.holes.length - 1 ? 'See the card' : 'Next hole'
       panelBtn.onclick = () => game.nextHole()
+      panelOther.hidden = true
     } else if (phase === 'card') {
       const card = game.card()
       const total = card.reduce((a, b) => a + b, 0)
-      const parTotal = COURSE.reduce((a, h) => a + h.par, 0)
-      panelTitle.textContent = 'Scorecard'
+      const parTotal = parOf(course)
+      panelTitle.textContent = `${course.name} scorecard`
       const diff = total - parTotal
       panelBody.textContent =
         diff === 0 ? `${total} — level par` : `${total} — ${diff > 0 ? `${diff} over` : `${-diff} under`} par`
-      COURSE.forEach((h, i) => {
+      course.holes.forEach((h, i) => {
         const row = el('li', 'mg-card-row')
         row.append(
           el('span', 'mg-card-hole', h.name),
@@ -202,6 +293,7 @@ export function createHud(game: MinigolfGame): Hud {
       })
       panelBtn.textContent = 'Play again'
       panelBtn.onclick = () => game.restartCourse()
+      panelOther.hidden = false
     }
   }
 
@@ -212,5 +304,5 @@ export function createHud(game: MinigolfGame): Hud {
   window.setInterval(refresh, 100)
   refresh()
 
-  return { helpOpen: () => helpShown }
+  return { helpOpen: () => helpShown || pickerShown }
 }

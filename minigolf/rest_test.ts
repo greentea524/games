@@ -16,6 +16,7 @@
 // steepest authored slope to confirm it holds in the simulation and not only
 // in the arithmetic.
 import {
+  GROUNDS,
   MAX_PUTT_SPEED,
   REST_MARGIN,
   REST_SPEED,
@@ -25,7 +26,7 @@ import {
   createSim,
   type SimOptions,
 } from './physics'
-import { HOLES, MAX_SLOPE, MIN_SLOPE, type Box, type Hole } from './holes'
+import { HOLES, MAX_SLOPE, MIN_SLOPE, type Box, type Ground, type Hole } from './holes'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -247,6 +248,94 @@ function settleOnRamp(slope: number, options: SimOptions = {}) {
     'and without rolling resistance the creep comes back — the check can tell',
     creep.tail > 2,
     `${creep.tail.toFixed(2)} s with damping alone`,
+  )
+}
+
+// --- what each ground does to a putt (#197) --------------------------------
+//
+// Measured as the turf was: on an unbounded flat of each ground, struck from a
+// standstill, how far the ball goes and how long it creeps once under 1 u/s.
+// Turf is the control for both ends: ice must carry much further, snow and
+// sand much less, and all three must still stop cleanly.
+
+{
+  const flatOf = (ground: Ground): Hole => ({
+    name: `flat ${ground}`,
+    par: 1,
+    tee: { x: 0, z: 0 },
+    cup: { x: 100, y: 0, z: 100 },
+    boxes: [{ x: 0, y: -0.2, z: 0, w: 300, h: 0.4, d: 300, surface: 'green', ground }],
+  })
+  const roll = (ground: Ground, power: number, options: SimOptions = {}) => {
+    const sim = createSim(flatOf(ground), options)
+    for (let t = 0; t < 0.3; t += 1 / 120) sim.step(1 / 120)
+    sim.putt(0, -1, power)
+    let slowAt: number | null = null
+    let t = 0
+    for (; t < 40; t += 1 / 120) {
+      sim.step(1 / 120)
+      if (slowAt === null && sim.ball.velocity.length() < 1) slowAt = t
+      if (sim.atRest()) break
+    }
+    return { distance: -sim.ball.position.z, tail: t - (slowAt ?? t) }
+  }
+  const turf = { full: roll('turf', 1), half: roll('turf', 0.5) }
+  const ice = { full: roll('ice', 1), half: roll('ice', 0.5) }
+  check(
+    'ice carries a putt about three times as far as turf',
+    ice.full.distance > 2.5 * turf.full.distance && ice.half.distance > 2 * turf.half.distance,
+    `${ice.full.distance.toFixed(1)} against ${turf.full.distance.toFixed(1)} at full power, ` +
+      `${ice.half.distance.toFixed(1)} against ${turf.half.distance.toFixed(1)} at half`,
+  )
+  check(
+    'and still stops, not creeps, once it slows',
+    ice.full.tail < 2 && ice.half.tail < 2,
+    `${ice.full.tail.toFixed(2)} s from 1 u/s to rest`,
+  )
+  // Ice is slick because the ball skids on it, not because of anything the
+  // deceleration does: given the turf's friction, ice rolls like turf.
+  const gripped = roll('ice', 1, { grounds: { ice: { friction: GROUNDS.turf.friction } } })
+  check(
+    'and it is the friction that makes it ice — with grip, ice is turf',
+    gripped.distance < turf.full.distance * 1.2,
+    `${gripped.distance.toFixed(1)} units`,
+  )
+  for (const ground of ['snow', 'sand'] as const) {
+    const full = roll(ground, 1)
+    check(
+      `${ground} holds a putt to under half the turf's carry, and a full one still gets out`,
+      full.distance < turf.full.distance / 2 && full.distance > 4,
+      `${full.distance.toFixed(1)} units at full power`,
+    )
+  }
+
+  // A drift across the way, as `Blizzard Pass` and `Switchback` lay them:
+  // two units of snow between turf. A firm putt that crosses it is slowed
+  // to a fraction of what it carries over the same two units of turf.
+  const strip = (ground: Ground): Hole => ({
+    name: `strip ${ground}`,
+    par: 1,
+    tee: { x: 0, z: 0 },
+    cup: { x: 100, y: 0, z: 100 },
+    boxes: [
+      { x: 0, y: -0.2, z: 0, w: 20, h: 0.4, d: 6, surface: 'green' },
+      { x: 0, y: -0.2, z: -4, w: 20, h: 0.4, d: 2, surface: 'green', ground },
+      { x: 0, y: -0.2, z: -55, w: 20, h: 0.4, d: 100, surface: 'green' },
+    ],
+  })
+  const past = (ground: Ground) => {
+    const sim = createSim(strip(ground))
+    for (let t = 0; t < 0.3; t += 1 / 120) sim.step(1 / 120)
+    sim.putt(0, -1, 0.7)
+    for (let t = 0; t < 20 && !sim.atRest(); t += 1 / 120) sim.step(1 / 120)
+    return -sim.ball.position.z - 5
+  }
+  const drift = past('snow')
+  const lawn = past('turf')
+  check(
+    'a two-unit drift takes most of a firm putt',
+    drift < lawn / 2,
+    `${Math.max(0, drift).toFixed(1)} units past the drift, ${lawn.toFixed(1)} past the same width of turf`,
   )
 }
 

@@ -7,33 +7,32 @@
 import * as THREE from 'three'
 import {
   BALL_RADIUS,
-  COURSE,
   CUP_DEPTH,
   CUP_RADIUS,
   MAX_PUTT_SPEED,
   createSim,
   type Sim,
 } from './physics'
-import type { Hole } from './holes'
-import { createGrassMaterials, createGreenGeometry, createHoledTop, withoutTop } from './grass'
-import { createScenery, SKY_HORIZON_COLOR } from './scenery'
+import { COURSES, courseById, type Course, type CourseId, type Hole } from './holes'
+import { groundOf } from './physics'
+import { createGrassMaterials, createGreenGeometry, createHoledTop, createRailMaterial, withoutTop } from './grass'
+import { createScenery } from './scenery'
+import { CUP, TERRAINS, type Terrain } from './terrain'
 import { createConfetti } from './confetti'
 import { prefersReducedMotion } from '../shared/motion'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 
+/**
+ * The colours every course shares. The rest — the ball, rails, flag, aim and
+ * sky — are the course's own, in `terrain.ts` (#197).
+ */
 const COLOURS = {
-  background: SKY_HORIZON_COLOR,
-  wall: 0xc9d6cd,
-  cup: 0x101a14,
+  cup: CUP,
   /** The cup's inside, below its white liner. */
   cupWall: 0x2c332e,
   cupLiner: 0xf1f1e8,
-  flag: 0xe4573d,
-  ball: 0xf7f7f2,
-  aim: 0xffd166,
-  aimStrong: 0xef476f,
-  /** The direction alone, before any power (#184): paler than the shaft. */
-  aimPreview: 0xfff4cc,
+  /** The flagstick: the Parkland's rail colour, which it always was. */
+  pole: 0xc9d6cd,
 }
 
 /** How far above the cup the flag reaches, for drawing and for framing. */
@@ -61,6 +60,12 @@ export type ViewMode = 'follow' | 'overview'
 export interface MinigolfGame {
   stage: Stage3D
   hole(): number
+  /** The course being played (#197), and the holes it has. */
+  course(): Course
+  /** Start a round on another course, from its first hole. */
+  selectCourse(id: CourseId): void
+  /** The falling snow, for checks: none on a course without it. */
+  snow(): { flakes: number; first: { x: number; y: number; z: number } | null }
   holeName(): string
   par(): number
   strokes(): number
@@ -115,7 +120,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
   let ready = false
   const stage = createStage3D({
     parent,
-    background: COLOURS.background,
+    background: TERRAINS.parkland.horizon,
     // The framing is computed against the viewport's aspect ratio, so it has
     // to be recomputed when that changes. Without this, rotating a phone
     // reframes the canvas and crops the hole.
@@ -131,7 +136,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
     },
   })
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(COLOURS.background)
+  scene.background = new THREE.Color(TERRAINS.parkland.horizon)
 
   stage.renderer.shadowMap.enabled = true
   stage.renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -159,12 +164,19 @@ export function createGame(parent: HTMLElement): MinigolfGame {
   scene.add(course)
 
   const grass = createGrassMaterials(stage.renderer)
-  const wallMaterial = new THREE.MeshLambertMaterial({ color: COLOURS.wall })
+  // Each course's rails, made the first time it is played and kept.
+  const rails = new Map<Terrain, THREE.Material>()
+  const railMaterial = (t: Terrain) => {
+    let m = rails.get(t)
+    if (!m) {
+      m = createRailMaterial(t.railKind, t.rail, stage.renderer)
+      rails.set(t, m)
+    }
+    return m
+  }
 
-  const ballMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(BALL_RADIUS, 24, 16),
-    new THREE.MeshLambertMaterial({ color: COLOURS.ball }),
-  )
+  const ballMaterial = new THREE.MeshLambertMaterial({ color: TERRAINS.parkland.ball })
+  const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(BALL_RADIUS, 24, 16), ballMaterial)
   ballMesh.castShadow = true
   scene.add(ballMesh)
 
@@ -173,13 +185,15 @@ export function createGame(parent: HTMLElement): MinigolfGame {
   // you cannot see against a green.
   const aimMesh = new THREE.Mesh(
     new THREE.BoxGeometry(0.07, 0.02, 1),
-    new THREE.MeshBasicMaterial({ color: COLOURS.aim }),
+    new THREE.MeshBasicMaterial({ color: TERRAINS.parkland.aim }),
   )
   aimMesh.visible = false
   scene.add(aimMesh)
 
   let sim: Sim
   let hole: Hole
+  let current: Course = COURSES[0]
+  let terrain: Terrain = TERRAINS[current.id]
   let holeIndex = 0
   let phase: Phase = 'aiming'
   let viewMode: ViewMode = 'follow'
@@ -216,6 +230,11 @@ export function createGame(parent: HTMLElement): MinigolfGame {
       mesh.geometry.dispose()
     }
     built = []
+    const grassFor = grass.forCourse(terrain)
+    const wallMaterial = railMaterial(terrain)
+    // Painted rails keep the plain box they always had; a textured rail
+    // takes the green's world-scaled UVs so its grain is not stretched.
+    const textured = terrain.railKind !== 'painted'
 
     for (const box of hole.boxes) {
       const isGreen = box.surface === 'green'
@@ -224,9 +243,9 @@ export function createGame(parent: HTMLElement): MinigolfGame {
       const cutHere = isGreen && holdsCup(box)
       const geometry = isGreen
         ? cutHere ? withoutTop(createGreenGeometry(box)) : createGreenGeometry(box)
-        : new THREE.BoxGeometry(box.w, box.h, box.d)
+        : textured ? createGreenGeometry(box) : new THREE.BoxGeometry(box.w, box.h, box.d)
       if (cutHere) {
-        const top = new THREE.Mesh(createHoledTop(box, hole.cup.x, hole.cup.z, CUP_RADIUS), grass.flat[2])
+        const top = new THREE.Mesh(createHoledTop(box, hole.cup.x, hole.cup.z, CUP_RADIUS), grassFor.flat[2])
         top.position.set(box.x, box.y, box.z)
         top.castShadow = true
         top.receiveShadow = true
@@ -239,7 +258,16 @@ export function createGame(parent: HTMLElement): MinigolfGame {
       // ramp happened to be authored second — inserting a box ahead of it
       // would have silently swapped the two greens over.
       const sloped = Boolean(box.tiltX || box.tiltZ)
-      const material = isGreen ? (sloped ? grass.slope : grass.flat) : wallMaterial
+      // A green of ice, snow or sand takes its own top (#197). Those are
+      // flat by rule (`course_test.ts`), so a ramp is always turf.
+      const ground = groundOf(box)
+      const material = !isGreen
+        ? wallMaterial
+        : sloped
+          ? grassFor.slope
+          : ground !== 'turf'
+            ? (grassFor.grounds[ground] ?? grassFor.flat)
+            : grassFor.flat
       const mesh = new THREE.Mesh(geometry, material)
       mesh.position.set(box.x, box.y, box.z)
       if (box.tiltX || box.tiltZ) mesh.rotation.set(box.tiltX ?? 0, 0, box.tiltZ ?? 0)
@@ -270,7 +298,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
     // cut into the grass rather than pasted on top of it.
     const cupCollar = new THREE.Mesh(
       new THREE.RingGeometry(0.29, 0.37, 24),
-      grass.cupCollar,
+      grassFor.cupCollar,
     )
     cupCollar.rotation.x = -Math.PI / 2
     cupCollar.position.set(hole.cup.x, hole.cup.y + 0.008, hole.cup.z)
@@ -311,7 +339,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
     // ball beside it, so it is lifted out as the ball comes near (`liftFlag`).
     const pole = new THREE.Mesh(
       new THREE.CylinderGeometry(0.03, 0.03, 1.6 + CUP_DEPTH, 8),
-      new THREE.MeshLambertMaterial({ color: COLOURS.wall, transparent: true }),
+      new THREE.MeshLambertMaterial({ color: COLOURS.pole, transparent: true }),
     )
     pole.position.set(hole.cup.x, hole.cup.y + (1.6 - CUP_DEPTH) / 2, hole.cup.z)
     pole.castShadow = true
@@ -321,7 +349,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
 
     const flag = new THREE.Mesh(
       new THREE.BoxGeometry(0.5, 0.32, 0.02),
-      new THREE.MeshLambertMaterial({ color: COLOURS.flag, transparent: true }),
+      new THREE.MeshLambertMaterial({ color: terrain.flag, transparent: true }),
     )
     flag.position.set(hole.cup.x + 0.27, hole.cup.y + 1.4, hole.cup.z)
     flag.castShadow = true
@@ -593,12 +621,21 @@ export function createGame(parent: HTMLElement): MinigolfGame {
     aimPreview = false
   }
 
+  /** The course's sky, light, ball and aim: what is not rebuilt per hole. */
+  function dress() {
+    terrain = TERRAINS[current.id]
+    ;(scene.background as THREE.Color).setHex(terrain.horizon)
+    key.color.setHex(terrain.keyLight)
+    fill.color.setHex(terrain.fillLight)
+    ballMaterial.color.setHex(terrain.ball)
+  }
+
   function load(index: number) {
-    holeIndex = Math.max(0, Math.min(COURSE.length - 1, index))
-    hole = COURSE[holeIndex]
+    holeIndex = Math.max(0, Math.min(current.holes.length - 1, index))
+    hole = current.holes[holeIndex]
     sim = createSim(hole)
     buildHole()
-    scenery.rebuild(hole, holeIndex)
+    scenery.rebuild(hole, holeIndex, terrain)
     confetti.clear()
     viewMode = 'follow'
     computeOverviewFrame()
@@ -613,6 +650,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
     notify()
   }
 
+  dress()
   load(0)
 
   let last = performance.now()
@@ -683,7 +721,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
       // Colour carries the power as well as length, so it reads at a glance
       // on a small screen where a few units of shaft is a few pixels.
       const material = aimMesh.material as THREE.MeshBasicMaterial
-      material.color.setHex(!charged ? COLOURS.aimPreview : aimPower > 0.75 ? COLOURS.aimStrong : COLOURS.aim)
+      material.color.setHex(!charged ? terrain.aimPreview : aimPower > 0.75 ? terrain.aimStrong : terrain.aim)
     }
 
     scenery.update(dt, prefersReducedMotion())
@@ -698,6 +736,16 @@ export function createGame(parent: HTMLElement): MinigolfGame {
   return {
     stage,
     hole: () => holeIndex,
+    course: () => current,
+    selectCourse(id) {
+      const next = courseById(id)
+      if (!next) return
+      current = next
+      dress()
+      scores.length = 0
+      load(0)
+    },
+    snow: () => scenery.snow(),
     holeName: () => hole.name,
     par: () => hole.par,
     strokes: () => strokes,
@@ -760,7 +808,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
       notify()
     },
     nextHole() {
-      if (holeIndex >= COURSE.length - 1) {
+      if (holeIndex >= current.holes.length - 1) {
         phase = 'card'
         notify()
         return
@@ -779,10 +827,14 @@ export function createGame(parent: HTMLElement): MinigolfGame {
       scenery.dispose()
       confetti.dispose()
       grass.dispose()
-      wallMaterial.dispose()
+      for (const m of rails.values()) {
+        ;(m.userData.texture as THREE.Texture | undefined)?.dispose()
+        m.dispose()
+      }
+      ballMaterial.dispose()
       stage.dispose()
     },
   }
 }
 
-export { COURSE, MAX_PUTT_SPEED }
+export { MAX_PUTT_SPEED }

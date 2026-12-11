@@ -12,7 +12,7 @@
 // threshold" is also true of a ball rolling *slowly down a ramp*, which has
 // not stopped and is about to speed up.
 import { Body, Box, ContactMaterial, GSSolver, Material, Quaternion, Sphere, Vec3, World } from 'cannon-es'
-import { HOLES, MIN_SLOPE, type Hole } from './holes'
+import { HOLES, MIN_SLOPE, type Ground, type Hole } from './holes'
 
 export const GRAVITY = 9.82
 export const BALL_RADIUS = 0.16
@@ -68,6 +68,37 @@ const ANGULAR_DAMPING = 0.55
  * to watch the detector break.
  */
 export const ROLLING_DECEL = 0.4
+
+/**
+ * How each ground treats the ball (#197): the constant deceleration it applies
+ * on the flat, and the contact friction between it and the ball.
+ *
+ * Turf is the course as it was: `ROLLING_DECEL`, and the friction that makes
+ * the ball roll rather than skid. Ice takes the friction away, so the ball
+ * skids and its spin no longer drags it — angular damping is most of what
+ * slows a rolling ball (see `ANGULAR_DAMPING`) — and it carries far.
+ * Snow and sand keep the turf's friction and add a heavy deceleration.
+ *
+ * Set by measurement against the turf's full-power range: see `rest_test.ts`.
+ */
+export interface GroundPhysics {
+  decel: number
+  friction: number
+}
+
+export const GROUNDS: Record<Ground, GroundPhysics> = {
+  turf: { decel: ROLLING_DECEL, friction: 0.28 },
+  // Measured on an unbounded flat, from the tee at 11 u/s: turf carries 12.2
+  // units, ice 38 at full power and 11.7 at half (turf's half is 4.9), and
+  // snow 4.9 — a firm putt still gets out of a drift. Ice stops sooner once
+  // slow, 1.1 s from 1 u/s against turf's 1.75: it has no spin to bleed off.
+  ice: { decel: 1.0, friction: 0 },
+  snow: { decel: 3, friction: 0.28 },
+  sand: { decel: 3, friction: 0.28 },
+}
+
+/** The ground of a green box: turf unless it says otherwise. */
+export const groundOf = (box: { ground?: Ground }): Ground => box.ground ?? 'turf'
 
 /** The hardest a putt can be struck, in world units per second. */
 export const MAX_PUTT_SPEED = 11
@@ -182,6 +213,8 @@ export interface SimOptions {
   rollingDecel?: number
   /** Apply it on ramps too — the defect `rest_test.ts` stages, never the game. */
   rollingOnRamps?: boolean
+  /** Overridable per ground, for the measurements in `rest_test.ts` (#197). */
+  grounds?: Partial<Record<Ground, Partial<GroundPhysics>>>
 }
 
 export function createSim(hole: Hole, options: SimOptions = {}): Sim {
@@ -192,6 +225,12 @@ export function createSim(hole: Hole, options: SimOptions = {}): Sim {
     rollingDecel = ROLLING_DECEL,
     rollingOnRamps = false,
   } = options
+  const grounds = Object.fromEntries(
+    (Object.keys(GROUNDS) as Ground[]).map((g) => [
+      g,
+      { ...GROUNDS[g], ...(g === 'turf' ? { decel: rollingDecel } : {}), ...options.grounds?.[g] },
+    ]),
+  ) as Record<Ground, GroundPhysics>
 
   const world = new World({ gravity: new Vec3(0, -GRAVITY, 0) })
   const solver = new GSSolver()
@@ -199,11 +238,15 @@ export function createSim(hole: Hole, options: SimOptions = {}): Sim {
   world.solver = solver
 
   const ballMaterial = new Material('ball')
-  const greenMaterial = new Material('green')
   const wallMaterial = new Material('wall')
-  world.addContactMaterial(
-    new ContactMaterial(ballMaterial, greenMaterial, { friction: 0.28, restitution: 0.16 }),
-  )
+  // One material per ground, so each meets the ball with its own friction.
+  const groundMaterials = {} as Record<Ground, Material>
+  for (const g of Object.keys(grounds) as Ground[]) {
+    groundMaterials[g] = new Material(g)
+    world.addContactMaterial(
+      new ContactMaterial(ballMaterial, groundMaterials[g], { friction: grounds[g].friction, restitution: 0.16 }),
+    )
+  }
   world.addContactMaterial(
     // Walls are there to be banked off, so they keep more of the ball's speed
     // than the green does. Much above this and the Elbow's corner becomes a
@@ -211,14 +254,14 @@ export function createSim(hole: Hole, options: SimOptions = {}): Sim {
     new ContactMaterial(ballMaterial, wallMaterial, { friction: 0.06, restitution: 0.5 }),
   )
 
-  /** The level greens: the only surfaces that apply rolling resistance. */
-  const flatGreens = new Set<Body>()
+  /** The level greens, the only surfaces that apply rolling resistance, and how much. */
+  const flatGreens = new Map<Body, number>()
   /** Every green: what stops holding the ball up while it is over the cup. */
   const greens = new Set<Body>()
   for (const box of hole.boxes) {
     const body = new Body({
       mass: 0,
-      material: box.surface === 'wall' ? wallMaterial : greenMaterial,
+      material: box.surface === 'wall' ? wallMaterial : groundMaterials[groundOf(box)],
       shape: new Box(new Vec3(box.w / 2, box.h / 2, box.d / 2)),
       position: new Vec3(box.x, box.y, box.z),
     })
@@ -228,7 +271,7 @@ export function createSim(hole: Hole, options: SimOptions = {}): Sim {
       body.quaternion.copy(q)
     }
     if (box.surface === 'green' && (rollingOnRamps || !(box.tiltX || box.tiltZ))) {
-      flatGreens.add(body)
+      flatGreens.set(body, grounds[groundOf(box)].decel)
     }
     if (box.surface === 'green') {
       body.collisionFilterGroup = GREEN_GROUP
@@ -257,15 +300,19 @@ export function createSim(hole: Hole, options: SimOptions = {}): Sim {
   // acceleration the detector depends on: released from a dead stop on the
   // gentlest one, a ball under 0.4 u/s^2 stayed "still" for 0.45 s against a
   // 0.35 s window, and was called at rest halfway down the slope.
+  //
+  // Touching two greens at once, at a seam, the ball takes the stronger.
   world.addEventListener('postStep', () => {
-    if (rollingDecel <= 0) return
-    const onFlat = world.contacts.some(
-      (c) => (c.bi === ball && flatGreens.has(c.bj)) || (c.bj === ball && flatGreens.has(c.bi)),
-    )
-    if (!onFlat) return
+    let decel = 0
+    for (const c of world.contacts) {
+      const other = c.bi === ball ? c.bj : c.bj === ball ? c.bi : null
+      const d = other ? flatGreens.get(other) : undefined
+      if (d !== undefined && d > decel) decel = d
+    }
+    if (decel <= 0) return
     const speed = ball.velocity.length()
     if (speed < 1e-6) return
-    const k = Math.max(0, 1 - (rollingDecel * FIXED_STEP) / speed)
+    const k = Math.max(0, 1 - (decel * FIXED_STEP) / speed)
     ball.velocity.scale(k, ball.velocity)
     ball.angularVelocity.scale(k, ball.angularVelocity)
   })

@@ -349,6 +349,40 @@ the floor. The flagstick cannot be in the physics: a 0.3 cup has no room for
 a 0.32 ball beside a pin, and a ball wedged there never drops. So it lifts out
 and fades as a rolling ball comes near, as if someone were tending it.
 
+**Minigolf has three courses, and a green can be ice, snow or sand (#197).**
+`COURSES` in `holes.ts` is the Parkland as it shipped, an Alpine six and a
+Desert six; a green's `ground` picks one of `GROUNDS` in `physics.ts`. Ice
+is a skid, not a lower deceleration: with any friction the ball rolls, spin
+drags it, and ice played like turf, so ice has none. Snow and sand are a
+heavy deceleration. All three are flat by rule, like the rolling
+resistance they use, and `course_test.ts` holds every hole of every course,
+each new one with a sealed copy that must fail. The solver moved to
+`solve.ts`, unchanged.
+
+- **A best is kept per course.** The save holds `bests` by each course's
+  key, and the Parkland's key is the string it always was, so its bests
+  carry over; `save_test.ts` pins that string by value. The game and the
+  hub read through `reviveGolfSave`.
+- **Colours are rules in `terrain.ts`, measured against the Parkland.** The
+  ball, rails, aim and cup must stand as far from every ground as the
+  Parkland's do, by a fraction, and each ground well clear of the turf.
+  Four first choices failed: a white ball in the snow (the Alpine's is
+  orange), grey timber on frosted turf, pale ice beside it, and the yellow
+  aim over sand. Darkening the Desert turf to clear the sand then took the
+  cup below its contrast, so the sand sits between two limits.
+- **The Parkland draws the same random numbers.** `scenery.ts` builds all
+  three from one path, and every Parkland branch makes the calls it made, so
+  its holes look as they did. A new course's props must not be put in a
+  Parkland branch.
+- **Snow is one `Points` object** and holds still under reduced motion;
+  `qa:motion` holds that as a pair. A course's materials and sky are painted
+  the first time it is played and kept.
+- **The status pill names the course,** which ran it over the way back on a
+  390-wide phone; below 480px it wraps to two rows.
+- **The touch suite's `putt` waits for `canPutt`.** A new hole's ball
+  settles for 14 to 17 frames, and the Opener's putt waited a fixed 400 ms:
+  enough at 40 frames a second, and a refused press, read as a miss, below.
+
 **Anomaly Room's models live inside their boxes, and a tap hits only what is
 drawn (#147).** The round picker decides what is out of view, shadow included,
 from each candidate's box in `room.ts`. So the models in `models.ts` are
