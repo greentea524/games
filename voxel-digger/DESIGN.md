@@ -1,0 +1,179 @@
+# Voxel Digger — Detector Hunt (draft)
+
+Voxel Digger is a block of rock with one shape buried in it. You drill 3×3
+cores into it, and name the shape from four pictures in as few drills as you
+can. It has no tension: there is no limit, one find, and a guess at the end.
+`block.ts` records why a dig limit was dropped — with the score already
+counting digs, a limit only ended rounds early.
+
+This repurposes it as a treasure hunt where **information costs something**.
+Each drill is a charge spent, and what it buys is a reading.
+
+The block, the drill, the glow and the camera framing all stay. The folder and
+its URL stay too, so links and saves keep working; only the title changes.
+
+## The round
+
+A 13×13×13 block of ground holds **three caches**. You have **12 drill
+charges**. Every drill reports how far its end is from the nearest cache you
+have not found. You reason from the readings to where the caches are, and dig
+them out before the charges run out.
+
+### The drill
+
+A tap drills the 3×3 core it always has, but **four cubes deep**, not clean
+through the block. A second tap at the bottom of the hole goes on another
+four. This was not in the first draft. With the old drill, a player who never
+read the detector and drilled a 3×3 grid down the top face cleared 67% of
+rounds; with four deep, 11%. Depth costing charges is what makes the readings
+worth having.
+
+### The detector reading
+
+When a core stops, the bottom of its hole shows the **distance in cells**
+(Manhattan) from the core's last cell to the nearest unfound cache cell.
+
+| Reading | Colour | Meaning |
+|---|---|---|
+| 1–2 | hot red | almost on it |
+| 3–4 | warm amber | close |
+| 5–6 | cool blue | in range |
+| — | grey | nothing within 6 |
+
+The number is always drawn, so the reading never depends on colour alone.
+Readings stay on screen as markers in their holes. Orbiting the block to line
+up two or three of them is how a cache is pinned down: the 3D view is the
+puzzle, not decoration.
+
+A reading is the nearest *unfound* cache. Once a cache is collected the
+markers already placed keep the number they showed; they are a record of what
+was known, not a live display.
+
+### The caches
+
+| Cache | Size | Value | Placement |
+|---|---|---|---|
+| Coin pouch | 1 cube | 10 | anywhere below the surface layer |
+| Chest | 2×2×1 | 30 | anywhere below the surface layer |
+| Gem | 1 cube | 50 | always in the inner 5×5×5 |
+
+A cache is collected when a drill uncovers any cube of it. It then glows
+through the rock, as an uncovered find does today. An unfound cache never
+glows, or the detector would be pointless.
+
+### The rock
+
+- **Soil** drills freely.
+- **Granite** comes in veins. A column stops when it meets granite — walking
+  into it from soil or out of an open hole. A tap on the granite drills
+  through it, however thick, so going on costs exactly one more charge. A
+  wasted charge is how a guess is paid for.
+- **Bedrock** cannot be drilled. It is generated as a few slabs; a cache is
+  never sealed behind it (see *Fairness*).
+
+Each type has its own colour and texture, so a vein already found can be
+planned around. All three must stand clear of every reading colour and of the
+cache colours, held by a check the way `terrain.ts` holds Minigolf's grounds.
+
+### End of round
+
+The round ends when the charges run out or all three caches are found.
+
+- **Score** is the value collected.
+- Finding **all three** adds 10 for each charge left.
+- **Undo is removed.** It would let a player take back a drill after seeing
+  its reading.
+
+The end panel shows each cache found or missed, where the missed ones were
+(they are revealed, glowing), and the score against the best.
+
+## Fairness
+
+`dig_test.ts` today proves every layout identifiable within `PROOF_BUDGET`.
+That becomes: **a solver that uses only the readings — never the answer —
+finds all three caches within 12 charges on every seed it is run over.** The
+solver plays through the game's own rules (`drillCells` and the reading
+function), not a copy of them, as Minigolf's `solve.ts` plays the real
+physics.
+
+The generator rejects a layout the solver cannot clear, and the test runs the
+solver over a fixed range of seeds. A seed with a cache sealed behind bedrock
+is the control that must fail.
+
+A greedy player who ignores the readings — drilling evenly spaced cores
+without looking — must fail most rounds, or the detector is decoration. That
+is held as a rate, like Tilt Maze's player who does not brake (#198).
+
+As built in #202, over 150 raw deals (before the generator throws any away):
+
+| Player | Clears |
+|---|---|
+| The solver, reading the detector | 89% |
+| The same solver with the detector off | 18% |
+| A cross through the middle, never reading | 13% |
+| A 3×3 grid down the top, never reading | 11% |
+| That grid with the old through-drill | 67% |
+
+So about one deal in nine is thrown away; a round takes 1.1 deals on average
+and about 25 ms to generate in Node.
+
+**The solver** (`solve.ts`) is given a `View` — what has been dug, the rock in
+sight, the caches found, the readings — and never the layout. It rules out
+every cell a reading says is too near, and weights each cell left by how many
+unexplained readings point exactly at it. It drills the cheapest straight
+route to the cells the most readings agree on, and where nothing is pointed
+at, drills wherever its reading would cover the most cells still in question.
+It is greedy on purpose: it only has to show the readings are enough.
+
+## What carries over
+
+| Kept | Changed |
+|---|---|
+| The block as one `InstancedMesh`, one draw call | Four shapes and the picture buttons → caches, a charge count and the readings |
+| Tap-to-drill (`drillCells`), stopped at granite and bedrock | Undo goes |
+| Glow on what has been uncovered | "Fewest digs" → "most treasure". The save's `unit` changes, so an old best drops out, as `SCORE_UNIT` did in #151 |
+| Screen-shape framing and the orbit | `dig_test.ts`'s identifiability proof → the fairness solver |
+| `voxel-digger/` folder and URL | Title, hub description and hub capture. Name ideas: *Dowser*, *Deep Signal*, *Dig Site* |
+
+## Optional
+
+**Daily dig.** One seed per day, the same for everyone, as Potion Sort's
+Daily board. Not in the first four tickets.
+
+## Files
+
+| File | What it holds |
+|---|---|
+| `hunt.ts` | The rules: rock, caches, the drill, the reading, charges, score, and the `View` a player has |
+| `solve.ts` | The fairness solver, and the blind players that are its controls |
+| `generate.ts` | Seeded deals, reachability, and `generateLayout`, which keeps only fair deals |
+| `hunt_test.ts`, `solve_test.ts`, `generate_test.ts` | One each |
+
+`dig.ts`, `dig_test.ts` and the four shapes in `block.ts` stay until #204
+moves the game over: the round that ships until then still uses them, and
+`dig_test.ts` is still what holds it fair.
+
+## Tickets
+
+1. **Rules and generator.** Caches, rock types, the reading, the generator
+   and the fairness solver. Pure code with tests; no rendering.
+2. **The block drawn, and the detector.** Rock textures, reading markers in
+   holes, cache models, revealed misses. A check that readings and caches
+   stand out against every rock type.
+3. **Charges, round end, score and save.** HUD, end panel, the save's unit
+   change and the hub badge read through it.
+4. **Name, hub, How to play, hint and touch suite.** New title and
+   description, a retaken capture, a hint that names its keys (#140), and a
+   touch suite rewritten to play from the angle the game opens at (#152).
+
+## Traps already known here
+
+- **Play from the opening angle.** #151 was verified looking straight down
+  every shaft and did nothing from the angle the game opens at. A check that
+  taps must tap from there.
+- **Randomness in a check is a flake waiting.** #153's suite deals each shape
+  in turn rather than one at random. Here, the touch suite fixes its seeds.
+- **A best is only a best in its own unit.** A "most treasure" best compared
+  with a "fewest digs" best would be unbeatable or meaningless, on the game's
+  screen and on the hub badge alike.
+- **`#stage > canvas`.** The overlay holds canvases too; select the game's own.

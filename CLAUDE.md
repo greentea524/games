@@ -512,6 +512,29 @@ first tap hits. And which shape is buried is random, so the touch suite deals
 each of the four in turn and the hub card always deals the skull. A check that
 passes on three shapes in four is a flake waiting to happen.
 
+**Voxel Digger is becoming a detector hunt, and its rules come first (#202
+to #205).** Three caches are buried, a round has 12 charges, and each drill
+reads the distance to the nearest cache not yet found. `voxel-digger/DESIGN.md`
+has the design. #202 added the rules alone, in `hunt.ts`, `solve.ts` and
+`generate.ts`. The game still plays the guessing round on `dig.ts` until #204,
+so `dig.ts` and `dig_test.ts` stay until then.
+
+- **The drill bites four deep.** The old drill went clean through the block,
+  and with it a player who never read the detector cleared 67% of rounds with
+  a 3×3 grid down the top. At four deep that player clears 11% and a reader
+  89%. `solve_test.ts` keeps the through-drill as its control.
+- **The solver is given a `View`, never the layout.** A view is what has been
+  dug, the rock in sight, the caches found and the readings. The test plays
+  two rounds a player cannot tell apart side by side and requires the same
+  taps, with a solver that peeks at the coin as the control.
+- **Every round dealt is cleared by the solver.** `generateLayout` throws away
+  the deals it cannot clear, about one in nine. A rate measured on dealt
+  rounds would be 100% by construction, so the detector's checks are measured
+  on raw deals.
+- **A round with no caches is over before it starts.** `found.every` is true
+  of an empty list. A hand-made test layout needs a cache somewhere, even one
+  out of every reading's range.
+
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains
 for the dungeon's offsets, which were written as lengths on a 16-pixel tile.
