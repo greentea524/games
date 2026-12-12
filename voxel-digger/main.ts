@@ -121,7 +121,8 @@ canvas.addEventListener(
 
 // ------------------------------------------------------------- keyboard
 //
-// Arrows orbit, +/- zoom, Z undoes. The only way to play with no pointer.
+// Arrows orbit and +/- zoom. There is no undo to bind (#202): it would let a
+// player take back a drill after seeing what it read.
 
 const KEY_STEP = 0.08
 const held = new Set<string>()
@@ -138,11 +139,6 @@ const ORBIT_KEYS = new Set([
 ])
 
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'KeyZ') {
-    game.undo()
-    e.preventDefault()
-    return
-  }
   if (e.code === 'Equal' || e.code === 'NumpadAdd') {
     game.zoom(1 / 1.12)
     e.preventDefault()

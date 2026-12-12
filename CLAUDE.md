@@ -516,8 +516,9 @@ passes on three shapes in four is a flake waiting to happen.
 to #205).** Three caches are buried, a round has 12 charges, and each drill
 reads the distance to the nearest cache not yet found. `voxel-digger/DESIGN.md`
 has the design. #202 added the rules alone, in `hunt.ts`, `solve.ts` and
-`generate.ts`. The game still plays the guessing round on `dig.ts` until #204,
-so `dig.ts` and `dig_test.ts` stay until then.
+`generate.ts`. #203 moved the game onto them and drew the rock, readings and
+caches; `dig.ts`, `dig_test.ts`, `preview.ts` and the shapes are no longer
+played, and go with the save in #204.
 
 - **The drill bites four deep.** The old drill went clean through the block,
   and with it a player who never read the detector cleared 67% of rounds with
@@ -534,6 +535,23 @@ so `dig.ts` and `dig_test.ts` stay until then.
 - **A round with no caches is over before it starts.** `found.every` is true
   of an empty list. A hand-made test layout needs a cache somewhere, even one
   out of every reading's range.
+- **An unfound cache is not drawn, and the check is a glow-on, glow-off
+  pair.** The touch suite renders each frame with the glow and without it
+  and counts the pixels that change: zero at four angles before anything is
+  found, and thousands once the misses are revealed, which is what makes the
+  zero mean something. Drawing every cache all the time fails it at once.
+- **The readings are page elements, so `elementFromPoint` cannot see them.**
+  The overlay is `pointer-events: none`, and the hit test passes over it to
+  the canvas. The suite makes the overlay hit-testable for the one reading.
+  The pin's point is checked against where the game draws the hole's bottom
+  cube, from `pointOf`; a pin moved three cubes up the hole is 43 pixels out.
+- **A cache can be found by its side.** A drill passes through the open
+  cubes of the one before, so the columns beside the middle go deeper and
+  uncover a cache's side while its top is still rock. A check that wants to
+  see a cache from above drills until its top shows.
+- **The colours' floors are the shipped game's.** `palette_test.ts` holds
+  every reading, cache and glow as far from every rock as the old orange find
+  and its glow stood from the old rock. Those had passed a check on screen.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains

@@ -148,10 +148,40 @@ Daily board. Not in the first four tickets.
 | `solve.ts` | The fairness solver, and the blind players that are its controls |
 | `generate.ts` | Seeded deals, reachability, and `generateLayout`, which keeps only fair deals |
 | `hunt_test.ts`, `solve_test.ts`, `generate_test.ts` | One each |
+| `palette.ts` | Every colour the hunt is read by: rock, reading bands, caches, glow |
+| `models.ts` | The three cache models, built inside the cells they fill |
+| `palette_test.ts`, `models_test.ts` | The colours held to rules; the models held inside their cells |
 
-`dig.ts`, `dig_test.ts` and the four shapes in `block.ts` stay until #204
-moves the game over: the round that ships until then still uses them, and
-`dig_test.ts` is still what holds it fair.
+The game moved onto the hunt in #203, not #204 as first planned: a reading
+cannot be drawn without a hunt to take it. `dig.ts`, `dig_test.ts`,
+`preview.ts` and the four shapes in `block.ts` are no longer played. They go
+in #204, with the save, which still reads `SCORE_UNIT` from `dig.ts`.
+
+## As drawn (#203)
+
+- **Rock** is one `InstancedMesh`, one draw call. Each cube has a tint from
+  `ROCK` and an instance attribute that picks its tile of one texture: soil
+  is a fine grain, granite is flecked, bedrock is laid in strata. Soil is a
+  dark brown and granite a cool grey, because a lighter soil sat near the hot
+  red and a pink granite near the warm amber.
+- **Readings** are pins on the page over the canvas, their point on the
+  middle of the hole's bottom cube. A pin and not a label on the spot,
+  because the spot is right above whatever the drill found. They read at any
+  angle and zoom. A pin whose hole was drilled from a face turned away from
+  the camera is faded, so near holes stand out from those seen through the
+  block.
+- **Caches** are drawn whole once found, and their glow is the model again
+  with `GreaterDepth`, in gold. An unfound cache is not drawn at all. When
+  the round is over, the missed ones are drawn and glow magenta; a cold blue
+  was tried first and barely showed on the grey granite.
+- **Colours are rules.** `palette_test.ts` holds every reading, cache and
+  glow clear of every rock, by at least what the shipped game's find and glow
+  stood from its one rock, which the touch suite had already measured on
+  screen. Each rule has a colour that breaks it as its control.
+- **The HUD** is the least a hunt needs until #204: charges, caches found, a
+  hint, and an end card listing what was found and missed. The card sits at
+  the foot, not over the block, because the misses glow on the block. Nothing
+  writes to the save.
 
 ## Tickets
 

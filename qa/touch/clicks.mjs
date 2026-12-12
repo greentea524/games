@@ -173,26 +173,16 @@ async function tapFlask(page, hand, index) {
 // ------------------------------------------------ every other three.js game
 
 // One button each that is on screen and harmless to press twice. Voxel
-// Digger's Undo is disabled until something is dug, so it digs twice first
-// and is held to two undos as well as two clicks. That leaves it disabled,
-// so it cannot take part in the ghost check below.
+// Digger is not here: its one button in play was Undo, which the detector
+// hunt removed (#203), and Dig another is gone after one press. Undo was held
+// to two undos as well as two clicks, through `prepare`, `actions` and
+// `disables`; those stay for the next button that needs them.
 const GAMES = [
   { name: 'tower-stacker', button: '.ts-sound' },
   { name: 'tube-runner', button: '.tr-sound' },
   { name: 'tilt-maze', button: '.tm-btn:not(.tm-btn-primary)' },
   { name: 'minigolf', button: '.mg-view-btn' },
   { name: 'anomaly-room', button: '.ar-show' },
-  {
-    name: 'voxel-digger',
-    button: '.vd-undo',
-    prepare: (page) =>
-      page.evaluate(() => {
-        window.__game.dig(0.38, 0.5)
-        window.__game.dig(0.62, 0.5)
-      }),
-    actions: (page) => page.evaluate(() => window.__game.digs()),
-    disables: true,
-  },
 ]
 
 for (const { name, button, prepare, actions, disables } of GAMES) {

@@ -1,39 +1,48 @@
-// Voxel Digger (#115), on the standalone stage (#118).
+// Voxel Digger (#115), on the standalone stage (#118), as a detector hunt
+// (#202 to #205).
 //
-// A block of rock with something buried in it. Tap a face to drill a 3×3 core
-// into it (#152), orbit to look from another side, and name what you found in
-// as few digs as you can. What a drill uncovers glows through the rock, so it
-// can be seen from any side and not only straight down the hole.
+// A block of ground with three caches buried in it. Tap a face to drill a 3×3
+// core four cubes into it; each drill spends a charge and reads the distance
+// to the nearest cache not yet found, and the reading stays in its hole as a
+// marker. A cache a drill uncovers is drawn whole and glows through the rock
+// from every side. When the charges run out, the ones missed are shown where
+// they were, glowing a different colour.
 //
 // The whole block is one `InstancedMesh` — #115's reason for existing, along
-// with instance-aware raycasting — so a thousand-odd cubes cost one draw call
+// with instance-aware raycasting — so two thousand cubes cost one draw call
 // and a tap resolves to a cube through `intersection.instanceId`. That id is a
 // *slot*, not a cube, and the map between them lives in `instances.ts` where
-// it can be checked without a renderer.
+// it can be checked without a renderer. The three kinds of rock are drawn in
+// that one mesh: a colour per instance, and an attribute that picks each
+// cube's tile of one texture (#203).
 //
-// The rules and the solvability of the layout are in `dig.ts` and its tests.
-// Nothing here decides whether a round is winnable.
+// The rules are in `hunt.ts`, and every round is dealt by `generate.ts`,
+// which keeps only rounds its solver can clear. Nothing here decides anything
+// about a round; it draws one and passes taps to `tap`.
 import * as THREE from 'three'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
-import { BLOCK, SHAPES, allCells, unkey, type Shape } from './block'
+import { BLOCK, allCells, unkey } from './block'
 import {
-  createState,
-  digStroke,
-  drillCells,
+  CHARGES,
+  createHunt,
+  groundOf,
   isDiggable,
-  isVisible,
-  removedSet,
-  undoStroke,
+  isOver,
+  specOf,
+  tap,
   type Axis,
+  type CacheKind,
   type Dir,
-  type DigState,
-} from './dig'
-import { facingOf, type Facing } from './preview'
+  type Hunt,
+  type Layout,
+  type Reading,
+} from './hunt'
+import { generateLayout, mulberry32 } from './generate'
+import { BACKGROUND, GLOW, READING, ROCK, bandOf, css, readingLabel } from './palette'
+import { buildCache } from './models'
 import { createIndex, type InstanceIndex } from './instances'
 
-export { SHAPES }
-
-export type Phase = 'digging' | 'right' | 'wrong'
+export type Phase = 'hunting' | 'over'
 
 /**
  * World size of one cube. The cubes are flush — no gap — and that is a
@@ -41,106 +50,172 @@ export type Phase = 'digging' | 'right' | 'wrong'
  *
  * With even a four-hundredth of a unit between them, a ray aimed near a seam
  * slips *between* two cubes and strikes something buried three layers down.
- * The dig rules correctly call that cube invisible, so the tap did nothing, or
+ * The rules correctly call that cube out of sight, so the tap did nothing, or
  * — worse, with an earlier version that walked the hits looking for a legal
  * one — dug a cube on the far side of the block. Flush cubes make the ray and
  * the rules agree exactly: the first thing a ray can reach is by definition
- * adjacent to the empty space the ray came through, which is the rules'
- * own definition of diggable.
+ * beside the empty space the ray came through, which is the rules' own
+ * definition of in sight.
  *
  * The grid still reads, because each cube is tinted very slightly differently
  * — see `shadeOf`. That is what the gap was for.
  */
 const CUBE = 1
-const GAP = 0
-
-const COLOURS = {
-  background: 0x0d1016,
-  rock: 0x8d8271,
-  find: 0xe8a63a,
-  glow: 0xffb040,
-}
 
 export interface VoxelGame {
   stage: Stage3D
   phase(): Phase
+  /** Charges left. */
+  charges(): number
   /** Taps spent. A tap drills a core (#152), so this is not cubes. */
   digs(): number
   /** Cubes dug out, across every tap. */
   dug(): number
-  /** The shape actually buried, revealed only once the round is over. */
-  answer(): Shape | null
-  /** How many of the buried shape's cubes are currently in view. */
-  exposed(): number
+  /** Which caches have been found, in the round's order. */
+  found(): boolean[]
+  /** Each cache's kind and name, in the round's order. Not where they are. */
+  caches(): { kind: CacheKind; name: string }[]
+  /** The readings taken, in order. */
+  readings(): readonly Reading[]
+  /**
+   * The round's truth — where every cache and vein is. For checks only: the
+   * HUD never reads it, and a player cannot see it.
+   */
+  layout(): Layout
+  /** The seed the round was dealt from. */
+  seed(): number
   /** Orbit angles, radians, and the camera's distance from the block. */
   view(): { yaw: number; pitch: number; distance: number }
-  /** Which side the block is being looked at from, for the HUD's pictures. */
-  facing(): Facing
   /**
-   * Turns the glow of uncovered find cubes through the rock on or off. It is
-   * always on in play; this exists so the check that guards it can turn it
-   * off and watch the find disappear.
+   * Turns the glow of caches through the rock on or off. It is always on in
+   * play; this exists so the checks that guard it can turn it off and see
+   * what changes.
    */
   setGlow(on: boolean): void
   orbit(dYaw: number, dPitch: number): void
   zoom(factor: number): void
   /**
-   * What is under a normalised viewport point: a rock cell that can be dug, a
-   * cube of the find, or nothing.
+   * What is under a normalised viewport point: a cube a tap can start on, a
+   * cache that has been found, or nothing.
    */
-  probe(
-    nx: number,
-    ny: number,
-  ): { cell: number; kind: 'rock' | 'find'; axis: Axis; dir: Dir } | null
+  probe(nx: number, ny: number): { cell: number; kind: 'rock' | 'cache'; axis: Axis; dir: Dir } | null
+  /**
+   * Where the middle of a cube's face is drawn, as a normalised viewport
+   * point: the face a drill along `axis` in `dir` goes in through. For checks
+   * and the hub capture, which tap there like a player; whether anything is
+   * in front of it is for `probe` to say.
+   */
+  pointOf(cell: number, axis: Axis, dir: Dir): { nx: number; ny: number }
   /**
    * Drills into whatever is under a point: the 3×3 around the cube, straight
-   * in from the face that was tapped, until the find or the far side of the
-   * block. Returns the cubes dug, or null when nothing was.
+   * in from the face that was tapped, four deep. Returns the cubes dug, or
+   * null when nothing was and no charge was spent.
    */
   dig(nx: number, ny: number): number[] | null
-  /** Puts the last tap's cubes back. #115 asks for this; a mis-tap is cheap. */
-  undo(): boolean
-  /** Names the find. Ends the round either way. */
-  guess(id: string): boolean
-  restart(): void
+  /** A new round: from `seed` if one is given, else a random one. */
+  restart(seed?: number): void
   onChange(fn: () => void): void
   dispose(): void
 }
 
-// Near enough to vertical to look straight down a one-cube shaft, which is
-// what makes a deep narrow dig possible at all: from an oblique angle the
-// shaft's own walls hide its floor. Not *at* vertical, where the camera's up
-// vector and its view direction are parallel and the block spins on the spot.
+// Near enough to vertical to look straight down a shaft. Not *at* vertical,
+// where the camera's up vector and its view direction are parallel and the
+// block spins on the spot.
 const MIN_PITCH = -1.5
 const MAX_PITCH = 1.5
 // Zoom, as a multiple of the distance at which the block fits the screen.
 const MIN_ZOOM = 0.38
 const MAX_ZOOM = 1.45
 
-/** A white square with a darker border: one cube face, as a texture. */
-function edgedFace(): THREE.Texture {
-  const size = 64
+const randomSeed = () => Math.floor(Math.random() * 0x100000000)
+
+/** The tiles of the rock's texture, in the order of the rock codes. */
+const TILES = 3
+const TILE = 64
+
+/**
+ * One texture with a tile for each kind of rock, side by side.
+ *
+ * The tiles are pale and patterned, and multiplied by each cube's colour:
+ * soil is a fine grain, granite is flecked with crystals, and bedrock is laid
+ * in strata. So a kind is told by its pattern as well as its colour (#203).
+ * Every tile carries the same soft edge, which is where two tiles meet in the
+ * texture — so a filter that reaches across the seam picks up edge from
+ * either side, and nothing from another kind's face.
+ */
+function rockAtlas(): THREE.Texture {
   const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = size
+  canvas.width = TILE * TILES
+  canvas.height = TILE
   const ctx = canvas.getContext('2d')
   if (ctx) {
-    ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, size, size)
-    // Thin and soft. At seven cubes a side a heavy edge is a grid drawn over
-    // the shape, and the grid is what you see instead of it (#153).
-    ctx.strokeStyle = 'rgba(70, 38, 0, 0.5)'
-    ctx.lineWidth = 3
-    ctx.strokeRect(0, 0, size, size)
+    const rand = mulberry32(203)
+    const grey = (v: number, a = 1) => `rgba(${v}, ${v}, ${v}, ${a})`
+    for (let t = 0; t < TILES; t++) {
+      const x0 = t * TILE
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(x0, 0, TILE, TILE)
+      ctx.clip()
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(x0, 0, TILE, TILE)
+      if (t === 0) {
+        // Soil: a grain of small specks, some darker.
+        for (let i = 0; i < 70; i++) {
+          ctx.fillStyle = grey(150 + Math.floor(rand() * 80), 0.85)
+          const s = 1 + Math.floor(rand() * 3)
+          ctx.fillRect(x0 + rand() * TILE, rand() * TILE, s, s)
+        }
+      } else if (t === 1) {
+        // Granite: crystals, a few dark and a few pale, cut at angles.
+        for (let i = 0; i < 26; i++) {
+          const dark = rand() < 0.45
+          ctx.fillStyle = dark ? grey(70, 0.9) : grey(205, 0.9)
+          const cx = x0 + rand() * TILE
+          const cy = rand() * TILE
+          const r = 2 + rand() * 4
+          ctx.beginPath()
+          for (let k = 0; k < 4; k++) {
+            const a = rand() * Math.PI * 2
+            const px = cx + Math.cos(a) * r
+            const py = cy + Math.sin(a) * r
+            if (k === 0) ctx.moveTo(px, py)
+            else ctx.lineTo(px, py)
+          }
+          ctx.closePath()
+          ctx.fill()
+        }
+      } else {
+        // Bedrock: strata, with a crack or two across them.
+        for (let y = 4; y < TILE; y += 9) {
+          ctx.fillStyle = grey(120, 0.7)
+          ctx.fillRect(x0, y + Math.floor(rand() * 3), TILE, 3)
+        }
+        ctx.strokeStyle = grey(60, 0.8)
+        ctx.lineWidth = 2
+        ctx.beginPath()
+        ctx.moveTo(x0 + 10 + rand() * 20, 0)
+        ctx.lineTo(x0 + 24 + rand() * 20, TILE * 0.55)
+        ctx.lineTo(x0 + 14 + rand() * 30, TILE)
+        ctx.stroke()
+      }
+      // Thin and soft. A heavy edge is a grid drawn over the block (#153).
+      ctx.strokeStyle = 'rgba(40, 26, 8, 0.45)'
+      ctx.lineWidth = 3
+      ctx.strokeRect(x0, 0, TILE, TILE)
+      ctx.restore()
+    }
   }
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
+  texture.anisotropy = 4
   return texture
 }
 
-export function createGame(parent: HTMLElement, seed = Math.random()): VoxelGame {
-  const stage = createStage3D({ parent, background: COLOURS.background })
+export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame {
+  const stage = createStage3D({ parent, background: BACKGROUND })
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(COLOURS.background)
+  scene.background = new THREE.Color(BACKGROUND)
 
   const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 200)
   stage.track(camera)
@@ -152,9 +227,9 @@ export function createGame(parent: HTMLElement, seed = Math.random()): VoxelGame
   const rim = new THREE.DirectionalLight(0x6f96c0, lambertIntensity(0.3))
   rim.position.set(-12, 4, -9)
   scene.add(rim)
-  // From underneath, because the shapes differ most in their lower layers and
-  // the block is meant to be turned over: with the key and rim both above,
-  // the underside had the ambient alone and read as one dark slab (#152).
+  // From underneath, because the block is meant to be turned over: with the
+  // key and rim both above, the underside had the ambient alone and read as
+  // one dark slab (#152).
   const under = new THREE.DirectionalLight(0xc9b79a, lambertIntensity(0.42))
   under.position.set(5, -14, 7)
   scene.add(under)
@@ -162,79 +237,46 @@ export function createGame(parent: HTMLElement, seed = Math.random()): VoxelGame
   const block = new THREE.Group()
   // Centred on the origin so orbiting turns around the block rather than
   // around its corner.
-  const half = ((BLOCK.size - 1) * (CUBE + GAP)) / 2
+  const half = ((BLOCK.size - 1) * CUBE) / 2
   scene.add(block)
 
-  const geometry = new THREE.BoxGeometry(CUBE, CUBE, CUBE)
-
   /** A cell's centre in world space. */
-  const placeAt = (cell: number, into: THREE.Matrix4) => {
+  const centreOf = (cell: number, into: THREE.Vector3): THREE.Vector3 => {
     const { x, y, z } = unkey(BLOCK, cell)
-    into.makeTranslation(
-      x * (CUBE + GAP) - half,
-      y * (CUBE + GAP) - half,
-      z * (CUBE + GAP) - half,
-    )
+    return into.set(x * CUBE - half, y * CUBE - half, z * CUBE - half)
   }
 
-  let state: DigState
+  let hunt: Hunt
   let rockIndex: InstanceIndex
-  let findIndex: InstanceIndex
-  let answer: Shape
-  let phase: Phase = 'digging'
+  let phase: Phase = 'hunting'
+  let glowOn = true
   let stopped = false
   const listeners: (() => void)[] = []
   const notify = () => listeners.forEach((fn) => fn())
 
-  // Two meshes, because the rock and the find are drawn in different colours
-  // and a single instanced mesh has one material. Both are sized for the whole
-  // block once; the count is what changes.
-  const rockMesh = new THREE.InstancedMesh(
-    geometry,
-    new THREE.MeshLambertMaterial({ color: COLOURS.rock }),
-    BLOCK.size ** 3,
-  )
-  const findMesh = new THREE.InstancedMesh(
-    geometry,
-    // Each face carries a darker edge, so the find reads as cubes that can be
-    // counted against the pictures on the guess buttons. Uncovered whole, one
-    // flat orange hid where one cube ended and the next began (#152).
-    new THREE.MeshLambertMaterial({ color: COLOURS.find, map: edgedFace() }),
-    // Only ever holds the find's own cubes, so it is sized for the shape box
-    // rather than the block.
-    BLOCK.shapeSize ** 3,
-  )
-  // The glow (#152): the same uncovered cubes again, drawn only where rock is
-  // in the way. `GreaterDepth` is the whole trick — a fragment passes when
-  // something already drawn is *nearer* than it — so a cube the player has
-  // uncovered shows through the block from every side, dimmed, instead of
-  // only down the hole it was found through. It shows nothing the rules do
-  // not already call visible: it is fed the same cells as `findMesh`.
-  //
-  // Order matters. Rock is opaque and goes first. The glow is next, tested
-  // against the rock alone; then the find itself, which is flagged
-  // transparent only so that it sorts after the glow and paints over it
-  // wherever the find is in plain view.
-  const glowMesh = new THREE.InstancedMesh(
-    geometry,
-    new THREE.MeshBasicMaterial({
-      color: COLOURS.glow,
-      transparent: true,
-      opacity: 0.5,
-      depthFunc: THREE.GreaterDepth,
-      depthWrite: false,
-    }),
-    BLOCK.shapeSize ** 3,
-  )
-  glowMesh.renderOrder = 1
-  findMesh.renderOrder = 2
-  ;(findMesh.material as THREE.Material).transparent = true
+  // --- the rock --------------------------------------------------------------
+
+  // Its own geometry, because it carries the attribute that picks each cube's
+  // tile, and nothing else should.
+  const rockGeometry = new THREE.BoxGeometry(CUBE, CUBE, CUBE)
+  const rockKind = new THREE.InstancedBufferAttribute(new Float32Array(BLOCK.size ** 3), 1)
+  rockKind.setUsage(THREE.DynamicDrawUsage)
+  rockGeometry.setAttribute('rockKind', rockKind)
+  const rockMaterial = new THREE.MeshLambertMaterial({ map: rockAtlas() })
+  // The atlas is one row of tiles, so a cube's tile is its u squeezed into a
+  // third and moved along by its kind.
+  rockMaterial.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float rockKind;')
+      .replace('#include <uv_vertex>', `#include <uv_vertex>\n\tvMapUv.x = (vMapUv.x + rockKind) / ${TILES}.0;`)
+  }
+  rockMaterial.customProgramCacheKey = () => 'voxel-digger-rock-atlas'
+  const rockMesh = new THREE.InstancedMesh(rockGeometry, rockMaterial, BLOCK.size ** 3)
   rockMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  findMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  glowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  block.add(rockMesh, glowMesh, findMesh)
+  block.add(rockMesh)
 
   const scratch = new THREE.Matrix4()
+  const where = new THREE.Vector3()
   const tint = new THREE.Color()
 
   /**
@@ -242,11 +284,10 @@ export function createGame(parent: HTMLElement, seed = Math.random()): VoxelGame
    *
    * Flush cubes with one colour are an unreadable slab — you cannot see where
    * one ends and the next begins, so you cannot tell what you are about to
-   * tap. A per-instance tint restores the grain the gap used to provide and
-   * costs one extra buffer.
+   * tap. A per-instance tint restores the grain the gap used to provide.
    *
    * Derived from the cell rather than random, so a cube keeps its shade when
-   * the swap moves it to a different slot, and gets it back on undo.
+   * the swap moves it to a different slot.
    */
   function shadeOf(cell: number, base: number, into: THREE.Color): THREE.Color {
     const { x, y, z } = unkey(BLOCK, cell)
@@ -258,61 +299,215 @@ export function createGame(parent: HTMLElement, seed = Math.random()): VoxelGame
     return into.setHex(base).multiplyScalar(jitter)
   }
 
-  /** Writes one slot's matrix and tint from the cell it now draws. */
-  function writeSlot(mesh: THREE.InstancedMesh, slot: number, cell: number, base: number) {
-    placeAt(cell, scratch)
-    mesh.setMatrixAt(slot, scratch)
-    mesh.setColorAt(slot, shadeOf(cell, base, tint))
+  /** Writes one slot's matrix, tint and tile from the cell it now draws. */
+  function writeSlot(slot: number, cell: number) {
+    const kind = hunt.layout.rock[cell]
+    rockMesh.setMatrixAt(slot, scratch.makeTranslation(centreOf(cell, where)))
+    rockMesh.setColorAt(slot, shadeOf(cell, ROCK[kind as keyof typeof ROCK], tint))
+    rockKind.setX(slot, kind)
   }
 
-  function rebuild(mesh: THREE.InstancedMesh, index: InstanceIndex, base: number) {
-    const cells = index.live()
-    cells.forEach((cell, slot) => writeSlot(mesh, slot, cell, base))
-    mesh.count = cells.length
-    mesh.instanceMatrix.needsUpdate = true
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-    mesh.computeBoundingSphere()
+  function flagRock() {
+    rockMesh.count = rockIndex.count()
+    rockMesh.instanceMatrix.needsUpdate = true
+    if (rockMesh.instanceColor) rockMesh.instanceColor.needsUpdate = true
+    rockKind.needsUpdate = true
+  }
+
+  function rebuildRock() {
+    rockIndex.live().forEach((cell, slot) => writeSlot(slot, cell))
+    flagRock()
+    rockMesh.computeBoundingSphere()
+  }
+
+  // --- the caches --------------------------------------------------------------
+
+  // The glow (#152): a cache drawn again, only where rock is in the way.
+  // `GreaterDepth` is the whole trick — a fragment passes when something
+  // already drawn is *nearer* than it — so a cache shows through the block
+  // from every side, dimmed, instead of only down the hole it was found
+  // through.
+  //
+  // Order matters. Rock is opaque and goes first. The glow is next, tested
+  // against the rock alone; then the cache itself, which is flagged
+  // transparent only so that it sorts after the glow and paints over it
+  // wherever the cache is in plain view.
+  const glowMaterial = (colour: number) =>
+    new THREE.MeshBasicMaterial({
+      color: colour,
+      transparent: true,
+      opacity: GLOW.opacity,
+      depthFunc: THREE.GreaterDepth,
+      depthWrite: false,
+    })
+  const glowFound = glowMaterial(GLOW.found)
+  const glowMissed = glowMaterial(GLOW.missed)
+
+  interface Drawn {
+    model: THREE.Group
+    glow: THREE.Group
+    /**
+     * The box of the cells it fills, never drawn, so a tap anywhere on a
+     * found cache's cells lands on the cache. The model is smaller than its
+     * cells, and a ray past its edge would otherwise reach rock beside it.
+     * three's raycaster does not skip hidden meshes, which is what this
+     * relies on — and why `probe` lists what it casts against by hand.
+     */
+    proxy: THREE.Mesh
+  }
+  let drawn: Drawn[] = []
+  const proxyMaterial = new THREE.MeshBasicMaterial()
+
+  function clearCaches() {
+    for (const d of drawn) {
+      block.remove(d.model, d.glow, d.proxy)
+      d.model.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.geometry.dispose()
+          ;(o.material as THREE.Material).dispose()
+        }
+      })
+      d.proxy.geometry.dispose()
+    }
+    drawn = []
+  }
+
+  function buildCaches() {
+    clearCaches()
+    const lo = new THREE.Vector3()
+    const hi = new THREE.Vector3()
+    for (const cache of hunt.layout.caches) {
+      lo.setScalar(Infinity)
+      hi.setScalar(-Infinity)
+      for (const cell of cache.cells) {
+        centreOf(cell, where)
+        lo.min(where)
+        hi.max(where)
+      }
+      const centre = lo.clone().add(hi).multiplyScalar(0.5)
+      const size = hi.clone().sub(lo).addScalar(CUBE)
+
+      const model = buildCache(cache.kind)
+      model.position.copy(centre)
+      model.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          ;(o.material as THREE.Material).transparent = true
+          o.renderOrder = 2
+        }
+      })
+      const glow = model.clone()
+      glow.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.material = glowFound
+          o.renderOrder = 1
+        }
+      })
+      const proxy = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), proxyMaterial)
+      proxy.position.copy(centre)
+      proxy.visible = false
+      block.add(model, glow, proxy)
+      drawn.push({ model, glow, proxy })
+    }
+    showCaches()
   }
 
   /**
-   * Applies one removal to a mesh: rewrite the freed slot with whatever moved
-   * into it, then shrink the count.
-   *
-   * The whole array is not rewritten. That is the point of the swap — a dig
-   * touches one slot however big the block is.
+   * A cache is drawn once found, and every cache once the round is over. An
+   * unfound cache is not drawn at all while the round is on — its glow would
+   * show through the rock and the detector would be pointless.
    */
-  function applyRemoval(
-    mesh: THREE.InstancedMesh,
-    index: InstanceIndex,
-    result: { slot: number; moved: number | null },
-    base: number,
-  ) {
-    if (result.moved !== null) writeSlot(mesh, result.slot, result.moved, base)
-    mesh.count = index.count()
-    mesh.instanceMatrix.needsUpdate = true
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+  function showCaches() {
+    drawn.forEach((d, i) => {
+      const found = hunt.found[i]
+      const shown = found || phase === 'over'
+      d.model.visible = shown
+      d.glow.visible = shown && glowOn
+      const material = found ? glowFound : glowMissed
+      d.glow.traverse((o) => {
+        if (o instanceof THREE.Mesh) o.material = material
+      })
+    })
   }
 
-  /** The find's cubes that are currently in view, as an index over them. */
-  function visibleFindCells(): number[] {
-    const removed = removedSet(state)
-    return [...state.shape].filter((cell) => isVisible(BLOCK, cell, removed))
+  // --- the readings ------------------------------------------------------------
+  //
+  // Each reading is a marker in the hole it was taken in: the number, on its
+  // band's colour. They are page elements over the canvas, placed where the
+  // bottom of the hole is drawn, so they read at any angle and at any zoom —
+  // including from the side, where the hole itself is out of sight.
+  //
+  // Each is a pin whose point is on the spot, so the label stands clear of a
+  // cache found at the bottom of its hole.
+  //
+  // A marker whose hole was drilled from a face turned away from the camera is
+  // faded, so the ones on the near side stand out from those seen through the
+  // block.
+
+  const markerLayer = document.createElement('div')
+  markerLayer.className = 'vd-markers'
+  stage.overlay.prepend(markerLayer)
+
+  interface Marker {
+    el: HTMLDivElement
+    at: THREE.Vector3
+    /** The tapped face's outward normal. */
+    normal: THREE.Vector3
+  }
+  let markers: Marker[] = []
+  let markersDirty = true
+
+  function addMarker(reading: Reading, axis: Axis, dir: Dir) {
+    const band = bandOf(reading.value)
+    const el = document.createElement('div')
+    el.className = 'vd-marker'
+    el.dataset.band = band
+    el.textContent = readingLabel(reading.value)
+    el.style.background = css(READING[band].fill)
+    el.style.color = css(READING[band].ink)
+    markerLayer.append(el)
+    const normal = new THREE.Vector3()
+    normal.setComponent(axis, -dir)
+    markers.push({ el, at: centreOf(reading.at, new THREE.Vector3()), normal })
+    markersDirty = true
   }
 
-  function refreshFind() {
-    findIndex = createIndex(visibleFindCells())
-    rebuild(findMesh, findIndex, COLOURS.find)
-    rebuild(glowMesh, findIndex, COLOURS.glow)
+  function clearMarkers() {
+    for (const m of markers) m.el.remove()
+    markers = []
+    markersDirty = true
+  }
+
+  /**
+   * How far the pin's point reaches below the label, in CSS pixels: the
+   * 6-pixel arrow in `style.css`, which starts inside the 2-pixel border.
+   */
+  const PIN = 4
+  const projected = new THREE.Vector3()
+  const toCamera = new THREE.Vector3()
+  function placeMarkers() {
+    markersDirty = false
+    const canvas = stage.renderer.domElement
+    const w = canvas.clientWidth
+    const h = canvas.clientHeight
+    for (const m of markers) {
+      projected.copy(m.at).project(camera)
+      const x = (projected.x + 1) * 0.5 * w
+      const y = (1 - projected.y) * 0.5 * h
+      // The pin's point, under the label, is on the spot.
+      m.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, calc(-100% - ${PIN}px))`
+      toCamera.copy(camera.position).sub(m.at).normalize()
+      m.el.classList.toggle('vd-marker-far', toCamera.dot(m.normal) < -0.25)
+    }
   }
 
   function load() {
-    const pick = SHAPES[Math.floor(seed * SHAPES.length) % SHAPES.length]
-    answer = pick
-    state = createState(pick)
-    rockIndex = createIndex(allCells(BLOCK).filter((cell) => !state.shape.has(cell)))
-    rebuild(rockMesh, rockIndex, COLOURS.rock)
-    refreshFind()
-    phase = 'digging'
+    const { layout } = generateLayout(seed)
+    hunt = createHunt(layout)
+    rockIndex = createIndex(allCells(BLOCK).filter((cell) => !hunt.cacheOf.has(cell)))
+    rebuildRock()
+    phase = 'hunting'
+    buildCaches()
+    clearMarkers()
     notify()
   }
 
@@ -328,10 +523,10 @@ export function createGame(parent: HTMLElement, seed = Math.random()): VoxelGame
    * The distance at which the whole block is on screen, whatever the screen's
    * shape.
    *
-   * It was a fixed 42, chosen on a wide screen so the block clears the guess
-   * buttons. On a phone held upright the view is less than half as wide as it
-   * is tall, and at 42 the block's left and right corners were off the screen
-   * (#152) — so the distance is whichever of the two directions needs more.
+   * It was a fixed 42, chosen on a wide screen so the block clears the HUD.
+   * On a phone held upright the view is less than half as wide as it is tall,
+   * and at 42 the block's left and right corners were off the screen (#152) —
+   * so the distance is whichever of the two directions needs more.
    */
   function fitDistance(): number {
     const radius = (BLOCK.size / 2) * Math.sqrt(3)
@@ -340,17 +535,14 @@ export function createGame(parent: HTMLElement, seed = Math.random()): VoxelGame
     return Math.max((radius / Math.sin(halfV)) * 1.46, (radius / Math.sin(halfH)) * 1.05)
   }
 
-  /**
-   * Height of the HUD along the bottom of the screen, in CSS pixels: the hint,
-   * the question and the row of pictured guesses.
-   */
-  const HUD_BAND = 170
+  /** Height of the HUD along the bottom of the screen, in CSS pixels. */
+  const HUD_BAND = 120
 
   /**
-   * Lifts the picture so the block sits in the space above the guesses rather
-   * than in the middle of the screen, underneath them. A view offset moves
-   * the projection and not the camera, so a tap still lands where it looks
-   * like it lands — the raycaster reads the same matrix.
+   * Lifts the picture so the block sits in the space above the HUD rather
+   * than in the middle of the screen, underneath it. A view offset moves the
+   * projection and not the camera, so a tap still lands where it looks like
+   * it lands — the raycaster reads the same matrix.
    */
   function frameForScreen() {
     const aspect = camera.aspect
@@ -373,6 +565,7 @@ export function createGame(parent: HTMLElement, seed = Math.random()): VoxelGame
     )
     camera.lookAt(0, 0, 0)
     camera.updateMatrixWorld()
+    markersDirty = true
   }
   placeCamera()
 
@@ -382,27 +575,26 @@ export function createGame(parent: HTMLElement, seed = Math.random()): VoxelGame
   const game: VoxelGame = {
     stage,
     phase: () => phase,
-    digs: () => state.strokes.length,
-    dug: () => state.removed.length,
-    answer: () => (phase === 'digging' ? null : answer),
-    exposed: () => findIndex.count(),
+    charges: () => hunt.charges,
+    digs: () => CHARGES - hunt.charges,
+    dug: () => hunt.dug.length,
+    found: () => [...hunt.found],
+    caches: () => hunt.layout.caches.map((c) => ({ kind: c.kind, name: specOf(c.kind).name })),
+    readings: () => hunt.readings,
+    layout: () => hunt.layout,
+    seed: () => seed,
     view: () => ({ yaw, pitch, distance }),
-    facing: () => facingOf(yaw, pitch),
     setGlow(on) {
-      glowMesh.visible = on
+      glowOn = on
+      showCaches()
     },
     orbit(dYaw, dPitch) {
-      const before = facingOf(yaw, pitch)
       yaw += dYaw
       // Clamped short of the poles: at exactly vertical the camera's up vector
       // and its view direction are parallel and `lookAt` has no way to choose
       // a roll, so the block spins on the spot.
       pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, pitch + dPitch))
       placeCamera()
-      // The HUD's pictures follow the side being looked at, and only need
-      // telling when it changes — not on every pixel of a drag.
-      const after = facingOf(yaw, pitch)
-      if (after.quarter !== before.quarter || after.below !== before.below) notify()
     },
     zoom(factor) {
       zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * factor))
@@ -411,71 +603,64 @@ export function createGame(parent: HTMLElement, seed = Math.random()): VoxelGame
     probe(nx, ny) {
       point.set(nx * 2 - 1, -(ny * 2 - 1))
       raycaster.setFromCamera(point, camera)
+      // The rock, and the cells of the caches found. An unfound cache is
+      // never in sight — a ray that could reach it would have found it — so
+      // it is left out rather than trusted to be behind something.
+      const targets: THREE.Object3D[] = [rockMesh]
+      drawn.forEach((d, i) => {
+        if (hunt.found[i]) targets.push(d.proxy)
+      })
       // The nearest hit and only the nearest. With the cubes flush there is
-      // nothing to see past it, so anything further along the ray is behind
-      // solid rock — and an earlier version that walked on looking for a legal
-      // cube would happily hand back one on the opposite face of the block.
-      const hit = raycaster.intersectObjects([rockMesh, findMesh], false)[0]
-      if (!hit || hit.instanceId === undefined) return null
-      // `instanceId` is a slot. Which cube a slot draws changes every time one
-      // is removed, so it only means anything through the index.
-      const isRock = hit.object === rockMesh
-      const cell = (isRock ? rockIndex : findIndex).cellOf(hit.instanceId)
-      if (cell < 0) return null
-      if (isRock && !isDiggable(state, cell, removedSet(state))) return null
-      // Which face was hit, as an axis. The instances are only ever
-      // translated, so the geometry's own face normal is already axis-aligned
-      // in the world.
+      // nothing to see past it.
+      const hit = raycaster.intersectObjects(targets, false)[0]
+      if (!hit) return null
       const n = hit.face?.normal ?? new THREE.Vector3(0, 1, 0)
+      // Which face was hit, as an axis. The instances and the proxies are
+      // only ever translated, so the face normal is axis-aligned in the world.
       const ax = [Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)]
       const axis = ax.indexOf(Math.max(...ax)) as Axis
       // A drill goes in through the face, which is against its normal.
       const dir: Dir = [n.x, n.y, n.z][axis] > 0 ? -1 : 1
-      return { cell, kind: isRock ? 'rock' : 'find', axis, dir }
+      if (hit.object !== rockMesh) {
+        const i = drawn.findIndex((d) => d.proxy === hit.object)
+        return { cell: hunt.layout.caches[i].cells[0], kind: 'cache', axis, dir }
+      }
+      if (hit.instanceId === undefined) return null
+      // `instanceId` is a slot. Which cube a slot draws changes every time one
+      // is removed, so it only means anything through the index.
+      const cell = rockIndex.cellOf(hit.instanceId)
+      if (cell < 0 || !isDiggable(groundOf(hunt), cell)) return null
+      return { cell, kind: 'rock', axis, dir }
+    },
+    pointOf(cell, axis, dir) {
+      centreOf(cell, where)
+      where.setComponent(axis, where.getComponent(axis) - (dir * CUBE) / 2)
+      where.project(camera)
+      return { nx: (where.x + 1) / 2, ny: (1 - where.y) / 2 }
     },
     dig(nx, ny) {
-      if (phase !== 'digging') return null
+      if (phase !== 'hunting') return null
       const target = game.probe(nx, ny)
-      // The find is not diggable, and tapping it costs nothing. Charging a dig
-      // for touching the thing you are trying to uncover would be a tax on
-      // looking closely. `probe` has already rejected anything unreachable.
+      // Tapping a cache costs nothing: charging for touching the thing you
+      // found would be a tax on looking closely.
       if (!target || target.kind !== 'rock') return null
-      // A core straight in from the tapped face (#152). `drillCells` takes
-      // only cubes a single dig could have taken, in an order it could have.
-      const cells = drillCells(state, target.cell, target.axis, target.dir)
-      if (cells.length === 0) return null
-      for (const cell of cells) {
-        const result = rockIndex.remove(cell)
-        if (result) applyRemoval(rockMesh, rockIndex, result, COLOURS.rock)
+      const result = tap(hunt, target.cell, target.axis, target.dir)
+      if (!result) return null
+      for (const cell of result.cells) {
+        const removal = rockIndex.remove(cell)
+        // The whole array is not rewritten. That is the point of the swap — a
+        // dig touches one slot a cube however big the block is.
+        if (removal && removal.moved !== null) writeSlot(removal.slot, removal.moved)
       }
-      digStroke(state, cells)
-      refreshFind()
+      flagRock()
+      addMarker(result.reading, target.axis, target.dir)
+      if (isOver(hunt)) phase = 'over'
+      showCaches()
       notify()
-      return cells
+      return result.cells
     },
-    undo() {
-      if (phase !== 'digging' || state.strokes.length === 0) return false
-      // Back in reverse, so each cube returns to the slot order it left.
-      for (const cell of undoStroke(state).reverse()) {
-        const slot = rockIndex.restore(cell)
-        writeSlot(rockMesh, slot, cell, COLOURS.rock)
-      }
-      rockMesh.count = rockIndex.count()
-      rockMesh.instanceMatrix.needsUpdate = true
-      if (rockMesh.instanceColor) rockMesh.instanceColor.needsUpdate = true
-      refreshFind()
-      notify()
-      return true
-    },
-    guess(id) {
-      if (phase !== 'digging') return false
-      const right = id === answer.id
-      phase = right ? 'right' : 'wrong'
-      notify()
-      return right
-    },
-    restart() {
-      seed = Math.random()
+    restart(next) {
+      seed = next ?? randomSeed()
       load()
     },
     onChange(fn) {
@@ -483,6 +668,8 @@ export function createGame(parent: HTMLElement, seed = Math.random()): VoxelGame
     },
     dispose() {
       stopped = true
+      clearMarkers()
+      markerLayer.remove()
       stage.dispose()
     },
   }
@@ -493,6 +680,7 @@ export function createGame(parent: HTMLElement, seed = Math.random()): VoxelGame
     // resized; the framing depends on it, so it follows.
     if (camera.aspect !== framedFor) placeCamera()
     stage.render(scene, camera)
+    if (markersDirty) placeMarkers()
     requestAnimationFrame(frame)
   }
 

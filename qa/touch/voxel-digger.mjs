@@ -1,28 +1,38 @@
-// Touch coverage for Voxel Digger (#115), on the standalone stage (#118).
+// Touch coverage for Voxel Digger (#115), on the standalone stage (#118), as
+// a detector hunt (#203).
 //
-// The dig rules, whether a block can be solved inside its budget, and the
+// The rules, the solver, the deals, the colours, the cache models and the
 // instance bookkeeping are all checked headless under `npm run qa:units`, in
-// `voxel-digger/dig_test.ts` and `voxel-digger/instances_test.ts`.
+// `voxel-digger/*_test.ts`.
 //
-// This file covers the join between a finger and a cube, which for this game
-// is the whole of #115's "hard part" — the issue spent a paragraph on moving a
-// 3D cursor with a d-pad, and the answer turned out to be that with a canvas
-// there is no cursor: a tap raycasts to an instance and the instance maps back
-// to a cube. What has to be true is that the cube that disappears is the one
-// under the finger, that a drag turns the block instead of digging it, and
-// that two fingers zoom rather than spinning it.
+// This file covers what only the page can show. That a tap drills the cube
+// under the finger and spends a charge, a drag turns the block and two
+// fingers zoom it. That a reading's number is on screen at its hole, from the
+// angle the game opens at (#152) and from the side. That a cache nobody has
+// found never glows, one that has been found does, and the ones missed glow
+// once the round is over. And that the three kinds of rock are still one draw
+// call.
+//
+// Rounds are dealt from fixed seeds through `restart(seed)`: which caches are
+// where is random, and a check that passes on most deals is a flake waiting
+// to happen (#153).
 import { launchTouch, canvasPoint, gameUrl, checker, PAD, ACT } from './driver.mjs'
 
 const { check, finish } = checker()
 
+/** A round whose caches are dealt where the checks below can reach them. */
+const SEED = 7
+/** The block's size, which the cell keys below are packed by. */
+const N = 13
+
 const state = (page) =>
   page.evaluate(() => ({
+    charges: window.__game.charges(),
     digs: window.__game.digs(),
     dug: window.__game.dug(),
     phase: window.__game.phase(),
-    exposed: window.__game.exposed(),
+    found: window.__game.found(),
     view: window.__game.view(),
-    answer: window.__game.answer(),
   }))
 
 const canvasMetrics = (page) =>
@@ -37,12 +47,71 @@ const canvasMetrics = (page) =>
     }
   })
 
-/** Looks straight down at the block, where a narrow shaft is diggable. */
-const lookDown = (page) =>
+const look = (page, yaw, pitch) =>
+  page.evaluate(
+    ([y, p]) => {
+      const g = window.__game
+      const v = g.view()
+      g.orbit(y - v.yaw, p - v.pitch)
+    },
+    [yaw, pitch],
+  )
+
+const OPENING = [0.7, 0.62]
+const ANGLES = [
+  ['the opening angle', 0.7, 0.62],
+  ['a low angle', 0.7, 0.2],
+  ['the side', 2.2, 0],
+  ['below', -1, -1.2],
+]
+
+/**
+ * Pixels the glow changes: the frame drawn with it and without it, compared.
+ * Whatever colour the glow is, and whatever it is over, this counts it.
+ */
+const glowPixels = (page) =>
   page.evaluate(async () => {
     const g = window.__game
-    g.orbit(0, 1.42 - g.view().pitch)
-    await new Promise((r) => requestAnimationFrame(r))
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    g.setGlow(true)
+    await frame()
+    const on = g.stage.readPixels().data.slice()
+    g.setGlow(false)
+    await frame()
+    const off = g.stage.readPixels().data
+    g.setGlow(true)
+    let n = 0
+    for (let i = 0; i < on.length; i += 4) {
+      const d = Math.abs(on[i] - off[i]) + Math.abs(on[i + 1] - off[i + 1]) + Math.abs(on[i + 2] - off[i + 2])
+      if (d > 30) n++
+    }
+    return n
+  })
+
+/** The markers on the page, as drawn. */
+const markers = (page) =>
+  page.evaluate(() => {
+    // `elementFromPoint` passes over anything with `pointer-events: none`,
+    // which is the whole overlay, HUD included. So for the reading only, it
+    // is all made hit-testable: what is on top is then what is drawn on top.
+    const probe = document.createElement('style')
+    probe.textContent = '.stage3d-overlay, .stage3d-overlay * { pointer-events: auto !important; }'
+    document.head.append(probe)
+    const found = [...document.querySelectorAll('.vd-marker')].map((el) => {
+      const r = el.getBoundingClientRect()
+      const x = r.left + r.width / 2
+      const y = r.top + r.height / 2
+      const top = document.elementFromPoint(x, y)
+      return {
+        text: el.textContent,
+        band: el.dataset.band,
+        far: el.classList.contains('vd-marker-far'),
+        inView: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+        onTop: !!top && el.contains(top),
+      }
+    })
+    probe.remove()
+    return found
   })
 
 async function run() {
@@ -51,6 +120,7 @@ async function run() {
   const { page, hand } = t
   await page.waitForSelector('#stage > canvas')
   await page.waitForTimeout(1200)
+  await page.evaluate((seed) => window.__game.restart(seed), SEED)
 
   // ------------------------------------------------- the stage's contract
 
@@ -66,51 +136,88 @@ async function run() {
     `buffer ${m.bufferWidth} at dpr ${m.dpr}`,
   )
 
-  const opening = await state(page)
-  check('and nothing is buried in plain sight', opening.answer === null, 'the answer is withheld')
+  // Soil, granite and bedrock are one mesh with a tint and a tile each
+  // (#203), not a mesh per kind: before anything is found, the block is the
+  // only thing drawn.
+  const calls = await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => resolve(window.__game.stage.renderer.info.render.calls)),
+        ),
+      ),
+  )
+  check('three kinds of rock are drawn in one draw call', calls === 1, `${calls} draw call(s)`)
+
+  // ------------------------------------------------- nothing found, nothing glows
+
+  for (const [name, yaw, pitch] of ANGLES) {
+    await look(page, yaw, pitch)
+    const n = await glowPixels(page)
+    check(`a buried cache does not glow, seen from ${name}`, n === 0, `${n} pixels change with the glow`)
+  }
+  await look(page, ...OPENING)
 
   // ------------------------------------------------- a tap drills (#152)
 
+  const opening = await state(page)
   const centre = await canvasPoint(page, 0.5, 0.5, '#stage > canvas')
   const aimed = await page.evaluate(() => window.__game.probe(0.5, 0.5))
-
   await hand.tap(PAD, centre.x, centre.y)
   await page.waitForTimeout(250)
   const afterTap = await state(page)
   // More than the nine cubes of one layer: the drill carries on in.
   check(
-    'a tap spends one dig and drills a core into the block',
-    afterTap.digs === 1 && afterTap.dug > 9,
-    `${afterTap.digs} dig, ${afterTap.dug} cubes`,
+    'a tap spends one charge and drills a core into the block',
+    afterTap.charges === opening.charges - 1 && afterTap.dug > 9,
+    `${opening.charges} -> ${afterTap.charges} charges, ${afterTap.dug} cubes`,
   )
   check(
     'and it digs the cube that was under the finger',
-    (await page.evaluate((cell) => window.__game.probe(0.5, 0.5)?.cell !== cell, aimed.cell)) === true,
+    aimed?.kind === 'rock' &&
+      (await page.evaluate((cell) => window.__game.probe(0.5, 0.5)?.cell !== cell, aimed.cell)) === true,
     'the cube that was there is gone',
   )
 
-  // ------------------------------------------------------------- the undo
-  //
-  // #115 asks for this by name: a mis-tap that spends one of a limited number
-  // of digs is far more annoying than one that costs nothing.
+  // ------------------------------------------------- its reading, on screen
 
-  await page.evaluate(() => document.querySelector('.vd-undo').click())
-  await page.waitForTimeout(200)
-  const undone = await state(page)
+  const reading = await page.evaluate(() => window.__game.readings()[0])
+  const expected = reading.value === null ? '—' : String(reading.value)
+  let [marker] = await markers(page)
   check(
-    'undo puts the whole core back and refunds the dig',
-    undone.digs === 0 && undone.dug === 0,
-    `${undone.digs} digs, ${undone.dug} cubes out`,
+    'the reading is on screen, as its number, from the opening angle',
+    !!marker && marker.text === expected && marker.inView && marker.onTop,
+    marker ? `"${marker.text}" (read ${expected}), ${marker.inView ? 'in view' : 'off screen'}` : 'no marker',
   )
-  check(
-    'and the cube really is back where it was',
-    (await page.evaluate((cell) => window.__game.probe(0.5, 0.5)?.cell === cell, aimed.cell)) === true,
-    'the same cube is under the same point',
-  )
-  check(
-    'undo is unavailable with nothing to undo',
-    await page.evaluate(() => document.querySelector('.vd-undo').disabled === true),
-  )
+  // Where it points: the pin's point must be on the bottom of its own hole,
+  // which is where the reading was taken. The game is asked where that
+  // cube's two opposite faces are drawn, and the middle of them is the
+  // middle of the cube to well under a pixel at this distance.
+  const off = await page.evaluate(() => {
+    const g = window.__game
+    const c = document.querySelector('#stage > canvas').getBoundingClientRect()
+    const r = document.querySelector('.vd-marker').getBoundingClientRect()
+    const at = g.readings()[0].at
+    const p = g.pointOf(at, 0, 1)
+    const q = g.pointOf(at, 0, -1)
+    const x = c.left + ((p.nx + q.nx) / 2) * c.width
+    const y = c.top + ((p.ny + q.ny) / 2) * c.height
+    // The pin's point is 4 pixels below the label's box (style.css).
+    return Math.hypot(r.left + r.width / 2 - x, r.bottom + 4 - y)
+  })
+  check('and its pin points at the bottom of its own hole', off < 3, `${off.toFixed(1)} px away`)
+
+  for (const [name, yaw, pitch] of ANGLES.slice(2)) {
+    await look(page, yaw, pitch)
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    ;[marker] = await markers(page)
+    check(
+      `and it is still on screen, as its number, from ${name}`,
+      !!marker && marker.text === expected && marker.inView,
+      marker ? `"${marker.text}"${marker.far ? ', faded: seen through the block' : ''}` : 'no marker',
+    )
+  }
+  await look(page, ...OPENING)
 
   // ------------------------------------------------------- a drag is not a tap
 
@@ -128,11 +235,7 @@ async function run() {
     Math.abs(dragging.view.yaw - beforeDrag.view.yaw) > 0.5,
     `yaw ${beforeDrag.view.yaw.toFixed(2)} -> ${dragging.view.yaw.toFixed(2)}`,
   )
-  check(
-    'and turning it digs nothing',
-    afterDrag.digs === beforeDrag.digs,
-    `${afterDrag.digs} digs after a full drag`,
-  )
+  check('and turning it spends nothing', afterDrag.charges === beforeDrag.charges, `${afterDrag.charges} charges after a full drag`)
 
   // -------------------------------------------------------- two fingers zoom
 
@@ -158,183 +261,168 @@ async function run() {
     Math.abs(pinched.view.yaw - before.view.yaw) < 0.25,
     `yaw moved ${Math.abs(pinched.view.yaw - before.view.yaw).toFixed(3)}`,
   )
+  check('nor does it drill', (await state(page)).charges === before.charges, 'two fingers are a camera, not a tool')
+  // Back to where it was, so the checks below frame the block as it opens.
+  await page.evaluate((d) => window.__game.zoom(d / window.__game.view().distance), before.view.distance)
+
+  // ------------------------------------------------- finding a cache
+
+  // Straight down the column over each cache in turn, through the finger,
+  // until one is found. A player drilling straight down looks straight down.
+  await page.evaluate((seed) => window.__game.restart(seed), SEED)
+  await look(page, 0, 1.45)
+  const box = await page.evaluate(() => {
+    const r = document.querySelector('#stage > canvas').getBoundingClientRect()
+    return { left: r.left, top: r.top, width: r.width, height: r.height }
+  })
+  let foundIndex = -1
+  /** Where the found cache's top is drawn, down its hole. */
+  let onCache = null
+  const caches = await page.evaluate(() => window.__game.layout().caches.map((c) => c.cells))
+  for (const [i, cells] of caches.entries()) {
+    const topY = Math.max(...cells.map((k) => Math.floor(k / N) % N))
+    const cell = cells.find((k) => Math.floor(k / N) % N === topY)
+    // Drill the column over it until its top shows. A patch passes through
+    // the open cubes of the one before, so the columns beside the middle go
+    // deeper than it, and a cache can be found by its side first.
+    for (let tries = 0; tries < 6 && !onCache; tries++) {
+      const next = await page.evaluate(
+        ([cell, topY, n]) => {
+          const g = window.__game
+          const top = g.pointOf(cell, 1, -1)
+          if (g.probe(top.nx, top.ny)?.kind === 'cache') return { top }
+          const x = Math.floor(cell / (n * n))
+          const z = cell % n
+          for (let y = n - 1; y > topY; y--) {
+            const k = (x * n + y) * n + z
+            const p = g.pointOf(k, 1, -1)
+            if (g.probe(p.nx, p.ny)?.cell === k) return { tap: p }
+          }
+          return {}
+        },
+        [cell, topY, N],
+      )
+      if (next.top) onCache = next.top
+      else if (next.tap) {
+        await hand.tap(PAD, box.left + next.tap.nx * box.width, box.top + next.tap.ny * box.height)
+        await page.waitForTimeout(150)
+      } else break
+    }
+    if (onCache && (await state(page)).found[i]) {
+      foundIndex = i
+      break
+    }
+    onCache = null
+  }
+  const afterFind = await state(page)
   check(
-    'nor does it dig',
-    (await state(page)).digs === before.digs,
-    'two fingers are a camera, not a tool',
+    'drilling straight down over a cache finds it, and shows it',
+    foundIndex >= 0 && onCache !== null,
+    `found ${afterFind.found.filter(Boolean).length} after ${afterFind.digs} charge(s)`,
   )
 
-  // ------------------------------------------------- digging down to the find
+  // Every marker against its own reading. Drilling toward a cache reads
+  // numbers, where the first tap above read nothing in range.
+  const record = await page.evaluate(() => {
+    const band = (v) => (v === null ? 'none' : v <= 2 ? 'hot' : v <= 4 ? 'warm' : 'cool')
+    const els = [...document.querySelectorAll('.vd-marker')]
+    return window.__game.readings().map((r, i) => ({
+      want: r.value === null ? '—' : String(r.value),
+      wantBand: band(r.value),
+      text: els[i]?.textContent,
+      band: els[i]?.dataset.band,
+    }))
+  })
+  check(
+    'every reading has its marker, with its number and its band',
+    record.some((r) => r.want !== '—') && record.every((r) => r.text === r.want && r.band === r.wantBand),
+    record.map((r) => `${r.text}/${r.band}`).join(', '),
+  )
 
-  // Orange pixels on screen: the find, seen directly or glowing through rock.
-  const orange = () =>
-    page.evaluate(
-      () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              const { data } = window.__game.stage.readPixels()
-              let n = 0
-              for (let i = 0; i < data.length; i += 4) {
-                if (data[i] > 120 && data[i] - data[i + 2] > 80) n++
-              }
-              resolve(n)
-            }),
-          ),
-        ),
-    )
-  /** Deals a chosen shape, so no check here depends on which one came up. */
-  const deal = (index) =>
-    page.evaluate((i) => {
-      const random = Math.random
-      Math.random = () => i / 4 + 0.01
-      window.__game.restart()
-      Math.random = random
-    }, index)
-  const lowAngle = () =>
-    page.evaluate(() => {
+  if (foundIndex >= 0) {
+    const charges = afterFind.charges
+    await hand.tap(PAD, box.left + onCache.nx * box.width, box.top + onCache.ny * box.height)
+    await page.waitForTimeout(200)
+    check('and tapping a found cache spends nothing', (await state(page)).charges === charges, 'the thing you found is not a tax')
+
+    // From a low angle the hole's own walls are in the way, and the cache has
+    // to show through the rock (#152).
+    await look(page, 0.7, 0.2)
+    const glowing = await glowPixels(page)
+    check('and a found cache glows through the rock', glowing > 100, `${glowing} pixels change with the glow`)
+  }
+
+  // ------------------------------------------------- the round's end
+
+  // The rest of the charges, from the opening angle, on fresh rock too far
+  // from every cache for a drill to reach one: a round that runs out with a
+  // cache missed, whatever this seed's luck would have been.
+  await look(page, ...OPENING)
+  for (let i = 0; i < 20 && (await state(page)).phase === 'hunting'; i++) {
+    const spot = await page.evaluate((n) => {
       const g = window.__game
-      const v = g.view()
-      g.orbit(0.7 - v.yaw, 0.3 - v.pitch)
-    })
-
-  // Every shape in turn. The coil is hollow, so a drill down its middle goes
-  // clean through and uncovers nothing — which is fair, and is why this tries
-  // the middle first and then works outward rather than insisting on one tap.
-  for (const [index, name] of ['Skull', 'Fish', 'Coil', 'Key'].entries()) {
-    await deal(index)
-    await lookDown(page)
-    for (const nx of [0.5, 0.42, 0.36, 0.3]) {
-      await page.evaluate((x) => window.__game.dig(x, 0.5), nx)
-      if ((await state(page)).exposed > 0) break
-    }
-    const reached = await state(page)
-    check(
-      `${name}: a tap or two straight down reaches it`,
-      reached.exposed > 0 && reached.digs <= 3,
-      `${reached.exposed} cube(s) showing after ${reached.digs} dig(s)`,
-    )
-    // From a low angle the hole's own walls are in the way, and what was
-    // uncovered has to show through the rock (#152).
-    await lowAngle()
-    const glowing = await orange()
-    await page.evaluate(() => window.__game.setGlow(false))
-    const without = await orange()
-    await page.evaluate(() => window.__game.setGlow(true))
-    check(
-      `${name}: and what was uncovered shows through the rock`,
-      glowing > without + 400,
-      `${glowing} orange pixels with the glow, ${without} without`,
-    )
-  }
-
-  // The control, on the skull: one drill down the middle, where from a low
-  // angle no ray reaches the find at all — so without the glow there is
-  // nothing on screen, and the count above cannot be passing on a direct view.
-  await deal(0)
-  await lookDown(page)
-  await page.evaluate(() => window.__game.dig(0.5, 0.5))
-  await lowAngle()
-  const hidden = await page.evaluate(() => {
-    const g = window.__game
-    for (let ny = 0.1; ny <= 0.9; ny += 0.01) {
-      for (let nx = 0.05; nx <= 0.95; nx += 0.01) if (g.probe(nx, ny)?.kind === 'find') return false
-    }
-    return true
-  })
-  check('from a low angle the hole hides the find itself', hidden, 'no ray reaches it')
-  await page.evaluate(() => window.__game.setGlow(false))
-  const dark = await orange()
-  await page.evaluate(() => window.__game.setGlow(true))
-  check('and without the glow there is nothing to see — the check can tell', dark === 0, `${dark} orange pixels`)
-  await lookDown(page)
-
-  // ------------------------------------- the pictures on the guesses (#152)
-
-  const pictures = await page.evaluate(() =>
-    [...document.querySelectorAll('.vd-guess canvas')].map((c) => {
-      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
-      let n = 0
-      for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++
-      return { painted: n, url: c.toDataURL() }
-    }),
-  )
-  check(
-    'every guess carries a picture of its shape',
-    pictures.length === 4 && pictures.every((p) => p.painted > 500),
-    pictures.map((p) => p.painted).join(', ') + ' painted pixels',
-  )
-  await page.evaluate(() => {
-    const g = window.__game
-    g.orbit(Math.PI / 2, 0)
-  })
-  await page.waitForTimeout(150)
-  const turned = await page.evaluate(() => [...document.querySelectorAll('.vd-guess canvas')].map((c) => c.toDataURL()))
-  check(
-    'and they turn when the block is turned',
-    turned.filter((url, i) => url !== pictures[i].url).length >= 1,
-    `${turned.filter((url, i) => url !== pictures[i].url).length} of 4 redrawn after a quarter-turn`,
-  )
-  await page.evaluate(() => {
-    const g = window.__game
-    g.orbit(-Math.PI / 2, 0)
-  })
-
-  // Where the find can actually be seen, rather than where it was assumed to
-  // be. A shaft straight down uncovers the cube *beside* its floor as often as
-  // the one under it, so the ray that dug the shaft usually still lands on
-  // rock — an earlier version of this check asserted otherwise and failed for
-  // a reason that had nothing to do with the game.
-  const findAt = await page.evaluate(() => {
-    const g = window.__game
-    for (let ny = 0.2; ny <= 0.8; ny += 0.01) {
-      for (let nx = 0.2; nx <= 0.8; nx += 0.01) {
-        if (g.probe(nx, ny)?.kind === 'find') return { nx, ny }
+      const caches = g.layout().caches.flatMap((c) => c.cells)
+      const at = (k) => [Math.floor(k / (n * n)), Math.floor(k / n) % n, k % n]
+      const far = (k) => {
+        const [x, y, z] = at(k)
+        return caches.every((c) => {
+          const [cx, cy, cz] = at(c)
+          return Math.abs(x - cx) + Math.abs(y - cy) + Math.abs(z - cz) >= 9
+        })
       }
-    }
-    return null
-  })
-  check('and the find is in view from the shaft', findAt !== null)
-
-  if (findAt) {
-    const spot = await canvasPoint(page, findAt.nx, findAt.ny, '#stage > canvas')
-    const beforeFindTap = await state(page)
-    await hand.tap(PAD, spot.x, spot.y)
-    await page.waitForTimeout(250)
-    check(
-      'tapping the find itself costs nothing',
-      (await state(page)).digs === beforeFindTap.digs,
-      'the thing you are uncovering is not a tax',
-    )
+      // The three faces turned toward the opening angle: top, +x and +z.
+      for (let a = 0; a < n; a++) {
+        for (let b = 0; b < n; b++) {
+          for (const [k, axis] of [
+            [(a * n + (n - 1)) * n + b, 1],
+            [((n - 1) * n + a) * n + b, 0],
+            [(a * n + b) * n + (n - 1), 2],
+          ]) {
+            if (!far(k)) continue
+            const p = g.pointOf(k, axis, -1)
+            const hit = g.probe(p.nx, p.ny)
+            if (hit?.cell === k && hit.axis === axis) return p
+          }
+        }
+      }
+      return null
+    }, N)
+    if (!spot) break
+    await hand.tap(PAD, box.left + spot.nx * box.width, box.top + spot.ny * box.height)
+    await page.waitForTimeout(120)
   }
-
-  // ------------------------------------------------------------- the guess
-
-  const guessed = await page.evaluate(() => {
-    const buttons = [...document.querySelectorAll('.vd-guess')]
-    buttons[0].click()
-    return { label: buttons[0].textContent, phase: window.__game.phase() }
+  const end = await state(page)
+  check(
+    'the round ends when the charges run out',
+    end.phase === 'over' && end.charges === 0,
+    `${end.phase}, ${end.charges} charges, ${end.found.filter(Boolean).length} of 3 found`,
+  )
+  check('with a cache still missed, for the check below', end.found.some((f) => !f))
+  let missedGlow = 0
+  for (const [, yaw, pitch] of ANGLES) {
+    await look(page, yaw, pitch)
+    missedGlow = Math.max(missedGlow, await glowPixels(page))
+  }
+  // The same glow the buried caches were checked for above, which is what
+  // makes their zero mean something: the check can see a glow when there is one.
+  check('and the caches missed are shown glowing where they were', missedGlow > 100, `${missedGlow} pixels at the most`)
+  const panel = await page.evaluate(() => {
+    const p = document.querySelector('.vd-panel')
+    return { shown: !!p && !p.hidden, missed: p?.querySelectorAll('.vd-missed-item').length ?? 0 }
   })
-  await page.waitForTimeout(200)
-  const ended = await state(page)
   check(
-    'naming a shape ends the round',
-    ended.phase === 'right' || ended.phase === 'wrong',
-    `guessed ${guessed.label}, phase ${ended.phase}`,
+    'and the end of the round says which were missed',
+    panel.shown && panel.missed === end.found.filter((f) => !f).length,
+    `${panel.missed} listed as missed`,
   )
-  check(
-    'and only then does the game say what it was',
-    ended.answer !== null,
-    `it was the ${ended.answer?.name}`,
-  )
+  const tapsAfter = await page.evaluate(() => window.__game.dig(0.5, 0.5))
+  check('and no more can be drilled', tapsAfter === null)
 
   // -------------------------------------------------------------- the save
 
-  // Cleared first, because the guess above may have been right — and a correct
-  // guess records the round's own dig count, which is lower than the number
-  // written here. `recordFind` keeps the *smaller* best, so the check passed
-  // only on the runs where the blind guess happened to be wrong. Asserting
-  // against a known-empty save makes the result the same every time.
+  // `save.ts` is the guessing round's until #204 gives the hunt its score.
+  // Nothing in the hunt writes to it yet, and these hold its envelope and
+  // its migration until then.
   const saved = await page.evaluate(async () => {
     localStorage.removeItem('voxel_digger_save')
     const { recordFind } = await import('/games/voxel-digger/save.ts')
@@ -362,25 +450,7 @@ async function run() {
     migrated.best === 0 && migrated.finds === 7,
     `best ${migrated.best}, finds ${migrated.finds}`,
   )
-  await page.evaluate(() => {
-    localStorage.removeItem('voxel_digger_save')
-  })
-  await page.evaluate(async () => {
-    const { recordFind } = await import('/games/voxel-digger/save.ts')
-    recordFind(11)
-  })
-  check(
-    'and a better round replaces it while a worse one does not',
-    await page.evaluate(async () => {
-      const { recordFind } = await import('/games/voxel-digger/save.ts')
-      recordFind(20)
-      const worse = JSON.parse(localStorage.getItem('voxel_digger_save')).d.best
-      recordFind(4)
-      const better = JSON.parse(localStorage.getItem('voxel_digger_save')).d.best
-      return worse === 11 && better === 4
-    }),
-    'fewer digs is a better round',
-  )
+  await page.evaluate(() => localStorage.removeItem('voxel_digger_save'))
 
   check(
     'there is a way back to the hub',
