@@ -122,7 +122,8 @@ canvas.addEventListener(
 // ------------------------------------------------------------- keyboard
 //
 // Arrows orbit and +/- zoom. There is no undo to bind (#202): it would let a
-// player take back a drill after seeing what it read.
+// player take back a drill after seeing what it read. Space or Enter on the
+// end card deals another round (#204), as its button does.
 
 const KEY_STEP = 0.08
 const held = new Set<string>()
@@ -138,7 +139,21 @@ const ORBIT_KEYS = new Set([
   'KeyS',
 ])
 
+/** Keys the end card answers to: what pressing its button would do. */
+const DEAL_KEYS = new Set(['Space', 'Enter', 'NumpadEnter'])
+
 window.addEventListener('keydown', (e) => {
+  if (DEAL_KEYS.has(e.code) && game.phase() === 'over') {
+    // A focused button or link keeps these keys for itself (Anomaly Room,
+    // #185). Acting here cancels the key, so Enter on a focused way back
+    // would deal a round and never follow the link. And a key held through
+    // the drill that ends a round repeats, and would deal past the card.
+    const target = e.target instanceof Element ? e.target : null
+    if (target?.closest('button, a, input, select, textarea')) return
+    e.preventDefault()
+    if (!e.repeat) game.restart()
+    return
+  }
   if (e.code === 'Equal' || e.code === 'NumpadAdd') {
     game.zoom(1 / 1.12)
     e.preventDefault()

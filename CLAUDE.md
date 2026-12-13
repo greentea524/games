@@ -483,8 +483,8 @@ that fix did nothing. The second tap at one spot lands on the hole's wall and
 digs sideways, and six taps found nothing. A tap now drills: `drillCells`
 carries the 3×3 straight in from the tapped face until each column meets the
 find or leaves the block. Every cube it takes is one a single dig could have
-taken, in that order, and `dig_test.ts` replays random drills to hold it to
-that.
+taken, in that order, and `dig_test.ts` replayed random drills to hold it to
+that until #204 retired the guessing round.
 
 Three things had to come with it, and each was invisible to the old checks:
 
@@ -492,16 +492,15 @@ Three things had to come with it, and each was invisible to the old checks:
   show through the rock from any side. The touch suite counts orange pixels
   with the glow on and off.
 - **Pictures.** The guesses were four words with nothing to compare the find
-  against. Each now has a picture from `preview.ts`, drawn for the side the
-  block is seen from.
+  against. Each was given a picture from `preview.ts`, drawn for the side the
+  block is seen from; it went with the guesses in #204.
 - **Fit.** The block did not fit a phone screen. The camera distance now
   follows the screen's shape.
 
-There is no dig limit; `PROOF_BUDGET` is only the bound the solvability proof
-works within. A best is stored with `SCORE_UNIT`, so a best from an earlier
-brush drops out of the game and off the hub badge, as Minigolf's does when its
-course changes. The overlay holds canvases too now, so select the game's own
-with `#stage > canvas`.
+A best was stored with `SCORE_UNIT`, so a best from an earlier brush dropped
+out of the game and off the hub badge, as Minigolf's does when its course
+changes; #204 changed the unit again, below. The overlay holds canvases too
+now, so select the game's own with `#stage > canvas`.
 
 **Voxel Digger's shapes are seven cubes a side and share nothing (#153).** At
 five they were blobs under a common two-layer cap, and none looked like its
@@ -510,15 +509,18 @@ fish, a coil that winds, a key. Two things follow. The coil is hollow, so a
 drill down its middle finds nothing; any check that taps must not assume the
 first tap hits. And which shape is buried is random, so the touch suite deals
 each of the four in turn and the hub card always deals the skull. A check that
-passes on three shapes in four is a flake waiting to happen.
+passes on three shapes in four is a flake waiting to happen. The shapes went
+with the guessing round in #204, and the hunt's suite and hub card deal from
+fixed seeds for the same reason.
 
 **Voxel Digger is becoming a detector hunt, and its rules come first (#202
 to #205).** Three caches are buried, a round has 12 charges, and each drill
 reads the distance to the nearest cache not yet found. `voxel-digger/DESIGN.md`
 has the design. #202 added the rules alone, in `hunt.ts`, `solve.ts` and
 `generate.ts`. #203 moved the game onto them and drew the rock, readings and
-caches; `dig.ts`, `dig_test.ts`, `preview.ts` and the shapes are no longer
-played, and go with the save in #204.
+caches. #204 built the round around them: the charges and a chip per cache on
+the HUD, an end card with the score and the best, and a save in the hunt's
+unit. `dig.ts`, `dig_test.ts`, `preview.ts` and the shapes are gone.
 
 - **The drill bites four deep.** The old drill went clean through the block,
   and with it a player who never read the detector cleared 67% of rounds with
@@ -552,6 +554,24 @@ played, and go with the save in #204.
 - **The colours' floors are the shipped game's.** `palette_test.ts` holds
   every reading, cache and glow as far from every rock as the old orange find
   and its glow stood from the old rock. Those had passed a check on screen.
+- **A best is a best only in its unit, and the unit is the score's terms.**
+  `SCORE_UNIT` in `save.ts` is built from each cache's value, the bonus and
+  the charges, so retuning any of them sets old bests aside without anyone
+  remembering to. The shipped "fewest digs" save is the control in
+  `save_test.ts`, and its round count is reset on purpose: it counted shapes
+  named, not hunts. The game and the hub read through `reviveDiggerSave`.
+- **The end card covers none of the block.** The caches missed glow on the
+  block, and #203's card at the foot covered its lower third on a desktop.
+  The card stands at the foot of an upright screen and at the right of a wide
+  one (`--vd-panel-edge` in the stylesheet says which), and the HUD tells the
+  game what it covers through `setClearance`, which frames the block in the
+  rest. The touch suite counts the canvas pixels under the card at three
+  shapes of screen, with #203's card as the control.
+- **Space and Enter on the card deal another round, and a focused button or
+  link keeps its own.** The handler cancels the keys it acts on, so on the
+  card's own button a missing guard changes nothing visible. The check that
+  fails without it is Enter on the focused way back. A key's repeats are
+  ignored, or Space held through the last drill would deal past the card.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains

@@ -89,8 +89,8 @@ The end panel shows each cache found or missed, where the missed ones were
 
 ## Fairness
 
-`dig_test.ts` today proves every layout identifiable within `PROOF_BUDGET`.
-That becomes: **a solver that uses only the readings — never the answer —
+The guessing round's `dig_test.ts` proved every layout identifiable within
+`PROOF_BUDGET`. That became: **a solver that uses only the readings — never the answer —
 finds all three caches within 12 charges on every seed it is run over.** The
 solver plays through the game's own rules (`drillCells` and the reading
 function), not a copy of them, as Minigolf's `solve.ts` plays the real
@@ -151,11 +151,13 @@ Daily board. Not in the first four tickets.
 | `palette.ts` | Every colour the hunt is read by: rock, reading bands, caches, glow |
 | `models.ts` | The three cache models, built inside the cells they fill |
 | `palette_test.ts`, `models_test.ts` | The colours held to rules; the models held inside their cells |
+| `save.ts`, `save_test.ts` | The best in treasure, its unit, and the shipped save as the control |
+| `hud.ts` | The status, the end card, and recording a round as it ends |
 
 The game moved onto the hunt in #203, not #204 as first planned: a reading
 cannot be drawn without a hunt to take it. `dig.ts`, `dig_test.ts`,
-`preview.ts` and the four shapes in `block.ts` are no longer played. They go
-in #204, with the save, which still reads `SCORE_UNIT` from `dig.ts`.
+`preview.ts` and the four shapes in `block.ts` went in #204, with the save
+that still read its unit from `dig.ts`.
 
 ## As drawn (#203)
 
@@ -178,10 +180,34 @@ in #204, with the save, which still reads `SCORE_UNIT` from `dig.ts`.
   glow clear of every rock, by at least what the shipped game's find and glow
   stood from its one rock, which the touch suite had already measured on
   screen. Each rule has a colour that breaks it as its control.
-- **The HUD** is the least a hunt needs until #204: charges, caches found, a
-  hint, and an end card listing what was found and missed. The card sits at
-  the foot, not over the block, because the misses glow on the block. Nothing
-  writes to the save.
+- **The HUD** was the least a hunt needs until #204: charges, caches found, a
+  hint, and an end card listing what was found and missed. Nothing wrote to
+  the save.
+
+## The round (#204)
+
+- **The status** is the charges left out of 12, a chip for each cache and
+  the score. Every round buries one of each kind, so a chip lit says which is
+  found, and that is worth knowing: the gem is always in the inner five, and
+  a reading measures only to the caches not yet found. On a phone the pill
+  stands right of the way back, in two rows.
+- **The end card** lists each cache found or missed with its value, the
+  bonus for charges left when all three were found, and the score and best
+  side by side, with "New best" when it is. Dig another, Space or Enter
+  deals a new seed. A focused button or link keeps its own Space and Enter,
+  and a key's repeats are ignored.
+- **The card covers none of the block.** At the foot it covered the lower
+  third of the block on a desktop, which is where a missed cache might be
+  glowing. It stands at the foot of an upright screen and at the right of a
+  wide one, and the game frames the block in the space it leaves
+  (`setClearance`), lifting it or moving it left with the same view offset
+  that keeps it clear of the HUD.
+- **The save** is the best score, the rounds played and the rounds cleared,
+  under a unit built from the score's terms: each cache's value, the bonus
+  and the charges. A save from the guessing round has another unit and shows
+  no best. Its `finds` were shapes named, not hunts, so they are not carried
+  over as rounds. The hub's badge reads `Best N` through the same reviver, and
+  ticks once a round has been cleared.
 
 ## Tickets
 

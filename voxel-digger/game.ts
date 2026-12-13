@@ -29,6 +29,7 @@ import {
   isDiggable,
   isOver,
   specOf,
+  tally,
   tap,
   type Axis,
   type CacheKind,
@@ -36,6 +37,7 @@ import {
   type Hunt,
   type Layout,
   type Reading,
+  type Tally,
 } from './hunt'
 import { generateLayout, mulberry32 } from './generate'
 import { BACKGROUND, GLOW, READING, ROCK, bandOf, css, readingLabel } from './palette'
@@ -43,6 +45,12 @@ import { buildCache } from './models'
 import { createIndex, type InstanceIndex } from './instances'
 
 export type Phase = 'hunting' | 'over'
+
+/** Space covered along the right and bottom of the screen, in CSS pixels. */
+export interface Clearance {
+  right: number
+  bottom: number
+}
 
 /**
  * World size of one cube. The cubes are flush — no gap — and that is a
@@ -73,8 +81,10 @@ export interface VoxelGame {
   dug(): number
   /** Which caches have been found, in the round's order. */
   found(): boolean[]
-  /** Each cache's kind and name, in the round's order. Not where they are. */
-  caches(): { kind: CacheKind; name: string }[]
+  /** Each cache's kind, name and value, in the round's order. Not where they are. */
+  caches(): { kind: CacheKind; name: string; value: number }[]
+  /** The score so far, in its parts: the treasure found, and the bonus once all three are. */
+  tally(): Tally
   /** The readings taken, in order. */
   readings(): readonly Reading[]
   /**
@@ -92,6 +102,13 @@ export interface VoxelGame {
    * what changes.
    */
   setGlow(on: boolean): void
+  /**
+   * Space along the right and bottom edges, in CSS pixels, that something on
+   * the page is covering: the end card (#204). The block is framed in what is
+   * left, so nothing it covers is part of the block. Both 0 means only the
+   * usual band along the bottom is kept clear.
+   */
+  setClearance(clear: Clearance): void
   orbit(dYaw: number, dPitch: number): void
   zoom(factor: number): void
   /**
@@ -518,6 +535,28 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   let zoom = 1
   let distance = 42
   let framedFor = 0
+  let clearance: Clearance = { right: 0, bottom: 0 }
+
+  /** Height of the HUD along the bottom of the screen, in CSS pixels. */
+  const HUD_BAND = 120
+
+  /** The canvas's size in CSS pixels, never zero. */
+  const screenSize = () => {
+    const canvas = stage.renderer.domElement
+    return { w: Math.max(1, canvas.clientWidth), h: Math.max(1, canvas.clientHeight) }
+  }
+
+  /**
+   * How much of the screen's width and height the block may be framed in:
+   * all of it, less whatever `clearance` says is covered. A covered bottom
+   * counts only past the HUD's own band, which the framing already allows.
+   */
+  function openShare(): { across: number; down: number } {
+    const { w, h } = screenSize()
+    const right = Math.min(clearance.right, w * 0.6)
+    const bottom = Math.min(Math.max(0, clearance.bottom - HUD_BAND), h * 0.6)
+    return { across: (w - right) / w, down: (h - bottom) / h }
+  }
 
   /**
    * The distance at which the whole block is on screen, whatever the screen's
@@ -526,31 +565,35 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
    * It was a fixed 42, chosen on a wide screen so the block clears the HUD.
    * On a phone held upright the view is less than half as wide as it is tall,
    * and at 42 the block's left and right corners were off the screen (#152) —
-   * so the distance is whichever of the two directions needs more.
+   * so the distance is whichever of the two directions needs more. The share
+   * of the screen left open narrows each direction (#204).
    */
   function fitDistance(): number {
     const radius = (BLOCK.size / 2) * Math.sqrt(3)
-    const halfV = (camera.fov * Math.PI) / 360
-    const halfH = Math.atan(Math.tan(halfV) * camera.aspect)
+    const { across, down } = openShare()
+    const tanV = Math.tan((camera.fov * Math.PI) / 360)
+    const halfV = Math.atan(tanV * down)
+    const halfH = Math.atan(tanV * camera.aspect * across)
     return Math.max((radius / Math.sin(halfV)) * 1.46, (radius / Math.sin(halfH)) * 1.05)
   }
 
-  /** Height of the HUD along the bottom of the screen, in CSS pixels. */
-  const HUD_BAND = 120
-
   /**
    * Lifts the picture so the block sits in the space above the HUD rather
-   * than in the middle of the screen, underneath it. A view offset moves the
-   * projection and not the camera, so a tap still lands where it looks like
-   * it lands — the raycaster reads the same matrix.
+   * than in the middle of the screen, underneath it, and moves it left of
+   * anything covering the right (#204). A view offset moves the projection
+   * and not the camera, so a tap still lands where it looks like it lands —
+   * the raycaster reads the same matrix.
    */
   function frameForScreen() {
     const aspect = camera.aspect
-    const height = Math.max(1, stage.renderer.domElement.clientHeight)
-    const lift = Math.min(0.14, HUD_BAND / 2 / height)
+    const { h } = screenSize()
+    const { across, down } = openShare()
+    // In units of the screen's height, which is what the offset is given in.
+    const lift = Math.min(0.14, HUD_BAND / 2 / h) + (1 - down) / 2
+    const shift = (aspect * (1 - across)) / 2
     // `setViewOffset` also rewrites the aspect from its first two arguments,
     // so they are given in units that leave it as it was.
-    camera.setViewOffset(aspect, 1, 0, lift, aspect, 1)
+    camera.setViewOffset(aspect, 1, shift, lift, aspect, 1)
     camera.updateProjectionMatrix()
   }
 
@@ -579,7 +622,12 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     digs: () => CHARGES - hunt.charges,
     dug: () => hunt.dug.length,
     found: () => [...hunt.found],
-    caches: () => hunt.layout.caches.map((c) => ({ kind: c.kind, name: specOf(c.kind).name })),
+    caches: () =>
+      hunt.layout.caches.map((c) => {
+        const { name, value } = specOf(c.kind)
+        return { kind: c.kind, name, value }
+      }),
+    tally: () => tally(hunt),
     readings: () => hunt.readings,
     layout: () => hunt.layout,
     seed: () => seed,
@@ -587,6 +635,12 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     setGlow(on) {
       glowOn = on
       showCaches()
+    },
+    setClearance(clear) {
+      if (clear.right === clearance.right && clear.bottom === clearance.bottom) return
+      clearance = { right: clear.right, bottom: clear.bottom }
+      framedFor = 0
+      placeCamera()
     },
     orbit(dYaw, dPitch) {
       yaw += dYaw

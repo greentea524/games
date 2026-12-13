@@ -7,7 +7,7 @@
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   padding: 7px 14px;
   border-radius: 999px;
   background: rgba(10, 14, 20, 0.62);
@@ -17,8 +17,43 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.vd-charges { font-weight: 600; }
-.vd-found { color: #9db2c8; }
+.vd-charges { color: #9db2c8; }
+.vd-charges b { color: #e8eff6; font-size: 1rem; }
+.vd-score { font-weight: 700; color: #ffe066; }
+
+/* A chip for each cache: hollow and dim while it is buried, filled and lit
+   once it is found. The order is the round's, the same as the end card's. */
+.vd-chips { display: flex; gap: 6px; }
+.vd-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(214, 226, 240, 0.14);
+  color: #6f7f90;
+  font-weight: 600;
+}
+.vd-chip .vd-icon { opacity: 0.55; background: transparent; }
+.vd-chip.is-found {
+  color: #ffe066;
+  border-color: rgba(255, 224, 102, 0.5);
+  background: rgba(255, 224, 102, 0.1);
+}
+.vd-chip.is-found .vd-icon { opacity: 1; background: var(--body); }
+
+/* The marks: a pouch is round, a chest is long, a gem is a diamond. Each in
+   its cache's own body and trim, from palette.ts. */
+.vd-icon {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  background: var(--body);
+  border: 2px solid var(--trim);
+}
+.vd-icon-coin { width: 11px; height: 11px; border-radius: 50%; }
+.vd-icon-chest { width: 14px; height: 10px; border-radius: 3px 3px 1px 1px; }
+.vd-icon-gem { width: 9px; height: 9px; margin: 0 1px; transform: rotate(45deg); border-radius: 1px; }
 
 .vd-btn {
   pointer-events: auto;
@@ -90,9 +125,22 @@
 /* Its hole was drilled from a side turned away: seen through the block. */
 .vd-marker-far { opacity: 0.5; }
 
-/* On the narrowest phones the centred status runs into the back link. */
-@media (max-width: 360px) {
-  .vd-found { display: none; }
+/* On a phone the pill would run over the way back. It keeps right of it and
+   takes two rows: the charges and score, then the chips. */
+@media (max-width: 480px) {
+  .vd-status {
+    left: auto;
+    right: 12px;
+    transform: none;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    width: 196px;
+    row-gap: 6px;
+    column-gap: 8px;
+    padding: 7px 12px;
+    border-radius: 16px;
+  }
+  .vd-chips { order: 1; width: 100%; justify-content: space-between; }
 }
 
 .vd-hint {
@@ -104,9 +152,12 @@
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
 }
 
-/* The end of a round. A card at the foot, not a curtain, because what it
-   points at is the block: the caches missed glow where they were. */
+/* The end of a round. A card, not a curtain, because what it points at is
+   the block: the caches missed glow where they were. It stands at the foot of
+   an upright screen and at the right of a wide one, and `--vd-panel-edge`
+   tells hud.ts which, so the game can frame the block in the space left. */
 .vd-panel {
+  --vd-panel-edge: bottom;
   position: absolute;
   left: 50%;
   bottom: 16px;
@@ -117,7 +168,7 @@
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 16px 18px;
+  padding: 14px 18px 16px;
   border-radius: 16px;
   background: rgba(10, 14, 20, 0.86);
   border: 1px solid rgba(214, 226, 240, 0.16);
@@ -125,10 +176,73 @@
   text-align: center;
 }
 .vd-panel[hidden] { display: none; }
-.vd-panel-title { margin: 0; font-size: 1.3rem; font-weight: 700; }
-.vd-panel-list { margin: 0; padding: 0; list-style: none; font-size: 0.86rem; line-height: 1.6; }
-.vd-found-item { color: #ffe066; }
-.vd-missed-item { color: #ff8ade; }
+.vd-panel-title { margin: 0; font-size: 1.2rem; font-weight: 700; }
+
+/* What was found and missed, a row each, and the bonus under them. */
+.vd-panel-list {
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+.vd-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 2px;
+  border-bottom: 1px solid rgba(214, 226, 240, 0.08);
+}
+.vd-row:last-child { border-bottom: 0; }
+.vd-row-mark { flex: none; width: 16px; display: flex; justify-content: center; }
+.vd-row-name { flex: 1; text-align: left; }
+.vd-row-value { font-weight: 700; }
+.vd-row-found .vd-row-value { color: #ffe066; }
+.vd-row-missed { color: #ff8ade; }
+.vd-row-missed .vd-icon { background: transparent; }
+.vd-row-bonus { color: #9db2c8; }
+.vd-row-bonus .vd-row-value { color: #ffe066; }
+.vd-panel-note { margin: -4px 0 0; font-size: 0.76rem; color: #9db2c8; }
+.vd-panel-note[hidden] { display: none; }
+
+/* The score and the best, side by side. */
+.vd-stats { display: flex; gap: 10px; align-self: stretch; }
+.vd-stat {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 4px;
+  border-radius: 10px;
+  background: rgba(214, 226, 240, 0.06);
+}
+.vd-stat-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9db2c8;
+}
+.vd-stat-value { font-size: 1.5rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.vd-stat-tag { font-size: 0.7rem; font-weight: 700; color: #ffe066; min-height: 1em; }
+.vd-stat.is-new { background: rgba(255, 224, 102, 0.12); }
+.vd-stat.is-new .vd-stat-value { color: #ffe066; }
+
+@media (orientation: landscape) and (min-width: 640px) {
+  .vd-panel {
+    --vd-panel-edge: right;
+    /* Centred in the height under the status pill, and scrolled if the
+       screen is too short for it. */
+    inset: 64px 24px 16px auto;
+    height: fit-content;
+    max-height: calc(100% - 80px);
+    margin: auto 0;
+    overflow-y: auto;
+    transform: none;
+    width: 300px;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .vd-status, .vd-panel { backdrop-filter: none; }

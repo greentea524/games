@@ -1,5 +1,5 @@
 // Touch coverage for Voxel Digger (#115), on the standalone stage (#118), as
-// a detector hunt (#203).
+// a detector hunt (#203, #204).
 //
 // The rules, the solver, the deals, the colours, the cache models and the
 // instance bookkeeping are all checked headless under `npm run qa:units`, in
@@ -10,13 +10,18 @@
 // fingers zoom it. That a reading's number is on screen at its hole, from the
 // angle the game opens at (#152) and from the side. That a cache nobody has
 // found never glows, one that has been found does, and the ones missed glow
-// once the round is over. And that the three kinds of rock are still one draw
-// call.
+// once the round is over. That the three kinds of rock are still one draw
+// call. And the round around the hunt (#204): the chips that light as caches
+// are found, the end card's tally and best, the save it writes, Space and
+// Enter on the card, and a card that covers none of the block at three
+// shapes of screen.
 //
 // Rounds are dealt from fixed seeds through `restart(seed)`: which caches are
 // where is random, and a check that passes on most deals is a flake waiting
 // to happen (#153).
 import { launchTouch, canvasPoint, gameUrl, checker, PAD, ACT } from './driver.mjs'
+
+const SAVE_KEY = 'voxel_digger_save'
 
 const { check, finish } = checker()
 
@@ -114,12 +119,273 @@ const markers = (page) =>
     return found
   })
 
+/**
+ * Installs two ways to play a round in the page, for the checks that need
+ * one played to its end and have already seen a finger drill. Both use the
+ * game's own `pointOf` and `probe`, so each drill is one a tap could make.
+ *
+ *   clear()  drills straight down over each cache until all three are found.
+ *   spend()  spends what is left on rock too far from every cache to find one.
+ */
+const installPlayer = (page) =>
+  page.evaluate((n) => {
+    const g = window.__game
+    const turn = (yaw, pitch) => {
+      const v = g.view()
+      g.orbit(yaw - v.yaw, pitch - v.pitch)
+    }
+    const at = (k) => [Math.floor(k / (n * n)), Math.floor(k / n) % n, k % n]
+    window.__qaPlay = {
+      clear() {
+        turn(0, 1.45)
+        for (const [i, c] of g.layout().caches.entries()) {
+          const topY = Math.max(...c.cells.map((k) => at(k)[1]))
+          const cell = c.cells.find((k) => at(k)[1] === topY)
+          const [x, , z] = at(cell)
+          for (let t = 0; t < 8 && !g.found()[i] && g.phase() === 'hunting'; t++) {
+            for (let y = n - 1; y > topY; y--) {
+              const k = (x * n + y) * n + z
+              const p = g.pointOf(k, 1, -1)
+              if (g.probe(p.nx, p.ny)?.cell === k) {
+                g.dig(p.nx, p.ny)
+                break
+              }
+            }
+          }
+        }
+        turn(0.7, 0.62)
+      },
+      spend() {
+        turn(0.7, 0.62)
+        const caches = g.layout().caches.flatMap((c) => c.cells)
+        const far = (k) => {
+          const [x, y, z] = at(k)
+          return caches.every((c) => {
+            const [cx, cy, cz] = at(c)
+            return Math.abs(x - cx) + Math.abs(y - cy) + Math.abs(z - cz) >= 9
+          })
+        }
+        const next = () => {
+          for (let a = 0; a < n; a++) {
+            for (let b = 0; b < n; b++) {
+              for (const [k, axis] of [
+                [(a * n + (n - 1)) * n + b, 1],
+                [((n - 1) * n + a) * n + b, 0],
+                [(a * n + b) * n + (n - 1), 2],
+              ]) {
+                if (!far(k)) continue
+                const p = g.pointOf(k, axis, -1)
+                const hit = g.probe(p.nx, p.ny)
+                if (hit?.cell === k && hit.axis === axis) return p
+              }
+            }
+          }
+          return null
+        }
+        for (let i = 0; i < 20 && g.phase() === 'hunting'; i++) {
+          const p = next()
+          if (!p) break
+          g.dig(p.nx, p.ny)
+        }
+      },
+    }
+  }, N)
+
+/**
+ * Counts every new round dealt from here on, by Space, Enter or the button:
+ * each calls the game's `restart`, which is wrapped to count.
+ */
+const countRestarts = (page) =>
+  page.evaluate(() => {
+    const g = window.__game
+    if (!g.__realRestart) g.__realRestart = g.restart
+    window.__restarts = 0
+    g.restart = (seed) => {
+      window.__restarts++
+      return g.__realRestart.call(g, seed)
+    }
+  })
+const restarts = (page) => page.evaluate(() => window.__restarts)
+/** A round dealt from `SEED` without counting it. */
+const deal = (page) => page.evaluate((seed) => window.__game.__realRestart.call(window.__game, seed), SEED)
+
+/** The end card as a player reads it. */
+const endCard = (page) =>
+  page.evaluate(() => {
+    const p = document.querySelector('.vd-panel')
+    const text = (sel) => p.querySelector(sel)?.textContent ?? null
+    const [score, best] = [...p.querySelectorAll('.vd-stat')].map((s) => ({
+      value: s.querySelector('.vd-stat-value').textContent,
+      tag: s.querySelector('.vd-stat-tag').textContent,
+    }))
+    return {
+      shown: !p.hidden,
+      title: text('.vd-panel-title'),
+      missed: p.querySelectorAll('.vd-row-missed').length,
+      found: p.querySelectorAll('.vd-row-found').length,
+      bonus: text('.vd-row-bonus .vd-row-value'),
+      score,
+      best,
+    }
+  })
+
+const storedSave = (page) =>
+  page.evaluate((key) => {
+    try {
+      return JSON.parse(localStorage.getItem(key))
+    } catch {
+      return null
+    }
+  }, SAVE_KEY)
+
+/**
+ * Canvas pixels under the end card that are not the background: the block
+ * drawn where the card covers it. Read from the frame itself, so whatever
+ * the camera did, this is what a player would not see.
+ */
+const pixelsUnderCard = (page) =>
+  page.evaluate(async () => {
+    const g = window.__game
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    const canvas = document.querySelector('#stage > canvas').getBoundingClientRect()
+    const card = document.querySelector('.vd-panel').getBoundingClientRect()
+    const { data, width, height } = g.stage.readPixels()
+    const scale = width / canvas.width
+    // The stage's background, 0x0d1016 (palette.ts).
+    const bg = [0x0d, 0x10, 0x16]
+    let n = 0
+    for (let y = Math.floor(card.top * scale); y < Math.ceil(card.bottom * scale); y++) {
+      // WebGL reads rows from the bottom up.
+      const row = height - 1 - y
+      if (row < 0 || row >= height) continue
+      for (let x = Math.floor(card.left * scale); x < Math.ceil(card.right * scale); x++) {
+        if (x < 0 || x >= width) continue
+        const i = (row * width + x) * 4
+        if (Math.abs(data[i] - bg[0]) + Math.abs(data[i + 1] - bg[1]) + Math.abs(data[i + 2] - bg[2]) > 24) n++
+      }
+    }
+    return n
+  })
+
+/** The HUD's boxes, for the checks that none runs into another or off the screen. */
+const hudBoxes = (page) =>
+  page.evaluate(() => {
+    const box = (sel) => {
+      const el = document.querySelector(sel)
+      if (!el || el.hidden) return null
+      const r = el.getBoundingClientRect()
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+    }
+    const chips = [...document.querySelectorAll('.vd-chip')].map((el) => {
+      const r = el.getBoundingClientRect()
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+    })
+    const panel = document.querySelector('.vd-panel')
+    return {
+      back: box('.stage3d-back'),
+      status: box('.vd-status'),
+      panel: box('.vd-panel'),
+      chips,
+      panelScrolls: panel.scrollHeight > panel.clientHeight + 1,
+      screen: { width: innerWidth, height: innerHeight },
+    }
+  })
+
+const overlaps = (a, b) => !!a && !!b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+const inside = (a, b) => a.left >= b.left - 0.5 && a.top >= b.top - 0.5 && a.right <= b.right + 0.5 && a.bottom <= b.bottom + 0.5
+const onScreen = (a, screen) => inside(a, { left: 0, top: 0, right: screen.width, bottom: screen.height })
+
+/**
+ * The controls for the card's layout, each of which must put the block under
+ * the card, or the zero above means nothing.
+ *
+ *   foot      the card where #203 stood it, at the foot whatever the screen,
+ *             and the block framed as if it were not there
+ *   unframed  the card where it stands now, the block framed as if it were
+ *             not there
+ */
+const CONTROLS = {
+  foot: {
+    name: 'the card at the foot, as it stood before',
+    css: `.vd-panel { inset: auto auto 16px 50% !important; transform: translateX(-50%) !important;
+      width: min(92vw, 380px) !important; height: auto !important; max-height: none !important;
+      margin: 0 !important; }`,
+  },
+  unframed: { name: 'the block framed as if the card were not there', css: '' },
+}
+
+/** The end card at a screen shape: on it, clear of the rest of the HUD, and over none of the block. */
+async function checkEndLayout(page, shape, controls = []) {
+  const boxes = await hudBoxes(page)
+  check(
+    `${shape}: the end card is on the screen, clear of the status and the way back`,
+    onScreen(boxes.panel, boxes.screen) &&
+      !boxes.panelScrolls &&
+      !overlaps(boxes.panel, boxes.status) &&
+      !overlaps(boxes.panel, boxes.back),
+    JSON.stringify(boxes.panel),
+  )
+  const covered = await pixelsUnderCard(page)
+  check(`${shape}: and it covers none of the block`, covered === 0, `${covered} block pixels under it`)
+  for (const control of controls) {
+    const { name, css } = CONTROLS[control]
+    await page.evaluate((css) => {
+      const style = document.createElement('style')
+      style.id = 'qa-control'
+      style.textContent = css
+      document.head.append(style)
+      window.__game.setClearance({ right: 0, bottom: 0 })
+    }, css)
+    const without = await pixelsUnderCard(page)
+    // Back as the HUD had it.
+    await page.evaluate(() => {
+      document.getElementById('qa-control').remove()
+      window.dispatchEvent(new Event('resize'))
+    })
+    check(`${shape}: control: ${name}, the block is under it`, without > 500, `${without} block pixels under it`)
+  }
+}
+
+/** The HUD's top row at a shape: the status pill, its chips and the way back. */
+async function checkStatusLayout(page, shape) {
+  const boxes = await hudBoxes(page)
+  check(
+    `${shape}: the status is on the screen, clear of the way back, with every chip inside it`,
+    onScreen(boxes.status, boxes.screen) &&
+      !overlaps(boxes.status, boxes.back) &&
+      boxes.chips.length === 3 &&
+      boxes.chips.every((c) => inside(c, boxes.status)),
+    `status ${Math.round(boxes.status.left)}–${Math.round(boxes.status.right)}, back ends ${Math.round(boxes.back.right)}`,
+  )
+}
+
+/** A round played to its end at another shape of screen, for its layout. */
+async function layoutAt(viewport, shape, controls) {
+  const t = await launchTouch(gameUrl('voxel-digger'), { viewport })
+  const { page } = t
+  await page.waitForSelector('#stage > canvas')
+  await page.waitForTimeout(800)
+  await page.evaluate((seed) => window.__game.restart(seed), SEED)
+  await installPlayer(page)
+  await checkStatusLayout(page, shape)
+  await page.evaluate(() => {
+    window.__qaPlay.clear()
+  })
+  await checkEndLayout(page, shape, controls)
+  await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
+  const passed = finish(t.log)
+  await t.browser.close()
+  return passed
+}
+
 async function run() {
   console.log('\n### voxel-digger ###\n')
   const t = await launchTouch(gameUrl('voxel-digger'))
   const { page, hand } = t
   await page.waitForSelector('#stage > canvas')
   await page.waitForTimeout(1200)
+  // A first round with no best before it, so the one it sets is new.
+  await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
   await page.evaluate((seed) => window.__game.restart(seed), SEED)
 
   // ------------------------------------------------- the stage's contract
@@ -339,6 +605,25 @@ async function run() {
     record.map((r) => `${r.text}/${r.band}`).join(', '),
   )
 
+  // The status: the charges left, a chip lit for the cache found and the
+  // others not, and the score its value.
+  const status = await page.evaluate(() => ({
+    charges: document.querySelector('.vd-charges b')?.textContent,
+    lit: [...document.querySelectorAll('.vd-chip')].map((c) => c.classList.contains('is-found')),
+    score: document.querySelector('.vd-score')?.textContent,
+    treasure: window.__game.tally().treasure,
+  }))
+  check(
+    'the status counts the charges left, and lights the chip of the cache found',
+    status.charges === String(afterFind.charges) &&
+      status.lit.length === 3 &&
+      status.lit.every((lit, i) => lit === afterFind.found[i]) &&
+      status.score === `Score ${status.treasure}` &&
+      status.treasure > 0,
+    `${status.charges} charges, lit ${status.lit.map(Number).join('')}, "${status.score}"`,
+  )
+  await checkStatusLayout(page, 'phone')
+
   if (foundIndex >= 0) {
     const charges = afterFind.charges
     await hand.tap(PAD, box.left + onCache.nx * box.width, box.top + onCache.ny * box.height)
@@ -406,51 +691,141 @@ async function run() {
   // The same glow the buried caches were checked for above, which is what
   // makes their zero mean something: the check can see a glow when there is one.
   check('and the caches missed are shown glowing where they were', missedGlow > 100, `${missedGlow} pixels at the most`)
-  const panel = await page.evaluate(() => {
-    const p = document.querySelector('.vd-panel')
-    return { shown: !!p && !p.hidden, missed: p?.querySelectorAll('.vd-missed-item').length ?? 0 }
-  })
+  const card = await endCard(page)
   check(
     'and the end of the round says which were missed',
-    panel.shown && panel.missed === end.found.filter((f) => !f).length,
-    `${panel.missed} listed as missed`,
+    card.shown && card.missed === end.found.filter((f) => !f).length && card.title === 'Out of charges',
+    `"${card.title}", ${card.missed} listed as missed`,
   )
   const tapsAfter = await page.evaluate(() => window.__game.dig(0.5, 0.5))
   check('and no more can be drilled', tapsAfter === null)
 
-  // -------------------------------------------------------------- the save
+  // ------------------------------------------------- the score and the save
 
-  // `save.ts` is the guessing round's until #204 gives the hunt its score.
-  // Nothing in the hunt writes to it yet, and these hold its envelope and
-  // its migration until then.
-  const saved = await page.evaluate(async () => {
-    localStorage.removeItem('voxel_digger_save')
-    const { recordFind } = await import('/games/voxel-digger/save.ts')
-    recordFind(11)
-    try {
-      const raw = JSON.parse(localStorage.getItem('voxel_digger_save'))
-      return { v: raw?.v, best: raw?.d?.best, finds: raw?.d?.finds }
-    } catch {
-      return null
-    }
-  })
+  const tally = await page.evaluate(() => window.__game.tally())
   check(
-    'a find is stored through shared/storage, envelope and all',
-    saved?.v === 1 && saved.best === 11 && saved.finds >= 1,
-    saved ? `v${saved.v} best ${saved.best} finds ${saved.finds}` : 'unreadable',
+    'the card scores what was found, with no bonus when one was missed',
+    card.score?.value === String(tally.total) && tally.total > 0 && tally.bonus === 0 && card.bonus === null,
+    `score "${card.score?.value}", tally ${JSON.stringify(tally)}`,
   )
-  // #151: a best counted one cube a tap is not a best in taps of a patch.
-  const migrated = await page.evaluate(async () => {
-    localStorage.setItem('voxel_digger_save', JSON.stringify({ v: 1, d: { best: 3, finds: 7 } }))
-    const { loadDiggerSave } = await import('/games/voxel-digger/save.ts')
-    return loadDiggerSave()
-  })
   check(
-    'a best from one-cube digs is set aside, and the finds are kept',
-    migrated.best === 0 && migrated.finds === 7,
-    `best ${migrated.best}, finds ${migrated.finds}`,
+    'and, with no best before it, the score is a new best',
+    card.best?.value === String(tally.total) && card.best.tag === 'New best',
+    `best "${card.best?.value}" ${card.best?.tag}`,
   )
-  await page.evaluate(() => localStorage.removeItem('voxel_digger_save'))
+  let saved = await storedSave(page)
+  check(
+    'the round is stored through shared/storage, best and all',
+    saved?.v === 1 &&
+      saved.d.best === tally.total &&
+      saved.d.rounds === 1 &&
+      saved.d.cleared === 0 &&
+      saved.d.unit?.startsWith('treasure:'),
+    JSON.stringify(saved),
+  )
+  // No control here: on an upright phone the card at the foot only ever
+  // reached the block's lowest corner, so a control could not fail reliably.
+  await checkEndLayout(page, 'phone')
+
+  // ----------------------------------------------- Space and Enter (#204)
+
+  await installPlayer(page)
+  await countRestarts(page)
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(150)
+  check(
+    'Space on the end card deals another round',
+    (await restarts(page)) === 1 && (await state(page)).phase === 'hunting',
+    `${await restarts(page)} round(s) dealt`,
+  )
+
+  // A save from before the hunt, with a best no round can reach in today's
+  // unit. If the game read it as a best it would show it, and this round's
+  // score would not be new.
+  await page.evaluate(
+    (key) => localStorage.setItem(key, JSON.stringify({ v: 1, d: { best: 999, finds: 3, unit: 'drills of 3x3' } })),
+    SAVE_KEY,
+  )
+  // Space held down through the drill that ends the round: its repeats come
+  // after the card is up, and must not deal past it.
+  await deal(page)
+  await countRestarts(page)
+  await page.keyboard.down('Space')
+  await page.keyboard.down('Space')
+  await page.evaluate(() => window.__qaPlay.clear())
+  await page.keyboard.down('Space')
+  await page.waitForTimeout(150)
+  const held = await state(page)
+  await page.keyboard.up('Space')
+  check(
+    'a held Space does not deal past the end card',
+    held.phase === 'over' && (await restarts(page)) === 0,
+    `${held.phase}, ${await restarts(page)} round(s) dealt`,
+  )
+
+  const cleared = await endCard(page)
+  const clearedTally = await page.evaluate(() => window.__game.tally())
+  check(
+    'finding all three scores their value and a bonus for each charge left',
+    cleared.title === 'All three found' &&
+      cleared.found === 3 &&
+      clearedTally.bonus === 10 * held.charges &&
+      held.charges > 0 &&
+      cleared.bonus === `+${clearedTally.bonus}` &&
+      cleared.score?.value === String(clearedTally.total),
+    `"${cleared.title}", ${held.charges} left, bonus ${cleared.bonus}, score ${cleared.score?.value}`,
+  )
+  check(
+    "a best from before the hunt is not shown: this round's score is the best, and new",
+    cleared.best?.value === String(clearedTally.total) && cleared.best.tag === 'New best',
+    `best "${cleared.best?.value}" ${cleared.best?.tag}`,
+  )
+  saved = await storedSave(page)
+  check(
+    'and the save keeps nothing of it: one round, cleared, in the new unit',
+    saved?.d.best === clearedTally.total && saved.d.rounds === 1 && saved.d.cleared === 1 && saved.d.finds === undefined,
+    JSON.stringify(saved?.d),
+  )
+
+  // A focused button or link takes Space and Enter for itself (Anomaly Room,
+  // #185). On the card's own button both come to the same round.
+  for (const key of ['Enter', 'Space']) {
+    await deal(page)
+    await page.evaluate(() => window.__qaPlay.spend())
+    await countRestarts(page)
+    await page.evaluate(() => document.querySelector('.vd-panel .vd-btn').focus())
+    await page.keyboard.press(key)
+    await page.waitForTimeout(200)
+    check(
+      `${key} on the focused button deals one round, not two`,
+      (await restarts(page)) === 1 && (await state(page)).phase === 'hunting',
+      `${await restarts(page)} round(s) dealt`,
+    )
+  }
+  // On the way back they do not, and the link is what was asked for. The
+  // handler cancels the keys it acts on, so without the guard Enter on the
+  // link would deal a round and the link would never be followed.
+  await deal(page)
+  await page.evaluate(() => window.__qaPlay.spend())
+  await countRestarts(page)
+  await page.evaluate(() => {
+    const back = document.querySelector('.stage3d-back')
+    window.__followed = 0
+    back.addEventListener('click', (e) => {
+      e.preventDefault()
+      window.__followed++
+    })
+    back.focus()
+  })
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(200)
+  const followed = await page.evaluate(() => window.__followed)
+  check(
+    'Enter on the focused way back follows it, and deals nothing',
+    followed === 1 && (await restarts(page)) === 0 && (await state(page)).phase === 'over',
+    `followed ${followed}, ${await restarts(page)} round(s) dealt`,
+  )
+  await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
 
   check(
     'there is a way back to the hub',
@@ -462,7 +837,11 @@ async function run() {
 
   const passed = finish(t.log)
   await t.browser.close()
-  return passed
+  // The end card stands at the right of a wide screen, and the block moves
+  // over for it.
+  const wide = await layoutAt({ width: 1280, height: 800 }, 'desktop', ['foot'])
+  const flat = await layoutAt({ width: 844, height: 390 }, 'phone on its side', ['foot', 'unframed'])
+  return passed && wide && flat
 }
 
 process.exit((await run()) ? 0 : 1)

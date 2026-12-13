@@ -5,11 +5,6 @@
 // nearest cache not yet found. The design is in `DESIGN.md`; this file is the
 // rules alone, with no rendering, so `hunt_test.ts` can hold every one.
 //
-// It sits beside `dig.ts` rather than in it. The game still plays the old
-// guessing round until #203 and #204 move it over, and that round's drill
-// passes through everything but the buried shape. When the game stops using
-// `dig.ts`, it and its shapes go.
-//
 // The rules a player can see and the ones they cannot are kept apart on
 // purpose. `Hunt` is the whole truth. `View` is what a player knows: what has
 // been dug, the rock of every cell in sight, the caches found and the readings
@@ -170,8 +165,8 @@ export function groundOf(hunt: Hunt): Ground {
 
 /**
  * Can the player see this cell? On the outside of the block, or beside a cell
- * dug out. Generous down a crooked shaft, as `dig.ts`'s was, and for the same
- * reason: nothing here depends on it being stingier.
+ * dug out. Generous down a crooked shaft, as the guessing round's was, and for
+ * the same reason: nothing here depends on it being stingier.
  */
 export function isVisible(block: Block, removed: ReadonlySet<number>, k: number): boolean {
   if (removed.has(k)) return false
@@ -383,15 +378,26 @@ export function tap(hunt: Hunt, target: number, axis: Axis, dir: Dir): TapResult
   return { ...drill, reading, newlyFound }
 }
 
-/** The value of the caches found, and the bonus for charges left if all three were. */
-export function score(hunt: Hunt): number {
-  let total = 0
-  hunt.layout.caches.forEach((cache, i) => {
-    if (hunt.found[i]) total += specOf(cache.kind).value
-  })
-  if (hunt.found.every(Boolean)) total += CLEAR_BONUS * hunt.charges
-  return total
+/** A round's score in its parts, as the end of a round shows it (#204). */
+export interface Tally {
+  /** The value of the caches found. */
+  treasure: number
+  /** `CLEAR_BONUS` for each charge left, when all three were found; else 0. */
+  bonus: number
+  total: number
 }
+
+export function tally(hunt: Hunt): Tally {
+  let treasure = 0
+  hunt.layout.caches.forEach((cache, i) => {
+    if (hunt.found[i]) treasure += specOf(cache.kind).value
+  })
+  const bonus = hunt.found.every(Boolean) ? CLEAR_BONUS * hunt.charges : 0
+  return { treasure, bonus, total: treasure + bonus }
+}
+
+/** The value of the caches found, and the bonus for charges left if all three were. */
+export const score = (hunt: Hunt): number => tally(hunt).total
 
 // --- what a player knows ---------------------------------------------------------
 

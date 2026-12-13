@@ -1,13 +1,23 @@
-// Voxel Digger's HUD (#115, #118), as DOM over the canvas.
+// Voxel Digger's HUD (#115, #118, #204), as DOM over the canvas.
 //
-// Between #203 and #204 this is the least a hunt needs to be played: the
-// charges left, how many caches are found, a hint before the first drill, and
-// a panel at the end saying which were found and which were missed. The
-// round's score, the best and the save arrive with #204, which lays this out
-// properly; until then nothing here writes to the save.
+// Along the top: the charges left out of the round's twelve, a chip for each
+// cache that lights when it is found, and the score so far. Every round buries
+// one of each kind, so the chips say which is still down there, and that is
+// worth knowing: the gem is always near the middle, and a reading measures
+// only to the caches not yet found.
 //
+// At the end of a round a card lists each cache found or missed, the bonus
+// for charges left when all three were found, the score and the best. The
+// caches missed glow on the block where they were, so the card must not cover
+// any of it: it stands at the foot of an upright screen and at the right of a
+// wide one, and the game frames the block in the space it leaves.
+//
+// The round is recorded here, once, as it ends; the save is `save.ts`.
 // The reading markers are drawn by `game.ts`, which knows where each hole is.
 import type { VoxelGame } from './game'
+import { CHARGES, type CacheKind } from './hunt'
+import { CACHE, css } from './palette'
+import { loadDiggerSave, recordRound, type Recorded } from './save'
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -20,6 +30,24 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node
 }
 
+/** A cache's mark, in its own colours: a pouch is round, a chest is long and a gem is a diamond. */
+function icon(kind: CacheKind): HTMLElement {
+  const mark = el('i', `vd-icon vd-icon-${kind}`)
+  mark.style.setProperty('--body', css(CACHE[kind].body))
+  mark.style.setProperty('--trim', css(CACHE[kind].trim))
+  mark.setAttribute('aria-hidden', 'true')
+  return mark
+}
+
+/** A label over a number, as the end card shows its score and best. */
+function stat(label: string): { box: HTMLElement; value: HTMLElement; tag: HTMLElement } {
+  const box = el('div', 'vd-stat')
+  const value = el('b', 'vd-stat-value')
+  const tag = el('span', 'vd-stat-tag')
+  box.append(el('span', 'vd-stat-label', label), value, tag)
+  return { box, value, tag }
+}
+
 export function createHud(game: VoxelGame): void {
   const overlay = game.stage.overlay
 
@@ -27,11 +55,38 @@ export function createHud(game: VoxelGame): void {
   back.href = `${import.meta.env.BASE_URL}`
   overlay.append(back)
 
+  // ------------------------------------------------------------ the status
+
   const status = el('div', 'vd-status')
   const chargeLabel = el('span', 'vd-charges')
-  const foundLabel = el('span', 'vd-found')
-  status.append(chargeLabel, foundLabel)
+  const chargeCount = el('b', '')
+  chargeLabel.append(chargeCount, `/${CHARGES} charges`)
+  const scoreLabel = el('span', 'vd-score')
+  const chips = el('span', 'vd-chips')
+  chips.setAttribute('role', 'group')
+  status.append(chargeLabel, chips, scoreLabel)
   overlay.append(status)
+
+  // The kinds are the same every round, but read from the game rather than
+  // assumed, so a round dealt otherwise shows what it holds.
+  let chipKinds = ''
+  let chipEls: HTMLElement[] = []
+  function buildChips() {
+    const caches = game.caches()
+    const kinds = caches.map((c) => c.kind).join()
+    if (kinds === chipKinds) return
+    chipKinds = kinds
+    chipEls = caches.map(({ kind, name, value }) => {
+      const chip = el('span', 'vd-chip')
+      chip.dataset.kind = kind
+      chip.title = `${name}, worth ${value}`
+      chip.append(icon(kind), el('span', 'vd-chip-value', String(value)))
+      return chip
+    })
+    chips.replaceChildren(...chipEls)
+  }
+
+  // -------------------------------------------------------------- the hint
 
   const foot = el('div', 'vd-foot')
   const hint = el(
@@ -42,36 +97,113 @@ export function createHud(game: VoxelGame): void {
   foot.append(hint)
   overlay.append(foot)
 
+  // ------------------------------------------------------ the end of a round
+
   const panel = el('div', 'vd-panel')
   const panelTitle = el('h2', 'vd-panel-title')
   const panelList = el('ul', 'vd-panel-list')
+  const panelNote = el('p', 'vd-panel-note', 'The caches missed glow where they were.')
+  const stats = el('div', 'vd-stats')
+  const scoreStat = stat('Score')
+  const bestStat = stat('Best')
+  stats.append(scoreStat.box, bestStat.box)
   const panelBtn = el('button', 'vd-btn vd-btn-primary', 'Dig another')
   panelBtn.type = 'button'
   panelBtn.onclick = () => game.restart()
-  panel.append(panelTitle, panelList, panelBtn)
+  panel.append(panelTitle, panelList, panelNote, stats, panelBtn)
   overlay.append(panel)
 
+  /** Pixels between the card and the block the game frames beside it. */
+  const CARD_GAP = 12
+
+  /**
+   * Tells the game what the card covers. Which edge it stands on is the
+   * stylesheet's to say, in `--vd-panel-edge`, so the choice is made once.
+   */
+  function clearForPanel() {
+    if (panel.hidden) {
+      game.setClearance({ right: 0, bottom: 0 })
+      return
+    }
+    const card = panel.getBoundingClientRect()
+    const screen = overlay.getBoundingClientRect()
+    const edge = getComputedStyle(panel).getPropertyValue('--vd-panel-edge').trim()
+    game.setClearance(
+      edge === 'right'
+        ? { right: Math.ceil(screen.right - card.left + CARD_GAP), bottom: 0 }
+        : { right: 0, bottom: Math.ceil(screen.bottom - card.top + CARD_GAP) },
+    )
+  }
+  window.addEventListener('resize', clearForPanel)
+
+  /** The round just ended, as recorded; null while one is being played. */
+  let recorded: Recorded | null = null
+  let wasOver = game.phase() === 'over'
+
+  function showEnd() {
+    const found = game.found()
+    const cleared = found.every(Boolean)
+    const { bonus, total } = game.tally()
+    panelTitle.textContent = cleared ? 'All three found' : 'Out of charges'
+
+    const rows = game.caches().map(({ kind, name, value }, i) => {
+      const row = el('li', found[i] ? 'vd-row vd-row-found' : 'vd-row vd-row-missed')
+      // The marks are different widths; a slot of one width keeps the names in line.
+      const mark = el('span', 'vd-row-mark')
+      mark.append(icon(kind))
+      row.append(
+        mark,
+        el('span', 'vd-row-name', name),
+        el('span', 'vd-row-value', found[i] ? String(value) : 'missed'),
+      )
+      return row
+    })
+    if (bonus > 0) {
+      const left = game.charges()
+      const row = el('li', 'vd-row vd-row-bonus')
+      row.append(
+        el('span', 'vd-row-name', left === 1 ? '1 charge left' : `${left} charges left`),
+        el('span', 'vd-row-value', `+${bonus}`),
+      )
+      rows.push(row)
+    }
+    panelList.replaceChildren(...rows)
+    panelNote.hidden = cleared
+
+    const best = recorded ? recorded.save.best : loadDiggerSave().best
+    scoreStat.value.textContent = String(total)
+    bestStat.value.textContent = best > 0 ? String(best) : '—'
+    bestStat.tag.textContent = recorded?.newBest ? 'New best' : ''
+    bestStat.box.classList.toggle('is-new', Boolean(recorded?.newBest))
+  }
+
   function refresh() {
+    const over = game.phase() === 'over'
+    // Recorded on the change to over and only then: the game says it has
+    // changed for other reasons while a round is over.
+    if (over && !wasOver) {
+      recorded = recordRound(game.tally().total, game.found().every(Boolean))
+    } else if (!over) {
+      recorded = null
+    }
+    wasOver = over
+
+    buildChips()
     const charges = game.charges()
     const found = game.found()
     const count = found.filter(Boolean).length
-    chargeLabel.textContent = charges === 1 ? '1 charge' : `${charges} charges`
-    foundLabel.textContent = `${count} of ${found.length} found`
+    const { treasure, total } = game.tally()
+    chargeCount.textContent = String(charges)
+    chargeLabel.setAttribute('aria-label', `${charges} of ${CHARGES} charges left`)
+    chipEls.forEach((chip, i) => chip.classList.toggle('is-found', found[i]))
+    chips.setAttribute('aria-label', `${count} of ${found.length} found, worth ${treasure}`)
+    scoreLabel.textContent = `Score ${total}`
     hint.hidden = game.digs() > 0
 
-    const over = game.phase() === 'over'
     panel.hidden = !over
     foot.hidden = over
-    if (over) {
-      panelTitle.textContent = count === found.length ? 'All three found' : 'Out of charges'
-      panelList.replaceChildren(
-        ...game.caches().map(({ name }, i) => {
-          const item = el('li', found[i] ? 'vd-found-item' : 'vd-missed-item')
-          item.textContent = `${name} — ${found[i] ? 'found' : 'missed, glowing where it was'}`
-          return item
-        }),
-      )
-    }
+    if (over) showEnd()
+    clearForPanel()
   }
 
   game.onChange(refresh)
