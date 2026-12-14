@@ -21,9 +21,14 @@
 // The rules are in `hunt.ts`, and every round is dealt by `generate.ts`,
 // which keeps only rounds its solver can clear. Nothing here decides anything
 // about a round; it draws one and passes taps to `tap`.
+//
+// There are two views of a round. The survey orbits the block from outside.
+// The descend view (#206 to #209) is a camera inside it, at a head that flies
+// through the holes, lit by a lamp it carries; `head.ts` has the arithmetic.
+// Checks place the head until #207 and #208 give it controls.
 import * as THREE from 'three'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
-import { BLOCK, allCells, unkey } from './block'
+import { BLOCK, allCells, key, unkey } from './block'
 import {
   CHARGES,
   createHunt,
@@ -45,6 +50,16 @@ import { generateLayout, mulberry32 } from './generate'
 import { BACKGROUND, GLOW, READING, ROCK, bandOf, css, readingLabel } from './palette'
 import { buildCache } from './models'
 import { createIndex, type InstanceIndex } from './instances'
+import {
+  FOG,
+  HEAD_FAR,
+  HEAD_FOV,
+  HEAD_NEAR,
+  LAMP,
+  lineOfSight,
+  outsideShare,
+  type HeadPose,
+} from './head'
 
 export type Phase = 'hunting' | 'over'
 
@@ -111,6 +126,23 @@ export interface VoxelGame {
    * usual band along the bottom is kept clear.
    */
   setClearance(clear: Clearance): void
+  /**
+   * The first-person head (#206): where it is in cube coordinates, where a
+   * cell's centre is its own x, y and z, and which way it looks. Null while
+   * the survey is shown.
+   */
+  head(): HeadPose | null
+  /**
+   * Shows the round from a head, or from the survey again with null. Every
+   * tap, probe and reading's pin then goes through that view. Checks place
+   * the head until #207 and #208 give it controls.
+   */
+  setHead(pose: HeadPose | null): void
+  /**
+   * The head's camera. For the check that stages its near plane too far out,
+   * and must then see through a wall.
+   */
+  headCamera: THREE.PerspectiveCamera
   orbit(dYaw: number, dPitch: number): void
   zoom(factor: number): void
   /**
@@ -245,19 +277,52 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 200)
   stage.track(camera)
 
-  scene.add(new THREE.AmbientLight(0xa8bccf, lambertIntensity(0.52)))
-  const key = new THREE.DirectionalLight(0xfff0d8, lambertIntensity(0.82))
-  key.position.set(9, 16, 11)
-  scene.add(key)
-  const rim = new THREE.DirectionalLight(0x6f96c0, lambertIntensity(0.3))
+  // The head's camera (#206), wider than the survey's. Its near plane is
+  // inside the head's body, so a wall it is pressed against is never cut
+  // open (`HEAD_NEAR`). It has no view offset: the HUD's band is the
+  // survey's framing, and from inside the block there is nothing to frame.
+  const headCamera = new THREE.PerspectiveCamera(HEAD_FOV, 1, HEAD_NEAR, HEAD_FAR)
+  headCamera.rotation.order = 'YXZ'
+  stage.track(headCamera)
+  let head: HeadPose | null = null
+  const viewing = (): THREE.PerspectiveCamera => (head ? headCamera : camera)
+
+  /** The outside rig's brightnesses, as fractions of full. */
+  const OUTSIDE = { ambient: 0.52, key: 0.82, rim: 0.3, under: 0.42 }
+  const ambient = new THREE.AmbientLight(0xa8bccf, lambertIntensity(OUTSIDE.ambient))
+  scene.add(ambient)
+  const keyLight = new THREE.DirectionalLight(0xfff0d8, lambertIntensity(OUTSIDE.key))
+  keyLight.position.set(9, 16, 11)
+  scene.add(keyLight)
+  const rim = new THREE.DirectionalLight(0x6f96c0, lambertIntensity(OUTSIDE.rim))
   rim.position.set(-12, 4, -9)
   scene.add(rim)
   // From underneath, because the block is meant to be turned over: with the
   // key and rim both above, the underside had the ambient alone and read as
   // one dark slab (#152).
-  const under = new THREE.DirectionalLight(0xc9b79a, lambertIntensity(0.42))
+  const under = new THREE.DirectionalLight(0xc9b79a, lambertIntensity(OUTSIDE.under))
   under.position.set(5, -14, 7)
   scene.add(under)
+  // The head's lamp, and the fog that closes a tunnel's far end. Both are in
+  // the scene in the survey too, the lamp at nothing and the fog beyond
+  // anything drawn: a light or fog added and taken away changes the shader,
+  // and the first switch of view would stall while it compiled.
+  const lamp = new THREE.PointLight(LAMP.colour, lambertIntensity(0), LAMP.reach, LAMP.decay)
+  scene.add(lamp)
+  const fog = new THREE.Fog(BACKGROUND, 1000, 2000)
+  scene.fog = fog
+
+  /** Lights and fog for the view being shown. */
+  function light() {
+    const share = head ? outsideShare(head, BLOCK.size) : 1
+    ambient.intensity = lambertIntensity(OUTSIDE.ambient * share)
+    keyLight.intensity = lambertIntensity(OUTSIDE.key * share)
+    rim.intensity = lambertIntensity(OUTSIDE.rim * share)
+    under.intensity = lambertIntensity(OUTSIDE.under * share)
+    lamp.intensity = lambertIntensity(head ? LAMP.brightness : 0)
+    fog.near = head ? FOG.near * CUBE : 1000
+    fog.far = head ? FOG.far * CUBE : 2000
+  }
 
   const block = new THREE.Group()
   // Centred on the origin so orbiting turns around the block rather than
@@ -475,6 +540,8 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   interface Marker {
     el: HTMLDivElement
     at: THREE.Vector3
+    /** The cell it marks, the bottom of its hole. */
+    cell: number
     /** The tapped face's outward normal. */
     normal: THREE.Vector3
   }
@@ -492,7 +559,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     markerLayer.append(el)
     const normal = new THREE.Vector3()
     normal.setComponent(axis, -dir)
-    markers.push({ el, at: centreOf(reading.at, new THREE.Vector3()), normal })
+    markers.push({ el, at: centreOf(reading.at, new THREE.Vector3()), cell: reading.at, normal })
     markersDirty = true
   }
 
@@ -509,19 +576,55 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   const PIN = 4
   const projected = new THREE.Vector3()
   const toCamera = new THREE.Vector3()
+
+  /**
+   * Can the head see through this cell? Outside the block, a cell dug out
+   * and a cache found are clear; rock and a cache still buried are not.
+   */
+  const seeThrough = (x: number, y: number, z: number): boolean => {
+    const n = BLOCK.size
+    if (x < 0 || y < 0 || z < 0 || x >= n || y >= n || z >= n) return true
+    const cell = key(BLOCK, x, y, z)
+    if (hunt.removed.has(cell)) return true
+    const cache = hunt.cacheOf.get(cell)
+    return cache !== undefined && hunt.found[cache]
+  }
+
   function placeMarkers() {
     markersDirty = false
     const canvas = stage.renderer.domElement
     const w = canvas.clientWidth
     const h = canvas.clientHeight
+    const view = viewing()
     for (const m of markers) {
-      projected.copy(m.at).project(camera)
+      // A point behind the camera projects to the mirror of where it is, so
+      // from inside the block a pin behind the head would be drawn in front
+      // of it. From outside nothing was ever behind the camera (#206).
+      projected.copy(m.at).applyMatrix4(view.matrixWorldInverse)
+      const behind = projected.z > -view.near
+      m.el.classList.toggle('vd-marker-behind', behind)
+      if (behind) continue
+      // Down a straight tunnel every reading is on one line of sight, and
+      // their pins are drawn at one point. The nearest is drawn on top: it is
+      // the one the head comes to next.
+      m.el.style.zIndex = head ? String(Math.max(1, Math.round(1000 + projected.z * 10))) : ''
+      projected.copy(m.at).project(view)
       const x = (projected.x + 1) * 0.5 * w
       const y = (1 - projected.y) * 0.5 * h
       // The pin's point, under the label, is on the spot.
       m.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, calc(-100% - ${PIN}px))`
-      toCamera.copy(camera.position).sub(m.at).normalize()
-      m.el.classList.toggle('vd-marker-far', toCamera.dot(m.normal) < -0.25)
+      // Faded when seen through rock. From outside, that is a hole drilled
+      // from a face turned away. From inside, it is whatever lies between
+      // the head and the pin, so it is walked through the grid.
+      let faded: boolean
+      if (head) {
+        const c = unkey(BLOCK, m.cell)
+        faded = !lineOfSight(seeThrough, head, c)
+      } else {
+        toCamera.copy(camera.position).sub(m.at).normalize()
+        faded = toCamera.dot(m.normal) < -0.25
+      }
+      m.el.classList.toggle('vd-marker-far', faded)
     }
   }
 
@@ -620,6 +723,20 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   }
   placeCamera()
 
+  const forward = new THREE.Vector3()
+  function placeHead() {
+    if (head) {
+      headCamera.position.set(head.x * CUBE - half, head.y * CUBE - half, head.z * CUBE - half)
+      headCamera.rotation.set(head.pitch, head.yaw, 0, 'YXZ')
+      headCamera.updateMatrixWorld()
+      forward.set(0, 0, -1).applyQuaternion(headCamera.quaternion)
+      lamp.position.copy(headCamera.position).addScaledVector(forward, -LAMP.behind * CUBE)
+    }
+    light()
+    markersDirty = true
+  }
+  placeHead()
+
   const raycaster = new THREE.Raycaster()
   const point = new THREE.Vector2()
 
@@ -644,6 +761,12 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       glowOn = on
       showCaches()
     },
+    head: () => (head ? { ...head } : null),
+    setHead(pose) {
+      head = pose ? { ...pose } : null
+      placeHead()
+    },
+    headCamera,
     setClearance(clear) {
       if (clear.right === clearance.right && clear.bottom === clearance.bottom) return
       clearance = { right: clear.right, bottom: clear.bottom }
@@ -664,7 +787,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     },
     probe(nx, ny) {
       point.set(nx * 2 - 1, -(ny * 2 - 1))
-      raycaster.setFromCamera(point, camera)
+      raycaster.setFromCamera(point, viewing())
       // The rock, and the cells of the caches found. An unfound cache is
       // never in sight — a ray that could reach it would have found it — so
       // it is left out rather than trusted to be behind something.
@@ -697,7 +820,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     pointOf(cell, axis, dir) {
       centreOf(cell, where)
       where.setComponent(axis, where.getComponent(axis) - (dir * CUBE) / 2)
-      where.project(camera)
+      where.project(viewing())
       return { nx: (where.x + 1) / 2, ny: (1 - where.y) / 2 }
     },
     cubeOnScreen() {
@@ -747,7 +870,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     // The stage sets the camera's aspect when the canvas is measured or
     // resized; the framing depends on it, so it follows.
     if (camera.aspect !== framedFor) placeCamera()
-    stage.render(scene, camera)
+    stage.render(scene, viewing())
     if (markersDirty) placeMarkers()
     requestAnimationFrame(frame)
   }

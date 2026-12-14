@@ -156,6 +156,8 @@ Daily board. Not in the first four tickets.
 | `hud.ts` | The status, the end card, How to play, and recording a round as it ends |
 | `main.ts` | Touch, mouse and keys, and the keyboard's sight |
 | `thumbnail.mjs` | The hub card's pose: seed 7, a reading in each band and the chest found |
+| `head.ts`, `head_test.ts` | The first-person head's arithmetic: field of view, near plane, lamp, fog, line of sight (#206) |
+| `frames.mjs` | Frame times outside the block and inside it, with a GPU and without (#206) |
 
 The game moved onto the hunt in #203, not #204 as first planned: a reading
 cannot be drawn without a hunt to take it. `dig.ts`, `dig_test.ts`,
@@ -258,3 +260,205 @@ that still read its unit from `dig.ts`.
   screen and on the hub badge alike.
 - **`#stage > canvas`.** The overlay held the guess pictures' canvases until
   #204; select the game's own canvas by that selector all the same.
+
+## First person: the descend view (#206 to #209)
+
+The survey view, the block seen from outside and turned by a drag, is where
+the puzzle is solved: lining up readings by eye is how a cache is pinned
+down. A first-person view from inside the tunnels loses that overview, so it
+is added beside the survey view, not in its place. The two are views of one
+round. V or a button switches between them, and a drill made in either is the
+same drill.
+
+#206 built the camera inside the block and measured it; "Measured" below
+has what it found. The rest is still the plan.
+
+### The drill head
+
+In the descend view the player is the drill head: a camera with a body, a
+sphere of radius 0.3 cubes, that flies. There is no gravity and no floor.
+
+A walking miner was weighed and set aside. A core is ragged wherever a column
+met granite, a walker needs a floor and headroom, and a shaft straight down is
+a fall. The solver would have to plan routes as well as drills, and #202's
+fairness proof would be redone.
+
+**Reach equals sight**, which is why a flying head changes no rule. A cube can
+be drilled when it is in sight: on the surface or beside a cube dug out
+(`isVisible`). Every dug cube joins the outside face to face, because each
+column starts on a cube in sight and goes on through the one before. A sphere
+less than a cube across passes any opening a cube wide, round any corner. So
+every face a tap in survey can drill is one the head can fly up to. The rules,
+the solver and its proof, the generator, the score, the save and the colours
+stay as they are.
+
+The head may fly in every open cube and in a shell four cubes deep around the
+block.
+
+### Flying (`fly.ts`)
+
+Pure, so it is tested under tsx like Minigolf's physics.
+
+- Forward flies where the head looks, pitch included, so there are no up and
+  down controls. Strafing is level.
+- Speed is in cubes a second, with a short ease in and out. No head bob and
+  no roll.
+- A frame is split into substeps shorter than the body's radius, so a wall a
+  cube thick cannot be passed at any frame rate. Against rock the head slides
+  along the face.
+
+### Drilling
+
+The crosshair is the middle of the screen, and a drill there is
+`dig(0.5, 0.5)`: the same probe, face and core as a tap in survey. There is no
+reach limit, which would only make descend a weaker way to play the same
+puzzle. #205's sight belongs to the survey view; in descend the crosshair
+takes its place.
+
+### Seen from inside
+
+- **Light.** The four lights from outside know nothing of rock, so they
+  light a tunnel's walls as if it were open to the sky. They are dimmed by
+  how deep the head is (`outsideShare`): all of them outside the block and
+  in a hole's mouth, down to 0.42 two cubes in. Lower than that, at 0.32,
+  and the walls a cube from the head were too dark to read. A headlamp, a
+  point light falling off with distance, gives a tunnel its depth, and fog in
+  the background's colour from 3 to 17 cubes closes its far end. The lamp is
+  0.6 behind the eye: at the eye, a wall the head was pressed against was a
+  white patch. It falls off at decay 1, since 2, the physical rate, left the
+  end of a twelve-cube tunnel black. Both lamp and fog stay in the scene in
+  the survey, at nothing and beyond everything, because adding either
+  changes the shader and the first switch of view would stall on a compile.
+  Every intensity goes through `lambertIntensity` (#133).
+- **The near plane** stays well inside the body, so a wall the head is
+  pressed against is never cut open. At a 70° field of view the plane's
+  corners must stay within 0.3 of the eye.
+- **Field of view.** 70° in the vertical, against the survey's 46°. A narrow
+  view in a tunnel is a common cause of motion sickness.
+- **Readings.** Pins are page elements projected from the camera. From
+  outside the block none was ever behind it; from inside, half are, and a
+  point behind a camera projects to its mirror in front. A pin behind the
+  head is hidden, and one with rock between it and the head is faded. The
+  test is a walk through the grid (`lineOfSight`), a dozen steps a pin,
+  rather than a ray against two thousand cubes, and it is run when the head
+  moves or a drill opens something. Down a straight tunnel every reading is
+  on one line of sight and their pins are drawn at one point, so the nearest
+  is stacked on top. The pin layer is its own stacking context, or that
+  order would lift pins over How to play and the end card.
+- **Caches** as now: a found cache glows through rock, and one not found is
+  not drawn.
+
+### Switching views
+
+- Into descend, the head is placed a cube outside the face at the middle of
+  the screen, or under the sight if it is shown, looking into it. With
+  nothing there, it starts over the middle of the top face, looking down.
+- Back to survey, the orbit turns to look at the block from where the head
+  was.
+- The end of a round returns to survey, so the end card frames the block as
+  #204 built it, with the missed caches glowing.
+
+### Controls
+
+| | Survey (as now) | Descend |
+|---|---|---|
+| Touch | drag turns, pinch zooms, tap drills | left thumb flies (a stick where it lands), right thumb looks, tap drills at the crosshair |
+| Mouse | drag turns, wheel zooms, click drills | a click locks the pointer; the mouse looks and a click drills; Esc lets go |
+| Keys | arrows turn, WASD aims, Space drills | arrows look, WASD flies, Space drills |
+
+V switches view and H opens How to play in both. WASD moves what you aim
+with in either view: the sight in one, the head in the other.
+
+Pointer lock follows Anomaly Room (#185): leaving descend or opening a panel
+lets the pointer go, a click under lock is not moved first, and a focused
+button keeps its keys.
+
+### Motion
+
+No decorative motion is planned. Turning and flying are the player's own
+input. If any is added, such as a flicker in the lamp or dust in the light, it
+stops under reduced motion with a `qa:motion` pair (#138).
+
+### Checks
+
+- **`fly_test.ts`.** The head is never inside rock at 12, 20, 60 and 240
+  frames a second, flying at walls from every side, and it keeps its speed
+  along a wall it slides on. The control steps once a frame with no substeps,
+  and must pass through a one-cube wall at 12 frames a second.
+- **Reach.** Over the solver's rounds, every face it drills can be reached by
+  flying through `fly.ts`, and seen at the middle of the screen from there. A
+  pocket sealed by bedrock is the control.
+- **The near plane.** A frame drawn with the head pressed to a wall shows no
+  background through it. A near plane at 0.5 is the control.
+- **The touch suite plays from inside a tunnel.** It descends, flies into a
+  hole by the stick, drills at the crosshair and reads the pin, and never
+  finds the head inside rock. Switching views keeps the round. A round is
+  played to the end card in descend by touch and by keyboard.
+- **Frame times** are measured with no GPU (SwiftShader) and at phone size,
+  inside a tunnel and outside, before anything is built on them.
+
+### Measured (#206)
+
+`node voxel-digger/frames.mjs` plays the touch suite's round, seed 7 with a
+shaft from the top and a tunnel three drills into the +z face, and times four
+views. *Draw* is a frame drawn and waited for, so it is the frame's cost
+whatever the refresh rate. Medians, in milliseconds; no 90th percentile was
+more than a fifth above its median. With the GPU, every view's frames came 16.7 ms
+apart, the refresh rate.
+
+| | Survey | Into the tunnel | Out of it | Down the shaft |
+|---|---|---|---|---|
+| Intel UHD, phone 390×844 at 2× | 10.0 | 12.1 | 3.4 | 13.6 |
+| Intel UHD, desktop 1280×800 | 7.1 | 15.4 | 4.7 | 12.2 |
+| SwiftShader, phone | 417 | 965 | 43 | 1293 |
+| SwiftShader, desktop | 260 | 915 | 85 | 869 |
+
+**The verdict is to go on.** A tunnel reads: its walls, its floor and the
+granite where the side columns stopped are told apart, the middle column
+goes on into the dark, and from above, a pin through rock is told from one
+in sight. On a GPU, an integrated one, every view fits a 60 Hz frame. With
+no GPU the view inside costs two to three times the survey's. But the
+survey there is already two frames a second, so SwiftShader is a container's
+renderer, not a player's.
+
+**What to fix before #208 makes descend playable.** Looking into the tunnel
+on a desktop takes 15.4 of the frame's 16.7 ms, on the laptop GPU that
+everything here was measured on, so a weaker phone's would not hold 60.
+The likely cost is rock behind rock. The block is one mesh of whole cubes
+drawn in no order, so every cube in view is rasterised, buried ones and the
+faces two cubes share included, and the nearest only wins at the depth test.
+Looking out of the tunnel has a few dozen cubes in view, and without a GPU
+draws in a tenth to a twentieth of the time of looking in, where most of the
+block is. Drawing
+only the faces that border open space or the outside would leave each pixel
+a face or two. That is a change to how the rock is built, so it is a ticket
+of its own, measured with this script.
+
+**Pins down a tunnel stack.** Nearest on top was enough for #206. For #208:
+from the mouth of a straight tunnel only the next reading can be read, and a
+player wanting the ones beyond has to fly to each.
+
+### Tickets
+
+1. **#206 The camera inside the block, measured.** The headlamp, fog, near
+   plane and field of view; pins hidden behind the head and faded through
+   rock. The head is placed by a QA hook, with no controls yet. Frame times
+   inside a tunnel with no GPU. It is a spike, and it can stop the work if a
+   tunnel does not read.
+2. **#207 Flying.** `fly.ts`, its tests and control, and the reach check over
+   the solver's rounds.
+3. **#208 The descend view.** V and a button switch views, the head is placed
+   on entering, the crosshair drills through `dig`, and a round's end returns
+   to survey.
+4. **#209 Controls, How to play and the touch suite.** Twin-stick touch,
+   pointer lock and keys; How to play; the hint, with V in `hints.mjs`'s
+   vocabulary; a touch suite that plays from inside a tunnel; and CLAUDE.md.
+
+### Traps already known here
+
+- **Play from where a player plays (#152).** The checks fly into a tunnel and
+  drill from there, not from a camera placed by hand.
+- **A frame rate is not 60.** Movement is checked from 12 to 240 frames a
+  second, and every touch move is settled before it is read (#182).
+- **Every light takes `lambertIntensity`.** `shared/stage3d_test.ts` scans
+  for one that does not.

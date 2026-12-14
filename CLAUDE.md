@@ -573,6 +573,20 @@ to play, a keyboard sight and the hub card.
   block so the dash in the chest's hole does not cover it. A drill the pose
   cannot make throws, so a changed deal fails the capture rather than
   photographing something else.
+- **The descend view's camera is measured, not yet played (#206).** #206 to
+  #209 add a first-person view from a flying drill head beside the survey,
+  and `DESIGN.md` has the plan. #206 is a camera checks place with
+  `setHead`, and `head.ts` is its arithmetic. The near plane is inside the
+  head's 0.3 body at its *corners*, which are further out than its middle:
+  the touch suite presses the head under a ceiling one cube thick and counts
+  sky pixels, 0 against 720,000 with the plane at 0.5. A point behind a
+  camera projects to its mirror in front, so a pin behind the head is hidden,
+  and one through rock is faded by `lineOfSight`, a walk through the grid.
+  The lamp and fog stay in the scene in the survey, at nothing, because
+  adding either recompiles the shader. Pins stack nearest on top, so their
+  layer is isolated, or they rose over How to play. `frames.mjs` times
+  views: inside on an integrated GPU is near the 60 Hz budget, which points
+  at rock drawn behind rock.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains

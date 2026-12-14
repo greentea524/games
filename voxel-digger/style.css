@@ -160,6 +160,10 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
+  /* From inside the block the nearest pin is stacked on top (#206). Its own
+     stacking context keeps that order among the pins, under the rest of the
+     HUD: How to play and the end card included. */
+  isolation: isolate;
 }
 .vd-marker {
   position: absolute;
@@ -193,8 +197,12 @@
   border-top-color: rgba(8, 11, 16, 0.9);
   border-bottom-width: 0;
 }
-/* Its hole was drilled from a side turned away: seen through the block. */
+/* Seen through rock: from the survey, its hole was drilled from a side
+   turned away; from inside the block, there is rock between it and the head. */
 .vd-marker-far { opacity: 0.5; }
+/* Behind the head (#206). Projected, it would be drawn at the mirror of where
+   it is, in front. */
+.vd-marker.vd-marker-behind { display: none; }
 
 /* On a phone the pill would run over the way back. It keeps right of it and
    takes two rows: the charges and score, then the chips. */

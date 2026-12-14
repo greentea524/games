@@ -17,7 +17,9 @@
 // Enter on the card, and a card that covers none of the block at three
 // shapes of screen. And #205's: How to play, by tap and by key, with nothing
 // played behind it, and a round played to its end on the keyboard alone,
-// through the sight WASD moves and Space drills under.
+// through the sight WASD moves and Space drills under. And #206's camera
+// inside the block: a wall it is pressed against is not cut open, and pins
+// behind it are hidden and through rock faded.
 //
 // Rounds are dealt from fixed seeds through `restart(seed)`: which caches are
 // where is random, and a check that passes on most deals is a flake waiting
@@ -437,6 +439,190 @@ async function layoutAt(viewport, shape, controls) {
   const passed = finish(t.log)
   await t.browser.close()
   return passed
+}
+
+// ------------------------------------------------- from inside (#206)
+//
+// The descend view's camera, placed by `setHead` as #206 has no controls for
+// it yet. Seed 7, with a shaft drilled down from the top at (3, 12, 5) and a
+// tunnel three drills long into the +z face at (7, 10, 12). The tunnel's
+// middle row is open to z = 1, its full 3×3 to z = 8, and the top layer over
+// it is one cube thick with the sky above. Positions are cube coordinates: a
+// cell's middle is its own x, y and z.
+
+/** Drills the shaft and the tunnel through `pointOf` and `dig`, as taps would. */
+const digTunnel = (page) =>
+  page.evaluate(() => {
+    const g = window.__game
+    const K = (x, y, z) => (x * 13 + y) * 13 + z
+    const look = (yaw, pitch) => {
+      const v = g.view()
+      g.orbit(yaw - v.yaw, pitch - v.pitch)
+    }
+    const drill = (cell, axis, dir) => {
+      const p = g.pointOf(cell, axis, dir)
+      const hit = g.probe(p.nx, p.ny)
+      if (!hit || hit.cell !== cell) throw new Error(`cannot drill ${cell}: ${JSON.stringify(hit)}`)
+      g.dig(p.nx, p.ny)
+    }
+    look(0.7, 0.62)
+    drill(K(3, 12, 5), 1, -1)
+    // Straight at the +z face, so the bottom of the hole is in sight.
+    look(0, 0)
+    let next = K(7, 10, 12)
+    for (let i = 0; i < 3; i++) {
+      drill(next, 2, -1)
+      next = g.readings().at(-1).at - 1
+    }
+    look(0.7, 0.62)
+    return g.readings().map((r) => r.at)
+  })
+
+/** Pixels within a hair of the background's colour: the sky, seen through a wall. */
+const skyPixels = (page) =>
+  page.evaluate(async () => {
+    const g = window.__game
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    const { data } = g.stage.readPixels()
+    let n = 0
+    for (let i = 0; i < data.length; i += 4) {
+      if (Math.abs(data[i] - 13) + Math.abs(data[i + 1] - 16) + Math.abs(data[i + 2] - 22) < 14) n++
+    }
+    return { n, of: data.length / 4 }
+  })
+
+/** Each pin's state, in the order the readings were taken. */
+const pins = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('.vd-marker')].map((el) => {
+      const r = el.getBoundingClientRect()
+      return {
+        text: el.textContent,
+        hidden: getComputedStyle(el).display === 'none',
+        faded: el.classList.contains('vd-marker-far'),
+        inView: r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+      }
+    }),
+  )
+
+/** What is drawn on top at a pin's middle, as `markers` reads it. */
+const onTopAt = (page, index) =>
+  page.evaluate((index) => {
+    const probe = document.createElement('style')
+    probe.textContent = '.stage3d-overlay, .stage3d-overlay * { pointer-events: auto !important; }'
+    document.head.append(probe)
+    const el = document.querySelectorAll('.vd-marker')[index]
+    const r = el.getBoundingClientRect()
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    probe.remove()
+    const all = [...document.querySelectorAll('.vd-marker')]
+    return {
+      pin: all.findIndex((m) => m.contains(top)),
+      help: !!top?.closest('.vd-help'),
+    }
+  }, index)
+
+const setHead = async (page, pose) => {
+  await page.evaluate((pose) => window.__game.setHead(pose), pose)
+  await frames(page)
+}
+
+async function checkInside(page) {
+  await deal(page)
+  const cells = await digTunnel(page)
+  // The shaft's reading first, then the tunnel's from the mouth inwards.
+  const [shaft, ...tunnel] = cells.map((_, i) => i)
+
+  // A wall the head is pressed against is never cut open. The ceiling over
+  // the tunnel is one cube thick, so a near plane that reached into it would
+  // show the sky through it; the control stages exactly that.
+  await setHead(page, { x: 7, y: 11.2, z: 11, yaw: 0, pitch: Math.PI / 2 })
+  const pressed = await skyPixels(page)
+  const near = await page.evaluate(() => {
+    const c = window.__game.headCamera
+    const was = c.near
+    c.near = 0.5
+    c.updateProjectionMatrix()
+    return was
+  })
+  const cut = await skyPixels(page)
+  await page.evaluate((was) => {
+    const c = window.__game.headCamera
+    c.near = was
+    c.updateProjectionMatrix()
+  }, near)
+  check(
+    'pressed 0.3 under a ceiling one cube thick, the head sees rock and no sky through it',
+    pressed.n === 0,
+    `${pressed.n} sky pixels of ${pressed.of}, near plane ${near}`,
+  )
+  check(
+    'and with the near plane at 0.5, the control, the sky shows through the ceiling',
+    cut.n > cut.of * 0.05,
+    `${cut.n} of ${cut.of}`,
+  )
+
+  // Down the tunnel every pin is ahead; turned round, every one is behind.
+  await setHead(page, { x: 7, y: 10, z: 11.5, yaw: 0, pitch: 0 })
+  const ahead = await pins(page)
+  await setHead(page, { x: 7, y: 10, z: 11.5, yaw: Math.PI, pitch: 0 })
+  const turned = await pins(page)
+  check(
+    "looking into the tunnel, its pins are shown",
+    tunnel.every((i) => !ahead[i].hidden && ahead[i].inView),
+    tunnel.map((i) => `${ahead[i].text}${ahead[i].hidden ? ' hidden' : ''}`).join(', '),
+  )
+  check(
+    'and turned round, every pin behind the head is hidden, not drawn at its mirror in front',
+    tunnel.every((i) => turned[i].hidden),
+    tunnel.map((i) => `${turned[i].text}${turned[i].hidden ? ' hidden' : ' shown'}`).join(', '),
+  )
+
+  // Down the tunnel its pins are in plain sight and the shaft's is through
+  // rock; from above the shaft it is the other way round. The same two pins
+  // change places, so neither answer can be a constant.
+  check(
+    "from inside the tunnel its pins are clear, and the shaft's is faded through rock",
+    tunnel.every((i) => !ahead[i].faded) && ahead[shaft].faded,
+    `tunnel ${tunnel.map((i) => (ahead[i].faded ? 'faded' : 'clear')).join(', ')}; shaft ${ahead[shaft].faded ? 'faded' : 'clear'}`,
+  )
+  await setHead(page, { x: 5, y: 18, z: 5, yaw: Math.PI / 2, pitch: -Math.PI / 2 })
+  const above = await pins(page)
+  const middle = tunnel[1]
+  check(
+    "and from above the shaft, the shaft's pin is clear and the tunnel's is faded, both on screen",
+    !above[shaft].faded && above[middle].faded && above[shaft].inView && above[middle].inView,
+    `shaft ${above[shaft].text} ${above[shaft].faded ? 'faded' : 'clear'}, tunnel ${above[middle].text} ${above[middle].faded ? 'faded' : 'clear'}`,
+  )
+
+  // Down a straight tunnel the pins are drawn at one point, and the nearest
+  // is the one on top. In the order they were added, the furthest would be.
+  await setHead(page, { x: 7, y: 10, z: 11.5, yaw: 0, pitch: 0 })
+  const top = await onTopAt(page, tunnel[0])
+  check(
+    'pins on one line of sight are stacked nearest on top',
+    top.pin === tunnel[0],
+    `on top: pin ${top.pin} (${ahead[top.pin]?.text}), nearest is ${tunnel[0]}`,
+  )
+  // And stacking them does not lift them over the rest of the HUD.
+  await page.keyboard.press('KeyH')
+  await page.waitForTimeout(100)
+  const underHelp = await onTopAt(page, tunnel[0])
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(100)
+  check('and How to play is still drawn over them', underHelp.help, JSON.stringify(underHelp))
+
+  await setHead(page, null)
+  const back = await page.evaluate(() => ({
+    head: window.__game.head(),
+    hidden: [...document.querySelectorAll('.vd-marker')].filter((el) => getComputedStyle(el).display === 'none').length,
+    stacked: [...document.querySelectorAll('.vd-marker')].filter((el) => el.style.zIndex !== '').length,
+  }))
+  check(
+    'back in the survey, no pin is hidden or stacked',
+    back.head === null && back.hidden === 0 && back.stacked === 0,
+    JSON.stringify(back),
+  )
 }
 
 async function run() {
@@ -1094,6 +1280,9 @@ async function run() {
     (await restarts(page)) === 1 && (await state(page)).phase === 'hunting' && (await sightAt(page)).shown,
     `${await restarts(page)} round(s) dealt`,
   )
+  await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
+
+  await checkInside(page)
   await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
 
   check(
