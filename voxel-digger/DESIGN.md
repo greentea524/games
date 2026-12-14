@@ -274,7 +274,9 @@ same drill.
 
 #206 built the camera inside the block and measured it; "Measured" below
 has what it found. #207 built the flying, in `fly.ts`, and #208 put the
-view in the game. The rest, #209's controls, is still the plan.
+view in the game. #209, the head's controls, was closed: the head is to
+become a miner who walks, jumps and climbs. "The miner", at the end, is
+that plan.
 
 ### The drill head
 
@@ -284,7 +286,8 @@ sphere of radius 0.3 cubes, that flies. There is no gravity and no floor.
 A walking miner was weighed and set aside. A core is ragged wherever a column
 met granite, a walker needs a floor and headroom, and a shaft straight down is
 a fall. The solver would have to plan routes as well as drills, and #202's
-fairness proof would be redone.
+fairness proof would be redone. It was taken up again for #211 to #213,
+which answer each of these: see "The miner".
 
 **Reach equals sight**, which is why a flying head changes no rule. A cube can
 be drilled when it is in sight: on the surface or beside a cube dug out
@@ -583,7 +586,8 @@ Checked by:
 3. **#208 The descend view.** V and a button switch views, the head is placed
    on entering, the crosshair drills through `dig`, and a round's end returns
    to survey.
-4. **#209 Controls, How to play and the touch suite.** Twin-stick touch,
+4. **#209 Controls, How to play and the touch suite**, closed for #211 to
+   #213, the miner. Twin-stick touch,
    pointer lock and keys; How to play; the hint, with V in `hints.mjs`'s
    vocabulary; a touch suite that plays from inside a tunnel; and CLAUDE.md.
 
@@ -597,3 +601,76 @@ Checked by:
   second, and every touch move is settled before it is read (#182).
 - **Every light takes `lambertIntensity`.** `shared/stage3d_test.ts` scans
   for one that does not.
+
+## The miner (#211 to #213)
+
+The descend view's player becomes a miner who walks, jumps and climbs, in
+place of the flying drill head. The survey stays as it is, and the two are
+still views of one round. #209, the head's controls, is closed: #213 is its
+work for the miner.
+
+**The rules do not change.** The miner drills whatever is under the
+crosshair, with no reach limit, as the head does. A limit was weighed and
+set aside for the same reason as before: the survey drills anything in
+sight, so a limit on the miner alone would only make it the weaker way to
+play. Walking, jumping and climbing are how the miner gets somewhere to see.
+The solver, the generator, the score, the save and the colours stay as they
+are.
+
+The miner answers each reason a walker was set aside for the head:
+
+- **A core is ragged where a column met granite,** so a tunnel can narrow
+  to a gap one cube high. The miner ducks to crawl through one.
+- **A walker needs a floor, and a shaft is a fall.** There is no health, so
+  a fall does no harm, and pushing into rock climbs it, out of any shaft.
+- **The solver would have to plan routes.** It does not: a check plans a
+  route to every face it drills and walks it, as #207's flew one.
+
+### The body (`walk.ts`, #211)
+
+- **A box 0.6 cubes wide and 1.7 tall**, eye at 1.5, and a box 0.9 tall
+  while ducking. A drill's 3×3 hole is a tunnel to walk along.
+- **Gravity, and a jump that clears one cube.**
+- **Climbing:** pushing into rock climbs it, and at the top the miner pulls
+  up over the edge. Letting go drops it.
+- **A fixed step** run from a frame's time by an accumulator, so a jump
+  reaches the same height at every frame rate, and a box against the cubes
+  resolved an axis at a time. A step moves less than half a cube.
+- **Solids:** the rock, a found cache, the ground, the stilts and the shell.
+
+### Where it stands (#212)
+
+The block stands 2.5 cubes over a pad of ground on four corner stilts, inside
+the shell's walls, four cubes out. The solver drilled the block's sides from
+outside in 85% of 1,630 drills over 200 rounds, and upward in 12%. So the
+miner must reach the sides, which climbing gives, and stand under the bottom
+face, which the stilts give.
+
+Going in lands the miner on the nearest place it can stand or cling, in front
+of the face under the middle of the screen or the sight, looking at it, as
+`entryPose` placed the head. In the survey the miner is drawn where it stood.
+
+### Controls (#213)
+
+| | Survey (as now) | Descend: the miner |
+|---|---|---|
+| Touch | drag turns, pinch zooms, tap drills | left thumb walks (a stick where it lands), right thumb looks, a Jump button, and a tap or a Drill button drills at the crosshair |
+| Mouse | drag turns, wheel zooms, click drills | a click locks the pointer; the mouse looks and a click drills; Esc lets go |
+| Keys | arrows turn, WASD aims, Space drills | arrows look, WASD walks, Space jumps, F or Enter drills |
+
+Space jumps in descend now, where #208 made it drill. Climbing and ducking
+take no control.
+
+### Checks
+
+- **Reach is walked, not searched.** Over the solver's first 60 rounds,
+  every face it drills is put under the crosshair from a place the miner got
+  to. A route is planned over cells and proven by driving `walk.ts` along
+  it. The sealed pocket stays out of reach.
+- **A jump agrees from 12 to 240 frames a second**, and no cube is passed by
+  a fall, a jump or a stall. Climbing out of a shaft and crawling through a
+  gap each have a control that cannot.
+- **The touch suite plays as the miner (#152):** it walks into a tunnel,
+  jumps a ledge, climbs out of a shaft and drills. It also plays a round to
+  the end card by touch and by keyboard. The end card's check counts the
+  ground and stilts as the block.
