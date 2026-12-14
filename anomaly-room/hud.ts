@@ -52,10 +52,11 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
   // — so the gesture that turns mouse look on cannot be a gesture that also
   // plays the game. The button is hidden where there is no fine pointer,
   // because a phone has nothing to lock.
+  const isFine = window.matchMedia('(pointer: fine)').matches
   const leftControls = el('div', 'ar-left-controls')
-  const lookBtn = el('button', 'ar-btn ar-look', 'Mouse look')
+  const lookBtn = el('button', 'ar-btn ar-look', 'Mouse view')
   lookBtn.type = 'button'
-  lookBtn.hidden = !window.matchMedia('(pointer: fine)').matches
+  lookBtn.hidden = !isFine
   lookBtn.onclick = () => hooks.mouseLook()
 
   // Switches between first-person (eye) and third-person (over-the-shoulder) views.
@@ -162,10 +163,16 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
   stick.addEventListener('pointerup', endStick)
   stick.addEventListener('pointercancel', endStick)
 
-  // A faint centre mark, not a targeting reticle. Flagging goes through the
-  // tap point, so this is only there to give the eye something to steady on
-  // while turning — and for the keyboard path, where the centre *is* the aim.
-  overlay.append(el('div', 'ar-centre'))
+  // Centre aiming dot: faint steadying mark on touch, crisper FPS crosshair
+  // while desktop pointer-lock mouse view is active.
+  const centre = el('div', 'ar-centre')
+  overlay.append(centre)
+
+  // Unobtrusive desktop cue while unlocked so the player knows a single click
+  // enters free mouse view rather than grab-and-drag.
+  const lockPrompt = el('p', 'ar-lock-prompt', 'Click room for mouse view')
+  lockPrompt.hidden = true
+  overlay.append(lockPrompt)
 
   const hint = el('p', 'ar-hint')
   overlay.append(hint)
@@ -189,9 +196,11 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
     roundLabel.textContent = `Round ${Math.min(game.round() + 1, ROUNDS)}/${ROUNDS}`
     const left = MISSES - game.misses()
     lives.textContent = left === 1 ? '1 guess left' : `${left} guesses left`
+    const locked = hooks.locked()
     sound.textContent = audio.muted() ? '♪ off' : '♪ on'
     sound.setAttribute('aria-pressed', String(audio.muted()))
-    lookBtn.textContent = hooks.locked() ? 'Esc to release' : 'Mouse look'
+    lookBtn.textContent = locked ? 'Esc to release' : 'Mouse view'
+    centre.classList.toggle('is-locked', locked)
     const isThird = game.view() === 'third'
     viewBtn.textContent = isThird ? 'View: 3rd' : 'View: 1st'
     viewBtn.setAttribute('aria-pressed', String(isThird))
@@ -200,7 +209,7 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
     // anything has would be a lie the player could act on.
     hint.hidden = phase !== 'looking' || !game.armed()
     hint.textContent =
-      'Something is different. Walk with WASD, look with the arrow keys, press V to switch view, and tap or press Space to flag it.'
+      'Something is different. Walk with WASD, look with the mouse or arrow keys, press V to switch view, and click, tap or press Space to flag it.'
 
     // Recorded before the panel is written, so an end screen can say how this
     // run compares with the best — including when this run is the best.
@@ -221,9 +230,19 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
     stick.hidden = !hasTouch || !choosing
     stick.classList.toggle('ar-stick-study', phase === 'study')
     if (!choosing && stickId !== null) resetStick()
+    lockPrompt.hidden = !isFine || !choosing || locked
+    lockPrompt.classList.toggle('is-study', phase === 'study')
+    game.stage.renderer.domElement.classList.toggle('ar-mouse-ready', isFine && choosing && !locked)
     const label = choosing ? game.pointedLabel() : null
     target.hidden = !label
     target.textContent = label ?? ''
+
+    // Re-engaging Mouse View automatically when clicking Ready / Next round /
+    // Keep looking with a mouse keeps the player seamlessly in FPS view across
+    // rounds, while keyboard Enter/Space presses (detail === 0) stay unlocked.
+    const lockIfMouseClick = (e: MouseEvent) => {
+      if (isFine && e.detail > 0) hooks.mouseLook()
+    }
 
     panel.hidden = phase === 'looking'
     panel.classList.toggle('ar-panel-study', phase === 'study')
@@ -240,7 +259,10 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
         `Find all ${ROUNDS} changes — ${MISSES} wrong guesses end the run.${best > 0 ? ` Your best: ${best} of ${ROUNDS}.` : ''}`,
       ].join('\n')
       panelBtn.textContent = 'Ready'
-      panelBtn.onclick = () => game.ready()
+      panelBtn.onclick = (e) => {
+        game.ready()
+        lockIfMouseClick(e)
+      }
     } else if (phase === 'right' || phase === 'won') {
       panelTitle.textContent = phase === 'won' ? 'Room cleared' : 'Found it'
       const what = anomaly ? `${sentence(anomaly.label)} ${KIND_TEXT[anomaly.kind] ?? 'had changed'}.` : ''
@@ -252,12 +274,21 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
           ? [what, `All ${ROUNDS} found.${record ? ` Rooms cleared: ${record.cleared}.` : ''}`].join('\n')
           : [what, 'It stays that way — the next change will be somewhere else.'].join('\n')
       panelBtn.textContent = phase === 'won' ? 'Again' : 'Next round'
-      panelBtn.onclick = phase === 'won' ? () => game.restart() : () => game.next()
+      panelBtn.onclick =
+        phase === 'won'
+          ? () => game.restart()
+          : (e) => {
+              game.next()
+              lockIfMouseClick(e)
+            }
     } else if (phase === 'wrong') {
       panelTitle.textContent = 'Not that one'
       panelBody.textContent = left === 1 ? 'One guess left.' : `${left} guesses left.`
       panelBtn.textContent = 'Keep looking'
-      panelBtn.onclick = () => game.next()
+      panelBtn.onclick = (e) => {
+        game.next()
+        lockIfMouseClick(e)
+      }
     } else if (phase === 'over') {
       panelTitle.textContent = 'Out of guesses'
       const found = game.round()

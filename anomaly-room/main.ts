@@ -1,19 +1,14 @@
 // The Anomaly Room's controls (#114, #118).
 //
-// Looking around is the entire verb, so it gets the whole canvas and both
-// input models properly rather than one properly and one as an afterthought.
-// #114's original design had four-way d-pad look and argued it was "arguably
-// better — deliberate, GameBoy-ish head turns"; that reasoning went with the
-// shell, and what is left is a game about turning your head.
+// Looking around and walking the room share the whole canvas across both
+// input models:
 //
-//   Touch    drag to look, one-to-one with the finger. Tap to flag whatever is
-//            under the tap — not under a reticle, because the reticle only
-//            existed to work around the d-pad.
-//   Desktop  drag works too, and the HUD's "Mouse look" button turns on
-//            pointer lock, where the mouse is the head and a click flags what
-//            is straight ahead. Escape releases it. Behind a button rather
-//            than behind a double click on the canvas, because a double click
-//            on the canvas is also two flags — two guesses spent.
+//   Touch    bottom-left virtual stick walks, drag anywhere else to look
+//            one-to-one with the finger, tap to flag whatever is under the tap.
+//   Desktop  WASD walks, click the room (or Mouse view / Ready / Next round)
+//            to enter pointer-lock FPS mouse view where moving the mouse turns
+//            the camera directly and clicking flags what is in the centre.
+//            Esc releases the cursor. Arrow keys + Space also play end to end.
 //
 // A tap and a drag arrive through the same events, so the two are separated by
 // how far the pointer travelled — and by that alone. An earlier version also
@@ -103,7 +98,7 @@ game.onChange(() => {
 })
 
 /**
- * Radians of turn per CSS pixel of drag.
+ * Radians of turn per CSS pixel of touch drag.
  *
  * Chosen so a drag across the short side of a phone turns you about a hundred
  * and twenty degrees — far enough to sweep the room in two or three strokes,
@@ -111,10 +106,20 @@ game.onChange(() => {
  */
 const LOOK_PER_PIXEL = 0.0055
 
+/**
+ * Radians of turn per pixel of pointer-lock mouse movement on desktop.
+ * Smoother than phone drag (~350 px for a 90° turn) so aiming at small wall
+ * props feels steady.
+ */
+const MOUSE_LOOK_PER_PIXEL = 0.0026
+
+/** Drops occasional single-frame pointer-lock delta spikes on desktop browsers. */
+const MAX_MOUSE_DELTA = 180
+
 /** A press that stays within this many pixels is a tap, not a drag. */
 const TAP_SLOP = 10
 
-/** Tells the game where a pointer is, so it can outline what is under it. */
+/** Tells the game where a touch pointer is, so it can outline what is under it. */
 function pointAt(e: PointerEvent) {
   const rect = canvas.getBoundingClientRect()
   game.point((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height)
@@ -126,14 +131,33 @@ let lastY = 0
 let downX = 0
 let downY = 0
 let travelled = 0
+/** True only if pointer lock was already active when the current click began. */
+let lockedOnDown = false
+
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement === canvas) {
+    if (inRoom()) game.point(0.5, 0.5)
+  } else {
+    lockedOnDown = false
+    game.point(null, null)
+  }
+})
 
 canvas.addEventListener('pointerdown', (e) => {
-  // Locked, a press is the click handler's below, and only a click. The
-  // pointer's position stays where the lock began, so taking the press as a
-  // tap or a drag flagged that spot as well as the centre, and spent a guess
-  // on whatever the cursor had been over.
+  // Already in Mouse View: a press belongs to the click handler below so it
+  // flags the centre crosshair rather than the frozen pre-lock cursor spot.
   if (document.pointerLockElement === canvas) {
+    lockedOnDown = true
     audio.wake()
+    return
+  }
+  lockedOnDown = false
+  // On desktop mouse, clicking the room enters FPS mouse view directly instead
+  // of grab-and-drag — and never spends a guess on the lock-engaging click.
+  if (e.pointerType === 'mouse') {
+    audio.wake()
+    if (inRoom()) requestLook()
+    e.preventDefault()
     return
   }
   if (dragId !== null) return
@@ -156,18 +180,17 @@ canvas.addEventListener('pointerdown', (e) => {
 
 canvas.addEventListener('pointermove', (e) => {
   // Under pointer lock there is no pointer to capture and no button held, so
-  // movement steers directly.
+  // mouse movement turns the camera directly.
   if (document.pointerLockElement === canvas) {
-    game.turn(e.movementX * LOOK_PER_PIXEL, e.movementY * LOOK_PER_PIXEL)
+    if (!inRoom()) return
+    if (Math.abs(e.movementX) > MAX_MOUSE_DELTA || Math.abs(e.movementY) > MAX_MOUSE_DELTA) return
+    game.turn(e.movementX * MOUSE_LOOK_PER_PIXEL, e.movementY * MOUSE_LOOK_PER_PIXEL)
     // Locked, the aim is the centre of the screen.
     game.point(0.5, 0.5)
     return
   }
-  if (e.pointerId !== dragId) {
-    // A mouse moving with no button held: outline what it is over.
-    if (dragId === null && e.pointerType === 'mouse') pointAt(e)
-    return
-  }
+  // Touch / pen drag-to-look (mouse uses pointer-lock mouse view above).
+  if (e.pointerType === 'mouse' || e.pointerId !== dragId) return
   const dx = e.clientX - lastX
   const dy = e.clientY - lastY
   lastX = e.clientX
@@ -175,10 +198,9 @@ canvas.addEventListener('pointermove', (e) => {
   travelled += Math.hypot(dx, dy)
   // Once it is a drag it is not a choice, and the outline goes.
   if (travelled > TAP_SLOP * 2) game.point(null, null)
-  // Negated, because a drag moves the *room*: pull left and what was off the
-  // right edge comes into view, which means the head turned right. Mouse look
-  // above is the opposite convention and deliberately so — under pointer lock
-  // the mouse is the head, not a hand on the world.
+  // Negated, because a touch drag moves the *room*: pull left and what was off
+  // the right edge comes into view, which means the head turned right. Mouse
+  // view above is the opposite convention — the mouse is the head.
   game.turn(-dx * LOOK_PER_PIXEL, -dy * LOOK_PER_PIXEL)
   e.preventDefault()
 })
@@ -186,9 +208,7 @@ canvas.addEventListener('pointermove', (e) => {
 const endDrag = (e: PointerEvent) => {
   if (e.pointerId !== dragId) return
   dragId = null
-  // A finger that has lifted is pointing at nothing; a mouse is still there.
-  if (e.pointerType === 'mouse') pointAt(e)
-  else game.point(null, null)
+  game.point(null, null)
   const moved = Math.hypot(e.clientX - downX, e.clientY - downY)
   // Both the straight-line distance and the path length: a drag that curls
   // back to where it started has moved a long way and is not a tap.
@@ -199,7 +219,7 @@ const endDrag = (e: PointerEvent) => {
 }
 canvas.addEventListener('pointerup', endDrag)
 canvas.addEventListener('pointerleave', () => {
-  if (dragId === null) game.point(null, null)
+  if (dragId === null && document.pointerLockElement !== canvas) game.point(null, null)
 })
 canvas.addEventListener('pointercancel', endDrag)
 
@@ -207,6 +227,10 @@ canvas.addEventListener('pointercancel', endDrag)
 
 canvas.addEventListener('click', (e) => {
   if (document.pointerLockElement !== canvas) return
+  // Ignore the click that just engaged pointer lock so clicking the room to
+  // start mouse view never accidentally spends a guess.
+  if (!lockedOnDown) return
+  lockedOnDown = false
   // Locked, the pointer has no position, so a click is always the centre.
   const result = game.flag(0.5, 0.5)
   if (result) audio.sting(result.correct)

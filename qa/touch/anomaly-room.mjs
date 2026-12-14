@@ -657,6 +657,41 @@ async function desktop(log) {
   await key('Enter')
   check('Enter closes the miss panel and the search goes on', (await state(page)).phase === 'looking')
 
+  // Clicking the room on desktop enters FPS mouse view directly instead of
+  // grab-and-drag, without spending a guess even when aimed at an object.
+  await aimCentre(false)
+  const beforeCanvasLock = await state(page)
+  const promptShownBefore = await page.evaluate(() => document.querySelector('.ar-lock-prompt')?.hidden === false)
+  await page.mouse.click(640, 400)
+  await page.waitForTimeout(200)
+  const afterCanvasLock = await state(page)
+  const canvasLockEl = await page.evaluate(() => ({
+    locked: document.pointerLockElement?.tagName ?? null,
+    promptHidden: document.querySelector('.ar-lock-prompt')?.hidden === true,
+  }))
+  check(
+    'clicking the room on desktop enters mouse view directly without spending a guess',
+    promptShownBefore &&
+      canvasLockEl.locked === 'CANVAS' &&
+      canvasLockEl.promptHidden &&
+      afterCanvasLock.phase === 'looking' &&
+      afterCanvasLock.misses === beforeCanvasLock.misses,
+    `locked ${canvasLockEl.locked}, misses ${beforeCanvasLock.misses} -> ${afterCanvasLock.misses}`,
+  )
+  // Moving the mouse with no button held turns the camera directly.
+  const beforeMouseMove = await state(page)
+  await page.mouse.move(720, 430, { steps: 4 })
+  await page.waitForTimeout(150)
+  const afterMouseMove = await state(page)
+  check(
+    'moving the mouse in mouse view turns the camera directly without dragging',
+    afterMouseMove.look.yaw < beforeMouseMove.look.yaw - 0.08 &&
+      afterMouseMove.look.pitch < beforeMouseMove.look.pitch - 0.02,
+    `yaw ${beforeMouseMove.look.yaw.toFixed(2)} -> ${afterMouseMove.look.yaw.toFixed(2)}, pitch ${beforeMouseMove.look.pitch.toFixed(2)} -> ${afterMouseMove.look.pitch.toFixed(2)}`,
+  )
+  await page.evaluate(() => document.exitPointerLock?.())
+  await page.waitForTimeout(150)
+
   // The right one, with Mouse look on: the lock lets go at the panel.
   await page.click('.ar-look')
   await page.waitForTimeout(200)
@@ -703,7 +738,7 @@ async function desktop(log) {
   })
   if (decoy) {
     const at = await canvasPoint(page, decoy.nx, decoy.ny, '#stage canvas')
-    // Unlocked, a mouse moving with no button held only outlines.
+    // Unlocked, a mouse moving with no button held does not drag or flag.
     await page.mouse.move(at.x, at.y)
     await page.focus('.ar-look')
     await page.keyboard.press('Enter')
@@ -725,10 +760,13 @@ async function desktop(log) {
   } else {
     check('another object is in view beside the change, to leave the cursor on', false, `${lockAim} ahead`)
   }
-  // A keyboard press keeps the button focused, for Tab users, and a focused
-  // button takes Space for itself (#185).
-  await page.evaluate(() => document.activeElement?.blur?.())
-  await key('Space')
+  // Clicking Next round with a mouse re-enters mouse view automatically.
+  await page.click('.ar-panel .ar-btn-primary')
+  await page.waitForTimeout(200)
+  const relocked = await page.evaluate(() => document.pointerLockElement?.tagName ?? null)
+  check('clicking Next round with a mouse re-enters mouse view automatically', relocked === 'CANVAS', `locked ${relocked}`)
+  await page.evaluate(() => document.exitPointerLock?.())
+  await page.waitForTimeout(150)
   if (!(await armedFor('and the round after it arms'))) {
     await browser.close()
     return

@@ -106,7 +106,7 @@
   pointer-events: none;
 }
 
-/* A steadying mark, not a reticle — flagging goes through the tap point. */
+/* Centre aim mark — subtle dot normally, crisp FPS reticle under mouse view. */
 .ar-centre {
   position: absolute;
   top: 50%;
@@ -116,6 +116,37 @@
   margin: -2.5px 0 0 -2.5px;
   border-radius: 50%;
   background: rgba(231, 238, 245, 0.34);
+}
+.ar-centre.is-locked {
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  background: rgba(231, 238, 245, 0.88);
+  box-shadow: 0 0 0 2px rgba(6, 9, 12, 0.55);
+}
+
+.ar-mouse-ready {
+  cursor: crosshair;
+}
+
+.ar-lock-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(6, 9, 12, 0.62);
+  border: 1px solid rgba(210, 224, 236, 0.2);
+  color: #cfe0ee;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ar-lock-prompt.is-study {
+  bottom: auto;
+  top: 96px;
 }
 
 .ar-hint {
