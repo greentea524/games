@@ -37,6 +37,7 @@ const game = createGame(parent)
 exposeForQA(game)
 preventZoomGestures()
 const audio = createRoomAudio()
+game.onStep((foot) => audio.step(foot))
 
 const canvas = game.stage.renderer.domElement
 
@@ -56,9 +57,26 @@ function requestLook(): void {
   }
 }
 
+let stickForward = 0
+let stickStrafe = 0
+let lastMoveF = 0
+let lastMoveS = 0
+
+function syncMove(forward: number, strafe: number) {
+  if (forward === lastMoveF && strafe === lastMoveS) return
+  lastMoveF = forward
+  lastMoveS = strafe
+  game.setMove(forward, strafe)
+}
+
 createHud(game, audio, {
   mouseLook: requestLook,
   locked: () => document.pointerLockElement === canvas,
+  stickMove(forward, strafe) {
+    stickForward = forward
+    stickStrafe = strafe
+    if (forward !== 0 || strafe !== 0) audio.wake()
+  },
 })
 
 /** While the room is on screen to look round: studying it, or searching it. */
@@ -70,11 +88,16 @@ const inRoom = () => game.phase() === 'study' || game.phase() === 'looking'
 // could not be pressed without Esc first. Mouse look is asked for again from
 // its button, as it was at the start.
 game.onChange(() => {
-  if (!inRoom() && document.pointerLockElement === canvas) {
-    try {
-      document.exitPointerLock?.()
-    } catch {
-      // Nothing to release.
+  if (!inRoom()) {
+    stickForward = 0
+    stickStrafe = 0
+    syncMove(0, 0)
+    if (document.pointerLockElement === canvas) {
+      try {
+        document.exitPointerLock?.()
+      } catch {
+        // Nothing to release.
+      }
     }
   }
 })
@@ -192,24 +215,17 @@ canvas.addEventListener('click', (e) => {
 
 // ------------------------------------------------------------- keyboard
 //
-// The equivalent path: arrows turn the head, space flags what is ahead. It is
-// also the only way to play without a pointer at all.
+// WASD walks around the room, the arrow keys turn the head, V switches between
+// first-person and third-person views, and Space flags what is ahead.
 
 const KEY_STEP = 0.06
 const held = new Set<string>()
 
-const LOOK_KEYS = new Set([
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'ArrowDown',
-  'KeyA',
-  'KeyD',
-  'KeyW',
-  'KeyS',
-])
+const LOOK_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'])
+const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD'])
 
 window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
   if (e.code === 'Space' || e.code === 'Enter') {
     // A focused button takes Space and Enter as a press of its own. Acting
     // here too would do it twice, and two `next()`s skip a round.
@@ -235,28 +251,58 @@ window.addEventListener('keydown', (e) => {
     }
     return
   }
-  if (LOOK_KEYS.has(e.code)) {
+  if (e.code === 'KeyV') {
+    const target = e.target as HTMLElement | null
+    if (target?.closest?.('button, a, input, select, textarea')) return
+    e.preventDefault()
+    if (!e.repeat && inRoom()) {
+      audio.wake()
+      game.toggleView()
+    }
+    return
+  }
+  if (LOOK_KEYS.has(e.code) || MOVE_KEYS.has(e.code)) {
     held.add(e.code)
     audio.wake()
     e.preventDefault()
   }
 })
 window.addEventListener('keyup', (e) => held.delete(e.code))
-window.addEventListener('blur', () => held.clear())
+window.addEventListener('blur', () => {
+  held.clear()
+  stickForward = 0
+  stickStrafe = 0
+  syncMove(0, 0)
+})
 
 function pollKeys() {
   let yaw = 0
   let pitch = 0
-  if (held.has('ArrowLeft') || held.has('KeyA')) yaw -= KEY_STEP
-  if (held.has('ArrowRight') || held.has('KeyD')) yaw += KEY_STEP
-  if (held.has('ArrowUp') || held.has('KeyW')) pitch -= KEY_STEP
-  if (held.has('ArrowDown') || held.has('KeyS')) pitch += KEY_STEP
+  if (held.has('ArrowLeft')) yaw -= KEY_STEP
+  if (held.has('ArrowRight')) yaw += KEY_STEP
+  if (held.has('ArrowUp')) pitch -= KEY_STEP
+  if (held.has('ArrowDown')) pitch += KEY_STEP
+
+  let keyForward = 0
+  let keyStrafe = 0
+  if (held.has('KeyW')) keyForward += 1
+  if (held.has('KeyS')) keyForward -= 1
+  if (held.has('KeyD')) keyStrafe += 1
+  if (held.has('KeyA')) keyStrafe -= 1
+
+  const active = inRoom()
+  const forward = active ? Math.max(-1, Math.min(1, keyForward + stickForward)) : 0
+  const strafe = active ? Math.max(-1, Math.min(1, keyStrafe + stickStrafe)) : 0
+  syncMove(forward, strafe)
+
   // Held rather than stepped per keypress, so turning is a smooth sweep and
   // not a stutter at the operating system's key-repeat rate. Not behind a
   // panel (#185): the room spun under a round's result while a key was held.
-  if ((yaw || pitch) && inRoom()) {
+  if ((yaw || pitch) && active) {
     game.turn(yaw, pitch)
     // With the keys, Space flags the centre — so that is what is outlined.
+    game.point(0.5, 0.5)
+  } else if ((forward !== 0 || strafe !== 0) && active && document.pointerLockElement === canvas) {
     game.point(0.5, 0.5)
   }
   requestAnimationFrame(pollKeys)

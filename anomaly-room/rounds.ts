@@ -26,6 +26,7 @@ import {
   type Mutation,
   type Pose,
 } from './room'
+import { ANOMALY_AVOID_MARGIN, poseOverlapsCircle } from './player'
 
 /**
  * Rounds in a run, and wrong flags allowed across the whole run.
@@ -174,6 +175,12 @@ export interface PickOptions {
    */
   seen?: ReadonlySet<string>
   /**
+   * Player footprint to keep clear of, when given: a mutation whose resulting
+   * solid pose (or twin) overlaps the player is skipped so nothing ever spawns
+   * or slides onto the spot they are standing on.
+   */
+  avoid?: { x: number; z: number; radius: number }
+  /**
    * Off, the picker ignores the frustum entirely. Nothing in the game passes
    * this — it exists so `anomaly_test.ts` can degrade the rule and watch the
    * check that guards it go red.
@@ -199,7 +206,7 @@ export function pickRound(
   rng: Rng,
   options: PickOptions = {},
 ): Round | null {
-  const { used = new Set<string>(), poses, seen, frustumFilter = true, shadowFilter = true } = options
+  const { used = new Set<string>(), poses, seen, avoid, frustumFilter = true, shadowFilter = true } = options
   const frustum = frustumOf(camera)
 
   const eligible: Round[] = []
@@ -211,6 +218,12 @@ export function pickRound(
       const after = applyMutation(candidate, mutation)
       const round = { candidate, mutation, pose: after }
       if (frustumFilter && onScreen(frustum, before, after, shadowFilter)) continue
+      if (
+        avoid &&
+        poseOverlapsCircle(candidate.id, after, avoid.x, avoid.z, avoid.radius + ANOMALY_AVOID_MARGIN)
+      ) {
+        continue
+      }
       ;(used.has(candidate.id) ? fallback : eligible).push(round)
     }
   }

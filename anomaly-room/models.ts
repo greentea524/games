@@ -430,3 +430,107 @@ function shown(object: THREE.Object3D | null): boolean {
   for (let o = object; o; o = o.parent) if (!o.visible) return false
   return true
 }
+
+/** Articulated 3D character rig drawn in third-person view. */
+export interface PlayerRig {
+  root: THREE.Group
+  head: THREE.Group
+  leftArm: THREE.Group
+  rightArm: THREE.Group
+  leftLeg: THREE.Group
+  rightLeg: THREE.Group
+}
+
+/**
+ * Builds the player's stylized 3D character model, standing on y = 0 facing -z.
+ *
+ * Total height is 1.72 m and horizontal footprint fits strictly inside
+ * `PLAYER_RADIUS` (0.32 m). Every mesh has raycasting disabled so hovering or
+ * tapping in third-person view passes straight through the player to the room.
+ */
+export function buildPlayerModel(): PlayerRig {
+  const root = new THREE.Group()
+  root.name = 'player'
+
+  const coat = 0x454e57
+  const coatDark = 0x323940
+  const trousers = 0x2d3238
+  const boots = 0x23201e
+  const scarf = 0x867258
+  const skin = 0xc4aa90
+  const hair = 0x2b2623
+
+  const makeMesh = (
+    geometry: THREE.BufferGeometry,
+    color: number,
+    at: [number, number, number] = [0, 0, 0],
+  ): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color }))
+    mesh.position.set(at[0], at[1], at[2])
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    mesh.name = 'player'
+    mesh.raycast = () => {}
+    return mesh
+  }
+
+  // Torso & belted coat (y = 0.78 .. 1.38).
+  root.add(makeMesh(boxGeo(0.36, 0.56, 0.2), coat, [0, 1.08, 0]))
+  root.add(makeMesh(boxGeo(0.38, 0.08, 0.22), coatDark, [0, 0.84, 0]))
+  root.add(makeMesh(boxGeo(0.24, 0.09, 0.22), scarf, [0, 1.38, 0]))
+
+  // Head pivot at the neck so the character looks up and down with pitch.
+  const head = new THREE.Group()
+  head.name = 'player'
+  head.position.set(0, 1.42, 0)
+  head.add(makeMesh(new THREE.CylinderGeometry(0.055, 0.06, 0.08, 12), skin, [0, 0.03, 0]))
+  head.add(makeMesh(boxGeo(0.2, 0.22, 0.21), skin, [0, 0.16, 0]))
+  // Hair cap plus subtle brow/visor facing -z so facing reads clearly.
+  head.add(makeMesh(boxGeo(0.215, 0.085, 0.225), hair, [0, 0.255, 0.005]))
+  head.add(makeMesh(boxGeo(0.215, 0.13, 0.06), hair, [0, 0.18, 0.09]))
+  head.add(makeMesh(boxGeo(0.16, 0.03, 0.045), coatDark, [0, 0.225, -0.115]))
+  root.add(head)
+
+  const makeArm = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group()
+    pivot.name = 'player'
+    pivot.position.set(side * 0.225, 1.32, 0)
+    pivot.add(makeMesh(boxGeo(0.09, 0.44, 0.1), coat, [0, -0.22, 0]))
+    pivot.add(makeMesh(boxGeo(0.085, 0.06, 0.095), coatDark, [0, -0.45, 0]))
+    pivot.add(makeMesh(boxGeo(0.075, 0.09, 0.08), skin, [0, -0.52, 0]))
+    root.add(pivot)
+    return pivot
+  }
+  const leftArm = makeArm(-1)
+  const rightArm = makeArm(1)
+
+  const makeLeg = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group()
+    pivot.name = 'player'
+    pivot.position.set(side * 0.095, 0.78, 0)
+    pivot.add(makeMesh(boxGeo(0.12, 0.66, 0.13), trousers, [0, -0.33, 0]))
+    // Boot extends slightly forward toward -z.
+    pivot.add(makeMesh(boxGeo(0.125, 0.12, 0.19), boots, [0, -0.72, -0.025]))
+    root.add(pivot)
+    return pivot
+  }
+  const leftLeg = makeLeg(-1)
+  const rightLeg = makeLeg(1)
+
+  return { root, head, leftArm, rightArm, leftLeg, rightLeg }
+}
+
+/** Poses the player's limbs and head from current stride phase, gait, and pitch. */
+export function animatePlayerRig(
+  rig: PlayerRig,
+  stride: number,
+  gait: number,
+  pitch: number,
+): void {
+  const swing = Math.sin(stride) * gait
+  rig.leftLeg.rotation.x = swing * 0.45
+  rig.rightLeg.rotation.x = -swing * 0.45
+  rig.leftArm.rotation.x = -swing * 0.35
+  rig.rightArm.rotation.x = swing * 0.35
+  rig.head.rotation.x = Math.max(-0.45, Math.min(0.45, pitch * 0.55))
+}

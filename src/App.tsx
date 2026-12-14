@@ -145,7 +145,7 @@ const GAME_SECTIONS: GameSection[] = [
         image: thumbAnomalyRoom,
         href: `${import.meta.env.BASE_URL}anomaly-room/`,
         description:
-          "You are alone in a room. Each round something changes behind your back \u2014 a thing moves, grows, doubles or disappears. Look around, find it, tap it.",
+          "You are alone in a room. Walk around in 1st- or 3rd-person view as something changes behind your back \u2014 a thing moves, grows, doubles or disappears. Find it and flag it.",
       },
       {
         title: "Tilt Maze",

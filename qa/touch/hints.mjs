@@ -47,6 +47,7 @@ const { check, finish } = checker()
 const KEYS = [
   { phrase: /\barrow keys\b/i, name: 'the arrow keys', codes: ['ArrowLeft', 'ArrowRight'] },
   { phrase: /\bWASD\b/, name: 'WASD', codes: ['KeyW', 'KeyA', 'KeyS', 'KeyD'] },
+  { phrase: /\bV to switch view\b/i, name: 'V', codes: ['KeyV'] },
   { phrase: /\bSpace(bar)?\b/, name: 'Space', codes: ['Space'] },
   { phrase: /\bEnter\b/, name: 'Enter', codes: ['Enter'] },
   // Minigolf's and Deep Signal's How to play. Last, because it opens a panel

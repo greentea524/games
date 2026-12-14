@@ -30,6 +30,8 @@ export interface HudHooks {
   /** Asks the page for pointer lock. Desktop only in practice. */
   mouseLook(): void
   locked(): boolean
+  /** Reports touch movement stick deflection, each axis in −1..1. */
+  stickMove(forward: number, strafe: number): void
 }
 
 export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks): void {
@@ -50,11 +52,23 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
   // — so the gesture that turns mouse look on cannot be a gesture that also
   // plays the game. The button is hidden where there is no fine pointer,
   // because a phone has nothing to lock.
+  const leftControls = el('div', 'ar-left-controls')
   const lookBtn = el('button', 'ar-btn ar-look', 'Mouse look')
   lookBtn.type = 'button'
   lookBtn.hidden = !window.matchMedia('(pointer: fine)').matches
   lookBtn.onclick = () => hooks.mouseLook()
-  overlay.append(lookBtn)
+
+  // Switches between first-person (eye) and third-person (over-the-shoulder) views.
+  const viewBtn = el('button', 'ar-btn ar-view', 'View: 1st')
+  viewBtn.type = 'button'
+  viewBtn.title = 'Switch camera view (V)'
+  viewBtn.onclick = () => {
+    audio.wake()
+    game.toggleView()
+  }
+
+  leftControls.append(lookBtn, viewBtn)
+  overlay.append(leftControls)
 
   // What can be chosen was never shown (#176). This outlines all of it for a
   // couple of seconds; pressing or hovering outlines one thing at a time.
@@ -74,6 +88,79 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
     refresh()
   }
   overlay.append(sound)
+
+  // Virtual thumbstick for walking on coarse-pointer (touch) devices, mirroring
+  // `lookBtn`'s `(pointer: fine)` gate so desktop laptops with touchscreens do
+  // not show a phone stick over WASD.
+  const hasTouch = window.matchMedia('(pointer: coarse)').matches
+  const stick = el('div', 'ar-stick')
+  stick.setAttribute('aria-label', 'Move')
+  const stickKnob = el('div', 'ar-stick-knob')
+  stick.append(stickKnob)
+  stick.hidden = !hasTouch
+  overlay.append(stick)
+
+  const STICK_RADIUS = 34
+  const STICK_DEAD = 5
+  let stickId: number | null = null
+  let stickOriginX = 0
+  let stickOriginY = 0
+
+  function resetStick() {
+    stickId = null
+    stickKnob.style.transform = 'translate(-50%, -50%)'
+    stick.classList.remove('is-active')
+    hooks.stickMove(0, 0)
+  }
+
+  function updateStick(clientX: number, clientY: number) {
+    const dx = clientX - stickOriginX
+    const dy = clientY - stickOriginY
+    const dist = Math.hypot(dx, dy)
+    const clamped = Math.min(dist, STICK_RADIUS)
+    const angle = Math.atan2(dy, dx)
+    const kx = clamped * Math.cos(angle)
+    const ky = clamped * Math.sin(angle)
+    stickKnob.style.transform = `translate(calc(-50% + ${kx.toFixed(1)}px), calc(-50% + ${ky.toFixed(1)}px))`
+    if (dist < STICK_DEAD) {
+      hooks.stickMove(0, 0)
+      return
+    }
+    const norm = Math.min(1, (dist - STICK_DEAD) / (STICK_RADIUS - STICK_DEAD))
+    // Up on screen (-y) walks forward (+forward), right (+x) strafes right (+strafe).
+    hooks.stickMove(-Math.sin(angle) * norm, Math.cos(angle) * norm)
+  }
+
+  stick.addEventListener('pointerdown', (e) => {
+    if (stickId !== null) return
+    stickId = e.pointerId
+    const rect = stick.getBoundingClientRect()
+    stickOriginX = rect.left + rect.width / 2
+    stickOriginY = rect.top + rect.height / 2
+    stick.classList.add('is-active')
+    audio.wake()
+    try {
+      stick.setPointerCapture(e.pointerId)
+    } catch {
+      // Safari can throw if the pointer ended in the same frame.
+    }
+    updateStick(e.clientX, e.clientY)
+    e.stopPropagation()
+    e.preventDefault()
+  })
+  stick.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== stickId) return
+    updateStick(e.clientX, e.clientY)
+    e.stopPropagation()
+    e.preventDefault()
+  })
+  const endStick = (e: PointerEvent) => {
+    if (e.pointerId !== stickId) return
+    resetStick()
+    e.stopPropagation()
+  }
+  stick.addEventListener('pointerup', endStick)
+  stick.addEventListener('pointercancel', endStick)
 
   // A faint centre mark, not a targeting reticle. Flagging goes through the
   // tap point, so this is only there to give the eye something to steady on
@@ -105,11 +192,15 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
     sound.textContent = audio.muted() ? '♪ off' : '♪ on'
     sound.setAttribute('aria-pressed', String(audio.muted()))
     lookBtn.textContent = hooks.locked() ? 'Esc to release' : 'Mouse look'
+    const isThird = game.view() === 'third'
+    viewBtn.textContent = isThird ? 'View: 3rd' : 'View: 1st'
+    viewBtn.setAttribute('aria-pressed', String(isThird))
 
     // Only while the room is unchanged. Saying "something has changed" before
     // anything has would be a lie the player could act on.
     hint.hidden = phase !== 'looking' || !game.armed()
-    hint.textContent = 'Something is different. Tap it — or look with the arrow keys and press Space when it is in the centre.'
+    hint.textContent =
+      'Something is different. Walk with WASD, look with the arrow keys, press V to switch view, and tap or press Space to flag it.'
 
     // Recorded before the panel is written, so an end screen can say how this
     // run compares with the best — including when this run is the best.
@@ -126,6 +217,10 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
 
     const choosing = phase === 'study' || phase === 'looking'
     showBtn.hidden = !choosing
+    viewBtn.hidden = !choosing
+    stick.hidden = !hasTouch || !choosing
+    stick.classList.toggle('ar-stick-study', phase === 'study')
+    if (!choosing && stickId !== null) resetStick()
     const label = choosing ? game.pointedLabel() : null
     target.hidden = !label
     target.textContent = label ?? ''
@@ -141,7 +236,7 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
       const best = loadAnomalySave().best
       panelTitle.textContent = 'Study the room'
       panelBody.textContent = [
-        'Look around and remember what is where. Once you are ready, something will change while you are looking the other way.',
+        'Walk and look around to remember what is where. Once you are ready, something will change while you are looking the other way.',
         `Find all ${ROUNDS} changes — ${MISSES} wrong guesses end the run.${best > 0 ? ` Your best: ${best} of ${ROUNDS}.` : ''}`,
       ].join('\n')
       panelBtn.textContent = 'Ready'

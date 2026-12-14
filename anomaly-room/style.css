@@ -31,13 +31,26 @@
   font-weight: 600;
   cursor: pointer;
 }
-.ar-sound, .ar-look {
+.ar-sound {
   position: absolute;
   top: 12px;
+  right: 12px;
   padding: 7px 14px;
   font-size: 0.82rem;
 }
-.ar-sound { right: 12px; }
+.ar-left-controls {
+  position: absolute;
+  left: 12px;
+  top: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.ar-look, .ar-view {
+  padding: 7px 14px;
+  font-size: 0.82rem;
+}
 .ar-show { position: absolute; right: 12px; top: 56px; padding: 7px 14px; font-size: 0.82rem; }
 /* The name of the thing under the finger, under the status pill. */
 .ar-target {
@@ -55,9 +68,43 @@
   white-space: nowrap;
   pointer-events: none;
 }
-.ar-look { left: 12px; top: 56px; }
 .ar-btn-primary { background: #6fb2d8; border-color: #6fb2d8; color: #05161f; }
 .ar-btn-primary:hover, .ar-btn-primary:focus-visible { background: #8ac8ea; }
+
+/* Bottom-left virtual thumbstick on touch screens, clear of the hint and study bar. */
+.ar-stick {
+  position: absolute;
+  left: 18px;
+  bottom: calc(96px + env(safe-area-inset-bottom));
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: rgba(6, 9, 12, 0.44);
+  border: 1px solid rgba(210, 224, 236, 0.24);
+  backdrop-filter: blur(4px);
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 2;
+}
+.ar-stick.ar-stick-study {
+  bottom: calc(232px + env(safe-area-inset-bottom));
+}
+.ar-stick.is-active {
+  border-color: rgba(111, 178, 216, 0.65);
+  background: rgba(6, 9, 12, 0.58);
+}
+.ar-stick-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(210, 224, 236, 0.38);
+  border: 1px solid rgba(231, 238, 245, 0.5);
+  pointer-events: none;
+}
 
 /* A steadying mark, not a reticle — flagging goes through the tap point. */
 .ar-centre {
@@ -118,5 +165,5 @@
 .ar-panel-body { margin: 0 0 6px; color: #9fb4c6; white-space: pre-line; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ar-status, .ar-panel { backdrop-filter: none; }
+  .ar-status, .ar-panel, .ar-stick { backdrop-filter: none; }
 }

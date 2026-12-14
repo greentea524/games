@@ -19,9 +19,10 @@
 // including an object hidden behind a larger one, which no rule about wall
 // normals would have found.
 import * as THREE from 'three'
-import { CANDIDATES, EYE, SHELL_SOLIDS, applyMutation, homePose, type Candidate, type Mutation, type Pose } from './room'
+import { CANDIDATES, EYE, ROOM_HALF, SHELL_SOLIDS, applyMutation, homePose, type Candidate, type Mutation, type Pose } from './room'
 import { MISSES, ROUNDS, boundsOf, frustumOf, onScreen, pickRound, seeded } from './rounds'
-import { applyPose, buildModel, buildOutline, resolveHit } from './models'
+import { applyPose, buildModel, buildOutline, buildPlayerModel, resolveHit } from './models'
+import { PLAYER_HEIGHT, PLAYER_RADIUS, cameraPoseFor, createPlayer, turnPlayer, type CameraView } from './player'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -541,6 +542,108 @@ function tap(root: THREE.Object3D, at: THREE.Vector3) {
   const plain = buildOutline(clock)
   plain.raycast = THREE.LineSegments.prototype.raycast
   check('where the same frame left in raycasting can, and is caught', aim(plain) > 0, `${aim(plain)} hit(s)`)
+}
+
+// --- walked positions, 3rd-person frustum, avoid footprint, player model -----
+
+{
+  // Nothing mutates on screen from walked positions in either 1st or 3rd person.
+  const rng = seeded(20261214)
+  const limit = ROOM_HALF - PLAYER_RADIUS - 0.5
+  let rounds = 0
+  let leaks = 0
+  for (const view of ['first', 'third'] as CameraView[]) {
+    for (let i = 0; i < 200; i++) {
+      const p = createPlayer()
+      p.x = (rng() * 2 - 1) * limit
+      p.z = (rng() * 2 - 1) * limit
+      turnPlayer(p, -rng() * Math.PI * 2, -(rng() - 0.5) * 2.0)
+      const camPose = cameraPoseFor(p, view)
+      const cam = new THREE.PerspectiveCamera(72, 16 / 9, 0.05, 60)
+      cam.position.set(camPose.position.x, camPose.position.y, camPose.position.z)
+      cam.rotation.order = 'YXZ'
+      cam.rotation.set(camPose.pitch, camPose.yaw, 0)
+      cam.updateMatrixWorld()
+      cam.updateProjectionMatrix()
+      const round = pickRound(cam, rng, { avoid: { x: p.x, z: p.z, radius: PLAYER_RADIUS } })
+      if (!round) continue
+      rounds++
+      if (onScreen(frustumOf(cam), homePose(round.candidate), round.pose)) leaks++
+    }
+  }
+  check(
+    'nothing mutates on screen from walked positions in either 1st or 3rd person',
+    rounds > 300 && leaks === 0,
+    `${leaks} leak(s) over ${rounds} rounds`,
+  )
+}
+
+{
+  // A round never spawns a twin or moves furniture onto where the player stands.
+  const bin = CANDIDATES.find((c) => c.id === 'bin')
+  const twinMut = bin?.mutations.find((m) => m.kind === 'twin')
+  if (!bin || !twinMut) throw new Error('bin twin mutation missing')
+  const twinPose = applyMutation(bin, twinMut)
+  if (!twinPose.twin) throw new Error('bin twin pose missing')
+  // Stand right where the bin's twin would appear, looking north (away from bin).
+  const spot = twinPose.twin
+  const cam = new THREE.PerspectiveCamera(72, 390 / 844, 0.05, 60)
+  cam.position.set(spot.x, EYE.y, spot.z)
+  cam.rotation.order = 'YXZ'
+  cam.rotation.set(0, 0, 0)
+  cam.updateMatrixWorld()
+  cam.updateProjectionMatrix()
+
+  const onlyBin = new Set([bin.id])
+  let landedSafe = 0
+  let landedControl = 0
+  for (let i = 0; i < 200; i++) {
+    const safe = pickRound(cam, seeded(i), {
+      seen: onlyBin,
+      avoid: { x: spot.x, z: spot.z, radius: PLAYER_RADIUS },
+    })
+    if (safe?.mutation.kind === 'twin') landedSafe++
+    const unsafe = pickRound(cam, seeded(i), { seen: onlyBin })
+    if (unsafe?.mutation.kind === 'twin') landedControl++
+  }
+  check(
+    'a round never places a mutated object or twin on top of the player',
+    landedSafe === 0,
+    `${landedSafe} of 200 overlapped`,
+  )
+  check(
+    'control: without the player-footprint guard it does',
+    landedControl > 20,
+    `${landedControl} of 200 placed the twin on the player`,
+  )
+}
+
+{
+  // Player model stays within its collider and is invisible to raycasts.
+  const rig = buildPlayerModel()
+  rig.root.updateMatrixWorld(true)
+  const box = new THREE.Box3().setFromObject(rig.root, true)
+  const maxR = Math.hypot(
+    Math.max(Math.abs(box.min.x), Math.abs(box.max.x)),
+    Math.max(Math.abs(box.min.z), Math.abs(box.max.z)),
+  )
+  check(
+    'the 3D player model fits inside its cylinder collider',
+    box.min.y >= -1e-6 && box.max.y <= PLAYER_HEIGHT + 1e-6 && maxR <= PLAYER_RADIUS + 1e-6,
+    `y [${box.min.y.toFixed(3)}, ${box.max.y.toFixed(3)}], corner radius ${maxR.toFixed(3)} <= ${PLAYER_RADIUS}`,
+  )
+
+  const ray = new THREE.Raycaster(new THREE.Vector3(0, 1.0, 2), new THREE.Vector3(0, 0, -1))
+  const hits = ray.intersectObject(rig.root, true).length
+  const plain = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.7, 0.3))
+  plain.position.set(0, 0.85, 0)
+  plain.updateMatrixWorld(true)
+  const controlHits = ray.intersectObject(plain, true).length
+  check(
+    'raycasts pass straight through the player model (so tapping never hits it)',
+    hits === 0 && controlHits > 0,
+    `${hits} hit(s) on player vs ${controlHits} on plain control`,
+  )
 }
 
 console.log(ok ? '\nALL ANOMALY ROOM CHECKS PASS' : '\nANOMALY ROOM CHECKS FAILED')
