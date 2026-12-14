@@ -1,4 +1,4 @@
-// Voxel Digger's fairness solver, and whether the detector matters (#202).
+// Deep Signal's fairness solver, and whether the detector matters (#202).
 //
 //   npx tsx voxel-digger/solve_test.ts
 //

@@ -132,12 +132,12 @@ const GAME_SECTIONS: GameSection[] = [
           "Three low-poly courses: parkland, Alpine ice and snow, and desert sand. Drag back from the ball to aim and set power, and keep the card under par.",
       },
       {
-        title: "Voxel Digger",
+        title: "Deep Signal",
         id: 'voxel-digger',
         image: thumbVoxelDigger,
         href: `${import.meta.env.BASE_URL}voxel-digger/`,
         description:
-          "Something is buried in the block. Chip cubes away, turn it over, and name what you found in as few digs as you can.",
+          "Three caches are buried in a block of rock, and you have twelve drill charges. Every drill reads how far the nearest one is: turn the block, line the readings up and dig the treasure out.",
       },
       {
         title: "Anomaly Room",

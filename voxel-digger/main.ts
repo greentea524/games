@@ -1,12 +1,15 @@
-// Voxel Digger's controls (#115, #118).
+// Deep Signal's controls (#115, #118, #205).
 //
 // #115 calls the cursor "the hard part" and spends a paragraph choosing
-// between two ways to move a 3D cursor with a d-pad. None of that survives the
-// change of shell: with a canvas and a pointer there is no cursor at all, and
-// a tap raycasts straight to a cube.
+// between two ways to move a 3D cursor with a d-pad. None of that survived the
+// change of shell: with a canvas and a pointer a tap raycasts straight to a
+// cube. The keyboard's sight (#205) is a cursor again, but over the screen
+// rather than the block, so it moves like a pointer and needs neither of
+// #115's schemes.
 //
-//   Touch    one finger drags to orbit, two fingers pinch to zoom, a tap digs.
-//   Desktop  drag to orbit, wheel to zoom, click to dig.
+//   Touch     one finger drags to orbit, two fingers pinch to zoom, a tap digs.
+//   Desktop   drag to orbit, wheel to zoom, click to dig.
+//   Keyboard  arrows orbit, + and - zoom, WASD moves a sight, Space drills.
 //
 // A tap and a drag arrive through the same events and are told apart by how
 // far the pointer moved — no time limit, for the reason written up in
@@ -14,6 +17,7 @@
 // longer than any threshold worth setting.
 import { createGame } from './game'
 import { createHud } from './hud'
+import { BLOCK, key } from './block'
 import { exposeForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/stage3d.css'
@@ -25,7 +29,7 @@ if (!parent) throw new Error('#stage is missing from the page')
 const game = createGame(parent)
 exposeForQA(game)
 preventZoomGestures()
-createHud(game)
+const hud = createHud(game)
 
 const canvas = game.stage.renderer.domElement
 
@@ -52,6 +56,8 @@ const spread = (): number => {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
+  // A pointer on the block is aiming for itself.
+  hideSight()
   contacts.set(e.pointerId, { x: e.clientX, y: e.clientY })
   if (contacts.size === 1) {
     downX = e.clientX
@@ -119,39 +125,141 @@ canvas.addEventListener(
   { passive: false },
 )
 
+// ------------------------------------------------------------- the sight
+//
+// A keyboard player aims with a sight (#205). WASD moves it a cube at a time
+// over the screen, and Space or Enter drills whatever is under it, exactly as
+// a tap there would: `dig` is given the sight's point. It stays where it is on
+// the screen while the arrow keys turn the block under it, as a finger held
+// still would.
+//
+// The first key that aims or drills only shows it. Space pressed before the
+// sight is on screen would spend a charge somewhere the player never chose.
+// A pointer on the block hides it again, and it is never shown on the end
+// card, where Space deals another round.
+
+const sight = { nx: 0.5, ny: 0.5, shown: false, placed: false }
+const sightEl = document.createElement('div')
+sightEl.className = 'vd-sight'
+sightEl.hidden = true
+sightEl.setAttribute('aria-hidden', 'true')
+// Four ticks round an open middle, under every other part of the HUD. A
+// drill's reading is pinned to the bottom of its hole, right beside where the
+// sight drilled it, and a ring over the middle hid the number.
+const ticks = ['0,-15 0,-7', '0,7 0,15', '-15,0 -7,0', '7,0 15,0']
+  .map((line) => `<polyline points="${line}"/>`)
+  .join('')
+sightEl.innerHTML =
+  `<svg viewBox="-17 -17 34 34" width="34" height="34">` +
+  `<g class="vd-sight-edge">${ticks}<circle r="1.6"/></g>` +
+  `<g class="vd-sight-ink">${ticks}<circle r="1.6"/></g></svg>`
+game.stage.overlay.prepend(sightEl)
+
+/** What the sight was last checked against, so it is probed only after a change. */
+let sightLooked = ''
+
+function drawSight() {
+  sightEl.hidden = !sight.shown || game.phase() !== 'hunting'
+  sightEl.style.left = `${sight.nx * 100}%`
+  sightEl.style.top = `${sight.ny * 100}%`
+  sightLooked = ''
+}
+
+function showSight() {
+  if (!sight.placed) {
+    // It starts on the middle of the top face, which is on screen and on
+    // rock from the angle the game opens at.
+    const mid = Math.floor(BLOCK.size / 2)
+    const p = game.pointOf(key(BLOCK, mid, BLOCK.size - 1, mid), 1, -1)
+    sight.nx = p.nx
+    sight.ny = p.ny
+    sight.placed = true
+  }
+  sight.shown = true
+  drawSight()
+}
+
+function hideSight() {
+  if (!sight.shown) return
+  sight.shown = false
+  drawSight()
+}
+
+/**
+ * Dims the sight while there is nothing under it to drill: the background, a
+ * found cache, or bedrock. Space would do nothing there, and the player
+ * should not have to press it to find out.
+ */
+function checkSight() {
+  if (sightEl.hidden) return
+  const v = game.view()
+  const looked = `${v.yaw} ${v.pitch} ${v.distance} ${game.dug()} ${sight.nx} ${sight.ny} ${innerWidth} ${innerHeight}`
+  if (looked === sightLooked) return
+  sightLooked = looked
+  const hit = game.probe(sight.nx, sight.ny)
+  sightEl.classList.toggle('is-idle', hit?.kind !== 'rock')
+}
+
+game.onChange(drawSight)
+
 // ------------------------------------------------------------- keyboard
 //
-// Arrows orbit and +/- zoom. There is no undo to bind (#202): it would let a
-// player take back a drill after seeing what it read. Space or Enter on the
-// end card deals another round (#204), as its button does.
+// Arrows orbit and +/- zoom; WASD aims the sight and Space or Enter drills.
+// There is no undo to bind (#202): it would let a player take back a drill
+// after seeing what it read. Space or Enter on the end card deals another
+// round (#204), as its button does.
 
 const KEY_STEP = 0.08
 const held = new Set<string>()
 
-const ORBIT_KEYS = new Set([
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'ArrowDown',
-  'KeyA',
-  'KeyD',
-  'KeyW',
-  'KeyS',
-])
+const ORBIT_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'])
 
-/** Keys the end card answers to: what pressing its button would do. */
-const DEAL_KEYS = new Set(['Space', 'Enter', 'NumpadEnter'])
+/** Which way each aiming key moves the sight across the screen. */
+const AIM_KEYS: Record<string, [number, number]> = {
+  KeyW: [0, -1],
+  KeyS: [0, 1],
+  KeyA: [-1, 0],
+  KeyD: [1, 0],
+}
+
+/** Keys that drill under the sight, and on the end card deal another round. */
+const ACT_KEYS = new Set(['Space', 'Enter', 'NumpadEnter'])
+
+/** How near the screen's edge the sight may go, as a share of it. */
+const SIGHT_MARGIN = 0.02
 
 window.addEventListener('keydown', (e) => {
-  if (DEAL_KEYS.has(e.code) && game.phase() === 'over') {
+  // Nothing is drilled, turned or dealt behind How to play.
+  if (hud.helpOpen()) return
+  if (ACT_KEYS.has(e.code)) {
     // A focused button or link keeps these keys for itself (Anomaly Room,
     // #185). Acting here cancels the key, so Enter on a focused way back
-    // would deal a round and never follow the link. And a key held through
-    // the drill that ends a round repeats, and would deal past the card.
+    // would act on the block and never follow the link.
     const target = e.target instanceof Element ? e.target : null
     if (target?.closest('button, a, input, select, textarea')) return
     e.preventDefault()
-    if (!e.repeat) game.restart()
+    // A held key repeats. Through the drill that ends a round it would deal
+    // past the card, and in play each repeat would spend a charge.
+    if (e.repeat) return
+    if (game.phase() === 'over') game.restart()
+    else if (!sight.shown) showSight()
+    else game.dig(sight.nx, sight.ny)
+    return
+  }
+  const aim = AIM_KEYS[e.code]
+  if (aim) {
+    e.preventDefault()
+    if (game.phase() !== 'hunting') return
+    if (!sight.shown) {
+      showSight()
+      return
+    }
+    // Held, it goes on moving at the key's repeat rate, a cube a repeat.
+    const step = game.cubeOnScreen()
+    const clamp = (v: number) => Math.max(SIGHT_MARGIN, Math.min(1 - SIGHT_MARGIN, v))
+    sight.nx = clamp(sight.nx + aim[0] * step.nx)
+    sight.ny = clamp(sight.ny + aim[1] * step.ny)
+    drawSight()
     return
   }
   if (e.code === 'Equal' || e.code === 'NumpadAdd') {
@@ -175,11 +283,15 @@ window.addEventListener('blur', () => held.clear())
 function pollKeys() {
   let yaw = 0
   let pitch = 0
-  if (held.has('ArrowLeft') || held.has('KeyA')) yaw -= KEY_STEP
-  if (held.has('ArrowRight') || held.has('KeyD')) yaw += KEY_STEP
-  if (held.has('ArrowUp') || held.has('KeyW')) pitch += KEY_STEP
-  if (held.has('ArrowDown') || held.has('KeyS')) pitch -= KEY_STEP
+  // Held arrows stop turning when How to play opens over the block.
+  if (!hud.helpOpen()) {
+    if (held.has('ArrowLeft')) yaw -= KEY_STEP
+    if (held.has('ArrowRight')) yaw += KEY_STEP
+    if (held.has('ArrowUp')) pitch += KEY_STEP
+    if (held.has('ArrowDown')) pitch -= KEY_STEP
+  }
   if (yaw || pitch) game.orbit(yaw, pitch)
+  checkSight()
   requestAnimationFrame(pollKeys)
 }
 requestAnimationFrame(pollKeys)

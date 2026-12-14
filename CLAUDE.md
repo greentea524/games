@@ -476,51 +476,29 @@ already is: moving there first is a movement under the lock and turns the
 head off the target. Every new check after the first two fails on the old
 code.
 
-**Voxel Digger's tap drills, and a check must play from the angle a player
-does (#151, #152).** #151 widened the dig to a 3×3 patch and was verified by a
-player who looked straight down every shaft. From the angle the game opens at,
-that fix did nothing. The second tap at one spot lands on the hole's wall and
-digs sideways, and six taps found nothing. A tap now drills: `drillCells`
-carries the 3×3 straight in from the tapped face until each column meets the
-find or leaves the block. Every cube it takes is one a single dig could have
-taken, in that order, and `dig_test.ts` replayed random drills to hold it to
-that until #204 retired the guessing round.
+**Deep Signal, in `voxel-digger/`, is a detector hunt (#202 to #205).** It
+shipped as Voxel Digger, one shape buried in a block to dig out and name.
+Three caches are buried now, a round has 12 charges, and each drill reads the
+distance to the nearest cache not yet found. `voxel-digger/DESIGN.md` has the
+design. The folder, the URL and the save's key keep the old name, so links and
+saves still work. Two lessons from the guessing round still hold:
 
-Three things had to come with it, and each was invisible to the old checks:
+- **Play from the angle the game opens at (#151, #152).** #151 widened the dig
+  to a 3×3 patch and was verified by looking straight down every shaft. From
+  the opening angle a second tap at one spot lands on the hole's wall and digs
+  sideways, and six taps found nothing. So a tap drills (`drillCells`), what
+  it uncovers glows through the rock (`GreaterDepth`), and the camera distance
+  follows the screen's shape. A check that taps must tap from where a player
+  does.
+- **Deal from fixed seeds (#153).** Which shape was buried was random, and a
+  check that passes on three deals in four is a flake waiting to happen. The
+  touch suite and the hub card deal from fixed seeds.
 
-- **Glow.** Uncovered find cubes are drawn again with `GreaterDepth`, so they
-  show through the rock from any side. The touch suite counts orange pixels
-  with the glow on and off.
-- **Pictures.** The guesses were four words with nothing to compare the find
-  against. Each was given a picture from `preview.ts`, drawn for the side the
-  block is seen from; it went with the guesses in #204.
-- **Fit.** The block did not fit a phone screen. The camera distance now
-  follows the screen's shape.
-
-A best was stored with `SCORE_UNIT`, so a best from an earlier brush dropped
-out of the game and off the hub badge, as Minigolf's does when its course
-changes; #204 changed the unit again, below. The overlay holds canvases too
-now, so select the game's own with `#stage > canvas`.
-
-**Voxel Digger's shapes are seven cubes a side and share nothing (#153).** At
-five they were blobs under a common two-layer cap, and none looked like its
-name. They are redrawn to be recognised: a skull with open sockets, a side-on
-fish, a coil that winds, a key. Two things follow. The coil is hollow, so a
-drill down its middle finds nothing; any check that taps must not assume the
-first tap hits. And which shape is buried is random, so the touch suite deals
-each of the four in turn and the hub card always deals the skull. A check that
-passes on three shapes in four is a flake waiting to happen. The shapes went
-with the guessing round in #204, and the hunt's suite and hub card deal from
-fixed seeds for the same reason.
-
-**Voxel Digger is becoming a detector hunt, and its rules come first (#202
-to #205).** Three caches are buried, a round has 12 charges, and each drill
-reads the distance to the nearest cache not yet found. `voxel-digger/DESIGN.md`
-has the design. #202 added the rules alone, in `hunt.ts`, `solve.ts` and
-`generate.ts`. #203 moved the game onto them and drew the rock, readings and
-caches. #204 built the round around them: the charges and a chip per cache on
-the HUD, an end card with the score and the best, and a save in the hunt's
-unit. `dig.ts`, `dig_test.ts`, `preview.ts` and the shapes are gone.
+#202 added the rules alone, in `hunt.ts`, `solve.ts` and `generate.ts`. #203
+moved the game onto them and drew the rock, readings and caches. #204 built
+the round: the charges and a chip per cache on the HUD, an end card with the
+score and the best, and a save in the hunt's unit. #205 gave it its name, How
+to play, a keyboard sight and the hub card.
 
 - **The drill bites four deep.** The old drill went clean through the block,
   and with it a player who never read the detector cleared 67% of rounds with
@@ -572,6 +550,29 @@ unit. `dig.ts`, `dig_test.ts`, `preview.ts` and the shapes are gone.
   card's own button a missing guard changes nothing visible. The check that
   fails without it is Enter on the focused way back. A key's repeats are
   ignored, or Space held through the last drill would deal past the card.
+- **A keyboard player aims with a sight (#205).** Until then the keys could
+  turn and zoom the block and nothing else. WASD moves the sight a cube at a
+  time over the screen (`cubeOnScreen`), and Space or Enter drills under it
+  through `dig`, the path a tap takes. The first press only shows it, so a
+  Space pressed blind spends nothing; a pointer on the block hides it; a held
+  Space drills once. It is four ticks round an open middle, under the
+  readings: a ring over the middle hid the number of the reading it had just
+  made. The touch suite plays a whole round on the keys, with Space held
+  through the last drill to the card.
+- **How to play takes its numbers from the rules.** `HOW_TO_PLAY` in `hud.ts`
+  is built from `CHARGES`, `CACHE_SPECS`, `DRILL_DEPTH`, `READING_RANGE` and
+  `CLEAR_BONUS`, and the suite reads the game's own values off the panel. It
+  fits a 390-by-844 phone unscrolled, nothing is played behind it, and the
+  dimmed screen round it closes on the click, not the press (#200). Its check
+  that focus is let go passes without the `blur()`: Chrome drops focus from a
+  button that is hidden. The blur stays for the browsers that do not, and that
+  check does not cover it. `qa/touch/hints.mjs` presses H wherever a hint says
+  "H for how to play", which holds Minigolf's to it too.
+- **The hub card finds the chest.** `thumbnail.mjs` deals seed 7, takes one
+  reading in each band and finds the chest from the front, then turns the
+  block so the dash in the chest's hole does not cover it. A drill the pose
+  cannot make throws, so a changed deal fails the capture rather than
+  photographing something else.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains

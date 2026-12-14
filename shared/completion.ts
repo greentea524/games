@@ -203,8 +203,8 @@ function anomalyRoomStatus(): GameStatus {
 }
 
 /**
- * Voxel Digger: the most treasure a round has brought up (#204), with a tick
- * once a round has found all three caches.
+ * Deep Signal, in `voxel-digger/`: the most treasure a round has brought up
+ * (#204), with a tick once a round has found all three caches.
  *
  * Read through the game's own reviver, so the two agree. Before #204 the best
  * was the fewest digs a shape was named in; that is another unit going the

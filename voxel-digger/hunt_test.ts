@@ -1,4 +1,4 @@
-// Voxel Digger's detector hunt rules (#202).
+// Deep Signal's detector hunt rules (#202).
 //
 //   npx tsx voxel-digger/hunt_test.ts
 //

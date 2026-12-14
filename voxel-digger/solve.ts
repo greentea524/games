@@ -1,4 +1,4 @@
-// Voxel Digger's fairness solver (#202).
+// Deep Signal's fairness solver (#202).
 //
 // A player who reads the detector, written down. It is given a `View` — what
 // has been dug, the rock in sight, the caches found and the readings taken —

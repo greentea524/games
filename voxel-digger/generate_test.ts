@@ -1,4 +1,4 @@
-// Voxel Digger's layouts (#202).
+// Deep Signal's layouts (#202).
 //
 //   npx tsx voxel-digger/generate_test.ts
 //

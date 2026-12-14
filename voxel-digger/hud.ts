@@ -1,4 +1,4 @@
-// Voxel Digger's HUD (#115, #118, #204), as DOM over the canvas.
+// Deep Signal's HUD (#115, #118, #204, #205), as DOM over the canvas.
 //
 // Along the top: the charges left out of the round's twelve, a chip for each
 // cache that lights when it is found, and the score so far. Every round buries
@@ -12,10 +12,21 @@
 // any of it: it stands at the foot of an upright screen and at the right of a
 // wide one, and the game frames the block in the space it leaves.
 //
+// Under the way back, How to play (#205): the readings, the rock, the
+// charges and the score, by touch and by keyboard. H opens it too.
+//
 // The round is recorded here, once, as it ends; the save is `save.ts`.
-// The reading markers are drawn by `game.ts`, which knows where each hole is.
+// The reading markers are drawn by `game.ts`, which knows where each hole is,
+// and the keyboard's sight by `main.ts`, which moves it.
 import type { VoxelGame } from './game'
-import { CHARGES, type CacheKind } from './hunt'
+import {
+  CACHE_SPECS,
+  CHARGES,
+  CLEAR_BONUS,
+  DRILL_DEPTH,
+  READING_RANGE,
+  type CacheKind,
+} from './hunt'
 import { CACHE, css } from './palette'
 import { loadDiggerSave, recordRound, type Recorded } from './save'
 
@@ -28,6 +39,56 @@ function el<K extends keyof HTMLElementTagNameMap>(
   node.className = className
   if (text !== undefined) node.textContent = text
   return node
+}
+
+/**
+ * How to play, as headed sections (#205). The numbers are the rules' own, so
+ * a retuned charge count or cache value cannot leave this saying the old one.
+ */
+export const HOW_TO_PLAY: { heading: string; lines: string[] }[] = [
+  {
+    heading: 'The hunt',
+    lines: [
+      `Three caches are buried in the block: ${CACHE_SPECS.map((s) => `a ${s.name.toLowerCase()} worth ${s.value}`)
+        .join(', ')
+        .replace(/, (?=[^,]*$)/, ' and ')}. The gem is always near the middle. You have ${CHARGES} drill charges.`,
+    ],
+  },
+  {
+    heading: 'Drilling',
+    lines: [
+      `A tap spends a charge and drills a 3×3 core ${DRILL_DEPTH} cubes in from the face you tap. Tap the bottom of a hole to go deeper. A cache is found once any of it shows.`,
+    ],
+  },
+  {
+    heading: 'The readings',
+    lines: [
+      `Each drill reads how far the bottom of its hole is from the nearest cache not yet found, in steps from cube to cube: red 1–2, amber 3–4, blue 5–6, and a dash for nothing within ${READING_RANGE}.`,
+      'Readings stay in their holes: turn the block to line them up. Once a cache is found, new readings point to the rest.',
+    ],
+  },
+  {
+    heading: 'The rock',
+    lines: [
+      'Brown soil drills freely. Grey granite stops a drill that meets it; drill on the granite to go through. Dark, striped bedrock cannot be drilled, and nothing is sealed behind it.',
+    ],
+  },
+  {
+    heading: 'Scoring',
+    lines: [`Each cache scores its value. Find all three and every charge left adds ${CLEAR_BONUS}.`],
+  },
+  {
+    heading: 'Controls',
+    lines: [
+      'Tap or click to drill. Drag to turn the block; pinch or scroll to zoom.',
+      'Keys: the arrows turn and + − zoom. WASD moves a sight and Space or Enter drills under it, or deals the next round once one ends. H opens this; Esc closes it.',
+    ],
+  },
+]
+
+export interface Hud {
+  /** Whether How to play is open over the block: nothing is played behind it. */
+  helpOpen(): boolean
 }
 
 /** A cache's mark, in its own colours: a pouch is round, a chest is long and a gem is a diamond. */
@@ -48,12 +109,71 @@ function stat(label: string): { box: HTMLElement; value: HTMLElement; tag: HTMLE
   return { box, value, tag }
 }
 
-export function createHud(game: VoxelGame): void {
+export function createHud(game: VoxelGame): Hud {
   const overlay = game.stage.overlay
 
   const back = el('a', 'stage3d-back', '← Games')
   back.href = `${import.meta.env.BASE_URL}`
   overlay.append(back)
+
+  // ----------------------------------------------------------- how to play
+
+  const helpBtn = el('button', 'vd-help-btn', 'How to play')
+  helpBtn.type = 'button'
+  helpBtn.title = 'How to play (H)'
+  helpBtn.setAttribute('aria-expanded', 'false')
+  overlay.append(helpBtn)
+
+  const help = el('div', 'vd-help')
+  help.dataset.interactive = ''
+  help.setAttribute('role', 'dialog')
+  help.setAttribute('aria-modal', 'true')
+  help.setAttribute('aria-labelledby', 'vd-help-title')
+  const helpCard = el('div', 'vd-help-card')
+  const helpTitle = el('h2', 'vd-help-title', 'How to play')
+  helpTitle.id = 'vd-help-title'
+  helpCard.append(helpTitle)
+  for (const section of HOW_TO_PLAY) {
+    helpCard.append(el('h3', 'vd-help-heading', section.heading))
+    for (const line of section.lines) helpCard.append(el('p', 'vd-help-line', line))
+  }
+  const helpClose = el('button', 'vd-btn vd-btn-primary vd-help-close', 'Got it')
+  helpClose.type = 'button'
+  helpCard.append(helpClose)
+  help.append(helpCard)
+  help.hidden = true
+  overlay.append(help)
+
+  let helpShown = false
+  function setHelp(open: boolean) {
+    helpShown = open
+    help.hidden = !open
+    helpBtn.setAttribute('aria-expanded', String(open))
+    if (open) {
+      helpClose.focus()
+    } else {
+      // Focus is let go, not handed back to the button: Space drills, and on
+      // a focused button it would press it and open this again (Minigolf).
+      ;(document.activeElement as HTMLElement | null)?.blur()
+    }
+  }
+  helpBtn.onclick = () => setHelp(!helpShown)
+  helpClose.onclick = () => setHelp(false)
+  // The dimmed block round the card closes it too, on the click and not the
+  // press: closed on the press, the rest of the tap lands on whatever was
+  // behind (Potion Sort, #200).
+  help.addEventListener('click', (e) => {
+    if (e.target === help) setHelp(false)
+  })
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyH' && !e.repeat) {
+      setHelp(!helpShown)
+      e.preventDefault()
+    } else if (e.code === 'Escape' && helpShown) {
+      setHelp(false)
+      e.preventDefault()
+    }
+  })
 
   // ------------------------------------------------------------ the status
 
@@ -92,7 +212,7 @@ export function createHud(game: VoxelGame): void {
   const hint = el(
     'p',
     'vd-hint',
-    'Tap the block to drill. Each drill reads how far the nearest buried treasure is. Drag, or use the arrow keys, to turn it.',
+    'Tap the block to drill: each drill reads how far the nearest treasure is. Drag or use the arrow keys to turn it; WASD aims and Space drills. H for how to play.',
   )
   foot.append(hint)
   overlay.append(foot)
@@ -208,4 +328,6 @@ export function createHud(game: VoxelGame): void {
 
   game.onChange(refresh)
   refresh()
+
+  return { helpOpen: () => helpShown }
 }

@@ -1,16 +1,17 @@
-# Voxel Digger — Detector Hunt (draft)
+# Deep Signal — the detector hunt
 
-Voxel Digger is a block of rock with one shape buried in it. You drill 3×3
-cores into it, and name the shape from four pictures in as few drills as you
-can. It has no tension: there is no limit, one find, and a guess at the end.
-`block.ts` records why a dig limit was dropped — with the score already
-counting digs, a limit only ended rounds early.
+Deep Signal shipped as Voxel Digger: a block of rock with one shape buried in
+it. You drilled 3×3 cores into it, and named the shape from four pictures in
+as few drills as you could. It had no tension: no limit, one find, and a guess
+at the end. With the score already counting digs, a dig limit only ended
+rounds early, so there was none.
 
-This repurposes it as a treasure hunt where **information costs something**.
-Each drill is a charge spent, and what it buys is a reading.
+This repurposed it as a treasure hunt where **information costs something**.
+Each drill is a charge spent, and what it buys is a reading. It was built in
+four tickets, #202 to #205, and the last gave it its name.
 
-The block, the drill, the glow and the camera framing all stay. The folder and
-its URL stay too, so links and saves keep working; only the title changes.
+The block, the drill, the glow and the camera framing all stayed. The folder,
+its URL and the save's key stayed too, so links and saves keep working.
 
 ## The round
 
@@ -133,7 +134,7 @@ It is greedy on purpose: it only has to show the readings are enough.
 | Tap-to-drill (`drillCells`), stopped at granite and bedrock | Undo goes |
 | Glow on what has been uncovered | "Fewest digs" → "most treasure". The save's `unit` changes, so an old best drops out, as `SCORE_UNIT` did in #151 |
 | Screen-shape framing and the orbit | `dig_test.ts`'s identifiability proof → the fairness solver |
-| `voxel-digger/` folder and URL | Title, hub description and hub capture. Name ideas: *Dowser*, *Deep Signal*, *Dig Site* |
+| `voxel-digger/` folder and URL | Title, hub description and hub capture. Name ideas were *Dowser*, *Deep Signal* and *Dig Site*; #205 chose Deep Signal |
 
 ## Optional
 
@@ -152,7 +153,9 @@ Daily board. Not in the first four tickets.
 | `models.ts` | The three cache models, built inside the cells they fill |
 | `palette_test.ts`, `models_test.ts` | The colours held to rules; the models held inside their cells |
 | `save.ts`, `save_test.ts` | The best in treasure, its unit, and the shipped save as the control |
-| `hud.ts` | The status, the end card, and recording a round as it ends |
+| `hud.ts` | The status, the end card, How to play, and recording a round as it ends |
+| `main.ts` | Touch, mouse and keys, and the keyboard's sight |
+| `thumbnail.mjs` | The hub card's pose: seed 7, a reading in each band and the chest found |
 
 The game moved onto the hunt in #203, not #204 as first planned: a reading
 cannot be drawn without a hunt to take it. `dig.ts`, `dig_test.ts`,
@@ -209,6 +212,27 @@ that still read its unit from `dig.ts`.
   over as rounds. The hub's badge reads `Best N` through the same reviver, and
   ticks once a round has been cleared.
 
+## Name, How to play and the keys (#205)
+
+- **The name** is Deep Signal: the readings are the game, and the name says
+  so. It is the page's title and the hub card's; the folder, the URL and the
+  save's key keep the old one.
+- **How to play** opens from a button under the way back, or H. It covers
+  the hunt, the drill, the readings and their bands, the three kinds of rock,
+  the score and the controls, with every number taken from `hunt.ts`. Nothing
+  is drilled, turned or aimed behind it, and it fits an upright phone.
+- **The sight.** Until #205 the keyboard could turn and zoom the block and
+  not drill it. WASD now moves a sight a cube at a time over the screen, and
+  Space or Enter drills under it, exactly where a tap there would. The first
+  press only shows it, a pointer on the block hides it, and a held Space
+  drills once. It is four ticks round an open middle, drawn under the
+  readings, because the reading a drill makes is pinned right beside the
+  point it was drilled from. It dims where there is nothing to drill.
+- **The hint** names the arrow keys, WASD, Space and H, and
+  `qa/touch/hints.mjs` presses each.
+- **The hub card** is a capture of seed 7 with a reading in each band and the
+  chest glowing in the hole it was found from.
+
 ## Tickets
 
 1. **Rules and generator.** Caches, rock types, the reading, the generator
@@ -232,4 +256,5 @@ that still read its unit from `dig.ts`.
 - **A best is only a best in its own unit.** A "most treasure" best compared
   with a "fewest digs" best would be unbeatable or meaningless, on the game's
   screen and on the hub badge alike.
-- **`#stage > canvas`.** The overlay holds canvases too; select the game's own.
+- **`#stage > canvas`.** The overlay held the guess pictures' canvases until
+  #204; select the game's own canvas by that selector all the same.

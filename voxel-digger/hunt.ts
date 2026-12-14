@@ -1,4 +1,4 @@
-// Voxel Digger's detector hunt: the rules (#202).
+// Deep Signal's detector hunt: the rules (#202).
 //
 // Three caches are buried in a block of ground. The player has a fixed number
 // of drill charges, and every drill reports how far its end is from the

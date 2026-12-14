@@ -1,4 +1,4 @@
-// Voxel Digger's save across the change to the detector hunt (#204).
+// Deep Signal's save across the change to the detector hunt (#204).
 //
 //   npx tsx voxel-digger/save_test.ts
 //

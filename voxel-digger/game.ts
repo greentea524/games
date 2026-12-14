@@ -1,5 +1,7 @@
-// Voxel Digger (#115), on the standalone stage (#118), as a detector hunt
-// (#202 to #205).
+// Deep Signal (#115), on the standalone stage (#118), as a detector hunt
+// (#202 to #205). It shipped as Voxel Digger, a block with one shape to dig
+// out and name; the folder and its URL keep that name, so links and saves
+// still work.
 //
 // A block of ground with three caches buried in it. Tap a face to drill a 3×3
 // core four cubes into it; each drill spends a charge and reads the distance
@@ -123,6 +125,12 @@ export interface VoxelGame {
    * in front of it is for `probe` to say.
    */
   pointOf(cell: number, axis: Axis, dir: Dir): { nx: number; ny: number }
+  /**
+   * How big one cube is drawn at the middle of the block, as a share of the
+   * viewport's width and of its height. The keyboard's sight moves this far a
+   * press (#205), so a press is a cube at any zoom and on any screen.
+   */
+  cubeOnScreen(): { nx: number; ny: number }
   /**
    * Drills into whatever is under a point: the 3×3 around the cube, straight
    * in from the face that was tapped, four deep. Returns the cubes dug, or
@@ -691,6 +699,12 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       where.setComponent(axis, where.getComponent(axis) - (dir * CUBE) / 2)
       where.project(camera)
       return { nx: (where.x + 1) / 2, ny: (1 - where.y) / 2 }
+    },
+    cubeOnScreen() {
+      // The view offset moves the picture and does not scale it, so this is
+      // the plain perspective size at the block's middle.
+      const ny = CUBE / (2 * distance * Math.tan((camera.fov * Math.PI) / 360))
+      return { nx: ny / camera.aspect, ny }
     },
     dig(nx, ny) {
       if (phase !== 'hunting') return null

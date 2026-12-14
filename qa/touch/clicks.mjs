@@ -172,11 +172,13 @@ async function tapFlask(page, hand, index) {
 
 // ------------------------------------------------ every other three.js game
 
-// One button each that is on screen and harmless to press twice. Voxel
-// Digger is not here: its one button in play was Undo, which the detector
-// hunt removed (#203), and Dig another is gone after one press. Undo was held
-// to two undos as well as two clicks, through `prepare`, `actions` and
-// `disables`; those stay for the next button that needs them.
+// One button each that is on screen and harmless to press twice. Deep
+// Signal (voxel-digger/) is not here. Its one button in play was Undo, which
+// the detector hunt removed (#203); How to play (#205) covers itself with its
+// panel on the first tap, so a second lands on the panel; and Dig another is
+// gone after one press. Undo was held to two undos as well as two clicks,
+// through `prepare`, `actions` and `disables`; those stay for the next button
+// that needs them.
 const GAMES = [
   { name: 'tower-stacker', button: '.ts-sound' },
   { name: 'tube-runner', button: '.tr-sound' },

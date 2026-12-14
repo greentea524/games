@@ -1,4 +1,4 @@
-// Voxel Digger's colours, as rules (#203).
+// Deep Signal's colours, as rules (#203).
 //
 // Three rock kinds, four reading bands and three caches, and every one of
 // them has to read against every rock it can be seen on. `palette_test.ts`

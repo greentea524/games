@@ -1,4 +1,4 @@
-// Voxel Digger's save (#115): since #204, the most treasure one round of the
+// Deep Signal's save (#115): since #204, the most treasure one round of the
 // detector hunt has brought up.
 //
 // The best used to be the fewest digs a find was named in, and lower was

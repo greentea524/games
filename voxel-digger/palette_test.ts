@@ -1,4 +1,4 @@
-// Voxel Digger's colours, held to rules (#203).
+// Deep Signal's colours, held to rules (#203).
 //
 //   npx tsx voxel-digger/palette_test.ts
 //

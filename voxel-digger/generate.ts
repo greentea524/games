@@ -1,4 +1,4 @@
-// Voxel Digger's layouts: the rock and the caches of a round, from a seed (#202).
+// Deep Signal's layouts: the rock and the caches of a round, from a seed (#202).
 //
 // A deal is made in two steps. `dealLayout` lays out rock and caches by the
 // rules below and nothing more. `generateLayout` keeps dealing until a layout

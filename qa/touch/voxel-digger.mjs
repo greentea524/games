@@ -1,5 +1,6 @@
-// Touch coverage for Voxel Digger (#115), on the standalone stage (#118), as
-// a detector hunt (#203, #204).
+// Touch coverage for Deep Signal (#115), on the standalone stage (#118), as
+// a detector hunt (#203 to #205). It was Voxel Digger, and the folder and URL
+// still are.
 //
 // The rules, the solver, the deals, the colours, the cache models and the
 // instance bookkeeping are all checked headless under `npm run qa:units`, in
@@ -14,7 +15,9 @@
 // call. And the round around the hunt (#204): the chips that light as caches
 // are found, the end card's tally and best, the save it writes, Space and
 // Enter on the card, and a card that covers none of the block at three
-// shapes of screen.
+// shapes of screen. And #205's: How to play, by tap and by key, with nothing
+// played behind it, and a round played to its end on the keyboard alone,
+// through the sight WASD moves and Space drills under.
 //
 // Rounds are dealt from fixed seeds through `restart(seed)`: which caches are
 // where is random, and a check that passes on most deals is a flake waiting
@@ -118,6 +121,54 @@ const markers = (page) =>
     probe.remove()
     return found
   })
+
+/** The keyboard's sight as drawn: where its middle is, and what is under it. */
+const sightAt = (page) =>
+  page.evaluate(() => {
+    const el = document.querySelector('.vd-sight')
+    const c = document.querySelector('#stage > canvas').getBoundingClientRect()
+    const r = el.getBoundingClientRect()
+    const shown = !el.hidden && r.width > 0
+    const x = r.left + r.width / 2
+    const y = r.top + r.height / 2
+    const nx = (x - c.left) / c.width
+    const ny = (y - c.top) / c.height
+    return {
+      shown,
+      idle: el.classList.contains('is-idle'),
+      x,
+      y,
+      nx,
+      ny,
+      hit: shown ? window.__game.probe(nx, ny) : null,
+    }
+  })
+
+/** How to play as a player meets it. */
+const helpState = (page) =>
+  page.evaluate(() => {
+    const panel = document.querySelector('.vd-help')
+    const title = panel.querySelector('.vd-help-title').getBoundingClientRect()
+    const active = document.activeElement
+    return {
+      open: !panel.hidden,
+      titleTop: title.top,
+      scrolls: panel.scrollHeight > panel.clientHeight + 1,
+      text: panel.textContent,
+      focus: !active || active === document.body ? null : active.className || active.tagName,
+      expanded: document.querySelector('.vd-help-btn').getAttribute('aria-expanded'),
+    }
+  })
+
+/** Where an element's middle is, in CSS pixels. */
+const centreOf = (page, sel) =>
+  page.evaluate((sel) => {
+    const r = document.querySelector(sel).getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }, sel)
+
+/** A frame or two, for the sight's dimming, which is checked once a frame. */
+const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
 
 /**
  * Installs two ways to play a round in the page, for the checks that need
@@ -283,6 +334,7 @@ const hudBoxes = (page) =>
     const panel = document.querySelector('.vd-panel')
     return {
       back: box('.stage3d-back'),
+      help: box('.vd-help-btn'),
       status: box('.vd-status'),
       panel: box('.vd-panel'),
       chips,
@@ -322,7 +374,8 @@ async function checkEndLayout(page, shape, controls = []) {
     onScreen(boxes.panel, boxes.screen) &&
       !boxes.panelScrolls &&
       !overlaps(boxes.panel, boxes.status) &&
-      !overlaps(boxes.panel, boxes.back),
+      !overlaps(boxes.panel, boxes.back) &&
+      !overlaps(boxes.panel, boxes.help),
     JSON.stringify(boxes.panel),
   )
   const covered = await pixelsUnderCard(page)
@@ -346,7 +399,7 @@ async function checkEndLayout(page, shape, controls = []) {
   }
 }
 
-/** The HUD's top row at a shape: the status pill, its chips and the way back. */
+/** The HUD's top: the status pill, its chips, the way back and How to play. */
 async function checkStatusLayout(page, shape) {
   const boxes = await hudBoxes(page)
   check(
@@ -356,6 +409,14 @@ async function checkStatusLayout(page, shape) {
       boxes.chips.length === 3 &&
       boxes.chips.every((c) => inside(c, boxes.status)),
     `status ${Math.round(boxes.status.left)}–${Math.round(boxes.status.right)}, back ends ${Math.round(boxes.back.right)}`,
+  )
+  check(
+    `${shape}: How to play is on the screen, clear of the way back and the status`,
+    !!boxes.help &&
+      onScreen(boxes.help, boxes.screen) &&
+      !overlaps(boxes.help, boxes.back) &&
+      !overlaps(boxes.help, boxes.status),
+    boxes.help ? `at ${Math.round(boxes.help.left)},${Math.round(boxes.help.top)}` : 'no button',
   )
 }
 
@@ -401,6 +462,9 @@ async function run() {
     m.bufferWidth === Math.round(m.cssWidth * Math.min(m.dpr, 2)),
     `buffer ${m.bufferWidth} at dpr ${m.dpr}`,
   )
+
+  const title = await page.title()
+  check('the page carries the game\'s new name', title.startsWith('Deep Signal'), `"${title}"`)
 
   // Soil, granite and bedrock are one mesh with a tint and a tile each
   // (#203), not a mesh per kind: before anything is found, the block is the
@@ -746,22 +810,11 @@ async function run() {
     (key) => localStorage.setItem(key, JSON.stringify({ v: 1, d: { best: 999, finds: 3, unit: 'drills of 3x3' } })),
     SAVE_KEY,
   )
-  // Space held down through the drill that ends the round: its repeats come
-  // after the card is up, and must not deal past it.
+  // A round cleared, with that save stored. (A held Space through the last
+  // drill is played on the keyboard below, where Space drills.)
   await deal(page)
-  await countRestarts(page)
-  await page.keyboard.down('Space')
-  await page.keyboard.down('Space')
   await page.evaluate(() => window.__qaPlay.clear())
-  await page.keyboard.down('Space')
-  await page.waitForTimeout(150)
   const held = await state(page)
-  await page.keyboard.up('Space')
-  check(
-    'a held Space does not deal past the end card',
-    held.phase === 'over' && (await restarts(page)) === 0,
-    `${held.phase}, ${await restarts(page)} round(s) dealt`,
-  )
 
   const cleared = await endCard(page)
   const clearedTally = await page.evaluate(() => window.__game.tally())
@@ -824,6 +877,222 @@ async function run() {
     'Enter on the focused way back follows it, and deals nothing',
     followed === 1 && (await restarts(page)) === 0 && (await state(page)).phase === 'over',
     `followed ${followed}, ${await restarts(page)} round(s) dealt`,
+  )
+  await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
+  // The link kept its focus, since nothing was followed: let it go, or it
+  // would keep Space and Enter from everything below.
+  await page.evaluate(() => document.activeElement?.blur())
+
+  // ------------------------------------------------- How to play (#205)
+
+  await deal(page)
+  await look(page, ...OPENING)
+  const helpBtn = await centreOf(page, '.vd-help-btn')
+  await hand.tap(PAD, helpBtn.x, helpBtn.y)
+  // A tap's click comes after the touch is settled (Potion Sort, #200).
+  await page.waitForFunction(() => !document.querySelector('.vd-help').hidden, null, { timeout: 2000 }).catch(() => {})
+  let help = await helpState(page)
+  check(
+    'How to play opens from its button, its title on the screen',
+    help.open && help.expanded === 'true' && help.titleTop >= 0,
+    help.open ? `title at ${Math.round(help.titleTop)}${help.scrolls ? ', scrolls' : ''}` : 'not open',
+  )
+  // What it must cover, by the game's own numbers where it has them.
+  const facts = await page.evaluate(() => ({ caches: window.__game.caches(), charges: window.__game.charges() }))
+  const wanted = [
+    ...facts.caches.map((c) => `${c.name.toLowerCase()} worth ${c.value}`),
+    `${facts.charges} drill charges`,
+    'red 1–2',
+    'amber 3–4',
+    'blue 5–6',
+    'nothing within 6',
+    'soil',
+    'granite',
+    'bedrock',
+    'every charge left adds 10',
+    'WASD',
+    'Space',
+  ]
+  const missing = wanted.filter((w) => !help.text.toLowerCase().includes(w.toLowerCase()))
+  check(
+    'and it explains the caches, the charges, the readings, the rock, the score and the keys',
+    missing.length === 0,
+    missing.length ? `missing: ${missing.join('; ')}` : `${wanted.length} things named`,
+  )
+  check('and it fits a phone without scrolling', !help.scrolls)
+
+  // Nothing is played behind it. Its own button has the focus, and takes
+  // Space for itself; the arrows and WASD reach the game's handler, which
+  // must leave them alone.
+  const shut = await state(page)
+  await page.keyboard.down('ArrowLeft')
+  await page.waitForTimeout(300)
+  await page.keyboard.up('ArrowLeft')
+  await page.keyboard.press('KeyD')
+  await page.keyboard.press('KeyD')
+  const behind = await state(page)
+  const hiddenSight = await sightAt(page)
+  check(
+    'and nothing is turned or aimed behind it',
+    (await helpState(page)).open &&
+      Math.abs(behind.view.yaw - shut.view.yaw) < 1e-9 &&
+      !hiddenSight.shown,
+    `yaw ${shut.view.yaw.toFixed(3)} -> ${behind.view.yaw.toFixed(3)}, sight ${hiddenSight.shown ? 'shown' : 'hidden'}`,
+  )
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(150)
+  help = await helpState(page)
+  const afterSpace = await state(page)
+  check(
+    'Space on its Got it closes it, drills nothing, and lets go of the focus',
+    !help.open && afterSpace.charges === shut.charges && help.focus === null,
+    `${help.open ? 'open' : 'closed'}, ${shut.charges} -> ${afterSpace.charges} charges, focus on ${help.focus}`,
+  )
+
+  // By key: H opens it, Escape closes it.
+  await page.keyboard.press('KeyH')
+  await page.waitForTimeout(100)
+  const byKey = (await helpState(page)).open
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(100)
+  check('H opens it and Escape closes it', byKey && !(await helpState(page)).open)
+
+  // A tap on the dimmed screen round the card closes it, and spends nothing.
+  await page.keyboard.press('KeyH')
+  await page.waitForTimeout(100)
+  const margin = await page.evaluate(() => {
+    const r = document.querySelector('.vd-help-card').getBoundingClientRect()
+    return { x: r.left / 2, y: r.top + r.height / 2 }
+  })
+  const beforeOut = await state(page)
+  await hand.tap(PAD, margin.x, margin.y)
+  await page.waitForFunction(() => document.querySelector('.vd-help').hidden, null, { timeout: 2000 }).catch(() => {})
+  await page.waitForTimeout(150)
+  check(
+    'a tap beside the card closes it, and drills nothing',
+    !(await helpState(page)).open && (await state(page)).charges === beforeOut.charges,
+    `${beforeOut.charges} -> ${(await state(page)).charges} charges`,
+  )
+
+  // ------------------------------------------------- the keyboard (#205)
+
+  // The arrows turn the block; WASD moves a sight over it, and Space drills
+  // under the sight, as a tap there would.
+  await deal(page)
+  await look(page, ...OPENING)
+  const k0 = await state(page)
+  await page.keyboard.press('Space')
+  await frames(page)
+  let sight = await sightAt(page)
+  check(
+    'the first Space shows the sight, and spends nothing',
+    sight.shown && (await state(page)).charges === k0.charges,
+    `${sight.shown ? 'shown' : 'hidden'}, ${(await state(page)).charges} charges`,
+  )
+  check(
+    'and it starts on rock a drill can take',
+    sight.hit?.kind === 'rock' && !sight.idle,
+    sight.hit ? `${sight.hit.kind}${sight.idle ? ', dimmed' : ''}` : 'nothing under it',
+  )
+  const canvasBox = await page.evaluate(() => {
+    const r = document.querySelector('#stage > canvas').getBoundingClientRect()
+    return { width: r.width, height: r.height }
+  })
+  const cube = await page.evaluate(() => window.__game.cubeOnScreen())
+  await page.keyboard.press('KeyD')
+  const right = await sightAt(page)
+  await page.keyboard.press('KeyW')
+  const up = await sightAt(page)
+  check(
+    'D moves it a cube to the right and W a cube up',
+    Math.abs(right.x - sight.x - cube.nx * canvasBox.width) < 1 &&
+      Math.abs(right.y - sight.y) < 0.5 &&
+      Math.abs(sight.y - cube.ny * canvasBox.height - up.y) < 1,
+    `${(right.x - sight.x).toFixed(1)} px right, ${(right.y - up.y).toFixed(1)} px up, a cube is ${(cube.nx * canvasBox.width).toFixed(1)}`,
+  )
+  const aimedKey = up.hit
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(100)
+  const k1 = await state(page)
+  const after = await sightAt(page)
+  check(
+    'Space drills the cube under the sight, and spends a charge',
+    aimedKey?.kind === 'rock' && k1.charges === k0.charges - 1 && after.hit?.cell !== aimedKey.cell,
+    `${k0.charges} -> ${k1.charges} charges, the cube that was there ${after.hit?.cell === aimedKey?.cell ? 'is still there' : 'is gone'}`,
+  )
+  // Somewhere fresh, then Space held: the repeats must not each drill.
+  for (let i = 0; i < 4; i++) await page.keyboard.press('KeyA')
+  await frames(page)
+  const k2 = await state(page)
+  await page.keyboard.down('Space')
+  await page.keyboard.down('Space')
+  await page.keyboard.down('Space')
+  await page.waitForTimeout(100)
+  await page.keyboard.up('Space')
+  const k3 = await state(page)
+  check('a held Space drills once, not once a repeat', k3.charges === k2.charges - 1, `${k2.charges} -> ${k3.charges} charges`)
+  // A pointer on the block is aiming for itself.
+  await hand.down(PAD, centre.x, centre.y)
+  await hand.move(PAD, centre.x + 30, centre.y)
+  await hand.settle()
+  await hand.up(PAD)
+  await page.waitForTimeout(100)
+  check('a finger on the block hides the sight', !(await sightAt(page)).shown)
+
+  // A whole round on the keyboard alone, to its end card. The sight moves a
+  // couple of cubes between drills, and on anything Space cannot drill it
+  // moves on; the last charge is spent with Space held, and its repeats
+  // reach the card.
+  await deal(page)
+  await look(page, ...OPENING)
+  await countRestarts(page)
+  await page.keyboard.press('Space')
+  const MOVES = ['KeyD', 'KeyD', 'KeyS', 'KeyS', 'KeyA', 'KeyA', 'KeyA', 'KeyA', 'KeyW', 'KeyW', 'KeyD', 'KeyD']
+  let move = 0
+  let keyDrills = 0
+  let heldDealt = null
+  for (let i = 0; i < 120; i++) {
+    const was = await state(page)
+    if (was.phase !== 'hunting') break
+    if (was.charges === 1) {
+      await page.keyboard.down('Space')
+      await page.waitForTimeout(60)
+      if ((await state(page)).phase === 'over') {
+        await page.keyboard.down('Space')
+        await page.keyboard.down('Space')
+        await page.waitForTimeout(150)
+        heldDealt = await restarts(page)
+      }
+      await page.keyboard.up('Space')
+    } else {
+      await page.keyboard.press('Space')
+    }
+    const now = await state(page)
+    if (now.charges < was.charges) keyDrills++
+    if (now.phase !== 'hunting') break
+    await page.keyboard.press(MOVES[move++ % MOVES.length])
+    await page.keyboard.press(MOVES[move++ % MOVES.length])
+  }
+  const kEnd = await state(page)
+  const kCard = await endCard(page)
+  check(
+    'a round played on the keyboard alone reaches the end card',
+    kEnd.phase === 'over' && kCard.shown && keyDrills === k0.charges && kEnd.charges === 0,
+    `${kEnd.phase}, ${keyDrills} drills by Space, "${kCard.title}"`,
+  )
+  check(
+    'and Space held through its last drill does not deal past the card',
+    heldDealt === 0 && (await state(page)).phase === 'over',
+    `${heldDealt} round(s) dealt while it was held`,
+  )
+  check('the sight is not shown over the end card', !(await sightAt(page)).shown)
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(150)
+  await frames(page)
+  check(
+    'Space then deals the next round, with the sight back where it was',
+    (await restarts(page)) === 1 && (await state(page)).phase === 'hunting' && (await sightAt(page)).shown,
+    `${await restarts(page)} round(s) dealt`,
   )
   await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
 
