@@ -607,6 +607,22 @@ to play, a keyboard sight and the hub card.
   layer is isolated, or they rose over How to play. `frames.mjs` times
   views: inside on an integrated GPU is near the 60 Hz budget, which points
   at rock drawn behind rock.
+- **The head flies by `fly.ts`, and reach is flown, not searched (#207).**
+  A sphere of 0.3 in substeps of half that, pushed out of the deepest cube
+  it overlaps, with an ease solved exactly so frame rates agree. Three things
+  measured against the plan:
+  - **The tunnelling control is a stall, not 12 frames a second.** A frame
+    there moves a third of a cube, and a head stepped once a frame only
+    comes out the far side of a wall if it lands past the cube's middle.
+  - **The order contacts are resolved in barely matters.** Deepest first was
+    meant to stop a slide catching on seams; the first contact found instead
+    lost half a percent. The slide's control is a head that undoes a substep
+    against rock, which sticks.
+  - **The reach check plans a route over cells and proves it by flying it.**
+    A planner that found no route would fail the sealed pocket without
+    testing `fly.ts`, so that control is also given a route through the
+    seal, and the flight must stop. A head 1.1 across still reaches 94 of 98
+    faces: most drills leave a hole three wide.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains

@@ -157,6 +157,7 @@ Daily board. Not in the first four tickets.
 | `main.ts` | Touch, mouse and keys, and the keyboard's sight |
 | `thumbnail.mjs` | The hub card's pose: seed 7, a reading in each band and the chest found |
 | `head.ts`, `head_test.ts` | The first-person head's arithmetic: field of view, near plane, lamp, fog, line of sight (#206) |
+| `fly.ts`, `fly_test.ts` | The drill head flying and sliding; the check that every face the solver drills can be flown to (#207) |
 | `frames.mjs` | Frame times outside the block and inside it, with a GPU and without (#206) |
 
 The game moved onto the hunt in #203, not #204 as first planned: a reading
@@ -271,7 +272,8 @@ round. V or a button switches between them, and a drill made in either is the
 same drill.
 
 #206 built the camera inside the block and measured it; "Measured" below
-has what it found. The rest is still the plan.
+has what it found. #207 built the flying, in `fly.ts`. The rest is still
+the plan.
 
 ### The drill head
 
@@ -306,6 +308,28 @@ Pure, so it is tested under tsx like Minigolf's physics.
 - A frame is split into substeps shorter than the body's radius, so a wall a
   cube thick cannot be passed at any frame rate. Against rock the head slides
   along the face.
+
+As built (#207):
+
+- **4 cubes a second**, eased with a time constant of 0.12 s: two thirds
+  of full speed after 0.12 s, and under 5% 0.36 s after letting go. The ease
+  is solved exactly over each substep, not stepped, so with nothing in the
+  way a flight ends in the same place at 12 frames a second as at 240, to
+  10⁻¹⁴ of a cube.
+- **Substeps are half the radius**, 0.15 cubes. In one the head's centre
+  cannot reach a cube's face from outside it, so every contact is met from
+  the side the head came from. `fly` takes any frame length; a stall of two
+  seconds is cut into 54 substeps and slides as a stream of short frames
+  would.
+- **A contact is a sphere against a cube**, the nearest point of the cube to
+  the head's centre. The deepest is pushed out first and the velocity into
+  it is taken away. Deepest first is right but worth little: whichever came
+  first was measured at half a percent off a slide's speed.
+- **The shell is a box**, four cubes out from the block's outer faces, and
+  the head's body stays inside it.
+- **Pitch stops at 89°**, short of straight, where yaw and pitch stop meaning
+  different things. A face straight below is still met within a hundredth of
+  a cube of the middle of the screen.
 
 ### Drilling
 
@@ -382,12 +406,26 @@ stops under reduced motion with a `qa:motion` pair (#138).
 ### Checks
 
 - **`fly_test.ts`.** The head is never inside rock at 12, 20, 60 and 240
-  frames a second, flying at walls from every side, and it keeps its speed
-  along a wall it slides on. The control steps once a frame with no substeps,
-  and must pass through a one-cube wall at 12 frames a second.
-- **Reach.** Over the solver's rounds, every face it drills can be reached by
-  flying through `fly.ts`, and seen at the middle of the screen from there. A
-  pocket sealed by bedrock is the control.
+  frames a second: flown at a lone cube from all 26 sides, at a wall a cube
+  thick head on and slanting, and at random through a cave. It keeps its
+  speed along a floor, a wall or a ceiling it slides on at 30°, across every
+  seam. Each has a control. With no substeps it goes through the wall on a
+  stall of a quarter second or more: 160 of 200 approaches. The plan said 12
+  frames a second, but a frame there moves a third of a cube, and a head
+  stepped once a frame needs to land past a cube's middle to come out the
+  far side. A head that undoes a substep meeting rock, rather than sliding,
+  sticks to every surface.
+- **Reach.** Over the solver's first 60 rounds, every face it drills, 487 of
+  them, is flown to and seen at the middle of the screen. The route is
+  planned over cells, and the flight is the proof: the head is flown along
+  it through `fly.ts`, aiming at each cell's middle and pressing forward,
+  and must arrive. Then it turns to the face, and a ray from the middle of
+  the screen must meet that face of that cube first. A pocket sealed by
+  bedrock is the control: the rules call its floor drillable, there is no
+  route, and given a route straight through the seal the flight stops at
+  the rock. A head 1.1 cubes across is a second: it reaches 94 of 98 faces
+  in 12 rounds. Most drills leave a hole three wide, so only a few faces are
+  down a hole one cube wide.
 - **The near plane.** A frame drawn with the head pressed to a wall shows no
   background through it. A near plane at 0.5 is the control.
 - **The touch suite plays from inside a tunnel.** It descends, flies into a
