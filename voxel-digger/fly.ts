@@ -284,3 +284,42 @@ function resolve(f: Flight, space: Space, radius: number): boolean {
   }
   return contact(f, space, radius) === null
 }
+
+/** A face of a cube: the cube, and the way a drill in through that face goes. */
+export interface Face {
+  x: number
+  y: number
+  z: number
+  axis: 0 | 1 | 2
+  dir: 1 | -1
+}
+
+/**
+ * The yaw and pitch that look along `axis` in `dir`. Up and down keep the yaw
+ * given, so going in over the block keeps the survey's sense of which way is
+ * which.
+ */
+export function facing(axis: 0 | 1 | 2, dir: 1 | -1, yaw: number): { yaw: number; pitch: number } {
+  if (axis === 1) return { yaw, pitch: dir * MAX_PITCH }
+  if (axis === 0) return { yaw: (-dir * Math.PI) / 2, pitch: 0 }
+  return { yaw: dir > 0 ? Math.PI : 0, pitch: 0 }
+}
+
+/**
+ * Where descend starts (#208): in front of a face, looking into it.
+ *
+ * The middle of the second cube out from the face, so the face and the cubes
+ * round it are in view, or of the first when the second is rock: a tunnel a
+ * cube wide has rock two out from its floor. The first is always open,
+ * because the ray that found the face came through it. With no face, over
+ * the middle of the top face, looking down.
+ */
+export function entryPose(face: Face | null, space: Space, yaw: number): HeadPose {
+  const n = space.size
+  if (!face) return { x: (n - 1) / 2, y: n + 1, z: (n - 1) / 2, ...facing(1, -1, yaw) }
+  const at = [face.x, face.y, face.z]
+  at[face.axis] -= 2 * face.dir
+  const inBlock = at.every((v) => v >= 0 && v < n)
+  if (inBlock && space.solid(at[0], at[1], at[2])) at[face.axis] += face.dir
+  return { x: at[0], y: at[1], z: at[2], ...facing(face.axis, face.dir, yaw) }
+}

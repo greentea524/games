@@ -623,6 +623,23 @@ to play, a keyboard sight and the hub card.
     testing `fly.ts`, so that control is also given a route through the
     seal, and the flight must stop. A head 1.1 across still reaches 94 of 98
     faces: most drills leave a hole three wide.
+- **Descend is in the game, with enough controls to play (#208).** `main`
+  deploys straight to the site, so the view went in with its keys, a drag
+  to look and a tap at the crosshair; #209 adds the stick and pointer lock.
+  `setMode` switches and `setHead` only stages a pose for checks. Three
+  things from the work:
+  - **The keyboard's sight outlives the round that showed it.** Only a
+    finger on the block hides it, and descend goes in under it when it is
+    shown. The first descend check tapped Descend after the keyboard round
+    and went in under a sight it never saw. A check that wants the middle
+    of the screen drills by finger first.
+  - **The head goes in two cubes out from the face, not one.** One out, a
+    single cube fills an upright phone's screen. Two out is rock at the
+    floor of a tunnel a cube wide, so `entryPose` falls back to one there:
+    9 of the solver's 487 faces.
+  - **The crosshair is under the pins, as the sight is (#205).** Down a
+    tunnel the next reading is pinned just above the middle of the screen.
+    "Nothing covers it" is held against the HUD, at three shapes of screen.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains

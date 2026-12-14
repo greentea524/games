@@ -91,6 +91,12 @@ export interface Hud {
   helpOpen(): boolean
 }
 
+/** What the HUD's buttons ask of the controls, which know where the sight is. */
+export interface HudActions {
+  /** Into descend, or back to the survey (#208). */
+  toggleView(): void
+}
+
 /** A cache's mark, in its own colours: a pouch is round, a chest is long and a gem is a diamond. */
 function icon(kind: CacheKind): HTMLElement {
   const mark = el('i', `vd-icon vd-icon-${kind}`)
@@ -109,7 +115,7 @@ function stat(label: string): { box: HTMLElement; value: HTMLElement; tag: HTMLE
   return { box, value, tag }
 }
 
-export function createHud(game: VoxelGame): Hud {
+export function createHud(game: VoxelGame, actions: HudActions): Hud {
   const overlay = game.stage.overlay
 
   const back = el('a', 'stage3d-back', '← Games')
@@ -174,6 +180,27 @@ export function createHud(game: VoxelGame): Hud {
       e.preventDefault()
     }
   })
+
+  // ------------------------------------------------------------- the view
+  //
+  // Under How to play (#208): the view this button goes to. Let go of after
+  // a pointer's click, or Space, which drills, would press it again (Anomaly
+  // Room, #185); a click the keyboard made keeps focus, for Tab users.
+
+  const viewBtn = el('button', 'vd-view-btn')
+  viewBtn.type = 'button'
+  overlay.append(viewBtn)
+  viewBtn.onclick = (e) => {
+    actions.toggleView()
+    if (e.detail > 0) viewBtn.blur()
+  }
+  function drawView() {
+    const inside = game.mode() === 'descend'
+    viewBtn.textContent = inside ? 'Survey' : 'Descend'
+    viewBtn.title = inside ? 'Back to the block from outside (V)' : 'Into the block as the drill head (V)'
+    viewBtn.setAttribute('aria-pressed', String(inside))
+    viewBtn.hidden = game.phase() !== 'hunting'
+  }
 
   // ------------------------------------------------------------ the status
 
@@ -322,6 +349,7 @@ export function createHud(game: VoxelGame): Hud {
 
     panel.hidden = !over
     foot.hidden = over
+    drawView()
     if (over) showEnd()
     clearForPanel()
   }

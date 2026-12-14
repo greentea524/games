@@ -74,7 +74,7 @@
    block. The card centres when it fits and scrolls from its top when it does
    not: centring an overflowing card cut its title off above the screen
    (Minigolf). */
-.vd-help-btn {
+.vd-help-btn, .vd-view-btn {
   position: absolute;
   top: 52px;
   left: 12px;
@@ -89,10 +89,14 @@
   cursor: pointer;
   backdrop-filter: blur(6px);
 }
-.vd-help-btn:hover, .vd-help-btn:focus-visible {
+.vd-help-btn:hover, .vd-help-btn:focus-visible,
+.vd-view-btn:hover, .vd-view-btn:focus-visible {
   color: #fff;
   border-color: rgba(224, 161, 60, 0.7);
 }
+/* The view switch (#208), under How to play. */
+.vd-view-btn { top: 88px; }
+.vd-view-btn[hidden] { display: none; }
 .vd-help {
   position: absolute;
   inset: 0;
@@ -137,9 +141,22 @@
 .vd-sight-edge circle { stroke-width: 3; }
 .vd-sight-ink { stroke: #ffffff; stroke-width: 2; fill: #ffffff; }
 .vd-sight-ink circle { stroke-width: 0; }
-.vd-sight polyline { stroke-linecap: round; fill: none; }
+.vd-sight polyline, .vd-crosshair polyline { stroke-linecap: round; fill: none; }
 .vd-sight[hidden] { display: none; }
 .vd-sight.is-idle { opacity: 0.45; }
+/* Descend's crosshair (#208): the sight's drawing, fixed at the middle of
+   the screen, under the readings' pins as the sight is. */
+.vd-crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+}
+.vd-crosshair svg { display: block; overflow: visible; }
+.vd-crosshair[hidden] { display: none; }
+.vd-crosshair.is-idle { opacity: 0.45; }
 
 .vd-foot {
   position: absolute;

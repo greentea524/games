@@ -16,6 +16,7 @@ import {
   MAX_SUBSTEP,
   SHELL,
   createFlight,
+  entryPose,
   fly,
   forwardOf,
   type Flight,
@@ -574,17 +575,46 @@ function reachAndSee(f: Flight, plan: Plan, space: Space, rate: number, options?
 }
 
 /** Where the descend view starts with nothing to look at: over the top face's middle, looking down. */
-const opening = () => createFlight({ x: mid, y: size - 0.5 + 1, z: mid, yaw: 0, pitch: -MAX_PITCH })
+const opening = () => createFlight(entryPose(null, spaceOf([]), 0))
 
 /** Plays the solver's round for a seed, flying to every face before it is drilled. */
 function flyRound(seed: number, rate: number, options?: FlyOptions) {
   const { layout } = generateLayout(seed)
   const f = opening()
-  const tally = { faces: 0, reached: 0, seen: 0, least: Infinity, undone: 0, misses: [] as string[] }
+  const tally = {
+    faces: 0,
+    reached: 0,
+    seen: 0,
+    least: Infinity,
+    undone: 0,
+    misses: [] as string[],
+    entered: 0,
+    fellBack: 0,
+    entryMisses: [] as string[],
+  }
   play(layout, (view: View) => {
     const plan = planTap(view)
     if (!plan) return plan
     const space: Space = { size, solid: (x, y, z) => !view.removed.has(key(BLOCK, x, y, z)) }
+    // Going into descend with this face under the middle of the screen: the
+    // head must be clear of rock and the face first under its crosshair.
+    const t = [Math.floor(plan.target / (size * size)), Math.floor(plan.target / size) % size, plan.target % size]
+    const pose = entryPose({ x: t[0], y: t[1], z: t[2], axis: plan.axis, dir: plan.dir }, space, 0.7)
+    const two = [...t]
+    two[plan.axis] -= 2 * plan.dir
+    if (two.every((v) => v >= 0 && v < size) && space.solid(two[0], two[1], two[2])) tally.fellBack++
+    const first = firstRock(pose, forwardOf(pose.yaw, pose.pitch), space)
+    if (
+      !inRock(clearance(pose, space)) &&
+      !!first &&
+      first.cell.every((v, i) => v === t[i]) &&
+      first.axis === plan.axis &&
+      first.dir === plan.dir
+    ) {
+      tally.entered++
+    } else {
+      tally.entryMisses.push(`seed ${seed} tap ${tally.faces + 1}`)
+    }
     const r = reachAndSee(f, plan, space, rate, options)
     tally.faces++
     if (r.reached) tally.reached++
@@ -604,15 +634,31 @@ const ROUNDS = 60
   let seen = 0
   let least = Infinity
   let undone = 0
+  let entered = 0
+  let fellBack = 0
   const misses: string[] = []
+  const entryMisses: string[] = []
   for (let seed = 0; seed < ROUNDS; seed++) {
     const t = flyRound(seed, RATES[seed % RATES.length])
     faces += t.faces
     seen += t.seen
     least = Math.min(least, t.least)
     undone += t.undone
+    entered += t.entered
+    fellBack += t.fellBack
     misses.push(...t.misses)
+    entryMisses.push(...t.entryMisses)
   }
+  check(
+    `going into descend at any of those faces, the head starts clear of rock with the face first under its crosshair`,
+    faces > 0 && entered === faces,
+    `${entered} of ${faces}${entryMisses.length ? '; ' + entryMisses.slice(0, 3).join(', ') : ''}`,
+  )
+  check(
+    'and the rule needs its fallback: two cubes out from the face is rock in some, where it starts one out',
+    fellBack > 0,
+    `${fellBack} of ${faces}; always two out would have started those inside rock`,
+  )
   check(
     `in the solver's first ${ROUNDS} rounds, every face it drills is flown to through fly.ts and seen at the middle of the screen`,
     faces > 0 && seen === faces,

@@ -19,7 +19,10 @@
 // played behind it, and a round played to its end on the keyboard alone,
 // through the sight WASD moves and Space drills under. And #206's camera
 // inside the block: a wall it is pressed against is not cut open, and pins
-// behind it are hidden and through rock faded.
+// behind it are hidden and through rock faded. And #208's descend view: the
+// switch by touch and by V, where the head enters, a tap drilling at the
+// crosshair, a drag looking and WASD flying, the turn back to the survey, and
+// a round that ends in descend ending in the survey with its card clear.
 //
 // Rounds are dealt from fixed seeds through `restart(seed)`: which caches are
 // where is random, and a check that passes on most deals is a flake waiting
@@ -337,6 +340,9 @@ const hudBoxes = (page) =>
     return {
       back: box('.stage3d-back'),
       help: box('.vd-help-btn'),
+      view: box('.vd-view-btn'),
+      cross: box('.vd-crosshair'),
+      hint: box('.vd-hint'),
       status: box('.vd-status'),
       panel: box('.vd-panel'),
       chips,
@@ -420,6 +426,37 @@ async function checkStatusLayout(page, shape) {
       !overlaps(boxes.help, boxes.status),
     boxes.help ? `at ${Math.round(boxes.help.left)},${Math.round(boxes.help.top)}` : 'no button',
   )
+  check(
+    `${shape}: the view switch is on the screen, clear of the way back, the status and How to play`,
+    !!boxes.view &&
+      onScreen(boxes.view, boxes.screen) &&
+      !overlaps(boxes.view, boxes.back) &&
+      !overlaps(boxes.view, boxes.status) &&
+      !overlaps(boxes.view, boxes.help),
+    boxes.view ? `at ${Math.round(boxes.view.left)},${Math.round(boxes.view.top)}` : 'no button',
+  )
+}
+
+/**
+ * In descend, the crosshair at the middle of the screen, with nothing of the
+ * HUD over it: the status, the buttons, and the hint a round opens with.
+ */
+async function checkCrossClear(page, shape) {
+  await page.evaluate(() => window.__game.setMode('descend'))
+  await frames(page)
+  const boxes = await hudBoxes(page)
+  await page.evaluate(() => window.__game.setMode('survey'))
+  const over = ['back', 'help', 'view', 'status', 'hint'].filter((k) => overlaps(boxes.cross, boxes[k]))
+  const c = boxes.cross
+  check(
+    `${shape}: in descend the crosshair is at the middle of the screen, and nothing of the HUD is over it`,
+    !!c &&
+      Math.abs((c.left + c.right) / 2 - boxes.screen.width / 2) < 1 &&
+      Math.abs((c.top + c.bottom) / 2 - boxes.screen.height / 2) < 1 &&
+      over.length === 0 &&
+      !!boxes.hint,
+    c ? (over.length ? `under ${over.join(', ')}` : 'clear, with the hint shown') : 'no crosshair',
+  )
 }
 
 /** A round played to its end at another shape of screen, for its layout. */
@@ -431,6 +468,7 @@ async function layoutAt(viewport, shape, controls) {
   await page.evaluate((seed) => window.__game.restart(seed), SEED)
   await installPlayer(page)
   await checkStatusLayout(page, shape)
+  await checkCrossClear(page, shape)
   await page.evaluate(() => {
     window.__qaPlay.clear()
   })
@@ -623,6 +661,353 @@ async function checkInside(page) {
     back.head === null && back.hidden === 0 && back.stacked === 0,
     JSON.stringify(back),
   )
+}
+
+// ------------------------------------------------- the descend view (#208)
+//
+// Switched to by the HUD's button and by V, played from inside, and left by
+// either, or by the end of the round. Seed 7 again, from the opening angle.
+
+/** What a round holds, which no change of view may change. */
+const roundState = (page) =>
+  page.evaluate(() => {
+    const g = window.__game
+    return JSON.stringify({
+      charges: g.charges(),
+      found: g.found(),
+      readings: g.readings(),
+      dug: g.dugCells().length,
+      phase: g.phase(),
+    })
+  })
+
+/**
+ * Where the head is, worked out from the round and not by the game: its cell,
+ * whether that cell is open, and how far its middle is from the nearest rock.
+ * Rock is every cube not dug out, a cache included.
+ */
+const headRoom = (page) =>
+  page.evaluate((n) => {
+    const g = window.__game
+    const h = g.head()
+    if (!h) return null
+    const dug = new Set(g.dugCells())
+    const open = (x, y, z) => x < 0 || y < 0 || z < 0 || x >= n || y >= n || z >= n || dug.has((x * n + y) * n + z)
+    const cell = [Math.round(h.x), Math.round(h.y), Math.round(h.z)]
+    let clear = Infinity
+    for (let x = cell[0] - 1; x <= cell[0] + 1; x++) {
+      for (let y = cell[1] - 1; y <= cell[1] + 1; y++) {
+        for (let z = cell[2] - 1; z <= cell[2] + 1; z++) {
+          if (open(x, y, z)) continue
+          const d = Math.hypot(
+            Math.max(x - 0.5 - h.x, 0, h.x - x - 0.5),
+            Math.max(y - 0.5 - h.y, 0, h.y - y - 0.5),
+            Math.max(z - 0.5 - h.z, 0, h.z - z - 0.5),
+          )
+          clear = Math.min(clear, d)
+        }
+      }
+    }
+    return { head: h, cell, open: open(...cell), clear }
+  }, N)
+
+const cellOf = (k) => [Math.floor(k / (N * N)), Math.floor(k / N) % N, k % N]
+
+/**
+ * Whether the head is where descend puts it in front of a face: at the middle
+ * of an open cube one or two out from the face's cube along its axis, clear of
+ * rock by its body's radius.
+ */
+function placedBefore(room, face) {
+  if (!room || !face) return { ok: false, why: 'no head or no face' }
+  const f = cellOf(face.cell)
+  const out = room.cell.map((v, i) => v - f[i])
+  const along = -face.dir * out[face.axis]
+  const aside = out.every((v, i) => i === face.axis || v === 0)
+  const centred = ['x', 'y', 'z'].every((a, i) => Math.abs(room.head[a] - room.cell[i]) < 1e-9)
+  const ok = room.open && room.clear >= 0.3 - 1e-6 && aside && centred && (along === 1 || along === 2)
+  return { ok, why: `cell ${room.cell} ${room.open ? 'open' : 'rock'}, ${along} out, ${room.clear.toFixed(2)} from rock` }
+}
+
+const sameFace = (a, b) => !!a && !!b && a.cell === b.cell && a.axis === b.axis && a.dir === b.dir
+
+/** Waits on frames until the game is in a mode, or a couple of seconds pass: a tap's click comes late. */
+const waitMode = (page, mode) =>
+  page.evaluate(async (mode) => {
+    for (let i = 0; i < 120 && window.__game.mode() !== mode; i++) {
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    return window.__game.mode()
+  }, mode)
+
+/** Holds a key until the head stops moving, or six seconds: no frame rate assumed. */
+async function holdUntilStill(page, code) {
+  await page.keyboard.down(code)
+  let last = null
+  let still = 0
+  for (let i = 0; i < 60 && still < 3; i++) {
+    await page.waitForTimeout(100)
+    const h = await page.evaluate(() => window.__game.head())
+    still = last && Math.hypot(h.x - last.x, h.y - last.y, h.z - last.z) < 1e-4 ? still + 1 : 0
+    last = h
+  }
+  await page.keyboard.up(code)
+}
+
+async function checkDescend(page, hand) {
+  await deal(page)
+  await look(page, ...OPENING)
+  // A drill by a finger in the middle, which also hides the keyboard's sight
+  // that the rounds before left showing: with it shown, descend would go in
+  // under it, as checked below.
+  const canvas = await page.evaluate(() => {
+    const r = document.querySelector('#stage > canvas').getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+  await hand.tap(PAD, canvas.x, canvas.y)
+  await page.waitForTimeout(150)
+
+  // ------------------------------------------------ the switch, by touch
+
+  const before = await roundState(page)
+  const face = await page.evaluate(() => window.__game.probe(0.5, 0.5))
+  const btn = await centreOf(page, '.vd-view-btn')
+  await hand.tap(PAD, btn.x, btn.y)
+  const mode = await waitMode(page, 'descend')
+  await frames(page)
+  const inside = await roundState(page)
+  const ui = await page.evaluate(() => ({
+    label: document.querySelector('.vd-view-btn').textContent,
+    cross: !document.querySelector('.vd-crosshair').hidden,
+    focused: document.activeElement?.className ?? '',
+  }))
+  check(
+    'tapping Descend shows the round from inside, with the crosshair and a way back to the survey',
+    mode === 'descend' && ui.cross && ui.label === 'Survey',
+    `${mode}, button "${ui.label}", crosshair ${ui.cross ? 'shown' : 'hidden'}`,
+  )
+  check('and the same charges, readings and caches', inside === before, inside === before ? '' : `${before} -> ${inside}`)
+  check("and the button lets go of focus, so Space drills rather than pressing it", !ui.focused.includes('vd-view-btn'), ui.focused)
+
+  // Where it went in: in front of the face that was under the middle of the
+  // screen, looking into it.
+  const room = await headRoom(page)
+  const placed = placedBefore(room, face)
+  const ahead = await page.evaluate(() => window.__game.probe(0.5, 0.5))
+  check(
+    "the head enters in an open cube in front of the face that was under the middle of the screen",
+    placed.ok,
+    placed.why,
+  )
+  check('and looking into that face: it is under the crosshair', sameFace(ahead, face), `${JSON.stringify(ahead)} for ${JSON.stringify(face)}`)
+  // The control: the same test, of a head put inside the face's own cube.
+  const [fx, fy, fz] = cellOf(face.cell)
+  await setHead(page, { ...room.head, x: fx, y: fy, z: fz })
+  const buried = placedBefore(await headRoom(page), face)
+  await setHead(page, room.head)
+  check('control: a head put inside the rock fails that test', !buried.ok, buried.why)
+
+  // ------------------------------------------------ drilling at the crosshair
+
+  // A tap well away from the middle drills at the crosshair, not under the
+  // finger: the head is aimed, not the finger. Somewhere a tap there would
+  // have drilled other rock, so the two cannot be confused.
+  const aim = await page.evaluate(() => {
+    const g = window.__game
+    const cross = g.probe(0.5, 0.5)
+    for (const [nx, ny] of [
+      [0.5, 0.85],
+      [0.5, 0.15],
+      [0.2, 0.5],
+      [0.8, 0.5],
+      [0.2, 0.8],
+      [0.8, 0.2],
+    ]) {
+      const there = g.probe(nx, ny)
+      if (there && there.kind === 'rock' && there.cell !== cross?.cell) return { cross, nx, ny, there }
+    }
+    return { cross, nx: 0.5, ny: 0.85, there: null }
+  })
+  const box = await page.evaluate(() => {
+    const r = document.querySelector('#stage > canvas').getBoundingClientRect()
+    return { left: r.left, top: r.top, width: r.width, height: r.height }
+  })
+  const was = await page.evaluate(() => ({ dug: window.__game.dugCells().length, charges: window.__game.charges(), readings: window.__game.readings().length }))
+  await hand.tap(PAD, box.left + aim.nx * box.width, box.top + aim.ny * box.height)
+  await page.waitForTimeout(150)
+  const drilled = await page.evaluate((from) => {
+    const g = window.__game
+    return { first: g.dugCells()[from] ?? null, charges: g.charges(), readings: g.readings().length }
+  }, was.dug)
+  check(
+    'a tap off the middle drills the cube under the crosshair, and spends one charge for one reading',
+    aim.cross?.kind === 'rock' &&
+      !!aim.there &&
+      drilled.first === aim.cross.cell &&
+      drilled.charges === was.charges - 1 &&
+      drilled.readings === was.readings + 1,
+    `first cube dug ${drilled.first}, crosshair ${aim.cross?.cell}, under the finger ${aim.there?.cell}; ${was.charges} -> ${drilled.charges} charges`,
+  )
+
+  // ------------------------------------------------ looking and flying
+
+  // A drag turns the head, and neither turns the block behind it nor drills.
+  const h0 = await page.evaluate(() => ({ head: window.__game.head(), view: window.__game.view(), charges: window.__game.charges() }))
+  const mid = { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+  await hand.down(PAD, mid.x, mid.y)
+  await hand.move(PAD, mid.x + 40, mid.y)
+  await hand.move(PAD, mid.x + 100, mid.y)
+  await hand.settle()
+  await hand.up(PAD)
+  await page.waitForTimeout(150)
+  const h1 = await page.evaluate(() => ({ head: window.__game.head(), view: window.__game.view(), charges: window.__game.charges() }))
+  check(
+    'a drag to the right turns the head right, and neither turns the block nor drills',
+    h1.head.yaw < h0.head.yaw - 0.3 && h1.view.yaw === h0.view.yaw && h1.charges === h0.charges,
+    `yaw ${h0.head.yaw.toFixed(2)} -> ${h1.head.yaw.toFixed(2)}, orbit ${h0.view.yaw.toFixed(2)} -> ${h1.view.yaw.toFixed(2)}`,
+  )
+
+  // W flies the way the head looks until something stops it, and what stops
+  // it is never entered.
+  const start = await headRoom(page)
+  const sight = await page.evaluate(() => {
+    const h = window.__game.head()
+    const c = Math.cos(h.pitch)
+    return { x: -Math.sin(h.yaw) * c, y: Math.sin(h.pitch), z: -Math.cos(h.yaw) * c }
+  })
+  await holdUntilStill(page, 'KeyW')
+  const flown = await headRoom(page)
+  const along =
+    (flown.head.x - start.head.x) * sight.x + (flown.head.y - start.head.y) * sight.y + (flown.head.z - start.head.z) * sight.z
+  check(
+    'W flies the head the way it looks, until rock stops it, and it never goes into the rock',
+    along > 0.5 && flown.clear >= 0.3 - 1e-6 && flown.clear < 0.31,
+    `${along.toFixed(2)} cubes ahead; ${flown.clear.toFixed(3)} from rock where it stopped`,
+  )
+  const turned = await page.evaluate(() => window.__game.head().yaw)
+  await page.keyboard.down('ArrowLeft')
+  await page.waitForTimeout(300)
+  await page.keyboard.up('ArrowLeft')
+  const left = await page.evaluate(() => ({ yaw: window.__game.head().yaw, view: window.__game.view().yaw }))
+  check(
+    'the left arrow turns the head left, not the block',
+    left.yaw > turned + 0.05 && left.view === h1.view.yaw,
+    `yaw ${turned.toFixed(2)} -> ${left.yaw.toFixed(2)}`,
+  )
+
+  // ------------------------------------------------ back to the survey, by V
+
+  const last = await page.evaluate(() => window.__game.head())
+  const kept = await roundState(page)
+  await page.keyboard.press('KeyV')
+  await frames(page)
+  const out = await page.evaluate(() => ({
+    mode: window.__game.mode(),
+    view: window.__game.view(),
+    label: document.querySelector('.vd-view-btn').textContent,
+    cross: !document.querySelector('.vd-crosshair').hidden,
+  }))
+  const d = [last.x - 6, last.y - 6, last.z - 6]
+  const wantYaw = Math.atan2(d[0], d[2])
+  const wantPitch = Math.max(-1.5, Math.min(1.5, Math.atan2(d[1], Math.hypot(d[0], d[2]))))
+  check(
+    'V goes back to the survey, turned to look at the block from where the head was',
+    out.mode === 'survey' &&
+      !out.cross &&
+      out.label === 'Descend' &&
+      Math.abs(out.view.yaw - wantYaw) < 1e-6 &&
+      Math.abs(out.view.pitch - wantPitch) < 1e-6,
+    `yaw ${out.view.yaw.toFixed(3)} for ${wantYaw.toFixed(3)}, pitch ${out.view.pitch.toFixed(3)} for ${wantPitch.toFixed(3)}`,
+  )
+  check('and the round is as it was inside', (await roundState(page)) === kept)
+
+  // ------------------------------------------------ into descend under the sight
+
+  // With the keyboard's sight shown, V goes in at the face under the sight
+  // rather than the middle of the screen.
+  await look(page, ...OPENING)
+  await page.keyboard.press('KeyD')
+  for (const code of ['KeyD', 'KeyD', 'KeyD', 'KeyS', 'KeyS']) await page.keyboard.press(code)
+  await frames(page)
+  const s = await sightAt(page)
+  const middle = await page.evaluate(() => window.__game.probe(0.5, 0.5))
+  await page.keyboard.press('KeyV')
+  await frames(page)
+  const underSight = await page.evaluate(() => window.__game.probe(0.5, 0.5))
+  const sightRoom = placedBefore(await headRoom(page), s.hit)
+  check(
+    'with the sight shown, V goes in at the face under the sight, not the middle of the screen',
+    !!s.hit && !sameFace(s.hit, middle) && sameFace(underSight, s.hit) && sightRoom.ok,
+    `${sightRoom.why}; sight on ${s.hit?.cell}, middle on ${middle?.cell}`,
+  )
+  check('and the sight is not shown in descend', !(await sightAt(page)).shown)
+  await page.keyboard.press('KeyV')
+
+  // With nothing under the point, over the middle of the top face, looking
+  // down at it.
+  const empty = await page.evaluate(() => {
+    const g = window.__game
+    const nothing = g.probe(0.03, 0.97) === null
+    g.setMode('descend', { nx: 0.03, ny: 0.97 })
+    const h = g.head()
+    const top = g.probe(0.5, 0.5)
+    g.setMode('survey')
+    return { nothing, h, top }
+  })
+  check(
+    'with nothing under it, the head enters over the middle of the top face, looking down',
+    empty.nothing &&
+      empty.h.x === 6 &&
+      empty.h.z === 6 &&
+      empty.h.y === N + 1 &&
+      empty.h.pitch < -1.5 &&
+      empty.top?.axis === 1 &&
+      empty.top.dir === -1,
+    JSON.stringify(empty.h),
+  )
+
+  // ------------------------------------------------ a round that ends inside
+
+  // Played to its end in descend on the keys: Space drills at the crosshair,
+  // and where it has nothing to drill the player goes out, turns the block a
+  // little and comes back in.
+  await page.keyboard.press('KeyV')
+  let ends = null
+  for (let i = 0; i < 60; i++) {
+    const s0 = await page.evaluate(() => ({ phase: window.__game.phase(), charges: window.__game.charges(), mode: window.__game.mode() }))
+    if (s0.phase !== 'hunting') break
+    if (s0.mode !== 'descend') await page.keyboard.press('KeyV')
+    const head = await page.evaluate(() => window.__game.head())
+    await page.keyboard.press('Space')
+    await page.waitForTimeout(60)
+    const s1 = await page.evaluate(() => ({ phase: window.__game.phase(), charges: window.__game.charges() }))
+    if (s1.phase === 'over') {
+      ends = { from: s0.mode, head }
+      break
+    }
+    if (s1.charges === s0.charges) {
+      await page.keyboard.press('KeyV')
+      await page.evaluate(() => window.__game.orbit(0.9, 0))
+      await page.keyboard.press('KeyV')
+    }
+  }
+  const after = await page.evaluate(() => ({ phase: window.__game.phase(), mode: window.__game.mode(), view: document.querySelector('.vd-view-btn').hidden }))
+  check(
+    'a round whose last drill is made in descend ends in the survey, with no way into descend',
+    !!ends && ends.from === 'descend' && after.phase === 'over' && after.mode === 'survey' && after.view,
+    JSON.stringify({ ends: ends?.from, ...after }),
+  )
+  await checkEndLayout(page, 'phone, ended in descend')
+  // The control: the same card over the head's view, had the round stayed
+  // inside. From in the block there is rock behind the card.
+  await setHead(page, ends.head)
+  const covered = await pixelsUnderCard(page)
+  await setHead(page, null)
+  check('control: had it stayed in descend, rock would be under the card', covered > 500, `${covered} pixels`)
+  await page.keyboard.press('KeyV')
+  await frames(page)
+  check('and V on the end card does nothing', (await page.evaluate(() => window.__game.mode())) === 'survey')
+  await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
 }
 
 async function run() {
@@ -1284,6 +1669,10 @@ async function run() {
 
   await checkInside(page)
   await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
+  // A fresh round, so the hint it opens with is on screen.
+  await deal(page)
+  await checkCrossClear(page, 'phone')
+  await checkDescend(page, hand)
 
   check(
     'there is a way back to the hub',

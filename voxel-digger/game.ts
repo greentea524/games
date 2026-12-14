@@ -24,8 +24,9 @@
 //
 // There are two views of a round. The survey orbits the block from outside.
 // The descend view (#206 to #209) is a camera inside it, at a head that flies
-// through the holes, lit by a lamp it carries; `head.ts` has the arithmetic.
-// Checks place the head until #207 and #208 give it controls.
+// through the holes, lit by a lamp it carries; `head.ts` has the arithmetic
+// and `fly.ts` the flying. Both views play the one round (#208): a drill from
+// either is `dig`, and the round ends in the survey.
 import * as THREE from 'three'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 import { BLOCK, allCells, key, unkey } from './block'
@@ -59,9 +60,14 @@ import {
   lineOfSight,
   outsideShare,
   type HeadPose,
+  type Vec3,
 } from './head'
+import { createFlight, entryPose, fly, look, type Flight, type FlyInput, type Space } from './fly'
 
 export type Phase = 'hunting' | 'over'
+
+/** The view a round is shown from: the block from outside, or the drill head inside it (#208). */
+export type Mode = 'survey' | 'descend'
 
 /** Space covered along the right and bottom of the screen, in CSS pixels. */
 export interface Clearance {
@@ -133,11 +139,28 @@ export interface VoxelGame {
    */
   head(): HeadPose | null
   /**
-   * Shows the round from a head, or from the survey again with null. Every
-   * tap, probe and reading's pin then goes through that view. Checks place
-   * the head until #207 and #208 give it controls.
+   * Puts the head exactly here, in descend, or returns to the survey with
+   * null. For checks, which stage a pose a player would fly to; a player
+   * enters through `setMode`.
    */
   setHead(pose: HeadPose | null): void
+  /** Which view the round is shown from. */
+  mode(): Mode
+  /**
+   * Switches view (#208). Into descend, the head is put in front of the face
+   * under `at`, the middle of the screen unless given, looking into it; with
+   * nothing there, over the middle of the top face, looking down. Back to the
+   * survey, the orbit turns to look at the block from where the head was.
+   * Descend is only for a round being played: the end card frames the block
+   * in the survey.
+   */
+  setMode(mode: Mode, at?: { nx: number; ny: number }): void
+  /** Turns the head in descend, in radians: yaw about the vertical, pitch up and down. */
+  look(dYaw: number, dPitch: number): void
+  /** What the head is asked to do, flying, until asked otherwise (`fly.ts`). */
+  steer(input: FlyInput): void
+  /** The cubes dug out, in order. For checks. */
+  dugCells(): readonly number[]
   /**
    * The head's camera. For the check that stages its near plane too far out,
    * and must then see through a wall.
@@ -284,7 +307,10 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   const headCamera = new THREE.PerspectiveCamera(HEAD_FOV, 1, HEAD_NEAR, HEAD_FAR)
   headCamera.rotation.order = 'YXZ'
   stage.track(headCamera)
-  let head: HeadPose | null = null
+  /** The head, in descend; null in the survey. */
+  let head: Flight | null = null
+  /** What the head has been asked to do. */
+  let steering: FlyInput = { forward: 0, strafe: 0 }
   const viewing = (): THREE.PerspectiveCamera => (head ? headCamera : camera)
 
   /** The outside rig's brightnesses, as fractions of full. */
@@ -630,12 +656,16 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
 
   function load() {
     const { layout } = generateLayout(seed)
+    // A new round starts in the survey.
+    head = null
+    steering = { forward: 0, strafe: 0 }
     hunt = createHunt(layout)
     rockIndex = createIndex(allCells(BLOCK).filter((cell) => !hunt.cacheOf.has(cell)))
     rebuildRock()
     phase = 'hunting'
     buildCaches()
     clearMarkers()
+    placeHead()
     notify()
   }
 
@@ -723,6 +753,99 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   }
   placeCamera()
 
+  // --- the head (#206 to #208) ------------------------------------------------
+
+  /** The block's middle, in cube coordinates. */
+  const MID = (BLOCK.size - 1) / 2
+
+  /**
+   * The longest frame the head flies through, in seconds. `fly` is right at
+   * any length, but after a tab comes back the head should not fly on for the
+   * seconds it was away, out of sight.
+   */
+  const LONGEST_FRAME = 0.1
+
+  /** What the head flies through: the rock still standing. A found cache is solid too. */
+  const space: Space = {
+    size: BLOCK.size,
+    solid: (x, y, z) => !hunt.removed.has(key(BLOCK, x, y, z)),
+  }
+
+  /**
+   * The cube under a point and the face the ray went in by, whatever it is:
+   * rock of any kind, or a found cache, with the cube of it that was struck.
+   * `probe` says whether a tap there drills; this says only what is there.
+   */
+  function rayHit(nx: number, ny: number): { cell: number; axis: Axis; dir: Dir; cache: number } | null {
+    point.set(nx * 2 - 1, -(ny * 2 - 1))
+    raycaster.setFromCamera(point, viewing())
+    // The rock, and the cells of the caches found. An unfound cache is
+    // never in sight — a ray that could reach it would have found it — so
+    // it is left out rather than trusted to be behind something.
+    const targets: THREE.Object3D[] = [rockMesh]
+    drawn.forEach((d, i) => {
+      if (hunt.found[i]) targets.push(d.proxy)
+    })
+    // The nearest hit and only the nearest. With the cubes flush there is
+    // nothing to see past it.
+    const hit = raycaster.intersectObjects(targets, false)[0]
+    if (!hit) return null
+    const n = hit.face?.normal ?? new THREE.Vector3(0, 1, 0)
+    // Which face was hit, as an axis. The instances and the proxies are
+    // only ever translated, so the face normal is axis-aligned in the world.
+    const ax = [Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)]
+    const axis = ax.indexOf(Math.max(...ax)) as Axis
+    // A drill goes in through the face, which is against its normal.
+    const dir: Dir = [n.x, n.y, n.z][axis] > 0 ? -1 : 1
+    if (hit.object !== rockMesh) {
+      // A cache's box is several cubes. The one struck is the one a hair
+      // inside the face from where the ray met it.
+      const inside = hit.point.clone().addScaledVector(n, -0.01 * CUBE)
+      const c = inside.addScalar(half).divideScalar(CUBE).round()
+      return {
+        cell: key(BLOCK, c.x, c.y, c.z),
+        axis,
+        dir,
+        cache: drawn.findIndex((d) => d.proxy === hit.object),
+      }
+    }
+    if (hit.instanceId === undefined) return null
+    // `instanceId` is a slot. Which cube a slot draws changes every time one
+    // is removed, so it only means anything through the index.
+    const cell = rockIndex.cellOf(hit.instanceId)
+    if (cell < 0) return null
+    return { cell, axis, dir, cache: -1 }
+  }
+
+  /** Where descend goes in, in front of the face under a point (`entryPose`). */
+  function entryAt(nx: number, ny: number): HeadPose {
+    const hit = rayHit(nx, ny)
+    if (!hit) return entryPose(null, space, yaw)
+    const c = unkey(BLOCK, hit.cell)
+    return entryPose({ ...c, axis: hit.axis, dir: hit.dir }, space, yaw)
+  }
+
+  /** Turns the orbit to look at the block from where the head is. */
+  function surveyFrom(p: Vec3) {
+    const dx = p.x - MID
+    const dy = p.y - MID
+    const dz = p.z - MID
+    // At the very middle there is no "from"; the orbit stays as it was.
+    if (Math.hypot(dx, dy, dz) < 0.5) return
+    yaw = Math.atan2(dx, dz)
+    pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.atan2(dy, Math.hypot(dx, dz))))
+    placeCamera()
+  }
+
+  /** Back to the survey, turned to where the head was. */
+  function leaveHead() {
+    if (!head) return
+    surveyFrom(head)
+    head = null
+    steering = { forward: 0, strafe: 0 }
+    placeHead()
+  }
+
   const forward = new THREE.Vector3()
   function placeHead() {
     if (head) {
@@ -735,7 +858,6 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     light()
     markersDirty = true
   }
-  placeHead()
 
   const raycaster = new THREE.Raycaster()
   const point = new THREE.Vector2()
@@ -761,11 +883,40 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       glowOn = on
       showCaches()
     },
-    head: () => (head ? { ...head } : null),
+    head: () => (head ? { x: head.x, y: head.y, z: head.z, yaw: head.yaw, pitch: head.pitch } : null),
     setHead(pose) {
-      head = pose ? { ...pose } : null
+      if (!pose) {
+        leaveHead()
+        notify()
+        return
+      }
+      // Exactly as given, pitch and all: a check may stage straight up.
+      head = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, vx: 0, vy: 0, vz: 0 }
+      placeHead()
+      notify()
+    },
+    mode: () => (head ? 'descend' : 'survey'),
+    setMode(next, at) {
+      if (next === 'survey') {
+        if (!head) return
+        leaveHead()
+      } else {
+        if (head || phase !== 'hunting') return
+        head = createFlight(entryAt(at?.nx ?? 0.5, at?.ny ?? 0.5))
+        steering = { forward: 0, strafe: 0 }
+        placeHead()
+      }
+      notify()
+    },
+    look(dYaw, dPitch) {
+      if (!head || (!dYaw && !dPitch)) return
+      look(head, dYaw, dPitch)
       placeHead()
     },
+    steer(input) {
+      steering = { forward: input.forward, strafe: input.strafe }
+    },
+    dugCells: () => hunt.dug,
     headCamera,
     setClearance(clear) {
       if (clear.right === clearance.right && clear.bottom === clearance.bottom) return
@@ -786,36 +937,13 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       placeCamera()
     },
     probe(nx, ny) {
-      point.set(nx * 2 - 1, -(ny * 2 - 1))
-      raycaster.setFromCamera(point, viewing())
-      // The rock, and the cells of the caches found. An unfound cache is
-      // never in sight — a ray that could reach it would have found it — so
-      // it is left out rather than trusted to be behind something.
-      const targets: THREE.Object3D[] = [rockMesh]
-      drawn.forEach((d, i) => {
-        if (hunt.found[i]) targets.push(d.proxy)
-      })
-      // The nearest hit and only the nearest. With the cubes flush there is
-      // nothing to see past it.
-      const hit = raycaster.intersectObjects(targets, false)[0]
+      const hit = rayHit(nx, ny)
       if (!hit) return null
-      const n = hit.face?.normal ?? new THREE.Vector3(0, 1, 0)
-      // Which face was hit, as an axis. The instances and the proxies are
-      // only ever translated, so the face normal is axis-aligned in the world.
-      const ax = [Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)]
-      const axis = ax.indexOf(Math.max(...ax)) as Axis
-      // A drill goes in through the face, which is against its normal.
-      const dir: Dir = [n.x, n.y, n.z][axis] > 0 ? -1 : 1
-      if (hit.object !== rockMesh) {
-        const i = drawn.findIndex((d) => d.proxy === hit.object)
-        return { cell: hunt.layout.caches[i].cells[0], kind: 'cache', axis, dir }
+      if (hit.cache >= 0) {
+        return { cell: hunt.layout.caches[hit.cache].cells[0], kind: 'cache', axis: hit.axis, dir: hit.dir }
       }
-      if (hit.instanceId === undefined) return null
-      // `instanceId` is a slot. Which cube a slot draws changes every time one
-      // is removed, so it only means anything through the index.
-      const cell = rockIndex.cellOf(hit.instanceId)
-      if (cell < 0 || !isDiggable(groundOf(hunt), cell)) return null
-      return { cell, kind: 'rock', axis, dir }
+      if (!isDiggable(groundOf(hunt), hit.cell)) return null
+      return { cell: hit.cell, kind: 'rock', axis: hit.axis, dir: hit.dir }
     },
     pointOf(cell, axis, dir) {
       centreOf(cell, where)
@@ -845,7 +973,12 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       }
       flagRock()
       addMarker(result.reading, target.axis, target.dir)
-      if (isOver(hunt)) phase = 'over'
+      if (isOver(hunt)) {
+        phase = 'over'
+        // The end card frames the block from outside, with the caches missed
+        // glowing where they were (#204).
+        leaveHead()
+      }
       showCaches()
       notify()
       return result.cells
@@ -865,8 +998,16 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     },
   }
 
-  function frame() {
+  let lastFrame = 0
+  function frame(now: number) {
     if (stopped) return
+    const dt = lastFrame ? Math.min(LONGEST_FRAME, (now - lastFrame) / 1000) : 0
+    lastFrame = now
+    if (head && phase === 'hunting') {
+      const { x, y, z } = head
+      fly(head, steering, dt, space)
+      if (head.x !== x || head.y !== y || head.z !== z) placeHead()
+    }
     // The stage sets the camera's aspect when the canvas is measured or
     // resized; the framing depends on it, so it follows.
     if (camera.aspect !== framedFor) placeCamera()

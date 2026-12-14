@@ -11,6 +11,11 @@
 //   Desktop   drag to orbit, wheel to zoom, click to dig.
 //   Keyboard  arrows orbit, + and - zoom, WASD moves a sight, Space drills.
 //
+// In descend (#208), from the drill head inside the block, a drag looks and
+// a tap or click drills at the crosshair; the arrows look, WASD flies and
+// Space drills. V or the HUD's button switches view. The thumb stick and the
+// mouse's pointer lock are #209's.
+//
 // A tap and a drag arrive through the same events and are told apart by how
 // far the pointer moved — no time limit, for the reason written up in
 // `qa/touch/README.md`: a deliberate tap from someone who does not hurry takes
@@ -29,12 +34,16 @@ if (!parent) throw new Error('#stage is missing from the page')
 const game = createGame(parent)
 exposeForQA(game)
 preventZoomGestures()
-const hud = createHud(game)
+const hud = createHud(game, { toggleView })
 
 const canvas = game.stage.renderer.domElement
 
 /** Radians of orbit per CSS pixel of drag. */
 const ORBIT_PER_PIXEL = 0.008
+/** Radians the head turns per CSS pixel of drag, in descend. */
+const LOOK_PER_PIXEL = 0.006
+/** Radians a second the head turns while an arrow is held, in descend. */
+const LOOK_RATE = 1.8
 /** A press that stays within this many pixels is a tap, not a drag. */
 const TAP_SLOP = 10
 
@@ -82,6 +91,15 @@ canvas.addEventListener('pointermove', (e) => {
   contact.x = e.clientX
   contact.y = e.clientY
 
+  if (game.mode() === 'descend') {
+    // The head looks where the finger goes: right turns right, up looks up.
+    // A second finger does nothing here until #209 gives the head a stick.
+    travelled += Math.hypot(dx, dy)
+    if (contacts.size === 1) game.look(-dx * LOOK_PER_PIXEL, -dy * LOOK_PER_PIXEL)
+    e.preventDefault()
+    return
+  }
+
   if (contacts.size >= 2) {
     // Pinching, not orbiting. Two fingers moving together would otherwise spin
     // the block while they zoom, which makes the zoom feel broken.
@@ -110,6 +128,12 @@ const endContact = (e: PointerEvent) => {
   if (!wasAlone) return
   const moved = Math.hypot(e.clientX - downX, e.clientY - downY)
   if (moved > TAP_SLOP || travelled > TAP_SLOP * 2) return
+  // In descend a tap drills at the crosshair, wherever the finger is: the
+  // head is aimed, not the finger.
+  if (game.mode() === 'descend') {
+    game.dig(0.5, 0.5)
+    return
+  }
   const rect = canvas.getBoundingClientRect()
   game.dig((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height)
 }
@@ -119,7 +143,7 @@ canvas.addEventListener('pointercancel', endContact)
 canvas.addEventListener(
   'wheel',
   (e) => {
-    game.zoom(e.deltaY > 0 ? 1.1 : 1 / 1.1)
+    if (game.mode() === 'survey') game.zoom(e.deltaY > 0 ? 1.1 : 1 / 1.1)
     e.preventDefault()
   },
   { passive: false },
@@ -159,7 +183,8 @@ game.stage.overlay.prepend(sightEl)
 let sightLooked = ''
 
 function drawSight() {
-  sightEl.hidden = !sight.shown || game.phase() !== 'hunting'
+  // The sight is the survey's; in descend the crosshair takes its place.
+  sightEl.hidden = !sight.shown || game.phase() !== 'hunting' || game.mode() !== 'survey'
   sightEl.style.left = `${sight.nx * 100}%`
   sightEl.style.top = `${sight.ny * 100}%`
   sightLooked = ''
@@ -200,7 +225,56 @@ function checkSight() {
   sightEl.classList.toggle('is-idle', hit?.kind !== 'rock')
 }
 
-game.onChange(drawSight)
+// ------------------------------------------------------------- the crosshair
+//
+// In descend (#208), the middle of the screen, where a drill goes in: the
+// sight's drawing, fixed there, and dimmed where there is nothing to drill,
+// as the sight is. Under the readings' pins, as the sight is too: looking
+// down a tunnel, the next reading is pinned just above the middle, and its
+// number matters more than the crosshair's top tick. The rest of the HUD
+// keeps clear of it.
+
+const crossEl = sightEl.cloneNode(true) as HTMLDivElement
+crossEl.className = 'vd-crosshair'
+crossEl.hidden = true
+game.stage.overlay.prepend(crossEl)
+
+let crossLooked = ''
+
+function drawCross() {
+  crossEl.hidden = game.mode() !== 'descend' || game.phase() !== 'hunting'
+  crossLooked = ''
+}
+
+function checkCross() {
+  if (crossEl.hidden) return
+  const h = game.head()
+  const looked = h ? `${h.x} ${h.y} ${h.z} ${h.yaw} ${h.pitch} ${game.dug()} ${innerWidth} ${innerHeight}` : ''
+  if (looked === crossLooked) return
+  crossLooked = looked
+  crossEl.classList.toggle('is-idle', game.probe(0.5, 0.5)?.kind !== 'rock')
+}
+
+game.onChange(() => {
+  drawSight()
+  drawCross()
+})
+
+// ------------------------------------------------------------- switching view
+
+/**
+ * Into descend at the face under the sight if it is shown, else the middle of
+ * the screen; back to the survey from descend. Not on the end card, which is
+ * the survey's.
+ */
+function toggleView() {
+  if (game.phase() !== 'hunting') return
+  if (game.mode() === 'descend') {
+    game.setMode('survey')
+  } else {
+    game.setMode('descend', sight.shown ? { nx: sight.nx, ny: sight.ny } : undefined)
+  }
+}
 
 // ------------------------------------------------------------- keyboard
 //
@@ -242,8 +316,22 @@ window.addEventListener('keydown', (e) => {
     // past the card, and in play each repeat would spend a charge.
     if (e.repeat) return
     if (game.phase() === 'over') game.restart()
+    else if (game.mode() === 'descend') game.dig(0.5, 0.5)
     else if (!sight.shown) showSight()
     else game.dig(sight.nx, sight.ny)
+    return
+  }
+  if (e.code === 'KeyV') {
+    e.preventDefault()
+    if (!e.repeat) toggleView()
+    return
+  }
+  if (game.mode() === 'descend') {
+    // WASD flies and the arrows look; both are read each frame while held.
+    if (ORBIT_KEYS.has(e.code) || e.code in AIM_KEYS) {
+      held.add(e.code)
+      e.preventDefault()
+    }
     return
   }
   const aim = AIM_KEYS[e.code]
@@ -280,11 +368,33 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => held.delete(e.code))
 window.addEventListener('blur', () => held.clear())
 
-function pollKeys() {
+let lastPoll = 0
+
+function pollKeys(now: number) {
+  // Seconds since the last frame, for the head's turning, which goes by time
+  // and not by frames (Minigolf, #184).
+  const dt = lastPoll ? Math.min(0.1, (now - lastPoll) / 1000) : 0
+  lastPoll = now
+  const open = !hud.helpOpen()
+  if (game.mode() === 'descend') {
+    const on = (code: string) => open && held.has(code)
+    game.steer({
+      forward: (on('KeyW') ? 1 : 0) - (on('KeyS') ? 1 : 0),
+      strafe: (on('KeyD') ? 1 : 0) - (on('KeyA') ? 1 : 0),
+    })
+    const turn = LOOK_RATE * dt
+    game.look(
+      ((on('ArrowLeft') ? 1 : 0) - (on('ArrowRight') ? 1 : 0)) * turn,
+      ((on('ArrowUp') ? 1 : 0) - (on('ArrowDown') ? 1 : 0)) * turn,
+    )
+    checkCross()
+    requestAnimationFrame(pollKeys)
+    return
+  }
   let yaw = 0
   let pitch = 0
   // Held arrows stop turning when How to play opens over the block.
-  if (!hud.helpOpen()) {
+  if (open) {
     if (held.has('ArrowLeft')) yaw -= KEY_STEP
     if (held.has('ArrowRight')) yaw += KEY_STEP
     if (held.has('ArrowUp')) pitch += KEY_STEP

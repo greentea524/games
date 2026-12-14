@@ -157,7 +157,7 @@ Daily board. Not in the first four tickets.
 | `main.ts` | Touch, mouse and keys, and the keyboard's sight |
 | `thumbnail.mjs` | The hub card's pose: seed 7, a reading in each band and the chest found |
 | `head.ts`, `head_test.ts` | The first-person head's arithmetic: field of view, near plane, lamp, fog, line of sight (#206) |
-| `fly.ts`, `fly_test.ts` | The drill head flying and sliding; the check that every face the solver drills can be flown to (#207) |
+| `fly.ts`, `fly_test.ts` | The drill head flying and sliding, and where descend starts; the check that every face the solver drills can be flown to and gone in at (#207, #208) |
 | `frames.mjs` | Frame times outside the block and inside it, with a GPU and without (#206) |
 
 The game moved onto the hunt in #203, not #204 as first planned: a reading
@@ -272,8 +272,8 @@ round. V or a button switches between them, and a drill made in either is the
 same drill.
 
 #206 built the camera inside the block and measured it; "Measured" below
-has what it found. #207 built the flying, in `fly.ts`. The rest is still
-the plan.
+has what it found. #207 built the flying, in `fly.ts`, and #208 put the
+view in the game. The rest, #209's controls, is still the plan.
 
 ### The drill head
 
@@ -382,6 +382,26 @@ takes its place.
 - The end of a round returns to survey, so the end card frames the block as
   #204 built it, with the missed caches glowing.
 
+As built (#208):
+
+- **The button is under How to play** and names the view it goes to,
+  Descend or Survey. It is hidden on the end card, where V does nothing.
+- **"A cube outside the face" became two.** The head goes in at the middle
+  of the second cube out from the face, so the face and the cubes round it
+  are in view. One out, the face is half a cube from the eye and a single
+  cube fills an upright phone's screen. Where the second cube is rock, as
+  two out from the floor of a tunnel a cube wide, it goes in one out:
+  `entryPose` in `fly.ts`. Over the solver's 487 faces that is 9.
+- **Looking up or down keeps the survey's yaw,** so the top of the screen
+  is the same side of the block before and after.
+- **The crosshair is the sight's drawing, under the readings' pins** as the
+  sight is (#205). Looking down a tunnel, the next reading is pinned just
+  above the middle of the screen, and its number matters more than the
+  crosshair's top tick. The rest of the HUD keeps clear of it.
+- **The frame the head flies is at most 0.1 s.** `fly` is right at any
+  length, but after a tab comes back the head should not fly on, out of
+  sight, for the seconds it was away.
+
 ### Controls
 
 | | Survey (as now) | Descend |
@@ -392,6 +412,12 @@ takes its place.
 
 V switches view and H opens How to play in both. WASD moves what you aim
 with in either view: the sight in one, the head in the other.
+
+#208 gave descend enough of these to be played, as `main` deploys straight to
+the site: the keys as in the table, a drag looks, and a tap or click drills
+at the crosshair. A drag right turns the head right, as a first-person game
+on a phone does, where in the survey it turns the block. The stick, the
+second thumb and pointer lock are #209's.
 
 Pointer lock follows Anomaly Room (#185): leaving descend or opening a panel
 lets the pointer go, a click under lock is not moved first, and a focused
@@ -432,6 +458,19 @@ stops under reduced motion with a `qa:motion` pair (#138).
   hole by the stick, drills at the crosshair and reads the pin, and never
   finds the head inside rock. Switching views keeps the round. A round is
   played to the end card in descend by touch and by keyboard.
+- **As built for #208**, the suite taps Descend and finds the same charges,
+  readings and caches inside, and the head in an open cube in front of the
+  face that was under the middle of the screen, which is then under the
+  crosshair. A head put inside that face's cube is the control. A tap off
+  the middle drills the crosshair's cube, a drag turns the head and not the
+  block, W flies until rock stops it 0.3 off, and V goes back turned to
+  where the head was. With the sight shown V goes in under the sight, and
+  with nothing under the point over the top face. A round played to its end
+  on Space inside ends in the survey with its card over none of the block;
+  the control puts the head back behind the card, and finds rock there. At
+  three shapes of screen the switch clears the rest of the HUD, and the
+  crosshair is at the middle with none of the HUD over it. `fly_test.ts`
+  holds the entry over every face the solver drills.
 - **Frame times** are measured with no GPU (SwiftShader) and at phone size,
   inside a tunnel and outside, before anything is built on them.
 
