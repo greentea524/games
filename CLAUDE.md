@@ -487,6 +487,15 @@ unarmed round, and its grid is 2 degrees each way. The old grid could not
 aim at the change in 35 of 128 dealt rounds. The rug at the player's feet
 was out of its reach, and so were a moved clock and a moved lamp.
 
+A press under Mouse look belongs to the click handler alone. Under pointer
+lock, a pointer event's `clientX` and `clientY` stay where the lock began.
+`pointerdown` took the press as a tap there as well. So one click flagged
+whatever the cursor had been over, and only then the centre, and could spend
+a guess the player never aimed. Clicking the Mouse look button leaves the
+cursor in its corner, so the old check caught this in some deals only. The
+check now leaves the mouse on another object and asks for the lock from the
+keyboard, so the lock freezes there in every deal.
+
 **Deep Signal, in `voxel-digger/`, is a detector hunt (#202 to #205).** It
 shipped as Voxel Digger, one shape buried in a block to dig out and name.
 Three caches are buried now, a round has 12 charges, and each drill reads the

@@ -105,6 +105,14 @@ let downY = 0
 let travelled = 0
 
 canvas.addEventListener('pointerdown', (e) => {
+  // Locked, a press is the click handler's below, and only a click. The
+  // pointer's position stays where the lock began, so taking the press as a
+  // tap or a drag flagged that spot as well as the centre, and spent a guess
+  // on whatever the cursor had been over.
+  if (document.pointerLockElement === canvas) {
+    audio.wake()
+    return
+  }
   if (dragId !== null) return
   dragId = e.pointerId
   lastX = downX = e.clientX
