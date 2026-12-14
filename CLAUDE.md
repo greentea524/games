@@ -476,6 +476,17 @@ already is: moving there first is a movement under the lock and turns the
 head off the target. Every new check after the first two fails on the old
 code.
 
+That run studies the room before it presses Ready. A round arms in a frame,
+and only on an object that was seen and is now out of view (#148). Pressed at
+once, Ready starts a round that cannot arm until the head turns. The check
+aimed inside one `evaluate`, where no frame runs, and passed only when a
+frame fell between the aim and the Space. Now it holds an arrow until the
+game counts all twelve objects seen. It waits for the round on animation
+frames, and stops on a failed check if none arms. `aimCentre` refuses an
+unarmed round, and its grid is 2 degrees each way. The old grid could not
+aim at the change in 35 of 128 dealt rounds. The rug at the player's feet
+was out of its reach, and so were a moved clock and a moved lamp.
+
 **Deep Signal, in `voxel-digger/`, is a detector hunt (#202 to #205).** It
 shipped as Voxel Digger, one shape buried in a block to dig out and name.
 Three caches are buried now, a round has 12 charges, and each drill reads the
