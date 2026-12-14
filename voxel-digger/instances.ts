@@ -1,7 +1,9 @@
 // Which instance is which cube (#115).
 //
 // The block is one `InstancedMesh`, which is the technique #115 is here to
-// teach: a thousand-odd cubes in a single draw call. Removing one means either
+// teach: a thousand-odd cubes in a single draw call. Since #210 an instance is
+// one face of a cube and the numbers here are faces (`faces.ts`), but the
+// bookkeeping is the same, and is written below as cubes. Removing one means either
 // scaling that instance to nothing — cheap to write, and it leaves the vertex
 // work in place for ever — or moving the last live instance into the freed
 // slot and shrinking `count`, which keeps the draw exactly as small as the

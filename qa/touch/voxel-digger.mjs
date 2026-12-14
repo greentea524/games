@@ -22,7 +22,9 @@
 // behind it are hidden and through rock faded. And #208's descend view: the
 // switch by touch and by V, where the head enters, a tap drilling at the
 // crosshair, a drag looking and WASD flying, the turn back to the survey, and
-// a round that ends in descend ending in the survey with its card clear.
+// a round that ends in descend ending in the survey with its card clear. And
+// #210's rock, drawn as the faces in view: the same picture as whole cubes,
+// and a tap on it picks the cube a walk through the grid finds.
 //
 // Rounds are dealt from fixed seeds through `restart(seed)`: which caches are
 // where is random, and a check that passes on most deals is a flake waiting
@@ -1010,6 +1012,195 @@ async function checkDescend(page, hand) {
   await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
 }
 
+// ------------------------------------------------- the faces in view (#210)
+//
+// The rock is drawn as the faces with no rock across them, where it was whole
+// cubes. Seed 7 with the shaft and tunnel, from the four views frames.mjs
+// times: the survey, into the tunnel, out of it and down the shaft.
+
+const FACE_VIEWS = [
+  ['the survey', null],
+  ['into the tunnel', { x: 7, y: 10, z: 11.5, yaw: 0, pitch: 0 }],
+  ['out of the tunnel', { x: 7, y: 10, z: 10, yaw: Math.PI, pitch: 0 }],
+  ['down the shaft', { x: 5, y: 18, z: 5, yaw: Math.PI / 2, pitch: -Math.PI / 2 }],
+]
+
+/**
+ * The frame drawn as faces against the same frame as whole cubes: pixels
+ * that differ at all, and by more than a shade. The faces are drawn as play
+ * left them, before anything rebuilds them, so what is held is the set each
+ * drill kept up to date. With `holes`, the faces that drilling uncovered are
+ * left undrawn, as a face set that forgot them would leave them, for the
+ * control.
+ */
+const facesAgainstCubes = (page, holes = false) =>
+  page.evaluate(async ({ holes, n }) => {
+    const g = window.__game
+    const frame = () => new Promise((r) => requestAnimationFrame(r))
+    const shot = async (whole) => {
+      if (whole) g.setWholeCubes(true)
+      await frame()
+      await frame()
+      let mesh = null
+      let kept = null
+      if (!whole && holes) {
+        const render = g.stage.render
+        let scene = null
+        g.stage.render = (s, c) => {
+          scene = s
+          render(s, c)
+        }
+        await frame()
+        g.stage.render = render
+        scene.traverse((o) => {
+          if (o.isInstancedMesh && o.geometry.getAttribute('rockKind')) mesh = o
+        })
+        // A face's middle has one coordinate on a cube's boundary; the cubes
+        // either side of it are a half step each way. Where one was drilled,
+        // the face was uncovered by drilling, and is put out of sight.
+        const half = (n - 1) / 2
+        const dug = new Set(g.dugCells())
+        const m = mesh.instanceMatrix.array
+        kept = m.slice()
+        for (let slot = 0; slot < mesh.count; slot++) {
+          const c = [12, 13, 14].map((k) => m[slot * 16 + k] + half)
+          const axis = c.findIndex((v) => Math.abs(v - Math.round(v)) > 0.25)
+          const either = [-0.5, 0.5].map((h) => {
+            const p = c.map((v, k) => Math.round(k === axis ? v + h : v))
+            return (p[0] * n + p[1]) * n + p[2]
+          })
+          if (either.some((cell) => dug.has(cell))) for (let k = 0; k < 16; k++) m[slot * 16 + k] = 0
+        }
+        mesh.instanceMatrix.needsUpdate = true
+      }
+      const data = g.stage.readPixels().data.slice()
+      if (kept) {
+        mesh.instanceMatrix.array.set(kept)
+        mesh.instanceMatrix.needsUpdate = true
+      }
+      return { data, faces: g.rockFaces() }
+    }
+    const faces = await shot(false)
+    const cubes = await shot(true)
+    g.setWholeCubes(false)
+    await frame()
+    let differ = 0
+    let much = 0
+    const a = faces.data
+    const b = cubes.data
+    for (let i = 0; i < a.length; i += 4) {
+      const d = Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2])
+      if (d > 0) differ++
+      if (d > 24) much++
+    }
+    return { differ, much, of: a.length / 4, faces: faces.faces, cubes: cubes.faces }
+  }, { holes, n: N })
+
+/**
+ * `probe` at a grid of points, against a walk through the grid from the
+ * camera that the game's drawing has no part in. Points whose line meets a
+ * cache, or crosses within a hair of a cube's edge, are left out.
+ */
+const probeAgainstWalk = (page) =>
+  page.evaluate(async (n) => {
+    const g = window.__game
+    const frame = () => new Promise((r) => requestAnimationFrame(r))
+    const render = g.stage.render
+    let cam = null
+    g.stage.render = (s, c) => {
+      cam = c
+      render(s, c)
+    }
+    await frame()
+    await frame()
+    g.stage.render = render
+    const half = (n - 1) / 2
+    const layout = g.layout()
+    const cache = new Set(layout.caches.flatMap((c) => c.cells))
+    const dug = new Set(g.dugCells())
+    const K = (p) => (p[0] * n + p[1]) * n + p[2]
+    const inside = (p) => p.every((v) => v >= 0 && v < n)
+    const mul = (m, v) => [0, 1, 2, 3].map((r) => m[r] * v[0] + m[4 + r] * v[1] + m[8 + r] * v[2] + m[12 + r] * v[3])
+    const e = cam.matrixWorld.elements
+    const pi = cam.projectionMatrixInverse.elements
+    let points = 0
+    let compared = 0
+    const wrong = []
+    for (let i = 0; i < 31; i++) {
+      for (let j = 0; j < 31; j++) {
+        const nx = (i + 0.5) / 31
+        const ny = (j + 0.5) / 31
+        points++
+        const far = mul(e, mul(pi, [nx * 2 - 1, -(ny * 2 - 1), 0.5, 1]))
+        const o = [e[12] + half, e[13] + half, e[14] + half]
+        const p = far.slice(0, 3).map((v) => v / far[3] + half)
+        let d = p.map((v, k) => v - o[k])
+        const len = Math.hypot(...d)
+        d = d.map((v) => v / len)
+        const at = o.map((v) => Math.round(v))
+        const step = d.map((v) => (v > 0 ? 1 : -1))
+        const next = o.map((v, k) => (d[k] === 0 ? Infinity : (at[k] + step[k] * 0.5 - v) / d[k]))
+        const delta = d.map((v) => (v === 0 ? Infinity : Math.abs(1 / v)))
+        let want = null
+        let skip = false
+        // From the survey the camera is some forty cubes out.
+        for (let s = 0; s < 60 * n; s++) {
+          const axis = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : next[1] < next[2] ? 1 : 2
+          const t = next[axis]
+          at[axis] += step[axis]
+          next[axis] += delta[axis]
+          if (!inside(at) || dug.has(K(at))) continue
+          const cell = K(at)
+          const hit = o.map((v, k) => v + d[k] * t)
+          if ([0, 1, 2].some((k) => k !== axis && 0.5 - Math.abs(hit[k] - at[k]) < 0.01)) skip = true
+          if (cache.has(cell)) skip = true
+          want = layout.rock[cell] === 2 ? null : { cell, kind: 'rock', axis, dir: step[axis] }
+          break
+        }
+        if (skip) continue
+        compared++
+        const got = g.probe(nx, ny)
+        const same = want === null ? got === null : !!got && got.cell === want.cell && got.kind === 'rock' && got.axis === want.axis && got.dir === want.dir
+        if (!same) wrong.push(`${nx.toFixed(2)},${ny.toFixed(2)}: ${JSON.stringify(got)} for ${JSON.stringify(want)}`)
+      }
+    }
+    return { points, compared, wrong }
+  }, N)
+
+async function checkFaces(page) {
+  for (const [name, pose] of FACE_VIEWS) {
+    // Dealt and drilled afresh for each view: putting whole cubes back
+    // rebuilds the faces from scratch.
+    await deal(page)
+    await digTunnel(page)
+    await setHead(page, pose)
+    const f = await facesAgainstCubes(page)
+    check(
+      `from ${name}, the rock drawn as the faces in view is the picture whole cubes drew`,
+      f.much <= f.of * 0.0005 && f.faces * 5 < f.cubes,
+      `${f.much} pixels differ by more than a shade, ${f.differ} at all, of ${f.of}; ${f.faces} faces where whole cubes are ${f.cubes}`,
+    )
+    const w = await probeAgainstWalk(page)
+    check(
+      `and from ${name}, a tap picks the cube and face a walk through the grid meets first`,
+      w.compared > w.points / 3 && w.wrong.length === 0,
+      `${w.compared} of ${w.points} points compared${w.wrong.length ? '; ' + w.wrong.slice(0, 2).join('; ') : ''}`,
+    )
+  }
+  // The control: the picture without the faces drilling uncovered, as a
+  // face set that forgot them would draw it, is not whole cubes' picture.
+  await deal(page)
+  await digTunnel(page)
+  await setHead(page, FACE_VIEWS[1][1])
+  const holed = await facesAgainstCubes(page, true)
+  await setHead(page, null)
+  check(
+    'control: from into the tunnel, without the faces drilling uncovered, the picture differs',
+    holed.much > 1000,
+    `${holed.much} pixels differ by more than a shade`,
+  )
+}
+
 async function run() {
   console.log('\n### voxel-digger ###\n')
   const t = await launchTouch(gameUrl('voxel-digger'))
@@ -1668,6 +1859,7 @@ async function run() {
   await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
 
   await checkInside(page)
+  await checkFaces(page)
   await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
   // A fresh round, so the hint it opens with is on screen.
   await deal(page)

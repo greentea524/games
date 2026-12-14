@@ -11,12 +11,13 @@
 // they were, glowing a different colour.
 //
 // The whole block is one `InstancedMesh` — #115's reason for existing, along
-// with instance-aware raycasting — so two thousand cubes cost one draw call
-// and a tap resolves to a cube through `intersection.instanceId`. That id is a
-// *slot*, not a cube, and the map between them lives in `instances.ts` where
-// it can be checked without a renderer. The three kinds of rock are drawn in
-// that one mesh: a colour per instance, and an attribute that picks each
-// cube's tile of one texture (#203).
+// with instance-aware raycasting — so the rock costs one draw call and a tap
+// resolves to a face of a cube through `intersection.instanceId`. Since #210
+// an instance is a face, and only the faces with no rock across them are
+// drawn (`faces.ts`). That id is a *slot*, not a face, and the map between
+// them lives in `instances.ts` where it can be checked without a renderer.
+// The three kinds of rock are drawn in that one mesh: a colour per instance,
+// and an attribute that picks each face's tile of one texture (#203).
 //
 // The rules are in `hunt.ts`, and every round is dealt by `generate.ts`,
 // which keeps only rounds its solver can clear. Nothing here decides anything
@@ -29,7 +30,7 @@
 // either is `dig`, and the round ends in the survey.
 import * as THREE from 'three'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
-import { BLOCK, allCells, key, unkey } from './block'
+import { BLOCK, key, unkey } from './block'
 import {
   CHARGES,
   createHunt,
@@ -50,7 +51,7 @@ import {
 import { generateLayout, mulberry32 } from './generate'
 import { BACKGROUND, GLOW, READING, ROCK, bandOf, css, readingLabel } from './palette'
 import { buildCache } from './models'
-import { createIndex, type InstanceIndex } from './instances'
+import { SIDES, axisOfSide, cellOfFace, createRockFaces, sideOfFace, signOfSide, type RockFaces } from './faces'
 import {
   FOG,
   HEAD_FAR,
@@ -161,6 +162,14 @@ export interface VoxelGame {
   steer(input: FlyInput): void
   /** The cubes dug out, in order. For checks. */
   dugCells(): readonly number[]
+  /** How many faces of rock are drawn (#210). For checks. */
+  rockFaces(): number
+  /**
+   * Draws the rock as whole cubes, six faces each, as it was before #210, or
+   * as the faces in view again. For the checks that hold the picture to whole
+   * cubes' and time the difference; nothing in play calls it.
+   */
+  setWholeCubes(on: boolean): void
   /**
    * The head's camera. For the check that stages its near plane too far out,
    * and must then see through a wall.
@@ -363,7 +372,8 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   }
 
   let hunt: Hunt
-  let rockIndex: InstanceIndex
+  let rockFaces: RockFaces
+  let wholeCubes = false
   let phase: Phase = 'hunting'
   let glowOn = true
   let stopped = false
@@ -372,14 +382,20 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
 
   // --- the rock --------------------------------------------------------------
 
-  // Its own geometry, because it carries the attribute that picks each cube's
+  // The rock is drawn as faces, only those with no rock across them (#210):
+  // whole cubes drew the buried ones too, and from inside a tunnel that was
+  // most of the block, one behind another. `faces.ts` keeps which are drawn.
+  // Each face is one instance of a square, turned to its side.
+  //
+  // Its own geometry, because it carries the attribute that picks each face's
   // tile, and nothing else should.
-  const rockGeometry = new THREE.BoxGeometry(CUBE, CUBE, CUBE)
-  const rockKind = new THREE.InstancedBufferAttribute(new Float32Array(BLOCK.size ** 3), 1)
+  const rockGeometry = new THREE.PlaneGeometry(CUBE, CUBE)
+  const ROCK_SLOTS = SIDES * BLOCK.size ** 3
+  const rockKind = new THREE.InstancedBufferAttribute(new Float32Array(ROCK_SLOTS), 1)
   rockKind.setUsage(THREE.DynamicDrawUsage)
   rockGeometry.setAttribute('rockKind', rockKind)
   const rockMaterial = new THREE.MeshLambertMaterial({ map: rockAtlas() })
-  // The atlas is one row of tiles, so a cube's tile is its u squeezed into a
+  // The atlas is one row of tiles, so a face's tile is its u squeezed into a
   // third and moved along by its kind.
   rockMaterial.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
@@ -387,9 +403,43 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       .replace('#include <uv_vertex>', `#include <uv_vertex>\n\tvMapUv.x = (vMapUv.x + rockKind) / ${TILES}.0;`)
   }
   rockMaterial.customProgramCacheKey = () => 'voxel-digger-rock-atlas'
-  const rockMesh = new THREE.InstancedMesh(rockGeometry, rockMaterial, BLOCK.size ** 3)
+  const rockMesh = new THREE.InstancedMesh(rockGeometry, rockMaterial, ROCK_SLOTS)
   rockMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
   block.add(rockMesh)
+
+  /**
+   * How a square is turned to each side of a cube, read off three's own
+   * `BoxGeometry` so a face's texture lies exactly as the whole cube's did.
+   * A square's corner at uv (0, 0) goes to the box face's, its edge along u
+   * to the face's, and its front to the face's outward normal.
+   */
+  const SIDE_TURN: THREE.Matrix4[] = (() => {
+    const box = new THREE.BoxGeometry(CUBE, CUBE, CUBE)
+    const pos = box.getAttribute('position')
+    const uv = box.getAttribute('uv')
+    const normal = box.getAttribute('normal')
+    const index = box.getIndex()!
+    const turns = box.groups.map((group) => {
+      const corners = new Set<number>()
+      for (let i = group.start; i < group.start + group.count; i++) corners.add(index.getX(i))
+      const at = (u: number, v: number) => {
+        const i = [...corners].find((c) => uv.getX(c) === u && uv.getY(c) === v)
+        if (i === undefined) throw new Error('a box face without a corner at uv ' + u + ',' + v)
+        return new THREE.Vector3().fromBufferAttribute(pos, i)
+      }
+      const origin = at(0, 0)
+      const alongU = at(1, 0).sub(origin)
+      const alongV = at(0, 1).sub(origin)
+      const out = new THREE.Vector3().fromBufferAttribute(normal, [...corners][0])
+      const middle = origin.clone().addScaledVector(alongU, 0.5).addScaledVector(alongV, 0.5)
+      // A turn, not a mirror: a mirror would put the square's front inside.
+      if (alongU.clone().cross(alongV).normalize().dot(out) < 0.999) throw new Error('a box face that is a mirror')
+      return new THREE.Matrix4().makeBasis(alongU.normalize(), alongV.normalize(), out).setPosition(middle)
+    })
+    box.dispose()
+    if (turns.length !== SIDES) throw new Error('a box without six faces')
+    return turns
+  })()
 
   const scratch = new THREE.Matrix4()
   const where = new THREE.Vector3()
@@ -415,23 +465,31 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     return into.setHex(base).multiplyScalar(jitter)
   }
 
-  /** Writes one slot's matrix, tint and tile from the cell it now draws. */
-  function writeSlot(slot: number, cell: number) {
+  /** Writes one slot's matrix, tint and tile from the face it now draws. */
+  function writeSlot(slot: number, face: number) {
+    const cell = cellOfFace(face)
     const kind = hunt.layout.rock[cell]
-    rockMesh.setMatrixAt(slot, scratch.makeTranslation(centreOf(cell, where)))
+    scratch.makeTranslation(centreOf(cell, where)).multiply(SIDE_TURN[sideOfFace(face)])
+    rockMesh.setMatrixAt(slot, scratch)
     rockMesh.setColorAt(slot, shadeOf(cell, ROCK[kind as keyof typeof ROCK], tint))
     rockKind.setX(slot, kind)
   }
 
   function flagRock() {
-    rockMesh.count = rockIndex.count()
+    rockMesh.count = rockFaces.index.count()
     rockMesh.instanceMatrix.needsUpdate = true
     if (rockMesh.instanceColor) rockMesh.instanceColor.needsUpdate = true
     rockKind.needsUpdate = true
   }
 
   function rebuildRock() {
-    rockIndex.live().forEach((cell, slot) => writeSlot(slot, cell))
+    rockFaces = createRockFaces(
+      // Rock is what is not drilled out and not a cache: a cache's cells are
+      // never rock, so the faces round one are drawn, as whole cubes drew them.
+      { size: BLOCK.size, isRock: (cell) => !hunt.removed.has(cell) && !hunt.cacheOf.has(cell) },
+      { all: wholeCubes },
+    )
+    rockFaces.index.live().forEach((face, slot) => writeSlot(slot, face))
     flagRock()
     rockMesh.computeBoundingSphere()
   }
@@ -660,7 +718,6 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     head = null
     steering = { forward: 0, strafe: 0 }
     hunt = createHunt(layout)
-    rockIndex = createIndex(allCells(BLOCK).filter((cell) => !hunt.cacheOf.has(cell)))
     rebuildRock()
     phase = 'hunting'
     buildCaches()
@@ -790,31 +847,33 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     // nothing to see past it.
     const hit = raycaster.intersectObjects(targets, false)[0]
     if (!hit) return null
+    if (hit.object === rockMesh) {
+      if (hit.instanceId === undefined) return null
+      // `instanceId` is a slot. Which face a slot draws changes every time
+      // one is removed, so it only means anything through the index. The
+      // face says its side, and a drill goes in against its outward normal.
+      const face = rockFaces.index.cellOf(hit.instanceId)
+      if (face < 0) return null
+      const side = sideOfFace(face)
+      return { cell: cellOfFace(face), axis: axisOfSide(side), dir: signOfSide(side) > 0 ? -1 : 1, cache: -1 }
+    }
     const n = hit.face?.normal ?? new THREE.Vector3(0, 1, 0)
-    // Which face was hit, as an axis. The instances and the proxies are
-    // only ever translated, so the face normal is axis-aligned in the world.
+    // Which face of a cache's box was hit, as an axis. The proxies are only
+    // ever translated, so the face normal is axis-aligned in the world.
     const ax = [Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)]
     const axis = ax.indexOf(Math.max(...ax)) as Axis
     // A drill goes in through the face, which is against its normal.
     const dir: Dir = [n.x, n.y, n.z][axis] > 0 ? -1 : 1
-    if (hit.object !== rockMesh) {
-      // A cache's box is several cubes. The one struck is the one a hair
-      // inside the face from where the ray met it.
-      const inside = hit.point.clone().addScaledVector(n, -0.01 * CUBE)
-      const c = inside.addScalar(half).divideScalar(CUBE).round()
-      return {
-        cell: key(BLOCK, c.x, c.y, c.z),
-        axis,
-        dir,
-        cache: drawn.findIndex((d) => d.proxy === hit.object),
-      }
+    // A cache's box is several cubes. The one struck is the one a hair
+    // inside the face from where the ray met it.
+    const inside = hit.point.clone().addScaledVector(n, -0.01 * CUBE)
+    const c = inside.addScalar(half).divideScalar(CUBE).round()
+    return {
+      cell: key(BLOCK, c.x, c.y, c.z),
+      axis,
+      dir,
+      cache: drawn.findIndex((d) => d.proxy === hit.object),
     }
-    if (hit.instanceId === undefined) return null
-    // `instanceId` is a slot. Which cube a slot draws changes every time one
-    // is removed, so it only means anything through the index.
-    const cell = rockIndex.cellOf(hit.instanceId)
-    if (cell < 0) return null
-    return { cell, axis, dir, cache: -1 }
   }
 
   /** Where descend goes in, in front of the face under a point (`entryPose`). */
@@ -917,6 +976,11 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       steering = { forward: input.forward, strafe: input.strafe }
     },
     dugCells: () => hunt.dug,
+    rockFaces: () => rockFaces.index.count(),
+    setWholeCubes(on) {
+      wholeCubes = on
+      rebuildRock()
+    },
     headCamera,
     setClearance(clear) {
       if (clear.right === clearance.right && clear.bottom === clearance.bottom) return
@@ -965,12 +1029,9 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       if (!target || target.kind !== 'rock') return null
       const result = tap(hunt, target.cell, target.axis, target.dir)
       if (!result) return null
-      for (const cell of result.cells) {
-        const removal = rockIndex.remove(cell)
-        // The whole array is not rewritten. That is the point of the swap — a
-        // dig touches one slot a cube however big the block is.
-        if (removal && removal.moved !== null) writeSlot(removal.slot, removal.moved)
-      }
+      // The whole array is not rewritten. That is the point of the swap: a
+      // dig touches a few slots a cube however big the block is.
+      for (const slot of rockFaces.drill(result.cells)) writeSlot(slot, rockFaces.index.cellOf(slot))
       flagRock()
       addMarker(result.reading, target.axis, target.dir)
       if (isOver(hunt)) {

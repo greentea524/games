@@ -158,7 +158,8 @@ Daily board. Not in the first four tickets.
 | `thumbnail.mjs` | The hub card's pose: seed 7, a reading in each band and the chest found |
 | `head.ts`, `head_test.ts` | The first-person head's arithmetic: field of view, near plane, lamp, fog, line of sight (#206) |
 | `fly.ts`, `fly_test.ts` | The drill head flying and sliding, and where descend starts; the check that every face the solver drills can be flown to and gone in at (#207, #208) |
-| `frames.mjs` | Frame times outside the block and inside it, with a GPU and without (#206) |
+| `frames.mjs` | Frame times outside the block and inside it, with a GPU and without (#206, #210) |
+| `faces.ts`, `faces_test.ts` | Which faces of the rock are drawn, kept as drills uncover them; the check that every drill leaves the faces in view (#210) |
 
 The game moved onto the hunt in #203, not #204 as first planned: a reading
 cannot be drawn without a hunt to take it. `dig.ts`, `dig_test.ts`,
@@ -509,11 +510,66 @@ draws in a tenth to a twentieth of the time of looking in, where most of the
 block is. Drawing
 only the faces that border open space or the outside would leave each pixel
 a face or two. That is a change to how the rock is built, so it is a ticket
-of its own, measured with this script.
+of its own, measured with this script: #210, below.
 
 **Pins down a tunnel stack.** Nearest on top was enough for #206. For #208:
 from the mouth of a straight tunnel only the next reading can be read, and a
 player wanting the ones beyond has to fly to each.
+
+### The rock drawn as faces (#210)
+
+`faces.ts` draws the rock as the faces with no rock across them, one
+instance of a square each, where it was whole cubes. The nearest surface
+along any line of sight from open space is always one of those faces, so
+the picture and the depth buffer are whole cubes': a cache's glow, which
+reads the depth, is unchanged. A cache's cells are never rock, so the faces
+round one are drawn, as whole cubes drew them. A face is `cell * 6 + side`
+and goes through `instances.ts` as a cube did, so a tap still reads a slot
+through the index. Each side's turn is read off three's own `BoxGeometry`,
+so a face's texture lies as the cube's did.
+
+Before building it, the same frames were timed with the cubes put in order
+by distance, to see whether the cost was rock behind rock. It was. On the
+phone, into the tunnel took 12.5 ms as the game draws it, 4.8 with the
+nearest cubes first, and 19.8 with the farthest first. Ordering would have
+had to be redone as the head moved and kept in step with the slots, and it
+still rasterises every buried cube. Faces draw none of them.
+
+Timed again with `frames.mjs`, on the same laptop, medians of a frame drawn
+and waited for, in milliseconds. *Before* is the game as it stood after
+#208, timed the same day. It is slower than #206's figures in most views,
+which was not looked into.
+
+| | Survey | Into the tunnel | Out of it | Down the shaft |
+|---|---|---|---|---|
+| Intel UHD, phone, before | 9.7 | 18.9 | 2.9 | 18.4 |
+| Intel UHD, phone, faces | 3.2 | 5.0 | 2.8 | 4.9 |
+| Intel UHD, desktop, before | 7.7 | 16.6 | 4.3 | 15.8 |
+| Intel UHD, desktop, faces | 4.0 | 5.9 | 4.5 | 5.7 |
+| SwiftShader, phone, before | 384 | 977 | 48 | 1406 |
+| SwiftShader, phone, faces | 63 | 173 | 52 | 191 |
+| SwiftShader, desktop, before | 297 | 998 | 103 | 1148 |
+| SwiftShader, desktop, faces | 63 | 182 | 99 | 131 |
+
+Every view fits in half a 60 Hz frame on the laptop now. The rock is about
+1,200 faces in seed 7's round with the shaft and tunnel, where whole cubes
+were 12,636. Looking out of the tunnel was cheap already, and is unchanged.
+
+Checked by:
+
+- **`faces_test.ts`.** After every drill of 60 solver rounds, and of 8,000
+  batches of cells taken out anywhere, the faces kept are the faces worked
+  out from scratch, and the slots `drill` names are enough to redraw them.
+  20,000 lines of sight from open space meet the rock through a drawn face.
+  The control forgets the faces a drill uncovers, and fails all of it.
+- **The touch suite**, from the four views `frames.mjs` times, with the
+  round dealt and drilled afresh for each so the faces are the ones drilling
+  kept. The picture is whole cubes' (`setWholeCubes`): from inside the
+  tunnel 121 pixels of 1.3 million differ, 22 by more than a shade, and
+  from the other three views 3 at most. `probe` gives the cube and face
+  that a walk through the grid from the camera meets first, at a grid of 961
+  points. The control leaves out the faces drilling uncovered, and the
+  picture into the tunnel then differs at 1.3 million pixels.
 
 ### Tickets
 
@@ -530,6 +586,8 @@ player wanting the ones beyond has to fly to each.
 4. **#209 Controls, How to play and the touch suite.** Twin-stick touch,
    pointer lock and keys; How to play; the hint, with V in `hints.mjs`'s
    vocabulary; a touch suite that plays from inside a tunnel; and CLAUDE.md.
+
+#210 came out of #206's measurement: the rock drawn as the faces in view.
 
 ### Traps already known here
 

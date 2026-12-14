@@ -640,6 +640,24 @@ to play, a keyboard sight and the hub card.
   - **The crosshair is under the pins, as the sight is (#205).** Down a
     tunnel the next reading is pinned just above the middle of the screen.
     "Nothing covers it" is held against the HUD, at three shapes of screen.
+- **The rock is drawn as the faces in view, not whole cubes (#210).** From
+  inside a tunnel whole cubes drew most of the block one behind another,
+  and looking in took 16.6 ms of a 16.7 ms frame on a laptop GPU; it takes
+  5.9 now. `faces.ts` keeps the faces with no rock across them as drills
+  uncover more, one instance each, through `instances.ts` as cubes were.
+  Three things from the work:
+  - **Time the order before changing the build.** The same frames drawn
+    with the nearest cubes first took 4.8 ms against 12.5, and farthest
+    first 19.8. That settled the cause before anything was built.
+  - **Whole cubes are kept as a control, `setWholeCubes`.** The picture
+    must be theirs: it is, but for a few pixels inside a tunnel. Putting them
+    back rebuilds the faces from scratch. So the check deals and drills
+    afresh before each view, or it holds only the from-scratch build and
+    never the faces drilling kept.
+  - **A tap is checked against a walk through the grid, not against the
+    renderer.** A face's side gives the drill's axis and way in. The hit's
+    normal no longer does, because a turned square's normal is in its own
+    space.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains
