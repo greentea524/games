@@ -41,13 +41,20 @@ const canvasMetrics = (page) =>
     }
   })
 
-/** Waits until the round has actually armed, which needs a frame or two. */
+/**
+ * Waits until the round has armed, and returns the state either way: the
+ * caller checks `armed`.
+ *
+ * The game arms in its frame loop, and only on an object that has been seen
+ * and is out of view now (#148), so this polls on `requestAnimationFrame`.
+ * It cannot make a round arm. A player who has seen nothing, or is still
+ * looking at all of what they saw, waits for ever; this gives up at
+ * `limitMs`.
+ */
 async function waitArmed(page, limitMs = 8000) {
-  const deadline = Date.now() + limitMs
-  while (Date.now() < deadline) {
-    const s = await state(page)
-    if (s.armed) return s
-  }
+  await page
+    .waitForFunction(() => window.__game.armed(), null, { polling: 'raf', timeout: limitMs })
+    .catch(() => {})
   return state(page)
 }
 
@@ -438,26 +445,69 @@ async function desktop(log) {
     await page.keyboard.press(code)
     await page.waitForTimeout(150)
   }
-  /** Turns until the centre of the screen is on `want(id)`; true if it got there. */
+  /**
+   * Turns until the centre of the screen is on the changed object, or on any
+   * other; the id aimed at, or null.
+   *
+   * It turns inside one `evaluate`, so no frame runs while it sweeps. That is
+   * only sound with a round already armed: unarmed, there is no change to aim
+   * at or away from, and a frame after the sweep can arm one on whatever it
+   * just aimed at.
+   *
+   * The grid is 2 degrees each way, from 60 degrees down to 24 up. The old
+   * one, 7.5 by 8.6 from 26 down, could not put the change ahead in 35 of
+   * 128 dealt rounds. The rug lies at the feet, 30 to 60 degrees down. A
+   * moved clock is 5 degrees tall on the far wall, and a moved lamp's shade
+   * is 3.5 wide. That cost 341 ms at worst.
+   */
   const aimCentre = (wantAnomaly) =>
     page.evaluate((wantAnomaly) => {
       const g = window.__game
-      const wanted = g.anomaly()?.id
-      for (let i = 0; i < 48 * 7; i++) {
+      if (!g.armed()) throw new Error('aimCentre: no round is armed, so nothing is the change and nothing is wrong')
+      const wanted = g.anomaly().id
+      const ahead = () => {
         const id = g.probe(0.5, 0.5)
-        if (id && (wantAnomaly ? id === wanted : id !== wanted)) return id
-        const c = g.look()
-        const yaw = ((i % 48) / 48) * Math.PI * 2
-        const pitch = -0.45 + Math.floor(i / 48) * 0.15
-        g.turn(-(yaw - c.yaw), -(pitch - c.pitch))
+        return id && (wantAnomaly ? id === wanted : id !== wanted) ? id : null
       }
-      return null
+      let id = ahead()
+      for (let row = 0; !id && row < 43; row++) {
+        for (let col = 0; !id && col < 180; col++) {
+          const c = g.look()
+          g.turn(-((col / 180) * Math.PI * 2 - c.yaw), -(-1.05 + row * 0.035 - c.pitch))
+          id = ahead()
+        }
+      }
+      return id
     }, wantAnomaly)
 
-  // Study, by keyboard.
+  /**
+   * Waits for the round to arm, and checks that it did. False means stop:
+   * every check after it needs a change to find.
+   */
+  const armedFor = async (name) => {
+    const s = await waitArmed(page)
+    check(name, s.armed, s.armed ? s.anomaly.label : `nothing changed, ${s.seen.length} of 12 seen`)
+    return s.armed
+  }
+
+  // Study, by keyboard: hold a turn key until the game has counted every
+  // object as seen. The round changes only something seen and out of view
+  // (#148), so Space pressed at once starts a round that cannot arm until the
+  // player turns; this check used to aim in that gap and lose the race. The
+  // wait is on the game's count with frames running, not a time, so it holds
+  // at any frame rate.
+  await page.keyboard.down('ArrowLeft')
+  const studied = await page
+    .waitForFunction(() => window.__game.seen().length === 12, null, { polling: 'raf', timeout: 30_000 })
+    .then(() => true, () => false)
+  await page.keyboard.up('ArrowLeft')
+  check('holding an arrow through the study sees the whole room', studied, `${(await state(page)).seen.length} of 12 seen`)
   await key('Space')
   check('Space ends the study and starts the search', (await state(page)).phase === 'looking')
-  await waitArmed(page)
+  if (!(await armedFor('and a round arms behind the player\'s back'))) {
+    await browser.close()
+    return
+  }
 
   // A wrong flag, and on to the same room.
   const wrongId = await aimCentre(false)
@@ -490,13 +540,16 @@ async function desktop(log) {
   const lockedAfter = await page.evaluate(() => document.pointerLockElement?.tagName ?? null)
   check('a click under Mouse look scores the round, and lets the pointer go for the panel',
     lockedBefore === 'CANVAS' && rightId !== null && hit.phase === 'right' && lockedAfter === null,
-    `locked ${lockedBefore} -> ${lockedAfter}, phase ${hit.phase}`)
+    `aimed at ${rightId}, locked ${lockedBefore} -> ${lockedAfter}, phase ${hit.phase}`)
   await key('Space')
   const next = await state(page)
   check('Space goes on to the next round', next.phase === 'looking' && next.round === beforeHit.round + 1, `round ${next.round + 1}`)
 
   // Out of guesses, and Space starts again.
-  await waitArmed(page)
+  if (!(await armedFor('and that round arms too'))) {
+    await browser.close()
+    return
+  }
   for (let i = 0; i < 6 && (await state(page)).phase !== 'over'; i++) {
     await aimCentre(false)
     await key('Space')
