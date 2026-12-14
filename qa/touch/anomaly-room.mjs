@@ -545,11 +545,64 @@ async function desktop(log) {
   const next = await state(page)
   check('Space goes on to the next round', next.phase === 'looking' && next.round === beforeHit.round + 1, `round ${next.round + 1}`)
 
-  // Out of guesses, and Space starts again.
   if (!(await armedFor('and that round arms too'))) {
     await browser.close()
     return
   }
+
+  // A locked click flags what is ahead, and nothing else. Under the lock the
+  // pointer's position stays where the lock began. The press used to be
+  // taken as a tap there too, before the click flagged the centre, so a
+  // guess went on whatever the cursor had been over. Above, that is the
+  // Mouse look button's corner, which holds an object only in some deals.
+  // Here the mouse is left on another object and the lock is asked for from
+  // the keyboard, so it freezes there in every deal.
+  const lockAim = await aimCentre(true)
+  const decoy = await page.evaluate(() => {
+    const g = window.__game
+    const wanted = g.anomaly().id
+    for (let ny = 0.06; ny <= 0.94; ny += 0.02) {
+      for (let nx = 0.04; nx <= 0.96; nx += 0.02) {
+        const id = g.probe(nx, ny)
+        if (id && id !== wanted) return { nx, ny, id }
+      }
+    }
+    return null
+  })
+  if (decoy) {
+    const at = await canvasPoint(page, decoy.nx, decoy.ny, '#stage canvas')
+    // Unlocked, a mouse moving with no button held only outlines.
+    await page.mouse.move(at.x, at.y)
+    await page.focus('.ar-look')
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(200)
+    const aimed = await page.evaluate(([nx, ny]) => ({
+      ahead: window.__game.probe(0.5, 0.5),
+      under: window.__game.probe(nx, ny),
+      locked: document.pointerLockElement?.tagName ?? null,
+      misses: window.__game.misses(),
+    }), [decoy.nx, decoy.ny])
+    await page.mouse.down()
+    await page.mouse.up()
+    await page.waitForTimeout(200)
+    const scored = await state(page)
+    check('and a locked click spends nothing on what the cursor was over when the lock began',
+      aimed.locked === 'CANVAS' && aimed.ahead === lockAim && aimed.under === decoy.id &&
+        scored.phase === 'right' && scored.misses === aimed.misses,
+      `${aimed.ahead} ahead, ${aimed.under} under the cursor, locked ${aimed.locked}: phase ${scored.phase}, ${scored.misses - aimed.misses} guess(es) spent`)
+  } else {
+    check('another object is in view beside the change, to leave the cursor on', false, `${lockAim} ahead`)
+  }
+  // A keyboard press keeps the button focused, for Tab users, and a focused
+  // button takes Space for itself (#185).
+  await page.evaluate(() => document.activeElement?.blur?.())
+  await key('Space')
+  if (!(await armedFor('and the round after it arms'))) {
+    await browser.close()
+    return
+  }
+
+  // Out of guesses, and Space starts again.
   for (let i = 0; i < 6 && (await state(page)).phase !== 'over'; i++) {
     await aimCentre(false)
     await key('Space')
