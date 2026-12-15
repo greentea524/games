@@ -1,0 +1,778 @@
+// Deep Signal's miner walks, jumps, climbs and crawls, and never passes
+// through rock (#211).
+//
+//   npx tsx voxel-digger/walk_test.ts
+//
+// The miner moves by whole steps of `STEP`, so a jump follows one path at
+// every frame rate. Each check has a control that must fail: stepping by the
+// frame, a move made whole and pushed out after, a miner that cannot climb,
+// one that cannot duck. The last part is reach: every face the solver drills
+// is walked to and seen, by a route planned over cells and then walked
+// through `walk.ts`.
+import { BLOCK, key } from './block'
+import { MAX_PITCH, SHELL, forwardOf, type Space } from './fly'
+import { generateLayout } from './generate'
+import { BEDROCK, blankLayout, createHunt, groundOf, isDiggable, type Axis, type Dir, type View } from './hunt'
+import { planTap, play, type Plan } from './solve'
+import {
+  CLIMB_SPEED,
+  DUCK_EYE,
+  DUCK_HEIGHT,
+  STAND_EYE,
+  STAND_HEIGHT,
+  STEP,
+  UNDER,
+  bounds,
+  cellSolid,
+  createMiner,
+  eyeOf,
+  heightOf,
+  walk,
+  type Miner,
+  type WalkInput,
+  type WalkOptions,
+} from './walk'
+
+let ok = true
+const check = (name: string, pass: boolean, note?: string) => {
+  if (!pass) ok = false
+  console.log(`  ${pass ? 'ok  ' : 'FAIL'} ${name}${note ? ' — ' + note : ''}`)
+}
+
+const RATES = [12, 20, 60, 240]
+const size = BLOCK.size
+const TOP = size - 0.5
+const spaceWhere = (solid: (x: number, y: number, z: number) => boolean): Space => ({ size, solid })
+const full = spaceWhere(() => true)
+
+/**
+ * Is the miner's body in anything solid? Worked out here from the world's
+ * plan, not by `walk.ts`, so a fault in its collision cannot also excuse
+ * itself: the block's rock, the ground `UNDER` cubes down, the walls and
+ * ceiling `SHELL` cubes out, and a stilt 0.3 wide on each of the block's
+ * four vertical edges, from the ground to the block.
+ */
+function inSolid(m: Miner, space: Space): boolean {
+  const h = m.ducked ? DUCK_HEIGHT : STAND_HEIGHT
+  const lo = [m.x - 0.3, m.y, m.z - 0.3]
+  const hi = [m.x + 0.3, m.y + h, m.z + 0.3]
+  const e = 1e-6
+  const first = lo.map((v) => Math.round(v + e))
+  const last = hi.map((v) => Math.round(v - e))
+  for (let x = first[0]; x <= last[0]; x++) {
+    for (let y = first[1]; y <= last[1]; y++) {
+      for (let z = first[2]; z <= last[2]; z++) {
+        const outside = [x, y, z].some((v, i) => v < (i === 1 ? -UNDER : -SHELL) || v > size - 1 + SHELL)
+        const inBlock = [x, y, z].every((v) => v >= 0 && v < size)
+        if (outside || (inBlock && space.solid(x, y, z))) return true
+      }
+    }
+  }
+  if (lo[1] >= -0.5 - e) return false
+  return [-0.5, size - 0.5].some((sx) => [-0.5, size - 0.5].some((sz) => Math.abs(m.x - sx) < 0.45 - e && Math.abs(m.z - sz) < 0.45 - e))
+}
+
+const STILL: WalkInput = { forward: 0, strafe: 0, jump: false }
+const AHEAD: WalkInput = { forward: 1, strafe: 0, jump: false }
+const LEAP: WalkInput = { forward: 1, strafe: 0, jump: true }
+
+/** The yaw that faces along +x, −x, +z or −z. Yaw 0 looks along −z. */
+const FACING = { '+x': -Math.PI / 2, '-x': Math.PI / 2, '+z': Math.PI, '-z': 0 }
+
+interface Run {
+  /** Where the feet were at the end of every frame. */
+  path: { t: number; x: number; y: number; z: number }[]
+  /** Frames that ended with the body overlapping something solid. */
+  inRock: number
+  highest: number
+  lowest: number
+}
+
+/** Holds an input, or follows a script of one, for some seconds at a frame rate. */
+function run(
+  m: Miner,
+  input: WalkInput | ((t: number, m: Miner) => WalkInput),
+  seconds: number,
+  rate: number,
+  space: Space,
+  options?: WalkOptions,
+): Run {
+  const frames = Math.round(seconds * rate)
+  const r: Run = { path: [], inRock: 0, highest: m.y, lowest: m.y }
+  for (let f = 0; f < frames; f++) {
+    walk(m, typeof input === 'function' ? input(f / rate, m) : input, 1 / rate, space, options)
+    if (inSolid(m, space)) r.inRock++
+    r.path.push({ t: (f + 1) / rate, x: m.x, y: m.y, z: m.z })
+    r.highest = Math.max(r.highest, m.y)
+    r.lowest = Math.min(r.lowest, m.y)
+  }
+  return r
+}
+
+/** One long frame: a stall. */
+function stall(m: Miner, input: WalkInput, seconds: number, space: Space, options?: WalkOptions) {
+  walk(m, input, seconds, space, options)
+  return inSolid(m, space)
+}
+
+const settle = (m: Miner, space: Space) => run(m, STILL, 0.5, 120, space)
+
+// --- standing, and the same path at every frame rate ------------------------------
+
+{
+  const worst = RATES.map((rate) => {
+    const m = createMiner({ x: 6, y: TOP, z: 6 })
+    const r = run(m, STILL, 2, rate, full)
+    return { rate, moved: Math.max(r.highest - TOP, TOP - r.lowest), grounded: m.grounded, inRock: r.inRock }
+  })
+  check(
+    'on top of the block, standing still, the miner stays put and stands on it at every frame rate',
+    worst.every((w) => w.moved < 1e-9 && w.grounded && w.inRock === 0),
+    worst.map((w) => `${w.rate} Hz ${w.moved.toExponential(1)}`).join(', '),
+  )
+}
+
+/** Running and jumping across the top for a second and a half, at the end of each quarter second. */
+function quarters(rate: number, options?: WalkOptions) {
+  const m = createMiner({ x: 1, y: TOP, z: 6, yaw: FACING['+x'] + 0.3 })
+  const r = run(m, LEAP, 1.5, rate, full, options)
+  return r.path.filter((_, f) => (f + 1) % (rate / 4) === 0)
+}
+
+{
+  const base = quarters(240)
+  let worst = 0
+  for (const rate of RATES) {
+    quarters(rate).forEach((p, i) => (worst = Math.max(worst, Math.hypot(p.x - base[i].x, p.y - base[i].y, p.z - base[i].z))))
+  }
+  check(
+    'running and jumping, it is in the same place every quarter second at 12, 20, 60 and 240 frames a second',
+    worst < 1e-9 && base.length === 6,
+    `${worst.toExponential(1)} cubes apart at most`,
+  )
+  const cbase = quarters(240, { step: 'frame' })
+  let cworst = 0
+  for (const rate of RATES) {
+    quarters(rate, { step: 'frame' }).forEach(
+      (p, i) => (cworst = Math.max(cworst, Math.hypot(p.x - cbase[i].x, p.y - cbase[i].y, p.z - cbase[i].z))),
+    )
+  }
+  check('the control, stepped by each frame, is somewhere else at each rate', cworst > 0.02, `${cworst.toFixed(3)} cubes apart`)
+}
+
+// --- jumping ------------------------------------------------------------------
+
+{
+  const m = createMiner({ x: 6, y: TOP, z: 6 })
+  const r = run(m, { forward: 0, strafe: 0, jump: true }, 0.5, 120, full)
+  const apex = r.highest - TOP
+  check('a jump lifts the feet more than a cube and not much more', apex > 1.15 && apex < 1.35, `${apex.toFixed(3)} cubes`)
+}
+
+// A floor at the top of y 5 and a step one cube high from x 8 on.
+const stepped = spaceWhere((x, y) => y <= 5 || (y === 6 && x >= 8))
+{
+  const results = RATES.map((rate) => {
+    const m = createMiner({ x: 3, y: 5.5, z: 6, yaw: FACING['+x'] })
+    // Jump held until over the step, then walk on a little and stop.
+    const r = run(m, (_t, mm) => (mm.x < 8.2 ? LEAP : mm.x < 9.5 ? AHEAD : STILL), 4, rate, stepped, { climb: false })
+    return { rate, y: m.y, x: m.x, inRock: r.inRock }
+  })
+  check(
+    'running at a step one cube high with jump held, it lands on top, at every frame rate, without climbing',
+    results.every((r) => Math.abs(r.y - 6.5) < 1e-6 && r.x > 8 && r.inRock === 0),
+    results.map((r) => `${r.rate} Hz at ${r.x.toFixed(1)},${r.y.toFixed(2)}`).join('; '),
+  )
+  const m = createMiner({ x: 3, y: 5.5, z: 6, yaw: FACING['+x'] })
+  run(m, AHEAD, 2, 60, stepped, { climb: false })
+  check('the control, which does not jump, is stopped by the step', m.x < 7.71 && m.y === 5.5, `at ${m.x.toFixed(2)},${m.y}`)
+}
+
+// --- never through rock -----------------------------------------------------------
+
+// A floor one cube thick at y 6, with nothing above it but the ceiling.
+const slab = spaceWhere((_x, y) => y === 6)
+const CEILING_FEET = size - 1 + SHELL + 0.5 - STAND_HEIGHT
+{
+  const results = RATES.map((rate) => {
+    const m = createMiner({ x: 6, y: CEILING_FEET, z: 6 })
+    const r = run(m, STILL, 3, rate, slab)
+    return { rate, y: m.y, inRock: r.inRock }
+  })
+  const m = createMiner({ x: 6, y: CEILING_FEET, z: 6 })
+  const stalled = stall(m, STILL, 2, slab)
+  check(
+    'a fall from the ceiling onto a floor one cube thick lands on it at every frame rate, and in one frame of two seconds',
+    results.every((r) => Math.abs(r.y - 6.5) < 1e-6 && r.inRock === 0) && Math.abs(m.y - 6.5) < 1e-6 && !stalled,
+    results.map((r) => `${r.rate} Hz ${r.y.toFixed(3)}`).join(', ') + `; stalled ${m.y.toFixed(3)}`,
+  )
+  // The control: one whole move a frame, pushed out after. At these frame
+  // rates a frame's fall is shorter than the body and the slab together, so
+  // it is the stall that carries it through.
+  const c = createMiner({ x: 6, y: CEILING_FEET, z: 6 })
+  stall(c, STILL, 2, slab, { step: 'frame', sweep: false })
+  check('the control, which moves whole and is pushed out after, falls through it in the stall', c.y < 5.5, `at ${c.y.toFixed(2)}`)
+}
+{
+  // A ceiling one cube thick just over the head, jumped into.
+  const lid = spaceWhere((_x, y) => y <= 5 || y === 8)
+  const results = RATES.map((rate) => {
+    const m = createMiner({ x: 6, y: 5.5, z: 6 })
+    const r = run(m, (t) => ({ forward: 0, strafe: 0, jump: t < 0.1 }), 2, rate, lid)
+    return { rate, top: r.highest + STAND_HEIGHT, inRock: r.inRock, y: m.y }
+  })
+  check(
+    'a jump into a ceiling one cube thick stops under it, at every frame rate',
+    results.every((r) => r.top <= 7.5 + 1e-9 && r.inRock === 0 && Math.abs(r.y - 5.5) < 1e-6),
+    results.map((r) => `${r.rate} Hz head ${r.top.toFixed(3)}`).join(', '),
+  )
+}
+{
+  // A wall one cube thick at x 8, walked into for two seconds in one frame.
+  const wall = spaceWhere((x, y) => y <= 5 || x === 8)
+  const m = createMiner({ x: 6, y: 5.5, z: 6, yaw: FACING['+x'] })
+  settle(m, wall)
+  const stalled = stall(m, AHEAD, 2, wall, { climb: false })
+  const c = createMiner({ x: 6, y: 5.5, z: 6, yaw: FACING['+x'] })
+  settle(c, wall)
+  stall(c, AHEAD, 2, wall, { climb: false, step: 'frame', sweep: false })
+  check(
+    'walked into a wall one cube thick for a frame of two seconds, it stops against it',
+    !stalled && Math.abs(m.x - 7.2) < 1e-6,
+    `at x ${m.x.toFixed(3)}; the control, pushed out after a whole move, at ${c.x.toFixed(2)}`,
+  )
+  check('the control goes through the wall', c.x > 8.5, `at x ${c.x.toFixed(2)}`)
+}
+
+// --- climbing -----------------------------------------------------------------
+
+// The untouched block with a shaft three by three and four deep down its top.
+const SHAFT = new Set<number>()
+for (let x = 5; x <= 7; x++) for (let z = 5; z <= 7; z++) for (let y = 9; y <= 12; y++) SHAFT.add(key(BLOCK, x, y, z))
+const shaft = spaceWhere((x, y, z) => !SHAFT.has(key(BLOCK, x, y, z)))
+{
+  const results = RATES.map((rate) => {
+    const m = createMiner({ x: 6, y: 8.5, z: 6, yaw: FACING['+x'] })
+    const r = run(m, (_t, mm) => (mm.x < 8 ? AHEAD : STILL), 6, rate, shaft)
+    return { rate, y: m.y, x: m.x, inRock: r.inRock, grounded: m.grounded }
+  })
+  check(
+    'pushing into the wall of a shaft four deep climbs it, and over the edge onto the top, at every frame rate',
+    results.every((r) => Math.abs(r.y - TOP) < 1e-6 && r.x > 7.5 && r.inRock === 0 && r.grounded),
+    results.map((r) => `${r.rate} Hz at ${r.x.toFixed(1)},${r.y.toFixed(2)}`).join('; '),
+  )
+  const c = createMiner({ x: 6, y: 8.5, z: 6, yaw: FACING['+x'] })
+  const cr = run(c, LEAP, 6, 60, shaft, { climb: false })
+  check('the control, which cannot climb, jumps and stays in the shaft', cr.highest < 10.5 && c.y < 9, `highest feet ${cr.highest.toFixed(2)}`)
+
+  // Climbing takes as long as the wall is tall, at the climbing speed: from
+  // leaving the floor to standing on the top.
+  const m = createMiner({ x: 6, y: 8.5, z: 6, yaw: FACING['+x'] })
+  let t = 0
+  let left = -1
+  while (!(m.y >= TOP - 1e-9 && m.grounded) && t < 6) {
+    walk(m, AHEAD, STEP, shaft)
+    t += STEP
+    if (left < 0 && m.y > 8.5) left = t
+  }
+  const took = t - left
+  check(
+    'a wall four cubes tall takes the time to climb four cubes, and a moment to get over the edge',
+    took >= 4 / CLIMB_SPEED && took < 4 / CLIMB_SPEED + 0.2,
+    `${took.toFixed(2)} s, against ${(4 / CLIMB_SPEED).toFixed(2)}`,
+  )
+
+  // Letting go drops it.
+  const g = createMiner({ x: 6, y: 8.5, z: 6, yaw: FACING['+x'] })
+  const up = run(g, AHEAD, 0.8, 60, shaft)
+  const climbed = up.highest - 8.5
+  run(g, STILL, 1.5, 60, shaft)
+  check('letting go part way up drops it back to the bottom', climbed > 1 && Math.abs(g.y - 8.5) < 1e-6 && g.grounded, `${climbed.toFixed(2)} up, then at ${g.y.toFixed(2)}`)
+}
+{
+  // A long wall at x 8 on a floor: pushed into at a glancing angle the miner
+  // slides along it; pushed into squarely it climbs.
+  const wall = spaceWhere((x, y) => y <= 5 || (x === 8 && y <= 9))
+  const glance = createMiner({ x: 7, y: 5.5, z: 2, yaw: FACING['+x'] + 0.9 })
+  const gr = run(glance, AHEAD, 1.5, 60, wall)
+  const square = createMiner({ x: 7, y: 5.5, z: 2, yaw: FACING['+x'] + 0.4 })
+  const sr = run(square, AHEAD, 1.5, 60, wall)
+  check(
+    'pushed into at 52° from square it slides along the wall; at 23° it climbs',
+    gr.highest === 5.5 && Math.abs(glance.z - 2) > 3 && sr.highest > 7,
+    `glancing: highest ${gr.highest.toFixed(2)}, ${Math.abs(glance.z - 2).toFixed(1)} along; square: highest ${sr.highest.toFixed(2)}`,
+  )
+}
+
+// --- crawling -----------------------------------------------------------------
+
+// A floor at y 5 and a wall at x 8 up to the top, with one hole a cube square
+// at its foot.
+const holed = spaceWhere((x, y, z) => y <= 5 || (x === 8 && !(y === 6 && z === 6)))
+{
+  const results = RATES.map((rate) => {
+    const m = createMiner({ x: 4, y: 5.5, z: 6, yaw: FACING['+x'] })
+    const r = run(m, AHEAD, 4, rate, holed)
+    return { rate, x: m.x, highest: r.highest, ducked: m.ducked, inRock: r.inRock }
+  })
+  check(
+    'walking at a hole one cube high, it ducks, crawls through, and stands up beyond it, at every frame rate',
+    results.every((r) => r.x > 10 && r.highest < 5.5 + 1e-9 && !r.ducked && r.inRock === 0),
+    results.map((r) => `${r.rate} Hz at x ${r.x.toFixed(1)}`).join(', '),
+  )
+  const m = createMiner({ x: 4, y: 5.5, z: 6, yaw: FACING['+x'] })
+  let lowest = Infinity
+  run(m, (_t, mm) => {
+    if (mm.x > 7.3 && mm.x < 8.7) lowest = Math.min(lowest, heightOf(mm))
+    return AHEAD
+  }, 4, 60, holed)
+  check('and in the hole it is ducking, under a cube tall', lowest === DUCK_HEIGHT, `${lowest}`)
+  const c = createMiner({ x: 4, y: 5.5, z: 6, yaw: FACING['+x'] })
+  run(c, AHEAD, 4, 60, holed, { duck: false, climb: false })
+  check('the control, which cannot duck, is stopped at the hole', c.x < 7.71, `at x ${c.x.toFixed(2)}`)
+}
+
+// --- the ground, the stilts and the walls -------------------------------------------
+
+{
+  // From outside the block, in under it to the middle, between the stilts.
+  const m = createMiner({ x: -3, y: -UNDER - 0.5, z: 6, yaw: FACING['+x'] })
+  const r = run(m, (_t, mm) => (mm.x < 6 ? AHEAD : STILL), 4, 60, full)
+  check(
+    'on the ground it walks in under the block standing, the cubes over it two high',
+    m.x >= 6 && m.y === -UNDER - 0.5 && !m.ducked && m.grounded && r.inRock === 0,
+    `at ${m.x.toFixed(2)},${m.y}, ${m.ducked ? 'ducking' : 'standing'}`,
+  )
+  // A stilt stops it squarely, and slides it round at an angle; it is never
+  // inside one.
+  // The stilt on the block's corner at -0.5, -0.5, 0.15 each way.
+  const stiltFace = -0.5 - 0.15
+  const s = createMiner({ x: -3, y: -UNDER - 0.5, z: -0.5, yaw: FACING['+x'] })
+  const sr = run(s, AHEAD, 2, 60, full, { climb: false })
+  const d = createMiner({ x: -2, y: -UNDER - 0.5, z: -2.1, yaw: Math.PI / 4 + Math.PI })
+  const dr = run(d, (_t, mm) => (mm.x < 3 ? AHEAD : STILL), 3, 60, full)
+  check(
+    'walked squarely at a stilt it stops against it; at an angle it slides round; never inside one',
+    Math.abs(s.x - (stiltFace - 0.3)) < 1e-6 && sr.inRock === 0 && d.x >= 3 && dr.inRock === 0,
+    `stopped at x ${s.x.toFixed(3)}; slid round to ${d.x.toFixed(1)},${d.z.toFixed(1)}`,
+  )
+  // Walked away from the block, the shell's wall stops it.
+  const w = createMiner({ x: 6, y: -UNDER - 0.5, z: 6, yaw: FACING['-x'] })
+  const wr = run(w, AHEAD, 6, 60, full)
+  const { lo } = bounds(size)
+  check(
+    'walked away from the block, the wall four cubes out stops it',
+    Math.abs(w.x - (lo[0] - 0.5 + 0.3)) < 1e-6 && wr.inRock === 0,
+    `at x ${w.x.toFixed(3)}`,
+  )
+}
+{
+  // From the ground beside the block, a jump reaches its side, and pushing
+  // into it climbs to the top.
+  const m = createMiner({ x: size + 0.5, y: -UNDER - 0.5, z: 6, yaw: FACING['-x'] })
+  // Run up, jump half a cube short of the side, and let go of jump once off
+  // the ground, as a player would; stop once on the top.
+  settle(m, full)
+  let jumped = false
+  const r = run(
+    m,
+    (_t, mm) => {
+      if (!mm.grounded) jumped = true
+      if (mm.y >= TOP - 1e-9 && mm.grounded) return STILL
+      return jumped || mm.x > size + 0.3 ? AHEAD : LEAP
+    },
+    12,
+    60,
+    full,
+  )
+  check(
+    'from the ground, a jump at the block’s side catches it, and it climbs onto the top',
+    Math.abs(m.y - TOP) < 1e-6 && m.x - 0.3 < size - 0.5 && m.grounded && r.inRock === 0,
+    `at ${m.x.toFixed(2)},${m.y.toFixed(2)}`,
+  )
+  const c = createMiner({ x: size + 0.5, y: -UNDER - 0.5, z: 6, yaw: FACING['-x'] })
+  const cr = run(c, AHEAD, 1.2, 60, full)
+  check(
+    'the control, which does not jump, walks in under the block and never leaves the ground',
+    cr.highest === -UNDER - 0.5 && c.x < size - 1,
+    `highest ${cr.highest}, at x ${c.x.toFixed(1)}`,
+  )
+}
+
+// --- reach: walked, not searched ------------------------------------------------
+//
+// Every face the solver drills must be one the miner can put under the
+// crosshair from somewhere it walked to. A route is planned over the cells
+// the miner can stand in, with five kinds of move: a walk, a crawl, a fall
+// off an edge, a climb up a wall pushed into, and a jump at a wall that is
+// caught and climbed. The planner is only a guess: the route is proved by
+// driving `walk.ts` along it with a player's inputs, turning toward the next
+// cell and pushing the stick. Where the miner comes to rest somewhere the
+// route did not say, it plans again from there. At the end it turns to the
+// face, and a ray from the eye must meet that face of that cube first.
+
+type C = [number, number, number]
+type V = { x: number; y: number; z: number }
+const { lo: LO, hi: HI } = bounds(size)
+const inWorld = (c: C) => c.every((v, i) => v >= LO[i] && v <= HI[i])
+const above = (c: C, n = 1): C => [c[0], c[1] + n, c[2]]
+const same = (a: C, b: C) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2]
+const openIn = (space: Space) => (c: C) => !cellSolid(space, c[0], c[1], c[2])
+
+type MoveKind = 'walk' | 'crawl' | 'fall' | 'climb' | 'jump'
+const KINDS: MoveKind[] = ['walk', 'crawl', 'fall', 'climb', 'jump']
+interface Move {
+  kind: MoveKind
+  from: C
+  to: C
+}
+
+const HORIZONTAL: [number, number][] = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+]
+
+/**
+ * Where a miner climbing the wall in column `w`, from standing at `c`, comes
+ * over the top: the first level with room to stand in the wall's column.
+ * Null if its own column has a ceiling first.
+ */
+function climbTo(c: C, w: C, open: (c: C) => boolean): C | null {
+  for (let level = c[1] + 1; level <= HI[1]; level++) {
+    if (!open([c[0], level + 1, c[2]])) return null
+    if (open([w[0], level, w[2]]) && open([w[0], level + 1, w[2]])) return [w[0], level, w[2]]
+  }
+  return null
+}
+
+/** The moves the planner believes a miner at `c` can make. */
+function movesFrom(c: C, open: (c: C) => boolean): Move[] {
+  const out: Move[] = []
+  const standing = open(above(c))
+  for (const [dx, dz] of HORIZONTAL) {
+    const n: C = [c[0] + dx, c[1], c[2] + dz]
+    if (!inWorld(n)) continue
+    if (open(n)) {
+      if (!open(above(n, -1))) {
+        out.push({ kind: standing && open(above(n)) ? 'walk' : 'crawl', from: c, to: n })
+      } else {
+        let k = n[1] - 1
+        while (open([n[0], k - 1, n[2]])) k--
+        out.push({ kind: 'fall', from: c, to: [n[0], k, n[2]] })
+      }
+      // Rock in that column at the height a jump reaches is a wall to catch.
+      if (standing && open(above(c, 2)) && (!open(above(n)) || !open(above(n, 2)))) {
+        const top = climbTo(c, n, open)
+        if (top) out.push({ kind: 'jump', from: c, to: top })
+      }
+    } else if (standing) {
+      const top = climbTo(c, n, open)
+      if (top) out.push({ kind: 'climb', from: c, to: top })
+    }
+  }
+  return out
+}
+
+const SPAN = HI.map((h, i) => h - LO[i] + 1)
+const cellId = (c: C) => ((c[0] - LO[0]) * SPAN[1] + (c[1] - LO[1])) * SPAN[2] + (c[2] - LO[2])
+
+/** The fewest moves from a cell to any cell `goal` accepts. */
+function planRoute(from: C, goal: (c: C) => boolean, open: (c: C) => boolean): Move[] | null {
+  const back = new Map<number, Move | null>([[cellId(from), null]])
+  const queue: C[] = [from]
+  for (let head = 0; head < queue.length; head++) {
+    const c = queue[head]
+    if (goal(c)) {
+      const route: Move[] = []
+      for (let mv = back.get(cellId(c)); mv; mv = back.get(cellId(mv.from))) route.push(mv)
+      return route.reverse()
+    }
+    for (const mv of movesFrom(c, open)) {
+      const k = cellId(mv.to)
+      if (back.has(k)) continue
+      back.set(k, mv)
+      queue.push(mv.to)
+    }
+  }
+  return null
+}
+
+/** The first rock a ray meets, and the face it enters by, as the crosshair would find it. */
+function firstRock(from: V, dir: V, space: Space): { cell: C; axis: Axis; dir: Dir } | null {
+  const cell: C = [Math.round(from.x), Math.round(from.y), Math.round(from.z)]
+  const d = [dir.x, dir.y, dir.z]
+  const p = [from.x + 0.5, from.y + 0.5, from.z + 0.5]
+  const step = d.map((v) => (v > 0 ? 1 : v < 0 ? -1 : 0))
+  const tDelta = d.map((v) => (v === 0 ? Infinity : 1 / Math.abs(v)))
+  const tMax = d.map((v, i) => (v === 0 ? Infinity : (v > 0 ? cell[i] + 1 - p[i] : p[i] - cell[i]) / Math.abs(v)))
+  for (let n = 0; n < 200; n++) {
+    const axis = (tMax[0] <= tMax[1] && tMax[0] <= tMax[2] ? 0 : tMax[1] <= tMax[2] ? 1 : 2) as Axis
+    cell[axis] += step[axis]
+    tMax[axis] += tDelta[axis]
+    if (!inWorld(cell)) return null
+    if (cell.every((v) => v >= 0 && v < space.size) && space.solid(cell[0], cell[1], cell[2])) {
+      return { cell: [...cell] as C, axis, dir: step[axis] as Dir }
+    }
+  }
+  return null
+}
+
+/** The yaw and pitch that look from one place at another, the pitch held short of straight. */
+function aim(from: V, to: V): { yaw: number; pitch: number } {
+  const dx = to.x - from.x
+  const dz = to.z - from.z
+  const level = Math.hypot(dx, dz)
+  const pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, Math.atan2(to.y - from.y, level)))
+  return { yaw: level > 1e-9 ? Math.atan2(-dx, -dz) : 0, pitch }
+}
+
+const cellOf = (target: number): C => [Math.floor(target / (size * size)), Math.floor(target / size) % size, target % size]
+/** The middle of the face a plan drills in by. */
+function faceMiddle(plan: Plan): V {
+  const t = cellOf(plan.target)
+  t[plan.axis] -= plan.dir * 0.5
+  return { x: t[0], y: t[1], z: t[2] }
+}
+function sees(eye: V, plan: Plan, space: Space): boolean {
+  const look = aim(eye, faceMiddle(plan))
+  const hit = firstRock(eye, forwardOf(look.yaw, look.pitch), space)
+  return !!hit && same(hit.cell, cellOf(plan.target)) && hit.axis === plan.axis && hit.dir === plan.dir
+}
+
+/**
+ * Whether a miner standing in a cell sees the face: from the eye over the
+ * cell's middle, and from a tenth of a cube off it each way, so a miner that
+ * stops a little short still sees it.
+ */
+function seenFrom(c: C, plan: Plan, space: Space, open: (c: C) => boolean): boolean {
+  const eye = c[1] - 0.5 + (open(above(c)) ? STAND_EYE : DUCK_EYE)
+  const at = (dx: number, dz: number) => sees({ x: c[0] + dx, y: eye, z: c[2] + dz }, plan, space)
+  return at(0, 0) && at(0.1, 0) && at(-0.1, 0) && at(0, 0.1) && at(0, -0.1)
+}
+
+const feetCell = (m: Miner): C => [Math.round(m.x), Math.round(m.y + 0.5), Math.round(m.z)]
+
+/** The cells a miner may come to rest in during a move without having left the route. */
+function restingPlaces(mv: Move): C[] {
+  if (mv.kind === 'fall') return [mv.from, [mv.to[0], mv.from[1], mv.to[2]], mv.to]
+  if (mv.kind === 'climb' || mv.kind === 'jump') return [mv.from, mv.to, [mv.from[0], mv.to[1], mv.from[2]]]
+  return [mv.from, mv.to]
+}
+
+/**
+ * Drives the miner along a route as a player would: at each move it first
+ * steps to the middle of the cell it is in, then turns toward the next cell's
+ * middle and pushes the stick, easing off as it nears it. A jump is pressed
+ * once, from the ground. The move is done when the miner stands within a
+ * tenth of a cube of that middle and nearly still, and the route when it stands so in the
+ * last cell, or in the cell it started in if the route is empty.
+ */
+function follow(m: Miner, route: Move[], rate: number, space: Space, options?: WalkOptions) {
+  const start = feetCell(m)
+  let inRock = 0
+  const done: MoveKind[] = []
+  const frame = (input: WalkInput) => {
+    walk(m, input, 1 / rate, space, options)
+    if (inSolid(m, space)) inRock++
+  }
+  const toward = (c: C, jump = false): number => {
+    const dx = c[0] - m.x
+    const dz = c[2] - m.z
+    const dist = Math.hypot(dx, dz)
+    if (dist > 1e-6) m.yaw = Math.atan2(-dx, -dz)
+    frame({ forward: Math.min(1, dist / 0.35), strafe: 0, jump })
+    return dist
+  }
+  // Standing there, and nearly still: at 12 frames a second the stick is
+  // held a twelfth of a second at a time, and a miner that reached the
+  // middle still moving slid a fifth of a cube past it once let go.
+  const standsAt = (c: C) =>
+    m.grounded && Math.abs(m.y - (c[1] - 0.5)) < 1e-6 && Math.hypot(c[0] - m.x, c[2] - m.z) < 0.1 && Math.hypot(m.vx, m.vz) < 0.5
+  for (const mv of route) {
+    // To the middle of the cell it starts from.
+    for (let f = 0; !standsAt(mv.from); f++) {
+      if (f > rate * 1.5) return { finished: false, inRock, done }
+      toward(mv.from)
+      if (m.grounded && !same(feetCell(m), mv.from)) return { finished: false, inRock, done }
+    }
+    const limit = Math.round(rate * (2.5 + 0.8 * Math.abs(mv.to[1] - mv.from[1])))
+    const resting = restingPlaces(mv)
+    let jumped = false
+    for (let f = 0; !standsAt(mv.to); f++) {
+      if (f > limit) return { finished: false, inRock, done }
+      const press = mv.kind === 'jump' && !jumped && m.grounded
+      if (mv.kind === 'jump' && !m.grounded) jumped = true
+      toward(mv.to, press)
+      if (m.grounded && !resting.some((c) => same(c, feetCell(m)))) return { finished: false, inRock, done }
+    }
+    done.push(mv.kind)
+  }
+  // An empty route, already where it sees the face, still steps to the middle.
+  const last = route.length ? route[route.length - 1].to : start
+  for (let f = 0; !standsAt(last); f++) {
+    if (f > rate * 1.5) return { finished: false, inRock, done }
+    toward(last)
+  }
+  return { finished: true, inRock, done }
+}
+
+interface Reach {
+  reached: boolean
+  seen: boolean
+  inRock: number
+  replans: number
+  moves: MoveKind[]
+}
+
+const MAX_REPLANS = 4
+
+/**
+ * Walks the miner from where it is to somewhere it sees a planned drill's
+ * face, then turns to the face and casts from the eye. `forced` is a route
+ * to drive instead of planning one, for the control.
+ */
+function reachAndSee(m: Miner, plan: Plan, space: Space, rate: number, options?: WalkOptions, forced?: Move[]): Reach {
+  const open = openIn(space)
+  const r: Reach = { reached: false, seen: false, inRock: 0, replans: 0, moves: [] }
+  for (;;) {
+    // Come to rest first: a drill may have taken the floor away.
+    r.inRock += run(m, STILL, 0.5, rate, space, options).inRock
+    const route = forced ?? planRoute(feetCell(m), (c) => seenFrom(c, plan, space, open), open)
+    if (!route) return r
+    const went = follow(m, route, rate, space, options)
+    r.inRock += went.inRock
+    r.moves.push(...went.done)
+    if (went.finished) break
+    if (forced || ++r.replans > MAX_REPLANS) return r
+  }
+  r.reached = true
+  r.inRock += run(m, STILL, 0.3, rate, space, options).inRock
+  const eye = eyeOf(m)
+  const look = aim(eye, faceMiddle(plan))
+  m.yaw = look.yaw
+  m.pitch = look.pitch
+  r.seen = sees(eye, plan, space)
+  return r
+}
+
+/** Where a round starts: on the ground in front of the block's +z face, looking at it. */
+const opening = () => createMiner({ x: (size - 1) / 2, y: -UNDER - 0.5, z: size + 1, yaw: 0 })
+
+/** Plays the solver's round for a seed, walking to see every face before it is drilled. */
+function walkRound(seed: number, rate: number, options?: WalkOptions) {
+  const { layout } = generateLayout(seed)
+  const m = opening()
+  const tally = { faces: 0, reached: 0, seen: 0, inRock: 0, replans: 0, moves: [] as MoveKind[], misses: [] as string[] }
+  play(layout, (view: View) => {
+    const plan = planTap(view)
+    if (!plan) return plan
+    const space: Space = { size, solid: (x, y, z) => !view.removed.has(key(BLOCK, x, y, z)) }
+    const r = reachAndSee(m, plan, space, rate, options)
+    tally.faces++
+    if (r.reached) tally.reached++
+    if (r.seen) tally.seen++
+    else tally.misses.push(`seed ${seed} tap ${tally.faces}: ${r.reached ? 'not seen' : 'not reached'}`)
+    tally.inRock += r.inRock
+    tally.replans += r.replans
+    tally.moves.push(...r.moves)
+    return plan
+  })
+  return tally
+}
+
+const ROUNDS = 60
+{
+  const started = performance.now()
+  let faces = 0
+  let seen = 0
+  let inRock = 0
+  let replans = 0
+  const moves: MoveKind[] = []
+  const misses: string[] = []
+  for (let seed = 0; seed < ROUNDS; seed++) {
+    const t = walkRound(seed, RATES[seed % RATES.length])
+    faces += t.faces
+    seen += t.seen
+    inRock += t.inRock
+    replans += t.replans
+    moves.push(...t.moves)
+    misses.push(...t.misses)
+  }
+  const count = (k: MoveKind) => moves.filter((v) => v === k).length
+  check(
+    `in the solver's first ${ROUNDS} rounds, every face it drills is walked to through walk.ts and seen at the crosshair`,
+    faces > 0 && seen === faces,
+    `${seen} of ${faces} faces; ${((performance.now() - started) / 1000).toFixed(1)} s${misses.length ? '; ' + misses.slice(0, 3).join(', ') : ''}`,
+  )
+  check('and the miner was never inside rock on the way', inRock === 0, `${inRock} frames`)
+  check(
+    'the routes walked, fell, climbed and jumped',
+    count('walk') > 0 && count('fall') > 0 && count('climb') > 0 && count('jump') > 0,
+    KINDS.map((k) => `${count(k)} ${k}`).join(', ') + `; planned again ${replans} times`,
+  )
+}
+
+{
+  // The control: a pocket in the middle of the block, sealed by bedrock on
+  // five sides, with a tunnel from the +x face up to the bedrock. The rules
+  // say the pocket's floor can be drilled, since it is beside a cube dug out.
+  // Nothing can see it. Given a route straight through the seal, as if the
+  // planner knew no rock, the miner walks the tunnel and must still be stopped.
+  const b = BLOCK
+  const mid = (size - 1) / 2
+  const layout = blankLayout(b)
+  for (const [dx, dy, dz] of [
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+    [0, 0, -1],
+  ]) {
+    layout.rock[key(b, mid + dx, mid + dy, mid + dz)] = BEDROCK
+  }
+  const hunt = createHunt({ ...layout, caches: [{ kind: 'coin', cells: [key(b, 1, 1, 1)] }] })
+  hunt.removed.add(key(b, mid, mid, mid))
+  for (let x = mid + 2; x < size; x++) for (const y of [mid, mid + 1]) hunt.removed.add(key(b, x, y, mid))
+  const floor = key(b, mid, mid - 1, mid)
+  const plan: Plan = { target: floor, axis: 1, dir: -1 }
+  const space: Space = { size, solid: (x, y, z) => !hunt.removed.has(key(b, x, y, z)) }
+  check('the control: the floor of a sealed pocket can be drilled by the rules', isDiggable(groundOf(hunt), floor))
+  const planned = reachAndSee(opening(), plan, space, 60)
+  const inTunnel = createMiner({ x: mid + 2, y: mid - 0.5, z: mid, yaw: FACING['-x'] })
+  const forced = reachAndSee(inTunnel, plan, space, 60, undefined, [
+    { kind: 'walk', from: [mid + 2, mid, mid], to: [mid, mid, mid] },
+  ])
+  check(
+    'and cannot be reached: no route, and walked straight at through the seal the miner is stopped',
+    !planned.reached && !forced.reached && planned.inRock === 0 && forced.inRock === 0,
+    `planned: ${planned.reached ? 'reached' : 'no route'}; forced: ${forced.reached ? 'arrived' : 'stopped'} at ${inTunnel.x.toFixed(2)},${inTunnel.y.toFixed(2)}`,
+  )
+  // And the tunnel's mouth, in the side of the block, is climbed into from
+  // the ground: the planner finds the route and the miner walks it.
+  const mouth: Plan = { target: key(b, mid + 1, mid, mid), axis: 0, dir: -1 }
+  const climbed = reachAndSee(opening(), mouth, space, 60)
+  check(
+    'a miner on the ground climbs the side into the tunnel to see the bedrock at its end',
+    climbed.seen && climbed.inRock === 0 && (climbed.moves.includes('climb') || climbed.moves.includes('jump')),
+    `${climbed.seen ? 'seen' : 'not seen'} after ${climbed.moves.length} moves, the last ${climbed.moves[climbed.moves.length - 1]}`,
+  )
+}
+
+{
+  // A second control: a miner that cannot climb. If every face were in sight
+  // from the ground, it would see them all and the check above would prove
+  // nothing about climbing.
+  let faces = 0
+  let seen = 0
+  for (let seed = 0; seed < 12; seed++) {
+    const t = walkRound(seed, 60, { climb: false })
+    faces += t.faces
+    seen += t.seen
+  }
+  check('the control: a miner that cannot climb does not see some of the same faces', seen < faces, `${seen} of ${faces} in 12 rounds`)
+}
+
+console.log(ok ? '\nALL WALK CHECKS PASS' : '\nWALK CHECKS FAILED')
+process.exit(ok ? 0 : 1)

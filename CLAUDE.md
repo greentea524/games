@@ -658,6 +658,23 @@ to play, a keyboard sight and the hub card.
     renderer.** A face's side gives the drill's axis and way in. The hit's
     normal no longer does, because a turned square's normal is in its own
     space.
+- **The miner walks by `walk.ts`, and reach is walked, not searched
+  (#211).** The descend view's player becomes a miner who walks, jumps,
+  climbs and crawls; #212 puts it in the game. It is a box against the
+  cubes, an axis at a time, in fixed steps of 1/120 s, so a jump follows one
+  path at every frame rate. `walk_test.ts` plans a route over the cells it
+  can stand in to every face the solver drills, and drives `walk.ts` along
+  it. Three things from the work:
+  - **Duck only on the ground.** Ducking wherever standing was blocked made
+    a jump at the block's side tuck under the gap beneath the block, and the
+    miner never caught the side.
+  - **The ground is 2 cubes under the block, not the 2.5 planned,** so it is
+    whole cells in the rock's grid. The block's sides start 2 cubes up, and
+    nearly every climb onto them begins with a jump to catch the side: 88
+    jumps against 5 standing climbs over 60 rounds.
+  - **A pilot must arrive stopped.** At 12 frames a second the scripted
+    miner reached a cell's middle still moving and slid 0.19 past it. From
+    there a face it had stopped to see was hidden by the edge of a hole.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains

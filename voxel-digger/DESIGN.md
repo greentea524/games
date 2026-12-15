@@ -160,6 +160,7 @@ Daily board. Not in the first four tickets.
 | `fly.ts`, `fly_test.ts` | The drill head flying and sliding, and where descend starts; the check that every face the solver drills can be flown to and gone in at (#207, #208) |
 | `frames.mjs` | Frame times outside the block and inside it, with a GPU and without (#206, #210) |
 | `faces.ts`, `faces_test.ts` | Which faces of the rock are drawn, kept as drills uncover them; the check that every drill leaves the faces in view (#210) |
+| `walk.ts`, `walk_test.ts` | The miner walking, jumping, climbing and crawling, not yet in the game; the check that every face the solver drills is walked to and seen (#211) |
 
 The game moved onto the hunt in #203, not #204 as first planned: a reading
 cannot be drawn without a hunt to take it. `dig.ts`, `dig_test.ts`,
@@ -638,10 +639,55 @@ The miner answers each reason a walker was set aside for the head:
   resolved an axis at a time. A step moves less than half a cube.
 - **Solids:** the rock, a found cache, the ground, the stilts and the shell.
 
+What #211 built, in `walk.ts`, with no three in it:
+
+- **The numbers.** Eye 1.5, or 0.75 ducking. A walk of 4.3 cubes a second, a
+  crawl of 2.2, a climb of 2.2. Gravity 28, and a jump that lifts the feet
+  1.25. A step is 1/120 of a second, and the fastest move is a fall of 24
+  cubes a second: 0.2 of a cube a step. A jump still works for 0.1 s after
+  walking off an edge. Pushing within 40° of square into rock climbs it, and
+  a push at a wider angle slides along the wall.
+- **A move stops at the first face it would cross.** Each axis's move looks
+  at every cell it sweeps through, so no move carries the body through a
+  cube. The fixed step guards the same thing a second way: a step moves at
+  most 0.2 of a cube, so even a move made whole and pushed out the shorter
+  way comes back out of the side it went in. Taking the sweep out alone
+  fails only the stilt check. The control takes out both, moving a whole
+  frame at once, and a two-second stall falls through a floor and walks
+  through a wall.
+- **Ducking starts only on the ground.** The first version ducked wherever
+  standing was blocked and ducking was not. A jump at the block's side then
+  tucked under the gap beneath the block instead of catching the side.
+- **The stilts are between the cells' middle lines.** A stilt is 0.3 wide on
+  the block's corner, and a miner walking from one cell's middle to the
+  next's passes 0.05 clear of it. A route over cells never meets one.
+
+The checks, in `walk_test.ts`:
+
+- **Whole steps make every frame rate one path.** Running and jumping across
+  the top, the miner is in the same place every quarter second at 12, 20,
+  60 and 240 frames a second, to 1e-9 of a cube. Stepped by each frame, it
+  is up to 0.58 apart.
+- **Reach is walked.** In the solver's first 60 rounds, all 487 faces are
+  put under the crosshair from where the miner walked to, in about 10
+  seconds. The routes took 2,336 walks, 76 falls, 5 climbs and 88 jumps.
+  The block's sides start 2 cubes over the ground, so nearly every climb
+  onto them begins with a jump to catch the side. No route crawled: a drill
+  leaves holes three wide, so the crawl has a check of its own. Twice the
+  miner did not finish a route, and planned again from where it stood.
+- **A pilot at 12 frames a second must arrive stopped.** It reached a cell's
+  middle still moving and slid 0.19 past it once it let go of the stick.
+  From there a face it had stopped to see was behind the edge of a hole.
+- **The controls.** A miner that cannot climb sees 71 of 98 faces in 12
+  rounds. The sealed pocket has no route, and walked at through a tunnel to
+  its bedrock wall the miner stops at the wall.
+
 ### Where it stands (#212)
 
-The block stands 2.5 cubes over a pad of ground on four corner stilts, inside
-the shell's walls, four cubes out. The solver drilled the block's sides from
+The block stands 2 cubes over a pad of ground on four corner stilts, inside
+the shell's walls, four cubes out. The plan said 2.5. #211 made it 2, so the
+ground is whole cells in the same grid as the rock, and the standing miner
+still walks under the block with 0.3 to spare. The solver drilled the block's sides from
 outside in 85% of 1,630 drills over 200 rounds, and upward in 12%. So the
 miner must reach the sides, which climbing gives, and stand under the bottom
 face, which the stilts give.
