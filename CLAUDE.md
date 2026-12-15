@@ -607,7 +607,8 @@ to play, a keyboard sight and the hub card.
   layer is isolated, or they rose over How to play. `frames.mjs` times
   views: inside on an integrated GPU is near the 60 Hz budget, which points
   at rock drawn behind rock.
-- **The head flies by `fly.ts`, and reach is flown, not searched (#207).**
+- **The head flew by `fly.ts`, and reach was flown, not searched (#207).**
+  #212 took the head and `fly.ts` out for the miner; what was learned holds.
   A sphere of 0.3 in substeps of half that, pushed out of the deepest cube
   it overlaps, with an ease solved exactly so frame rates agree. Three things
   measured against the plan:
@@ -633,10 +634,9 @@ to play, a keyboard sight and the hub card.
     shown. The first descend check tapped Descend after the keyboard round
     and went in under a sight it never saw. A check that wants the middle
     of the screen drills by finger first.
-  - **The head goes in two cubes out from the face, not one.** One out, a
-    single cube fills an upright phone's screen. Two out is rock at the
-    floor of a tunnel a cube wide, so `entryPose` falls back to one there:
-    9 of the solver's 487 faces.
+  - **The head went in two cubes out from the face, not one.** One out, a
+    single cube fills an upright phone's screen. #212's `entryFor` keeps
+    that as a cost: the miner's eye goes nearest a point 1.75 out.
   - **The crosshair is under the pins, as the sight is (#205).** Down a
     tunnel the next reading is pinned just above the middle of the screen.
     "Nothing covers it" is held against the HUD, at three shapes of screen.
@@ -675,6 +675,32 @@ to play, a keyboard sight and the hub card.
   - **A pilot must arrive stopped.** At 12 frames a second the scripted
     miner reached a cell's middle still moving and slid 0.19 past it. From
     there a face it had stopped to see was hidden by the edge of a hole.
+- **Descend is the miner, and it goes in standing or clinging (#212).**
+  The block stands on stilts over the ground of a cavern 2 cubes round it,
+  all drawn, and the survey shows the miner where it stands. `setHead`
+  still holds the eye for checks of the view; `setMiner` puts the miner.
+  Space jumps in descend, and F or Enter drills. Four things from the work:
+  - **A face on the block's side has nowhere to stand in front of it.**
+    The first entry stood on the ground below and looked up at 86° at a
+    face seen edge on. The miner clings now: it holds on to rock straight
+    out from a side until asked to move. 346 of the solver's 487 faces go
+    in clinging, pressed to the rock behind, so a push back climbs at once.
+  - **The framing is measured by the screen's edge, not the end card.**
+    Framed round the block alone, the card covered nothing at any of 84
+    angles and three screens; the ground was cut off at the screen's edge
+    at a third of an upright phone's. So the block is framed with the
+    ground at 0.85 of its size, and the suite sweeps the edges.
+  - **A check that counts the frame counts everything in it.** "The rock
+    is one draw call" read the frame's calls, and the ground and stilts
+    made it five. It takes the world out of the scene for a frame and
+    counts the rock alone. Edit nothing Vite serves while a suite runs:
+    the page reloads under it.
+  - **three draws opaque things by material before distance.** The
+    cavern's materials were made before the rock's, so its walls were
+    shaded across the whole screen and then drawn over: inside a tunnel,
+    8.1 ms a frame against 5.0 at #210. `renderOrder` on the world's group
+    draws it after the rock, and it is 5.8. Time a view after adding
+    anything large behind what is already drawn.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains

@@ -9,7 +9,7 @@
 // holds nothing.
 import { contrast, distance, mix } from '../shared/colour'
 import { BEDROCK, GRANITE, SOIL, type Rock } from './hunt'
-import { CACHE, GLOW, READING, ROCK, bandOf, readingLabel, type Band } from './palette'
+import { CACHE, GLOW, MINER, READING, ROCK, WORLD, bandOf, readingLabel, type Band } from './palette'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -157,6 +157,37 @@ const nearestRock = (colour: number, palette: Record<Rock, number> = ROCK) => {
     Math.min(...apart) >= GLOW_SHOWS,
     `nearest ${Math.min(...apart).toFixed(1)}`,
   )
+}
+
+// --- the world round the block and the miner (#212) ------------------------------
+
+{
+  const drilled: [string, Rock][] = rocks.filter(([, r]) => r !== BEDROCK)
+  const groundFrom = (ground: number) => Math.min(...drilled.map(([, r]) => distance(ground, ROCK[r])))
+  check(
+    'the ground is told from the rock a drill goes through, as the rocks are from each other',
+    groundFrom(WORLD.ground) >= ROCKS_APART,
+    `nearest ${groundFrom(WORLD.ground).toFixed(1)}`,
+  )
+  check('and a ground in the soil’s brown fails', groundFrom(0x5e4630) < ROCKS_APART, `${groundFrom(0x5e4630).toFixed(1)}`)
+
+  const stiltFrom = (stilt: number) => Math.min(nearestRock(stilt).d, distance(stilt, WORLD.ground))
+  check(
+    'a stilt is told from every rock and from the ground, so it is not taken for a column of rock',
+    stiltFrom(WORLD.stilt) >= ROCKS_APART,
+    `nearest ${stiltFrom(WORLD.stilt).toFixed(1)}`,
+  )
+  check('and a stilt in granite’s grey fails', stiltFrom(0x8a8c90) < ROCKS_APART, `${stiltFrom(0x8a8c90).toFixed(1)}`)
+
+  const caches = Object.values(CACHE).flatMap((c) => [c.body, c.trim])
+  const suitFrom = (suit: number) =>
+    Math.min(nearestRock(suit).d, distance(suit, WORLD.ground), distance(suit, WORLD.stilt), ...caches.map((c) => distance(suit, c)))
+  check(
+    'the miner’s suit stands clear of every rock, the ground, the stilts and every cache',
+    suitFrom(MINER.suit) >= CLEAR_OF_ROCK,
+    `nearest ${suitFrom(MINER.suit).toFixed(1)} of ${CLEAR_OF_ROCK.toFixed(1)}`,
+  )
+  check('and a suit in the chest’s blue fails', suitFrom(0x3466d8) < CLEAR_OF_ROCK, `${suitFrom(0x3466d8).toFixed(1)}`)
 }
 
 console.log(

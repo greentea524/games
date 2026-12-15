@@ -1,13 +1,15 @@
 // How long Deep Signal takes to draw a frame, from outside the block and from
-// inside it (#206).
+// inside it (#206), and from the cavern round it (#212).
 //
 //   QA_URL=http://localhost:5173/games/ node voxel-digger/frames.mjs
 //
 // The descend view puts the camera inside the block, which no view did
 // before, and #206 asked for it to be measured before anything is built on
 // it. This plays the touch suite's round, seed 7 with a shaft and a tunnel
-// drilled, and times four views of it: the survey as the game opens, and a
-// head looking into the tunnel, out of it, and down the shaft from above.
+// drilled, and times six views of it: the survey as the game opens, and an
+// eye looking into the tunnel, out of it, and down the shaft from its rim,
+// clinging to the cavern's wall across from the block, and standing on the
+// ground under it looking up. Each eye is somewhere the miner can be.
 //
 // Each is timed twice, in two ways, at phone size and on a desktop, with the
 // GPU and on SwiftShader, which is what a container with no GPU draws with.
@@ -35,7 +37,9 @@ const VIEWS = [
   ['survey', null],
   ['into the tunnel', { x: 7, y: 10, z: 11.5, yaw: 0, pitch: 0 }],
   ['out of the tunnel', { x: 7, y: 10, z: 10, yaw: Math.PI, pitch: 0 }],
-  ['down the shaft', { x: 5, y: 18, z: 5, yaw: Math.PI / 2, pitch: -Math.PI / 2 }],
+  ['down the shaft', { x: 5, y: 14, z: 5, yaw: Math.PI / 2, pitch: -1 }],
+  ['from the cavern', { x: 7, y: 5, z: 14.2, yaw: 0, pitch: 0 }],
+  ['under the block', { x: 6, y: -1, z: 9, yaw: 0, pitch: 0.5 }],
 ]
 
 /** The touch suite's round: a shaft from the top and a tunnel into the +z face. */

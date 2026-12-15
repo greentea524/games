@@ -1,11 +1,12 @@
-// Deep Signal's first-person head (#206 to #209): what can be worked out
+// Deep Signal's first-person view (#206 to #212): what can be worked out
 // about the view from inside the block without a renderer.
 //
 // The survey, the block seen from outside, is where the puzzle is solved.
-// The descend view is the same round from a drill head that flies through
-// the holes; `voxel-digger/DESIGN.md` has the design. This file is the arithmetic
-// it rests on, and it imports nothing from three, so `head_test.ts` runs it
-// under tsx.
+// The descend view is the same round from the eye of a miner who walks and
+// climbs through the holes (`walk.ts`, #211 and #212); it was a drill head
+// that flew until then. `voxel-digger/DESIGN.md` has the design. This file is
+// the arithmetic the view rests on, and it imports nothing from three, so
+// `head_test.ts` runs it under tsx.
 //
 // Positions here are in *cube coordinates*: a cell's centre is its own x, y
 // and z, so cell (3, 12, 5) spans 2.5 to 3.5 across. `game.ts` turns them into
@@ -15,11 +16,19 @@
 export const HEAD_FOV = 70
 
 /**
- * The head's body is a sphere of this radius, in cubes (#207). Nothing solid
- * is ever nearer the eye than this, which is what lets the near plane sit
- * inside it.
+ * Nothing solid is ever nearer the eye than this, in cubes, which is what
+ * lets the near plane sit inside it. It was the flying head's radius (#207).
+ * The miner's eye is as far inside every side of its body (#212): half its
+ * width each way, and this far under the top of its head standing or ducking.
  */
 export const HEAD_RADIUS = 0.3
+
+/**
+ * The furthest the eye looks up or down: short of straight, where yaw and
+ * pitch stop meaning different things. A face straight below is still met
+ * within a hundredth of a cube of where the eye is aimed.
+ */
+export const MAX_PITCH = (89 * Math.PI) / 180
 
 /**
  * The head camera's near plane, in cubes.
@@ -37,7 +46,7 @@ export const HEAD_RADIUS = 0.3
  */
 export const HEAD_NEAR = 0.05
 
-/** The far plane. The block and the shell round it are 21 cubes across. */
+/** The far plane. The block and the cavern round it are 17 cubes across. */
 export const HEAD_FAR = 80
 
 /**
@@ -164,4 +173,18 @@ export interface HeadPose extends Vec3 {
   yaw: number
   /** Up and down, radians, positive up. */
   pitch: number
+}
+
+/**
+ * The line of sight for a yaw and pitch, as the descend camera has it: Euler
+ * order YXZ, yaw 0 looking along −z, pitch positive up.
+ */
+export function forwardOf(yaw: number, pitch: number): Vec3 {
+  const c = Math.cos(pitch)
+  return { x: -Math.sin(yaw) * c, y: Math.sin(pitch), z: -Math.cos(yaw) * c }
+}
+
+/** To the right of the line of sight, level whatever the pitch. */
+export function rightOf(yaw: number): Vec3 {
+  return { x: Math.cos(yaw), y: 0, z: -Math.sin(yaw) }
 }

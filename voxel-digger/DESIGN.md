@@ -149,20 +149,21 @@ Daily board. Not in the first four tickets.
 | `solve.ts` | The fairness solver, and the blind players that are its controls |
 | `generate.ts` | Seeded deals, reachability, and `generateLayout`, which keeps only fair deals |
 | `hunt_test.ts`, `solve_test.ts`, `generate_test.ts` | One each |
-| `palette.ts` | Every colour the hunt is read by: rock, reading bands, caches, glow |
-| `models.ts` | The three cache models, built inside the cells they fill |
+| `palette.ts` | Every colour the hunt is read by: rock, reading bands, caches, glow; and the ground, stilts, cavern and miner (#212) |
+| `models.ts` | The three cache models, built inside the cells they fill, and the miner inside its box (#212) |
 | `palette_test.ts`, `models_test.ts` | The colours held to rules; the models held inside their cells |
 | `save.ts`, `save_test.ts` | The best in treasure, its unit, and the shipped save as the control |
 | `hud.ts` | The status, the end card, How to play, and recording a round as it ends |
 | `main.ts` | Touch, mouse and keys, and the keyboard's sight |
 | `thumbnail.mjs` | The hub card's pose: seed 7, a reading in each band and the chest found |
-| `head.ts`, `head_test.ts` | The first-person head's arithmetic: field of view, near plane, lamp, fog, line of sight (#206) |
-| `fly.ts`, `fly_test.ts` | The drill head flying and sliding, and where descend starts; the check that every face the solver drills can be flown to and gone in at (#207, #208) |
-| `frames.mjs` | Frame times outside the block and inside it, with a GPU and without (#206, #210) |
+| `head.ts`, `head_test.ts` | The first-person view's arithmetic: field of view, near plane, lamp, fog, line of sight, and a yaw and pitch as a direction (#206, #212) |
+| `frames.mjs` | Frame times outside the block, inside it and in the cavern, with a GPU and without (#206, #210, #212) |
 | `faces.ts`, `faces_test.ts` | Which faces of the rock are drawn, kept as drills uncover them; the check that every drill leaves the faces in view (#210) |
-| `walk.ts`, `walk_test.ts` | The miner walking, jumping, climbing and crawling, not yet in the game; the check that every face the solver drills is walked to and seen (#211) |
+| `walk.ts`, `walk_test.ts` | The miner walking, jumping, climbing, crawling and clinging, and where descend puts it; the checks that every face the solver drills is walked to and seen, and gone in at (#211, #212) |
 
-The game moved onto the hunt in #203, not #204 as first planned: a reading
+`fly.ts` and `fly_test.ts`, the drill head's flying, went in #212 with the
+head they flew; their lessons are under "Flying" below. The game moved onto
+the hunt in #203, not #204 as first planned: a reading
 cannot be drawn without a hunt to take it. `dig.ts`, `dig_test.ts`,
 `preview.ts` and the four shapes in `block.ts` went in #204, with the save
 that still read its unit from `dig.ts`.
@@ -277,7 +278,9 @@ same drill.
 has what it found. #207 built the flying, in `fly.ts`, and #208 put the
 view in the game. #209, the head's controls, was closed: the head is to
 become a miner who walks, jumps and climbs. "The miner", at the end, is
-that plan.
+that plan. #212 made it so, and took out the head, `fly.ts`, `fly_test.ts`
+and `entryPose`; what follows about them is the record of how the view was
+built, and the camera, the near plane, the lamp and the pins still stand.
 
 ### The drill head
 
@@ -684,17 +687,97 @@ The checks, in `walk_test.ts`:
 
 ### Where it stands (#212)
 
-The block stands 2 cubes over a pad of ground on four corner stilts, inside
-the shell's walls, four cubes out. The plan said 2.5. #211 made it 2, so the
-ground is whole cells in the same grid as the rock, and the standing miner
-still walks under the block with 0.3 to spare. The solver drilled the block's sides from
+The block stands 2 cubes over the ground on four corner stilts, inside a
+cavern whose walls are 2 cubes out and whose ceiling is 2 cubes over the
+top. The plan said 2.5 under and four out. #211 made the ground 2, so it is
+whole cells in the same grid as the rock, and the standing miner still walks
+under the block with 0.3 to spare. The solver drilled the block's sides from
 outside in 85% of 1,630 drills over 200 rounds, and upward in 12%. So the
 miner must reach the sides, which climbing gives, and stand under the bottom
 face, which the stilts give.
 
-Going in lands the miner on the nearest place it can stand or cling, in front
-of the face under the middle of the screen or the sight, looking at it, as
-`entryPose` placed the head. In the survey the miner is drawn where it stood.
+#212 brought the walls and ceiling in to 2, the least that works: on the top
+the miner stands 1.7 under a ceiling 2 over it, and clinging to a wall 2 out
+its eye is 1.7 from the block's side, square on. Four out was floor nobody
+needed, and the survey frames all of it.
+
+### What #212 built
+
+- **Descend walks.** The frame loop runs `walk.ts` on the miner with what
+  the keys ask: forward, strafe and jump. In the survey the miner is still
+  stepped, asked nothing, so it lands, or falls if a drill takes the rock
+  from under it. `setHead` still holds the eye at a pose for checks of the
+  view alone, and `setMiner` puts the miner somewhere for checks.
+- **Going in stands or clings (`entryFor`).** Every cell the miner could
+  stand in, or cling in beside rock, is costed by how far its eye is from
+  the point 1.75 out in front of the face, plus 0.25 for clinging and 2 a
+  cube for an eye nearer the face than one. The first, cheapest, from which
+  the face is first under the crosshair, by five lines of sight a tenth
+  apart, is where it goes in, looking at the face. Over the solver's 487
+  faces it clings at 346, stands on the ground at 43, and stands on the top
+  or in a hole at the rest; it ducks at 4. No eye is more than 2.7 from its
+  face. The nearest place to stand, chosen without looking, does not see
+  the face at 248 of them.
+- **Clinging is why the miner can go in at the block's side.** Halfway up a
+  side there is nowhere to stand in front of a face: the ground is under it.
+  Seed 7's opening face went in from the ground below, looking up at 86°,
+  at a face seen edge on. A clinging miner holds on until it is asked to
+  walk or jump, or until there is no rock within 0.25 straight out from a
+  side, not round a corner. It is put pressed to the rock behind it as it
+  looks at the face, so pushing back into that rock climbs at once. Put in
+  the middle of its cell, 0.2 off, a push dropped it 0.3 before the climb
+  caught.
+- **The ground, the stilts and the cavern are drawn.** The ground is three
+  draws and the stilts one, and the cavern's walls and ceiling one more, in
+  descend only. The ticket asked for the walls in both views. From outside
+  only the inside of their far side would show, behind the block, near the
+  backdrop's colour, and framing them too would draw the block at 0.77 of
+  its old size where the ground costs it 0.85. So the survey frames the
+  ground and stilts and leaves the walls out. The ground's underside is faint, at 0.3, so the survey still looks
+  up through it at the block's underside (#152), and the miner seen from
+  below still stands on something.
+- **The survey frames the ground and stilts with the block.** The smallest
+  sphere round all of them, centred 3.1 under the block's middle, is 13.3
+  across where the block's was 11.3, so the block is drawn at 0.85 of its
+  size. That was measured before it was kept: turned to 96 angles, framed
+  round the block alone, an upright phone cut the ground off at the screen's
+  edge at 32 of them and a phone on its side at 8; framed round all of it,
+  at none. The end card was not the reason. At none of those angles, at any
+  of the three shapes of screen, does the card cover anything, framed
+  either way.
+- **The miner is seen in the survey** where it stands, drawn between its
+  last two steps, and not in descend. It is plain shapes in the game's own
+  style, inside its box: a hi-vis green suit with a pale band, a pack, and
+  a pale helmet with a lamp. The suit is held clear of every rock, the
+  ground, the stilts and every cache by the floor the old find stood from
+  the old rock. Orange was the first choice and sat near the warm reading's
+  amber, and red on the hot reading's red.
+- **Keys:** WASD walks, Space jumps, F or Enter drills, the arrows look and
+  V switches. Space and Enter on the end card still deal another round. A
+  drag looks and a tap drills at the crosshair, as in #208.
+
+Timed with `frames.mjs` on the laptop #206 and #210 were timed on, medians
+of a frame drawn and waited for, in milliseconds. Each eye is one the miner
+can have. The first four are #210's, but down the shaft is now from its rim,
+where the miner stands, so that column is not #210's view.
+
+| | Survey | Into the tunnel | Out of it | Down the shaft | From the cavern | Under the block |
+|---|---|---|---|---|---|---|
+| Intel UHD, phone | 3.8 | 5.8 | 5.0 | 5.7 | 5.4 | 5.3 |
+| Intel UHD, desktop | 4.6 | 6.9 | 5.9 | 6.4 | 6.2 | 6.3 |
+| SwiftShader, phone | 76 | 266 | 137 | 286 | 257 | 121 |
+| SwiftShader, desktop | 65 | 253 | 169 | 154 | 137 | 157 |
+
+With the GPU every view's frames came 16.7 ms apart, the refresh rate.
+Looking out of the tunnel costs more than at #210, 5.0 against 2.8 on the
+phone, because there is a cavern to see out there now. The first timing had
+the inside views at 8.1 ms: three draws opaque things in the order their
+materials were made before it sorts by distance, and the cavern's were made
+first, so its walls were shaded across the screen and then covered by rock.
+The world's group is drawn after the rock now (`renderOrder`). On
+SwiftShader the order made little difference, and the views inside cost
+about half as much again as #210's; that is a container's renderer, not a
+player's.
 
 ### Controls (#213)
 
@@ -720,3 +803,40 @@ take no control.
   jumps a ledge, climbs out of a shaft and drills. It also plays a round to
   the end card by touch and by keyboard. The end card's check counts the
   ground and stilts as the block.
+
+As built in #212:
+
+- **`walk_test.ts` goes in at every face the solver drills,** and the miner
+  is judged by the test's own plan of the world: clear of rock, standing on
+  something or with rock straight out from a side, the face first under its
+  crosshair by the test's own walk through the grid, and in the same place
+  after a second asked nothing. A miner put in the block is in rock to that
+  judge. Every face is seen within 70° of square, by the angle between its
+  outward side and the line to the eye: the most is 63.5° and the median
+  3.4°. Standing alone passed every other check, and looked at 266 faces
+  past 70°, at a median of 73.6°; the nearest place to stand, the control,
+  sees 335 past it. Clinging has checks of its own: it holds, looking about does not
+  let go, pushed in it climbs, walked away it falls, it jumps off, and with
+  the block's side drilled away it falls; the control, put clinging with
+  clinging off, falls at once.
+- **The touch suite goes in, walks, climbs and drills.** The switch keeps
+  the charges, readings and caches. Going in is judged in the page from
+  the round and `world()`, with a miner put in the face's own cube as the
+  control. From the cavern wall across from the block it lets go, walks,
+  jumps to catch the block's side, climbs into the tunnel's mouth, walks
+  down it and drills its end with F, and the pin is read there, clear. From
+  the middle of the top it walks into the shaft, falls in and climbs out
+  over the far rim. At no look is the miner in rock. Back in the survey,
+  the frame drawn with the miner's figure and without it differs where the
+  camera puts the middle of its body. Switched to the survey in mid-jump,
+  the miner comes down and stands: a game that steps it only in descend
+  leaves it in the air, and nothing else in the suite noticed.
+- **The survey's framing is held by the screen's edge.** At 48 angles round
+  the block, at three shapes of screen, nothing drawn reaches the screen's
+  outermost pixels; framed round the block alone, an upright phone fails
+  it. The end card's check counts the ground and stilts with the block, and
+  a round ended in descend ends in the survey with the card clear, the view
+  inside put back behind it as the control.
+- **The rock is still one draw call.** The suite counted the frame's calls,
+  and the ground and stilts made it five; it takes the world out of the
+  scene for a frame and counts the rock alone.

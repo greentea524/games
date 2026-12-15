@@ -1,4 +1,4 @@
-// The three caches, as models (#203).
+// The three caches, as models (#203), and the miner (#212).
 //
 // Each is built from three.js primitives inside the box of the cells it
 // fills, centred on the origin: one cube for the coin pouch and the gem, two
@@ -9,7 +9,8 @@
 // No DOM here, so the test can build them under tsx.
 import * as THREE from 'three'
 import type { CacheKind } from './hunt'
-import { CACHE } from './palette'
+import { CACHE, MINER } from './palette'
+import { HALF_WIDTH, STAND_HEIGHT } from './walk'
 
 /** A cache's extent in cubes along x, y and z. */
 export type Extent = readonly [number, number, number]
@@ -100,3 +101,47 @@ export function buildCache(kind: CacheKind): THREE.Group {
   group.name = kind
   return group
 }
+
+/**
+ * The miner, as seen in the survey (#212): feet at the origin, facing −z as
+ * a yaw of 0 does, inside the box `walk.ts` moves, 0.6 across and 1.7 tall,
+ * so it is never drawn into rock it is not in. `models_test.ts` holds it
+ * there. A hi-vis suit with a pale band, a pack, a pale helmet with a lamp
+ * at its brow: a figure of the game's own, built like the caches from
+ * plain shapes. Ducking, it is squashed to the ducking box.
+ */
+export function buildMiner(): THREE.Group {
+  const { suit, helmet, dark, lamp, stripe } = MINER
+  const group = new THREE.Group()
+  group.name = 'miner'
+  for (const x of [-0.09, 0.09]) {
+    group.add(
+      part(new THREE.BoxGeometry(0.14, 0.14, 0.24), dark, [x, 0.07, -0.03]),
+      part(new THREE.BoxGeometry(0.13, 0.62, 0.15), suit, [x, 0.45, 0]),
+    )
+  }
+  group.add(
+    part(new THREE.BoxGeometry(0.38, 0.52, 0.24), suit, [0, 1.0, 0]),
+    part(new THREE.BoxGeometry(0.385, 0.06, 0.245), stripe, [0, 0.94, 0]),
+    part(new THREE.BoxGeometry(0.3, 0.36, 0.12), dark, [0, 1.03, 0.18]),
+  )
+  for (const x of [-0.245, 0.245]) {
+    group.add(
+      part(new THREE.BoxGeometry(0.1, 0.46, 0.12), suit, [x, 1.0, -0.02]),
+      part(new THREE.BoxGeometry(0.1, 0.1, 0.12), dark, [x, 0.72, -0.02]),
+    )
+  }
+  group.add(
+    part(new THREE.SphereGeometry(0.12, 14, 10), dark, [0, 1.36, 0]),
+    part(new THREE.SphereGeometry(0.16, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), helmet, [0, 1.41, 0]),
+    part(new THREE.CylinderGeometry(0.19, 0.19, 0.03, 18), helmet, [0, 1.42, 0]),
+    part(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 12), lamp, [0, 1.49, -0.15], {
+      rotate: [Math.PI / 2, 0, 0],
+      glint: lamp,
+    }),
+  )
+  return group
+}
+
+/** The miner's box, in cubes: across, high, and deep. */
+export const MINER_BOX: Extent = [HALF_WIDTH * 2, STAND_HEIGHT, HALF_WIDTH * 2]

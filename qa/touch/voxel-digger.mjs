@@ -20,11 +20,15 @@
 // through the sight WASD moves and Space drills under. And #206's camera
 // inside the block: a wall it is pressed against is not cut open, and pins
 // behind it are hidden and through rock faded. And #208's descend view: the
-// switch by touch and by V, where the head enters, a tap drilling at the
-// crosshair, a drag looking and WASD flying, the turn back to the survey, and
-// a round that ends in descend ending in the survey with its card clear. And
-// #210's rock, drawn as the faces in view: the same picture as whole cubes,
-// and a tap on it picks the cube a walk through the grid finds.
+// switch by touch and by V, a tap drilling at the crosshair, a drag looking,
+// the turn back to the survey, and a round that ends in descend ending in the
+// survey with its card clear. And #210's rock, drawn as the faces in view:
+// the same picture as whole cubes, and a tap on it picks the cube a walk
+// through the grid finds. And #212's miner, played from where a player
+// plays: where it goes in, standing or clinging, walking into a tunnel and
+// drilling with F, climbing out of a shaft, never inside rock, seen in the
+// survey and landing there from a jump; and the survey framing the ground
+// and stilts with the block at every angle.
 //
 // Rounds are dealt from fixed seeds through `restart(seed)`: which caches are
 // where is random, and a check that passes on most deals is a flake waiting
@@ -365,6 +369,12 @@ const onScreen = (a, screen) => inside(a, { left: 0, top: 0, right: screen.width
  *             and the block framed as if it were not there
  *   unframed  the card where it stands now, the block framed as if it were
  *             not there
+ *
+ * The ground and stilts are framed with the block since #212, so the block is
+ * drawn smaller, and on a phone on its side only an edge of it reaches under
+ * the card once its clearance is taken away. So the bar is 50 pixels, not
+ * the 500 it was: nothing drawn under the card is exactly 0, as the check
+ * shows.
  */
 const CONTROLS = {
   foot: {
@@ -389,7 +399,7 @@ async function checkEndLayout(page, shape, controls = []) {
     JSON.stringify(boxes.panel),
   )
   const covered = await pixelsUnderCard(page)
-  check(`${shape}: and it covers none of the block`, covered === 0, `${covered} block pixels under it`)
+  check(`${shape}: and it covers none of the block, the ground or the stilts`, covered === 0, `${covered} pixels under it`)
   for (const control of controls) {
     const { name, css } = CONTROLS[control]
     await page.evaluate((css) => {
@@ -405,7 +415,7 @@ async function checkEndLayout(page, shape, controls = []) {
       document.getElementById('qa-control').remove()
       window.dispatchEvent(new Event('resize'))
     })
-    check(`${shape}: control: ${name}, the block is under it`, without > 500, `${without} block pixels under it`)
+    check(`${shape}: control: ${name}, the block is under it`, without > 50, `${without} block pixels under it`)
   }
 }
 
@@ -461,6 +471,67 @@ async function checkCrossClear(page, shape) {
   )
 }
 
+/**
+ * How many angles of an orbit round the block leave something drawn on the
+ * screen's outermost rows and columns: the block, the ground or a stilt cut
+ * off by the screen's edge (#212). Twelve turns round it at four heights,
+ * from under the ground to over the top.
+ */
+const cutAtEdges = (page) =>
+  page.evaluate(async () => {
+    const g = window.__game
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    const start = g.view()
+    let cut = 0
+    let worst = null
+    let of = 0
+    for (let yaw = 0; yaw < 2 * Math.PI - 1e-9; yaw += Math.PI / 6) {
+      for (const pitch of [-1.4, -0.45, 0.62, 1.4]) {
+        const v = g.view()
+        g.orbit(yaw - v.yaw, pitch - v.pitch)
+        await frame()
+        const { data, width, height } = g.stage.readPixels()
+        const drawn = (x, y) => {
+          const i = (y * width + x) * 4
+          return Math.abs(data[i] - 0x0d) + Math.abs(data[i + 1] - 0x10) + Math.abs(data[i + 2] - 0x16) > 24 ? 1 : 0
+        }
+        let n = 0
+        for (let x = 0; x < width; x++) n += drawn(x, 0) + drawn(x, height - 1)
+        for (let y = 0; y < height; y++) n += drawn(0, y) + drawn(width - 1, y)
+        of++
+        if (n > 0) cut++
+        if (n > (worst?.n ?? 0)) worst = { n, yaw: +yaw.toFixed(2), pitch }
+      }
+    }
+    const v = g.view()
+    g.orbit(start.yaw - v.yaw, start.pitch - v.pitch)
+    return { cut, of, worst }
+  })
+
+/**
+ * The survey frames the block, the ground and the stilts (#212): turned to
+ * any of the sweep's angles, nothing drawn reaches the screen's edge. The
+ * control frames the block alone, as before #212, and on an upright phone
+ * the ground's corners are cut off at a third of the angles.
+ */
+async function checkFraming(page, shape, control = false) {
+  const framed = await cutAtEdges(page)
+  check(
+    `${shape}: turned any way round, the block, the ground and the stilts are all on the screen`,
+    framed.cut === 0,
+    `cut at ${framed.cut} of ${framed.of} angles${framed.worst ? `, ${framed.worst.n} pixels at ${framed.worst.yaw},${framed.worst.pitch}` : ''}`,
+  )
+  if (!control) return
+  await page.evaluate(() => window.__game.setFraming(false))
+  const alone = await cutAtEdges(page)
+  await page.evaluate(() => window.__game.setFraming(true))
+  check(
+    `${shape}: control: framed round the block alone, the ground is cut off at the edges`,
+    alone.cut > 0,
+    `cut at ${alone.cut} of ${alone.of} angles`,
+  )
+}
+
 /** A round played to its end at another shape of screen, for its layout. */
 async function layoutAt(viewport, shape, controls) {
   const t = await launchTouch(gameUrl('voxel-digger'), { viewport })
@@ -471,6 +542,7 @@ async function layoutAt(viewport, shape, controls) {
   await installPlayer(page)
   await checkStatusLayout(page, shape)
   await checkCrossClear(page, shape)
+  await checkFraming(page, shape)
   await page.evaluate(() => {
     window.__qaPlay.clear()
   })
@@ -683,52 +755,81 @@ const roundState = (page) =>
     })
   })
 
-/**
- * Where the head is, worked out from the round and not by the game: its cell,
- * whether that cell is open, and how far its middle is from the nearest rock.
- * Rock is every cube not dug out, a cache included.
- */
-const headRoom = (page) =>
-  page.evaluate((n) => {
-    const g = window.__game
-    const h = g.head()
-    if (!h) return null
-    const dug = new Set(g.dugCells())
-    const open = (x, y, z) => x < 0 || y < 0 || z < 0 || x >= n || y >= n || z >= n || dug.has((x * n + y) * n + z)
-    const cell = [Math.round(h.x), Math.round(h.y), Math.round(h.z)]
-    let clear = Infinity
-    for (let x = cell[0] - 1; x <= cell[0] + 1; x++) {
-      for (let y = cell[1] - 1; y <= cell[1] + 1; y++) {
-        for (let z = cell[2] - 1; z <= cell[2] + 1; z++) {
-          if (open(x, y, z)) continue
-          const d = Math.hypot(
-            Math.max(x - 0.5 - h.x, 0, h.x - x - 0.5),
-            Math.max(y - 0.5 - h.y, 0, h.y - y - 0.5),
-            Math.max(z - 0.5 - h.z, 0, h.z - z - 0.5),
-          )
-          clear = Math.min(clear, d)
-        }
-      }
-    }
-    return { head: h, cell, open: open(...cell), clear }
-  }, N)
-
 const cellOf = (k) => [Math.floor(k / (N * N)), Math.floor(k / N) % N, k % N]
 
 /**
- * Whether the head is where descend puts it in front of a face: at the middle
- * of an open cube one or two out from the face's cube along its axis, clear of
- * rock by its body's radius.
+ * Where the miner is, judged from the round and the world's plan rather than
+ * by `walk.ts` (#212): whether its body is in rock or a stilt, whether it
+ * stands on something, and whether there is rock straight out from one of
+ * its sides within reach, which is what it clings to. Rock is every cube not
+ * dug out, a cache included, the ground under the stilts, and the cavern's
+ * walls and ceiling. The sizes are the game's, from `world()`.
  */
-function placedBefore(room, face) {
-  if (!room || !face) return { ok: false, why: 'no head or no face' }
-  const f = cellOf(face.cell)
-  const out = room.cell.map((v, i) => v - f[i])
-  const along = -face.dir * out[face.axis]
-  const aside = out.every((v, i) => i === face.axis || v === 0)
-  const centred = ['x', 'y', 'z'].every((a, i) => Math.abs(room.head[a] - room.cell[i]) < 1e-9)
-  const ok = room.open && room.clear >= 0.3 - 1e-6 && aside && centred && (along === 1 || along === 2)
-  return { ok, why: `cell ${room.cell} ${room.open ? 'open' : 'rock'}, ${along} out, ${room.clear.toFixed(2)} from rock` }
+const minerRoom = (page) =>
+  page.evaluate(() => {
+    const g = window.__game
+    const m = g.miner()
+    if (!m) return null
+    const w = g.world()
+    const n = w.size
+    const dug = new Set(g.dugCells())
+    const lo = [-w.shell, -w.under, -w.shell]
+    const hi = [n - 1 + w.shell, n - 1 + w.shell, n - 1 + w.shell]
+    const solid = (c) => {
+      if (c.some((v, i) => v < lo[i] || v > hi[i])) return true
+      return c.every((v) => v >= 0 && v < n) && !dug.has((c[0] * n + c[1]) * n + c[2])
+    }
+    const stilts = []
+    for (const sx of [-0.5, n - 0.5]) {
+      for (const sz of [-0.5, n - 0.5]) {
+        stilts.push({ min: [sx - w.stiltHalf, -w.under - 0.5, sz - w.stiltHalf], max: [sx + w.stiltHalf, -0.5, sz + w.stiltHalf] })
+      }
+    }
+    const EPS = 1e-6
+    const inRock = (box) => {
+      const r = [0, 1, 2].map((i) => [Math.round(box.min[i] + EPS), Math.round(box.max[i] - EPS)])
+      for (let x = r[0][0]; x <= r[0][1]; x++) {
+        for (let y = r[1][0]; y <= r[1][1]; y++) {
+          for (let z = r[2][0]; z <= r[2][1]; z++) if (solid([x, y, z])) return true
+        }
+      }
+      return stilts.some((s) => [0, 1, 2].every((i) => s.min[i] < box.max[i] - EPS && s.max[i] > box.min[i] + EPS))
+    }
+    const hw = w.halfWidth
+    const tall = m.ducked ? w.duckHeight : w.standHeight
+    const body = { min: [m.x - hw, m.y, m.z - hw], max: [m.x + hw, m.y + tall, m.z + hw] }
+    const below = { min: [m.x - hw, m.y - 0.01, m.z - hw], max: [m.x + hw, m.y, m.z + hw] }
+    const reach = w.clingReach
+    const beside = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ].some(([dx, dz]) =>
+      inRock({
+        min: [body.min[0] + Math.min(0, dx * reach), body.min[1], body.min[2] + Math.min(0, dz * reach)],
+        max: [body.max[0] + Math.max(0, dx * reach), body.max[1], body.max[2] + Math.max(0, dz * reach)],
+      }),
+    )
+    return { m, inRock: inRock(body), standing: inRock(below), beside }
+  })
+
+/**
+ * Whether the miner is where descend puts it in front of a face: clear of
+ * rock, standing on something or clinging beside rock, with that face first
+ * under the crosshair.
+ */
+async function placedBefore(page, face) {
+  const room = await minerRoom(page)
+  const ahead = await page.evaluate(() => window.__game.probe(0.5, 0.5))
+  if (!room || !face) return { ok: false, why: 'no miner or no face' }
+  const held = room.standing || (room.m.clinging && room.beside)
+  const ok = !room.inRock && held && sameFace(ahead, face)
+  const how = room.standing ? 'standing' : room.m.clinging ? (room.beside ? 'clinging' : 'clinging to nothing') : 'on nothing'
+  return {
+    ok,
+    why: `feet ${['x', 'y', 'z'].map((a) => room.m[a].toFixed(2)).join(',')}, ${room.inRock ? 'in rock' : 'clear'}, ${how}, crosshair ${sameFace(ahead, face) ? 'on the face' : `on ${JSON.stringify(ahead)}`}`,
+  }
 }
 
 const sameFace = (a, b) => !!a && !!b && a.cell === b.cell && a.axis === b.axis && a.dir === b.dir
@@ -742,18 +843,32 @@ const waitMode = (page, mode) =>
     return window.__game.mode()
   }, mode)
 
-/** Holds a key until the head stops moving, or six seconds: no frame rate assumed. */
-async function holdUntilStill(page, code) {
+/**
+ * Holds a key until the miner stops moving, or twenty seconds: no frame rate
+ * assumed. Says how many of its looks found the miner in rock.
+ */
+async function holdUntilStill(page, code, stop = () => false) {
   await page.keyboard.down(code)
   let last = null
   let still = 0
-  for (let i = 0; i < 60 && still < 3; i++) {
+  let inRock = 0
+  let polls = 0
+  let lowest = Infinity
+  const path = []
+  for (let i = 0; i < 200 && still < 3; i++) {
     await page.waitForTimeout(100)
-    const h = await page.evaluate(() => window.__game.head())
-    still = last && Math.hypot(h.x - last.x, h.y - last.y, h.z - last.z) < 1e-4 ? still + 1 : 0
-    last = h
+    const room = await minerRoom(page)
+    path.push(room.m)
+    polls++
+    if (room.inRock) inRock++
+    lowest = Math.min(lowest, room.m.y)
+    if (stop(room)) break
+    const m = room.m
+    still = last && Math.hypot(m.x - last.x, m.y - last.y, m.z - last.z) < 1e-4 ? still + 1 : 0
+    last = m
   }
   await page.keyboard.up(code)
+  return { inRock, polls, lowest, path }
 }
 
 async function checkDescend(page, hand) {
@@ -789,25 +904,25 @@ async function checkDescend(page, hand) {
     `${mode}, button "${ui.label}", crosshair ${ui.cross ? 'shown' : 'hidden'}`,
   )
   check('and the same charges, readings and caches', inside === before, inside === before ? '' : `${before} -> ${inside}`)
-  check("and the button lets go of focus, so Space drills rather than pressing it", !ui.focused.includes('vd-view-btn'), ui.focused)
+  check("and the button lets go of focus, so Space jumps rather than pressing it", !ui.focused.includes('vd-view-btn'), ui.focused)
 
-  // Where it went in: in front of the face that was under the middle of the
-  // screen, looking into it.
-  const room = await headRoom(page)
-  const placed = placedBefore(room, face)
-  const ahead = await page.evaluate(() => window.__game.probe(0.5, 0.5))
+  // Where it went in: standing or clinging in front of the face that was
+  // under the middle of the screen, with that face under the crosshair.
+  const placed = await placedBefore(page, face)
   check(
-    "the head enters in an open cube in front of the face that was under the middle of the screen",
+    'the miner goes in standing or clinging, clear of rock, with the face that was under the middle of the screen under its crosshair',
     placed.ok,
     placed.why,
   )
-  check('and looking into that face: it is under the crosshair', sameFace(ahead, face), `${JSON.stringify(ahead)} for ${JSON.stringify(face)}`)
-  // The control: the same test, of a head put inside the face's own cube.
+  // The control: the same test, of a miner put inside the face's own cube.
+  const entered = (await minerRoom(page)).m
   const [fx, fy, fz] = cellOf(face.cell)
-  await setHead(page, { ...room.head, x: fx, y: fy, z: fz })
-  const buried = placedBefore(await headRoom(page), face)
-  await setHead(page, room.head)
-  check('control: a head put inside the rock fails that test', !buried.ok, buried.why)
+  await page.evaluate(([x, y, z, m]) => window.__game.setMiner({ ...m, x, y, z }), [fx, fy - 0.5, fz, entered])
+  await frames(page)
+  const buried = await placedBefore(page, face)
+  await page.evaluate((m) => window.__game.setMiner(m), entered)
+  await frames(page)
+  check('control: a miner put inside the rock fails that test', !buried.ok, buried.why)
 
   // ------------------------------------------------ drilling at the crosshair
 
@@ -851,9 +966,9 @@ async function checkDescend(page, hand) {
     `first cube dug ${drilled.first}, crosshair ${aim.cross?.cell}, under the finger ${aim.there?.cell}; ${was.charges} -> ${drilled.charges} charges`,
   )
 
-  // ------------------------------------------------ looking and flying
+  // ------------------------------------------------ looking and walking
 
-  // A drag turns the head, and neither turns the block behind it nor drills.
+  // A drag turns the miner's head, and neither turns the block behind it nor drills.
   const h0 = await page.evaluate(() => ({ head: window.__game.head(), view: window.__game.view(), charges: window.__game.charges() }))
   const mid = { x: box.left + box.width / 2, y: box.top + box.height / 2 }
   await hand.down(PAD, mid.x, mid.y)
@@ -864,29 +979,36 @@ async function checkDescend(page, hand) {
   await page.waitForTimeout(150)
   const h1 = await page.evaluate(() => ({ head: window.__game.head(), view: window.__game.view(), charges: window.__game.charges() }))
   check(
-    'a drag to the right turns the head right, and neither turns the block nor drills',
+    'a drag to the right turns the miner right, and neither turns the block nor drills',
     h1.head.yaw < h0.head.yaw - 0.3 && h1.view.yaw === h0.view.yaw && h1.charges === h0.charges,
     `yaw ${h0.head.yaw.toFixed(2)} -> ${h1.head.yaw.toFixed(2)}, orbit ${h0.view.yaw.toFixed(2)} -> ${h1.view.yaw.toFixed(2)}`,
   )
 
-  // W flies the way the head looks until something stops it, and what stops
-  // it is never entered.
-  const start = await headRoom(page)
-  const sight = await page.evaluate(() => {
-    const h = window.__game.head()
-    const c = Math.cos(h.pitch)
-    return { x: -Math.sin(h.yaw) * c, y: Math.sin(h.pitch), z: -Math.cos(h.yaw) * c }
-  })
-  await holdUntilStill(page, 'KeyW')
-  const flown = await headRoom(page)
-  const along =
-    (flown.head.x - start.head.x) * sight.x + (flown.head.y - start.head.y) * sight.y + (flown.head.z - start.head.z) * sight.z
+  // W walks the way the miner looks, level, until something stops it, and
+  // what stops it is never entered. Where it went in it may be clinging: W
+  // lets go, and it falls to whatever is under it first.
+  // The first half cube of the walk is along the sight: past that it may
+  // meet rock at an angle and slide along it.
+  const start = (await minerRoom(page)).m
+  const level = { x: -Math.sin(start.yaw), z: -Math.cos(start.yaw) }
+  const walked = await holdUntilStill(page, 'KeyW')
+  // Stopped by a wall it was walked at squarely, it climbs it until the
+  // ceiling stops it, and let go of, it falls: the turn back to the survey
+  // below must read it standing.
+  await settle(page)
+  const end = await minerRoom(page)
+  const first = walked.path.find((m) => Math.hypot(m.x - start.x, m.z - start.z) >= 0.5)
+  const along = first ? (first.x - start.x) * level.x + (first.z - start.z) * level.z : 0
+  const aside = first ? Math.abs((first.x - start.x) * level.z - (first.z - start.z) * level.x) : Infinity
+  const moved = Math.hypot(end.m.x - start.x, end.m.z - start.z)
   check(
-    'W flies the head the way it looks, until rock stops it, and it never goes into the rock',
-    along > 0.5 && flown.clear >= 0.3 - 1e-6 && flown.clear < 0.31,
-    `${along.toFixed(2)} cubes ahead; ${flown.clear.toFixed(3)} from rock where it stopped`,
+    'W walks the miner the way it looks, level, until something stops it, and it is never in rock or a stilt',
+    !!first && aside < 0.05 * along && moved > 1 && walked.inRock === 0 && !end.inRock,
+    `first ${along.toFixed(2)} ahead and ${Number.isFinite(aside) ? aside.toFixed(3) : '-'} aside; ${moved.toFixed(2)} in all; in rock at ${walked.inRock} of ${walked.polls} looks`,
   )
   const turned = await page.evaluate(() => window.__game.head().yaw)
+  // The arrow is pressed with the miner standing still: a key held through
+  // the walk would have turned it as it went.
   await page.keyboard.down('ArrowLeft')
   await page.waitForTimeout(300)
   await page.keyboard.up('ArrowLeft')
@@ -935,43 +1057,43 @@ async function checkDescend(page, hand) {
   const middle = await page.evaluate(() => window.__game.probe(0.5, 0.5))
   await page.keyboard.press('KeyV')
   await frames(page)
-  const underSight = await page.evaluate(() => window.__game.probe(0.5, 0.5))
-  const sightRoom = placedBefore(await headRoom(page), s.hit)
+  const sightRoom = await placedBefore(page, s.hit)
   check(
     'with the sight shown, V goes in at the face under the sight, not the middle of the screen',
-    !!s.hit && !sameFace(s.hit, middle) && sameFace(underSight, s.hit) && sightRoom.ok,
+    !!s.hit && !sameFace(s.hit, middle) && sightRoom.ok,
     `${sightRoom.why}; sight on ${s.hit?.cell}, middle on ${middle?.cell}`,
   )
   check('and the sight is not shown in descend', !(await sightAt(page)).shown)
   await page.keyboard.press('KeyV')
 
-  // With nothing under the point, over the middle of the top face, looking
-  // down at it.
+  // With nothing under the point, standing on the middle of the top,
+  // looking down at it.
   const empty = await page.evaluate(() => {
     const g = window.__game
     const nothing = g.probe(0.03, 0.97) === null
     g.setMode('descend', { nx: 0.03, ny: 0.97 })
-    const h = g.head()
+    const m = g.miner()
     const top = g.probe(0.5, 0.5)
     g.setMode('survey')
-    return { nothing, h, top }
+    return { nothing, m, top }
   })
   check(
-    'with nothing under it, the head enters over the middle of the top face, looking down',
+    'with nothing under it, the miner goes in standing on the middle of the top, looking down',
     empty.nothing &&
-      empty.h.x === 6 &&
-      empty.h.z === 6 &&
-      empty.h.y === N + 1 &&
-      empty.h.pitch < -1.5 &&
+      empty.m.x === 6 &&
+      empty.m.z === 6 &&
+      empty.m.y === N - 0.5 &&
+      !empty.m.clinging &&
+      empty.m.pitch < -1.5 &&
       empty.top?.axis === 1 &&
       empty.top.dir === -1,
-    JSON.stringify(empty.h),
+    JSON.stringify(empty.m),
   )
 
   // ------------------------------------------------ a round that ends inside
 
-  // Played to its end in descend on the keys: Space drills at the crosshair,
-  // and where it has nothing to drill the player goes out, turns the block a
+  // Played to its end in descend on the keys: F drills at the crosshair, and
+  // where it has nothing to drill the player goes out, turns the block a
   // little and comes back in.
   await page.keyboard.press('KeyV')
   let ends = null
@@ -980,7 +1102,7 @@ async function checkDescend(page, hand) {
     if (s0.phase !== 'hunting') break
     if (s0.mode !== 'descend') await page.keyboard.press('KeyV')
     const head = await page.evaluate(() => window.__game.head())
-    await page.keyboard.press('Space')
+    await page.keyboard.press('KeyF')
     await page.waitForTimeout(60)
     const s1 = await page.evaluate(() => ({ phase: window.__game.phase(), charges: window.__game.charges() }))
     if (s1.phase === 'over') {
@@ -1010,6 +1132,242 @@ async function checkDescend(page, hand) {
   await frames(page)
   check('and V on the end card does nothing', (await page.evaluate(() => window.__game.mode())) === 'survey')
   await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
+}
+
+// ------------------------------------------------- walking (#212)
+//
+// Played from where a player plays (#152): in through the view switch, then
+// on the keys. Seed 7 with #206's shaft and tunnel drilled. Into the tunnel
+// from the cavern, up the block's side and in at its mouth, to drill at its
+// end; and out of the shaft, from the middle of the top.
+
+/** Turns the miner to a yaw and pitch, as a drag would. */
+const face = (page, yaw, pitch) =>
+  page.evaluate(([yaw, pitch]) => {
+    const g = window.__game
+    const m = g.miner()
+    g.look(yaw - m.yaw, pitch - m.pitch)
+  }, [yaw, pitch])
+
+/** Waits on frames until the miner stands or clings, still. */
+const settle = (page) =>
+  page.evaluate(async () => {
+    let last = null
+    for (let i = 0; i < 240; i++) {
+      await new Promise((r) => requestAnimationFrame(r))
+      const m = window.__game.miner()
+      if (last && (m.grounded || m.clinging) && m.x === last.x && m.y === last.y && m.z === last.z) return m
+      last = m
+    }
+    return window.__game.miner()
+  })
+
+/**
+ * The miner's figure in the survey, as a pair: the frame drawn with it and
+ * without it. How many pixels change, and where their middle is against
+ * where the camera puts the middle of the miner's body (#212).
+ */
+const minerFigure = (page) =>
+  page.evaluate(async () => {
+    const g = window.__game
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    let scene = null
+    let camera = null
+    const render = g.stage.render
+    g.stage.render = (s, c) => {
+      scene = s
+      camera = c
+      render(s, c)
+    }
+    await frame()
+    const figure = scene.getObjectByName('miner')
+    const shown = g.stage.readPixels()
+    const was = figure.visible
+    figure.visible = false
+    await frame()
+    const hidden = g.stage.readPixels()
+    figure.visible = was
+    await frame()
+    g.stage.render = render
+    const { width, height } = shown
+    let n = 0
+    let sx = 0
+    let sy = 0
+    for (let i = 0; i < shown.data.length; i += 4) {
+      const d =
+        Math.abs(shown.data[i] - hidden.data[i]) +
+        Math.abs(shown.data[i + 1] - hidden.data[i + 1]) +
+        Math.abs(shown.data[i + 2] - hidden.data[i + 2])
+      if (d <= 24) continue
+      n++
+      sx += (i / 4) % width
+      sy += height - 1 - Math.floor(i / 4 / width)
+    }
+    // The middle of the body, in the world: cubes less half the block.
+    const m = g.miner()
+    const half = (g.world().size - 1) / 2
+    const p = [m.x - half, m.y + (m.ducked ? g.world().duckHeight : g.world().standHeight) / 2 - half, m.z - half, 1]
+    camera.updateMatrixWorld()
+    const mul = (e, v) => [0, 1, 2, 3].map((r) => e[r] * v[0] + e[4 + r] * v[1] + e[8 + r] * v[2] + e[12 + r] * v[3])
+    const clip = mul(camera.projectionMatrix.elements, mul(camera.matrixWorldInverse.elements, p))
+    const at = { x: ((clip[0] / clip[3] + 1) / 2) * width, y: ((1 - clip[1] / clip[3]) / 2) * height }
+    return {
+      n,
+      off: n ? Math.hypot(sx / n - at.x, sy / n - at.y) : null,
+      cube: g.cubeOnScreen().ny * height,
+    }
+  })
+
+async function checkWalk(page) {
+  await deal(page)
+  await digTunnel(page)
+  const size = (await page.evaluate(() => window.__game.world())).size
+
+  // In at the lowest cube of the +z side under the tunnel's mouth: clinging
+  // to the cavern's wall across from it, a cube over the ground.
+  await page.evaluate(() => {
+    const g = window.__game
+    const v = g.view()
+    g.orbit(0 - v.yaw, 0 - v.pitch)
+  })
+  const low = await page.evaluate(() => {
+    const g = window.__game
+    const cell = (7 * 13 + 0) * 13 + 12
+    return g.pointOf(cell, 2, -1)
+  })
+  await page.evaluate((at) => window.__game.setMode('descend', at), low)
+  await frames(page)
+  const went = await minerRoom(page)
+  // A tap to the side lets go, and it drops to the ground.
+  await page.keyboard.down('KeyA')
+  await page.waitForTimeout(60)
+  await page.keyboard.up('KeyA')
+  await settle(page)
+  await face(page, 0, 0)
+
+  // Up the side and into the mouth: walk at it, jump as it nears the side,
+  // and hold on into the climb; up to three goes, walking back to try again
+  // if it ran in under the block.
+  let climbed = false
+  let inRock = 0
+  let polls = 0
+  for (let go = 0; go < 3 && !climbed; go++) {
+    await page.keyboard.down('KeyW')
+    await page.waitForTimeout(40)
+    await page.keyboard.down('Space')
+    for (let i = 0; i < 60; i++) {
+      await page.waitForTimeout(50)
+      const room = await minerRoom(page)
+      polls++
+      if (room.inRock) inRock++
+      if (room.m.climbing || room.m.y > 0) {
+        climbed = true
+        break
+      }
+      if (room.m.z < size - 2) break
+    }
+    await page.keyboard.up('Space')
+    if (!climbed) {
+      await page.keyboard.up('KeyW')
+      await holdUntilStill(page, 'KeyS', (room) => room.m.z > size + 1.1)
+    }
+  }
+  const inTunnel = await holdUntilStill(page, 'KeyW')
+  const there = await settle(page)
+  const tunnelRoom = await minerRoom(page)
+  check(
+    'the miner goes in clinging to the cavern across from the block, lets go, and walks, jumps and climbs up its side into the tunnel',
+    went.m.clinging &&
+      climbed &&
+      there.z < size - 1 &&
+      there.y >= 8.5 - 1e-9 &&
+      there.x > 5.5 &&
+      there.x < 8.5 &&
+      !tunnelRoom.inRock &&
+      inRock + inTunnel.inRock === 0,
+    `went in ${went.m.clinging ? 'clinging' : 'not clinging'}; stopped at ${['x', 'y', 'z'].map((a) => there[a].toFixed(2)).join(',')}; in rock at ${inRock + inTunnel.inRock} of ${polls + inTunnel.polls} looks`,
+  )
+
+  // At the tunnel's end, F drills at the crosshair, and the pin is read in
+  // the hole down the tunnel.
+  const aim = await page.evaluate(() => window.__game.probe(0.5, 0.5))
+  const was = await page.evaluate(() => window.__game.readings().length)
+  await page.keyboard.press('KeyF')
+  await frames(page)
+  const read = await page.evaluate(() => {
+    const g = window.__game
+    const r = g.readings()
+    return { count: r.length, last: r.at(-1) }
+  })
+  const all = await pins(page)
+  const pin = all.at(-1)
+  const want = read.last && (read.last.value === null ? '—' : String(read.last.value))
+  check(
+    'and F drills at the crosshair there, and the pin is read down the tunnel, clear',
+    aim?.kind === 'rock' && read.count === was + 1 && !!pin && pin.text === want && !pin.hidden && !pin.faded && pin.inView,
+    `crosshair on ${aim?.cell}; ${was} -> ${read.count} readings; pin "${pin?.text}" for ${want}, ${pin?.hidden ? 'hidden' : pin?.faded ? 'faded' : 'clear'}, ${pin?.inView ? 'in view' : 'out of view'}`,
+  )
+  await page.keyboard.press('KeyV')
+  await frames(page)
+
+  // Out of the shaft: in on the middle of the top, then walking at the
+  // shaft, into it and up its far side, out over the rim.
+  await page.evaluate(() => window.__game.setMode('descend', { nx: 0.02, ny: 0.98 }))
+  await frames(page)
+  const top = (await minerRoom(page)).m
+  await face(page, Math.PI / 2, 0)
+  const out = await holdUntilStill(page, 'KeyW', (room) => room.m.x < 1.4 && room.m.grounded && room.m.y >= size - 0.5 - 1e-9)
+  const after = await settle(page)
+  const outRoom = await minerRoom(page)
+  check(
+    'it walks into the shaft from the top, falls in, and climbs out over the far rim',
+    top.y === size - 0.5 &&
+      out.lowest < size - 1.5 &&
+      after.y === size - 0.5 &&
+      after.x < 1.5 &&
+      !outRoom.inRock &&
+      out.inRock === 0,
+    `from ${top.x},${top.y}; lowest ${out.lowest.toFixed(2)}; ended at ${['x', 'y', 'z'].map((a) => after[a].toFixed(2)).join(',')}; in rock at ${out.inRock} of ${out.polls} looks`,
+  )
+
+  // Back in the survey, the miner is seen standing where it was: the frame
+  // differs with its figure shown and hidden, about where the camera puts
+  // the middle of its body. In descend there is no figure to see.
+  const inside = await minerFigure(page)
+  await page.keyboard.press('KeyV')
+  await frames(page)
+  const seen = await minerFigure(page)
+  check(
+    'back in the survey, the miner is seen where it stood, and in descend its figure is not drawn',
+    seen.n > 50 && seen.off < seen.cube && inside.n === 0,
+    `${seen.n} pixels, their middle ${seen.off?.toFixed(1)} from the body's, a cube being ${seen.cube.toFixed(1)}; ${inside.n} in descend`,
+  )
+
+  // Left in mid-air, the miner comes down in the survey: it is stepped
+  // there with nothing asked, so it lands, or falls if a drill takes its
+  // floor. Going in puts it at the face in the middle of the screen, and a
+  // jump there, held until it rises, lets go of any rock it clings to. On
+  // the top it has 0.3 under the cavern's ceiling, so a rise is 0.15.
+  await page.keyboard.press('KeyV')
+  await frames(page)
+  const before = (await minerRoom(page)).m
+  await page.keyboard.down('Space')
+  const rose = await page
+    .waitForFunction((y) => window.__game.miner().y > y + 0.15, before.y, { timeout: 5000, polling: 'raf' })
+    .then(
+      () => true,
+      () => false,
+    )
+  await page.keyboard.up('Space')
+  await page.keyboard.press('KeyV')
+  const aloft = await minerRoom(page)
+  await page.waitForTimeout(2500)
+  const landed = await minerRoom(page)
+  check(
+    'switched to the survey in mid-jump, the miner comes down and stands there',
+    rose && !aloft.standing && landed.standing && landed.m.grounded && !landed.inRock && !landed.m.clinging,
+    `rose ${rose}; at the switch y ${aloft.m.y.toFixed(2)}, standing ${aloft.standing}; after, y ${landed.m.y.toFixed(2)}, standing ${landed.standing}, in rock ${landed.inRock}`,
+  )
 }
 
 // ------------------------------------------------- the faces in view (#210)
@@ -1230,16 +1588,28 @@ async function run() {
 
   // Soil, granite and bedrock are one mesh with a tint and a tile each
   // (#203), not a mesh per kind: before anything is found, the block is the
-  // only thing drawn.
-  const calls = await page.evaluate(
-    () =>
-      new Promise((resolve) =>
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => resolve(window.__game.stage.renderer.info.render.calls)),
-        ),
-      ),
-  )
-  check('three kinds of rock are drawn in one draw call', calls === 1, `${calls} draw call(s)`)
+  // only thing drawn but the world round it (#212), which is taken out of
+  // the scene for a frame to count the rock alone.
+  const calls = await page.evaluate(async () => {
+    const g = window.__game
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    let scene = null
+    const render = g.stage.render
+    g.stage.render = (s, c) => {
+      scene = s
+      render(s, c)
+    }
+    await frame()
+    const all = g.stage.renderer.info.render.calls
+    const world = scene.getObjectByName('world')
+    world.visible = false
+    await frame()
+    const rock = g.stage.renderer.info.render.calls
+    world.visible = true
+    g.stage.render = render
+    return { all, rock }
+  })
+  check('three kinds of rock are drawn in one draw call', calls.rock === 1, `${calls.rock} for the rock, ${calls.all} in all`)
 
   // ------------------------------------------------- nothing found, nothing glows
 
@@ -1864,7 +2234,9 @@ async function run() {
   // A fresh round, so the hint it opens with is on screen.
   await deal(page)
   await checkCrossClear(page, 'phone')
+  await checkFraming(page, 'phone', true)
   await checkDescend(page, hand)
+  await checkWalk(page)
 
   check(
     'there is a way back to the hub',

@@ -24,10 +24,12 @@
 // about a round; it draws one and passes taps to `tap`.
 //
 // There are two views of a round. The survey orbits the block from outside.
-// The descend view (#206 to #209) is a camera inside it, at a head that flies
-// through the holes, lit by a lamp it carries; `head.ts` has the arithmetic
-// and `fly.ts` the flying. Both views play the one round (#208): a drill from
-// either is `dig`, and the round ends in the survey.
+// The descend view (#206 to #212) is the eye of a miner who walks, jumps and
+// climbs through the holes, lit by the lamp on its helmet; `head.ts` has the
+// arithmetic of the view and `walk.ts` the walking. The block stands on four
+// stilts over the ground of a cavern, and the miner walks on all of it. Both
+// views play the one round (#208): a drill from either is `dig`, and the
+// round ends in the survey, where the miner is seen standing.
 import * as THREE from 'three'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 import { BLOCK, key, unkey } from './block'
@@ -49,8 +51,8 @@ import {
   type Tally,
 } from './hunt'
 import { generateLayout, mulberry32 } from './generate'
-import { BACKGROUND, GLOW, READING, ROCK, bandOf, css, readingLabel } from './palette'
-import { buildCache } from './models'
+import { BACKGROUND, GLOW, READING, ROCK, WORLD, bandOf, css, readingLabel } from './palette'
+import { buildCache, buildMiner } from './models'
 import { SIDES, axisOfSide, cellOfFace, createRockFaces, sideOfFace, signOfSide, type RockFaces } from './faces'
 import {
   FOG,
@@ -58,16 +60,35 @@ import {
   HEAD_FOV,
   HEAD_NEAR,
   LAMP,
+  MAX_PITCH as HEAD_PITCH,
   lineOfSight,
   outsideShare,
   type HeadPose,
   type Vec3,
 } from './head'
-import { createFlight, entryPose, fly, look, type Flight, type FlyInput, type Space } from './fly'
+import {
+  CLING_REACH,
+  DUCK_HEIGHT,
+  HALF_WIDTH,
+  SHELL,
+  STAND_HEIGHT,
+  STEP,
+  STILT_HALF,
+  UNDER,
+  createMiner,
+  entryFor,
+  eyeOf,
+  lookMiner,
+  walk,
+  type Miner,
+  type Placing,
+  type Space,
+  type WalkInput,
+} from './walk'
 
 export type Phase = 'hunting' | 'over'
 
-/** The view a round is shown from: the block from outside, or the drill head inside it (#208). */
+/** The view a round is shown from: the block from outside, or the miner's eye inside it (#208, #212). */
 export type Mode = 'survey' | 'descend'
 
 /** Space covered along the right and bottom of the screen, in CSS pixels. */
@@ -134,32 +155,75 @@ export interface VoxelGame {
    */
   setClearance(clear: Clearance): void
   /**
-   * The first-person head (#206): where it is in cube coordinates, where a
-   * cell's centre is its own x, y and z, and which way it looks. Null while
-   * the survey is shown.
+   * The descend view's eye (#206): where it is in cube coordinates, where a
+   * cell's centre is its own x, y and z, and which way it looks. The miner's
+   * eye, or a pose `setHead` staged. Null while the survey is shown.
    */
   head(): HeadPose | null
   /**
-   * Puts the head exactly here, in descend, or returns to the survey with
-   * null. For checks, which stage a pose a player would fly to; a player
-   * enters through `setMode`.
+   * Holds the eye exactly here, in descend, with nothing walking, or returns
+   * to the survey with null. For checks of the view alone, which stage a
+   * pose a miner might reach; a player enters through `setMode`.
    */
   setHead(pose: HeadPose | null): void
+  /**
+   * The miner (#212): the middle of its feet in cube coordinates, which way
+   * it looks, and how it stands. Null until it has gone in this round; in
+   * the survey, where it was when the view changed.
+   */
+  miner(): {
+    x: number
+    y: number
+    z: number
+    yaw: number
+    pitch: number
+    ducked: boolean
+    grounded: boolean
+    climbing: boolean
+    clinging: boolean
+  } | null
+  /**
+   * Puts the miner exactly here, in descend, and lets it walk from there,
+   * wherever that is. For checks: a miner put inside rock is the control for
+   * the check that going in never puts one there.
+   */
+  setMiner(at: Placing): void
+  /**
+   * The world round the block and the miner's size, in cubes, from
+   * `walk.ts` (#212). For checks, which judge where the miner is for
+   * themselves and should not write these numbers in.
+   */
+  world(): {
+    size: number
+    under: number
+    shell: number
+    stiltHalf: number
+    halfWidth: number
+    standHeight: number
+    duckHeight: number
+    clingReach: number
+  }
+  /**
+   * Frames the survey round the block, the ground and the stilts, as in
+   * play, or round the block alone, as before #212. For the check that the
+   * end card covers none of the ground, whose control is the block alone.
+   */
+  setFraming(withWorld: boolean): void
   /** Which view the round is shown from. */
   mode(): Mode
   /**
-   * Switches view (#208). Into descend, the head is put in front of the face
-   * under `at`, the middle of the screen unless given, looking into it; with
-   * nothing there, over the middle of the top face, looking down. Back to the
-   * survey, the orbit turns to look at the block from where the head was.
-   * Descend is only for a round being played: the end card frames the block
-   * in the survey.
+   * Switches view (#208). Into descend, the miner is put standing or
+   * clinging in front of the face under `at`, the middle of the screen
+   * unless given, looking at it (`entryFor`, #212); with nothing there, on
+   * the middle of the top, looking down. Back to the survey, the orbit turns to look at the block
+   * from where the eye was. Descend is only for a round being played: the
+   * end card frames the block in the survey.
    */
   setMode(mode: Mode, at?: { nx: number; ny: number }): void
-  /** Turns the head in descend, in radians: yaw about the vertical, pitch up and down. */
+  /** Turns the eye in descend, in radians: yaw about the vertical, pitch up and down. */
   look(dYaw: number, dPitch: number): void
-  /** What the head is asked to do, flying, until asked otherwise (`fly.ts`). */
-  steer(input: FlyInput): void
+  /** What the miner is asked to do, walking, until asked otherwise (`walk.ts`). */
+  steer(input: WalkInput): void
   /** The cubes dug out, in order. For checks. */
   dugCells(): readonly number[]
   /** How many faces of rock are drawn (#210). For checks. */
@@ -301,6 +365,38 @@ function rockAtlas(): THREE.Texture {
   return texture
 }
 
+/**
+ * The ground's texture (#212): one square to a cube, with a soft seam round
+ * it and a scatter of grit, so the floor can be paced out by eye from the
+ * descend view. Pale, and multiplied by the ground's colour.
+ */
+function groundTexture(): THREE.Texture {
+  const canvas = document.createElement('canvas')
+  canvas.width = TILE
+  canvas.height = TILE
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    const rand = mulberry32(212)
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, TILE, TILE)
+    for (let i = 0; i < 60; i++) {
+      const v = 170 + Math.floor(rand() * 70)
+      ctx.fillStyle = `rgba(${v}, ${v}, ${v}, 0.8)`
+      const size = 1 + Math.floor(rand() * 3)
+      ctx.fillRect(rand() * TILE, rand() * TILE, size, size)
+    }
+    ctx.strokeStyle = 'rgba(70, 80, 84, 0.6)'
+    ctx.lineWidth = 3
+    ctx.strokeRect(0, 0, TILE, TILE)
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.wrapS = THREE.RepeatWrapping
+  texture.wrapT = THREE.RepeatWrapping
+  texture.anisotropy = 4
+  return texture
+}
+
 export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame {
   const stage = createStage3D({ parent, background: BACKGROUND })
   const scene = new THREE.Scene()
@@ -309,17 +405,24 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 200)
   stage.track(camera)
 
-  // The head's camera (#206), wider than the survey's. Its near plane is
-  // inside the head's body, so a wall it is pressed against is never cut
+  // The eye's camera (#206), wider than the survey's. Its near plane is
+  // inside the miner's body, so a wall it is pressed against is never cut
   // open (`HEAD_NEAR`). It has no view offset: the HUD's band is the
   // survey's framing, and from inside the block there is nothing to frame.
   const headCamera = new THREE.PerspectiveCamera(HEAD_FOV, 1, HEAD_NEAR, HEAD_FAR)
   headCamera.rotation.order = 'YXZ'
   stage.track(headCamera)
-  /** The head, in descend; null in the survey. */
-  let head: Flight | null = null
-  /** What the head has been asked to do. */
-  let steering: FlyInput = { forward: 0, strafe: 0 }
+  /** The eye, in descend; null in the survey. Worked out by `placeHead`. */
+  let head: HeadPose | null = null
+  /** In descend. */
+  let descending = false
+  /** The miner, once it has gone in this round. It stays where it was in the survey. */
+  let miner: Miner | null = null
+  /** A pose a check holds the eye at, with nothing walking. */
+  let staged: HeadPose | null = null
+  /** What the miner has been asked to do. */
+  const STILL: WalkInput = { forward: 0, strafe: 0, jump: false }
+  let steering: WalkInput = STILL
   const viewing = (): THREE.PerspectiveCamera => (head ? headCamera : camera)
 
   /** The outside rig's brightnesses, as fractions of full. */
@@ -364,6 +467,86 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   // around its corner.
   const half = ((BLOCK.size - 1) * CUBE) / 2
   scene.add(block)
+
+  // --- the world round the block (#212) --------------------------------------
+  //
+  // The ground the block stands over, the four stilts it stands on, and the
+  // cavern's walls and ceiling, all where `walk.ts` says they are. Nothing
+  // here is a raycast target: a drill goes into the block and nowhere else.
+  const world = new THREE.Group()
+  // Named for the check that counts the rock's draw calls apart from it.
+  world.name = 'world'
+  // Drawn after the rock. three orders opaque draws by material before
+  // distance, and these materials are made first, so the cavern's walls
+  // were shaded across the whole screen and then drawn over: from inside a
+  // tunnel that cost 3 ms of an 8 ms frame. After the rock, the depth test
+  // passes over every pixel of wall the rock covers.
+  world.renderOrder = 1
+  scene.add(world)
+  /** The cavern's inside, in world units from the middle: the floor's half-width, and the ceiling's height. */
+  const REACH = (BLOCK.size / 2 + SHELL) * CUBE
+  /** The ground's top, in world units. */
+  const FLOOR = (-UNDER - 0.5) * CUBE - half
+  {
+    // Three draws for the ground and one for the four stilts.
+    const texture = groundTexture()
+    texture.repeat.set(2 * REACH, 2 * REACH)
+    const top = new THREE.Mesh(
+      new THREE.PlaneGeometry(2 * REACH, 2 * REACH).rotateX(-Math.PI / 2),
+      new THREE.MeshLambertMaterial({ color: WORLD.ground, map: texture }),
+    )
+    top.position.y = FLOOR
+    // Its edge, a slab's depth: a square tube, as a four-sided cylinder.
+    const DEPTH = 0.35 * CUBE
+    const edge = new THREE.Mesh(
+      new THREE.CylinderGeometry(REACH * Math.SQRT2, REACH * Math.SQRT2, DEPTH, 4, 1, true).rotateY(Math.PI / 4),
+      new THREE.MeshLambertMaterial({ color: WORLD.ground }),
+    )
+    edge.position.y = FLOOR - DEPTH / 2
+    // The underside is faint: the survey looks up at the block from below,
+    // through the ground, as it always has (#152), and the ground is still
+    // there to stand on.
+    const under = new THREE.Mesh(
+      new THREE.PlaneGeometry(2 * REACH, 2 * REACH).rotateX(Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: WORLD.ground, transparent: true, opacity: 0.3, depthWrite: false }),
+    )
+    under.position.y = FLOOR - DEPTH
+    world.add(top, edge, under)
+    const tall = UNDER * CUBE
+    const stilts = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(2 * STILT_HALF * CUBE, tall, 2 * STILT_HALF * CUBE),
+      new THREE.MeshLambertMaterial({ color: WORLD.stilt }),
+      4,
+    )
+    const at = new THREE.Matrix4()
+    let i = 0
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        stilts.setMatrixAt(i++, at.makeTranslation(sx * (half + CUBE / 2), FLOOR + tall / 2, sz * (half + CUBE / 2)))
+      }
+    }
+    world.add(stilts)
+  }
+  // The walls and ceiling, seen from inside, in descend only: from outside
+  // they would stand between the survey and the block.
+  const cavern = (() => {
+    const top = half + CUBE / 2 + SHELL * CUBE
+    // A box seen from inside, less its floor, which is the ground's.
+    const geometry = new THREE.BoxGeometry(2 * REACH, top - FLOOR, 2 * REACH)
+    geometry.clearGroups()
+    const index = geometry.getIndex()!
+    // Six faces of six indices each, in the order +x, −x, +y, −y, +z, −z.
+    geometry.setIndex([...index.array.slice(0, 18), ...index.array.slice(24)])
+    const box = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: WORLD.cavern, side: THREE.BackSide }))
+    box.position.y = (top + FLOOR) / 2
+    box.visible = false
+    world.add(box)
+    return box
+  })()
+  // The miner, seen in the survey where it was when the view changed.
+  const minerFigure = buildMiner()
+  minerFigure.visible = false
+  scene.add(minerFigure)
 
   /** A cell's centre in world space. */
   const centreOf = (cell: number, into: THREE.Vector3): THREE.Vector3 => {
@@ -714,9 +897,11 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
 
   function load() {
     const { layout } = generateLayout(seed)
-    // A new round starts in the survey.
-    head = null
-    steering = { forward: 0, strafe: 0 }
+    // A new round starts in the survey, with no miner gone in yet.
+    descending = false
+    miner = null
+    staged = null
+    steering = STILL
     hunt = createHunt(layout)
     rebuildRock()
     phase = 'hunting'
@@ -727,6 +912,32 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   }
 
   // --- the camera -----------------------------------------------------------
+
+  /**
+   * What the survey frames (#212): the block, the ground under it and the
+   * stilts between, as the smallest sphere round them that is centred under
+   * the block's middle: 13.3 cubes, 3.1 under the middle. The block alone
+   * was 11.3 about its middle, so the block is drawn at 0.85 of the size it
+   * was. Framed round the block alone, an upright phone cut the ground off
+   * at a third of the angles the survey turns to (the touch suite's sweep).
+   */
+  const FRAMED_WORLD = (() => {
+    const corners: [number, number, number][] = []
+    for (const s of [-1, 1]) for (const t of [-1, 1]) {
+      corners.push([s * (half + CUBE / 2), half + CUBE / 2, t * (half + CUBE / 2)])
+      corners.push([s * REACH, FLOOR - 0.35 * CUBE, t * REACH])
+    }
+    const radiusAt = (y: number) => Math.max(...corners.map(([x, cy, z]) => Math.hypot(x, cy - y, z)))
+    let best = { y: 0, radius: radiusAt(0) }
+    for (let y = FLOOR; y <= half; y += 0.01) {
+      const r = radiusAt(y)
+      if (r < best.radius) best = { y, radius: r }
+    }
+    return best
+  })()
+  /** The block alone, about its middle, as it was framed before #212: the control. */
+  const FRAMED_BLOCK = { y: 0, radius: (BLOCK.size / 2) * Math.sqrt(3) * CUBE }
+  let FRAMED = FRAMED_WORLD
 
   let yaw = 0.7
   let pitch = 0.62
@@ -767,12 +978,11 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
    * of the screen left open narrows each direction (#204).
    */
   function fitDistance(): number {
-    const radius = (BLOCK.size / 2) * Math.sqrt(3)
     const { across, down } = openShare()
     const tanV = Math.tan((camera.fov * Math.PI) / 360)
     const halfV = Math.atan(tanV * down)
     const halfH = Math.atan(tanV * camera.aspect * across)
-    return Math.max((radius / Math.sin(halfV)) * 1.46, (radius / Math.sin(halfH)) * 1.05)
+    return Math.max((FRAMED.radius / Math.sin(halfV)) * 1.46, (FRAMED.radius / Math.sin(halfH)) * 1.05)
   }
 
   /**
@@ -801,28 +1011,28 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     distance = fitDistance() * zoom
     camera.position.set(
       Math.sin(yaw) * Math.cos(pitch) * distance,
-      Math.sin(pitch) * distance,
+      FRAMED.y + Math.sin(pitch) * distance,
       Math.cos(yaw) * Math.cos(pitch) * distance,
     )
-    camera.lookAt(0, 0, 0)
+    camera.lookAt(0, FRAMED.y, 0)
     camera.updateMatrixWorld()
     markersDirty = true
   }
   placeCamera()
 
-  // --- the head (#206 to #208) ------------------------------------------------
+  // --- the miner (#206 to #212) -------------------------------------------------
 
   /** The block's middle, in cube coordinates. */
   const MID = (BLOCK.size - 1) / 2
 
   /**
-   * The longest frame the head flies through, in seconds. `fly` is right at
-   * any length, but after a tab comes back the head should not fly on for the
-   * seconds it was away, out of sight.
+   * The longest frame the miner walks through, in seconds. `walk` is right
+   * at any length, but after a tab comes back the miner should not walk on
+   * for the seconds it was away, out of sight.
    */
   const LONGEST_FRAME = 0.1
 
-  /** What the head flies through: the rock still standing. A found cache is solid too. */
+  /** What the miner walks among: the rock still standing. A found cache is solid too. */
   const space: Space = {
     size: BLOCK.size,
     solid: (x, y, z) => !hunt.removed.has(key(BLOCK, x, y, z)),
@@ -876,12 +1086,17 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     }
   }
 
-  /** Where descend goes in, in front of the face under a point (`entryPose`). */
-  function entryAt(nx: number, ny: number): HeadPose {
+  /**
+   * Where descend puts the miner: standing in front of the face under a
+   * point, looking at it (`entryFor`). With no face there, or none a miner
+   * can stand in front of, on the middle of the top.
+   */
+  function entryAt(nx: number, ny: number): Placing {
     const hit = rayHit(nx, ny)
-    if (!hit) return entryPose(null, space, yaw)
+    const top = entryFor(null, space, yaw)!
+    if (!hit) return top
     const c = unkey(BLOCK, hit.cell)
-    return entryPose({ ...c, axis: hit.axis, dir: hit.dir }, space, yaw)
+    return entryFor({ ...c, axis: hit.axis, dir: hit.dir }, space, yaw) ?? top
   }
 
   /** Turns the orbit to look at the block from where the head is. */
@@ -896,17 +1111,32 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     placeCamera()
   }
 
-  /** Back to the survey, turned to where the head was. */
+  /** Back to the survey, turned to where the eye was. The miner stays where it is. */
   function leaveHead() {
-    if (!head) return
-    surveyFrom(head)
-    head = null
-    steering = { forward: 0, strafe: 0 }
+    if (!descending) return
+    if (head) surveyFrom(head)
+    descending = false
+    staged = null
+    steering = STILL
     placeHead()
   }
 
   const forward = new THREE.Vector3()
+  /** Puts the eye's camera, the lamp and the miner's figure where they are now. */
   function placeHead() {
+    head = descending ? (staged ?? (miner ? eyeOf(miner, true) : null)) : null
+    cavern.visible = descending
+    minerFigure.visible = !descending && miner !== null
+    if (miner && minerFigure.visible) {
+      const t = miner.acc / STEP
+      minerFigure.position.set(
+        (miner.px + (miner.x - miner.px) * t) * CUBE - half,
+        (miner.py + (miner.y - miner.py) * t) * CUBE - half,
+        (miner.pz + (miner.z - miner.pz) * t) * CUBE - half,
+      )
+      minerFigure.rotation.set(0, miner.yaw, 0)
+      minerFigure.scale.set(CUBE, (CUBE * (miner.ducked ? DUCK_HEIGHT : STAND_HEIGHT)) / STAND_HEIGHT, CUBE)
+    }
     if (head) {
       headCamera.position.set(head.x * CUBE - half, head.y * CUBE - half, head.z * CUBE - half)
       headCamera.rotation.set(head.pitch, head.yaw, 0, 'YXZ')
@@ -950,30 +1180,74 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
         return
       }
       // Exactly as given, pitch and all: a check may stage straight up.
-      head = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, vx: 0, vy: 0, vz: 0 }
+      staged = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch }
+      descending = true
+      steering = STILL
       placeHead()
       notify()
     },
-    mode: () => (head ? 'descend' : 'survey'),
+    miner: () =>
+      miner
+        ? {
+            x: miner.x,
+            y: miner.y,
+            z: miner.z,
+            yaw: miner.yaw,
+            pitch: miner.pitch,
+            ducked: miner.ducked,
+            grounded: miner.grounded,
+            climbing: miner.climbing,
+            clinging: miner.clinging,
+          }
+        : null,
+    world: () => ({
+      size: BLOCK.size,
+      under: UNDER,
+      shell: SHELL,
+      stiltHalf: STILT_HALF,
+      halfWidth: HALF_WIDTH,
+      standHeight: STAND_HEIGHT,
+      duckHeight: DUCK_HEIGHT,
+      clingReach: CLING_REACH,
+    }),
+    setFraming(withWorld) {
+      FRAMED = withWorld ? FRAMED_WORLD : FRAMED_BLOCK
+      framedFor = 0
+      placeCamera()
+    },
+    setMiner(at) {
+      miner = createMiner(at)
+      staged = null
+      descending = true
+      steering = STILL
+      placeHead()
+      notify()
+    },
+    mode: () => (descending ? 'descend' : 'survey'),
     setMode(next, at) {
       if (next === 'survey') {
-        if (!head) return
+        if (!descending) return
         leaveHead()
       } else {
-        if (head || phase !== 'hunting') return
-        head = createFlight(entryAt(at?.nx ?? 0.5, at?.ny ?? 0.5))
-        steering = { forward: 0, strafe: 0 }
+        if (descending || phase !== 'hunting') return
+        miner = createMiner(entryAt(at?.nx ?? 0.5, at?.ny ?? 0.5))
+        staged = null
+        descending = true
+        steering = STILL
         placeHead()
       }
       notify()
     },
     look(dYaw, dPitch) {
-      if (!head || (!dYaw && !dPitch)) return
-      look(head, dYaw, dPitch)
+      if (!descending || (!dYaw && !dPitch)) return
+      if (staged) {
+        staged.yaw += dYaw
+        staged.pitch = Math.max(-HEAD_PITCH, Math.min(HEAD_PITCH, staged.pitch + dPitch))
+      } else if (miner) lookMiner(miner, dYaw, dPitch)
       placeHead()
     },
     steer(input) {
-      steering = { forward: input.forward, strafe: input.strafe }
+      steering = { forward: input.forward, strafe: input.strafe, jump: input.jump }
     },
     dugCells: () => hunt.dug,
     rockFaces: () => rockFaces.index.count(),
@@ -1017,8 +1291,9 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     },
     cubeOnScreen() {
       // The view offset moves the picture and does not scale it, so this is
-      // the plain perspective size at the block's middle.
-      const ny = CUBE / (2 * distance * Math.tan((camera.fov * Math.PI) / 360))
+      // the plain perspective size at the block's middle, which is above
+      // the point the camera looks at (#212).
+      const ny = CUBE / (2 * camera.position.length() * Math.tan((camera.fov * Math.PI) / 360))
       return { nx: ny / camera.aspect, ny }
     },
     dig(nx, ny) {
@@ -1064,10 +1339,14 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     if (stopped) return
     const dt = lastFrame ? Math.min(LONGEST_FRAME, (now - lastFrame) / 1000) : 0
     lastFrame = now
-    if (head && phase === 'hunting') {
-      const { x, y, z } = head
-      fly(head, steering, dt, space)
-      if (head.x !== x || head.y !== y || head.z !== z) placeHead()
+    // The miner walks while it is looked through, and in the survey it
+    // stands, or lands, or falls if the rock under it is drilled away.
+    if (miner && !staged) {
+      const { x, y, z, ducked } = miner
+      walk(miner, descending && phase === 'hunting' ? steering : STILL, dt, space)
+      // Drawn between its last two steps, so it moves on until those agree.
+      const between = miner.px !== miner.x || miner.py !== miner.y || miner.pz !== miner.z
+      if (miner.x !== x || miner.y !== y || miner.z !== z || miner.ducked !== ducked || between) placeHead()
     }
     // The stage sets the camera's aspect when the canvas is measured or
     // resized; the framing depends on it, so it follows.

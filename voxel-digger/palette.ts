@@ -71,3 +71,26 @@ export const CACHE: Record<CacheKind, { body: number; trim: number }> = {
  * showed at all.
  */
 export const GLOW = { found: 0xffe066, missed: 0xff5ad2, opacity: 0.6 }
+
+/**
+ * The world round the block (#212): the ground it stands over, the stilts it
+ * stands on, and the cavern's walls and ceiling, which are drawn in descend
+ * only.
+ *
+ * The ground is told from soil and granite, the rock a drill goes through,
+ * by as much as they are told from each other. It sits near bedrock on
+ * purpose: both are what nothing goes through, and the ground is told from
+ * bedrock by its shape, a floor with nothing standing on it but the stilts.
+ * The stilts are rusted iron, told from every rock and from the ground, so a
+ * stilt is not taken for a column of rock left standing.
+ */
+export const WORLD = { ground: 0x24363c, stilt: 0xc0602c, cavern: 0x161c22 }
+
+/**
+ * The miner (#212): a hi-vis suit, a pale helmet with a lamp, dark boots and
+ * gloves. The suit is most of what is seen of it, and is held clear of every
+ * rock, the ground, the stilts and every cache, so the miner is not taken for
+ * a cache, or lost against the block. An orange suit was the first choice and
+ * sat on the warm reading's amber, and a red one on the hot reading's red.
+ */
+export const MINER = { suit: 0x34ac30, helmet: 0xe8e4d8, dark: 0x22262c, lamp: 0xffe2b8, stripe: 0xd8dccf }

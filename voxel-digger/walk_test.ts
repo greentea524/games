@@ -10,7 +10,7 @@
 // is walked to and seen, by a route planned over cells and then walked
 // through `walk.ts`.
 import { BLOCK, key } from './block'
-import { MAX_PITCH, SHELL, forwardOf, type Space } from './fly'
+import { MAX_PITCH, forwardOf } from './head'
 import { generateLayout } from './generate'
 import { BEDROCK, blankLayout, createHunt, groundOf, isDiggable, type Axis, type Dir, type View } from './hunt'
 import { planTap, play, type Plan } from './solve'
@@ -18,6 +18,7 @@ import {
   CLIMB_SPEED,
   DUCK_EYE,
   DUCK_HEIGHT,
+  SHELL,
   STAND_EYE,
   STAND_HEIGHT,
   STEP,
@@ -25,11 +26,14 @@ import {
   bounds,
   cellSolid,
   createMiner,
+  entryFor,
+  lookMiner,
   eyeOf,
   heightOf,
   walk,
   type Miner,
   type WalkInput,
+  type Space,
   type WalkOptions,
 } from './walk'
 
@@ -163,9 +167,11 @@ function quarters(rate: number, options?: WalkOptions) {
 // --- jumping ------------------------------------------------------------------
 
 {
-  const m = createMiner({ x: 6, y: TOP, z: 6 })
-  const r = run(m, { forward: 0, strafe: 0, jump: true }, 0.5, 120, full)
-  const apex = r.highest - TOP
+  // On a floor in the open, well under the cavern's ceiling.
+  const floor = spaceWhere((_x, y) => y <= 5)
+  const m = createMiner({ x: 6, y: 5.5, z: 6 })
+  const r = run(m, { forward: 0, strafe: 0, jump: true }, 0.5, 120, floor)
+  const apex = r.highest - 5.5
   check('a jump lifts the feet more than a cube and not much more', apex > 1.15 && apex < 1.35, `${apex.toFixed(3)} cubes`)
 }
 
@@ -312,7 +318,8 @@ const holed = spaceWhere((x, y, z) => y <= 5 || (x === 8 && !(y === 6 && z === 6
 {
   const results = RATES.map((rate) => {
     const m = createMiner({ x: 4, y: 5.5, z: 6, yaw: FACING['+x'] })
-    const r = run(m, AHEAD, 4, rate, holed)
+    // Through, and on to stop short of the cavern's wall.
+    const r = run(m, (_t, mm) => (mm.x < 11 ? AHEAD : STILL), 4, rate, holed)
     return { rate, x: m.x, highest: r.highest, ducked: m.ducked, inRock: r.inRock }
   })
   check(
@@ -336,7 +343,7 @@ const holed = spaceWhere((x, y, z) => y <= 5 || (x === 8 && !(y === 6 && z === 6
 
 {
   // From outside the block, in under it to the middle, between the stilts.
-  const m = createMiner({ x: -3, y: -UNDER - 0.5, z: 6, yaw: FACING['+x'] })
+  const m = createMiner({ x: -SHELL, y: -UNDER - 0.5, z: 6, yaw: FACING['+x'] })
   const r = run(m, (_t, mm) => (mm.x < 6 ? AHEAD : STILL), 4, 60, full)
   check(
     'on the ground it walks in under the block standing, the cubes over it two high',
@@ -347,9 +354,9 @@ const holed = spaceWhere((x, y, z) => y <= 5 || (x === 8 && !(y === 6 && z === 6
   // inside one.
   // The stilt on the block's corner at -0.5, -0.5, 0.15 each way.
   const stiltFace = -0.5 - 0.15
-  const s = createMiner({ x: -3, y: -UNDER - 0.5, z: -0.5, yaw: FACING['+x'] })
+  const s = createMiner({ x: -SHELL, y: -UNDER - 0.5, z: -0.5, yaw: FACING['+x'] })
   const sr = run(s, AHEAD, 2, 60, full, { climb: false })
-  const d = createMiner({ x: -2, y: -UNDER - 0.5, z: -2.1, yaw: Math.PI / 4 + Math.PI })
+  const d = createMiner({ x: -SHELL, y: -UNDER - 0.5, z: -SHELL - 0.1, yaw: Math.PI / 4 + Math.PI })
   const dr = run(d, (_t, mm) => (mm.x < 3 ? AHEAD : STILL), 3, 60, full)
   check(
     'walked squarely at a stilt it stops against it; at an angle it slides round; never inside one',
@@ -361,7 +368,7 @@ const holed = spaceWhere((x, y, z) => y <= 5 || (x === 8 && !(y === 6 && z === 6
   const wr = run(w, AHEAD, 6, 60, full)
   const { lo } = bounds(size)
   check(
-    'walked away from the block, the wall four cubes out stops it',
+    `walked away from the block, the cavern's wall ${SHELL} cubes out stops it`,
     Math.abs(w.x - (lo[0] - 0.5 + 0.3)) < 1e-6 && wr.inRock === 0,
     `at x ${w.x.toFixed(3)}`,
   )
@@ -529,6 +536,17 @@ function aim(from: V, to: V): { yaw: number; pitch: number } {
 }
 
 const cellOf = (target: number): C => [Math.floor(target / (size * size)), Math.floor(target / size) % size, target % size]
+/**
+ * How far off square an eye sees a face, in degrees: the angle between the
+ * face's outward side and the line from its middle to the eye.
+ */
+function slant(eye: V, plan: Plan): number {
+  const mid = faceMiddle(plan)
+  const to = [eye.x - mid.x, eye.y - mid.y, eye.z - mid.z]
+  return (Math.acos((-plan.dir * to[plan.axis]) / Math.hypot(...to)) * 180) / Math.PI
+}
+const SQUARE_ENOUGH = 70
+
 /** The middle of the face a plan drills in by. */
 function faceMiddle(plan: Plan): V {
   const t = cellOf(plan.target)
@@ -772,6 +790,210 @@ const ROUNDS = 60
     seen += t.seen
   }
   check('the control: a miner that cannot climb does not see some of the same faces', seen < faces, `${seen} of ${faces} in 12 rounds`)
+}
+
+// --- going in (#212) -----------------------------------------------------------
+//
+// Descend puts the miner in the nearest cell it can stand in from which the
+// face under the survey's point is under the crosshair. At every face the
+// solver drills, it must land clear of rock, standing on something, with
+// that face first under its crosshair, all judged here rather than by
+// `walk.ts`: by `inSolid`, the world's plan, and the test's own walk
+// through the grid. And it must stay there: a second of standing still
+// moves it nowhere.
+
+{
+  let faces = 0
+  let entered = 0
+  let ducking = 0
+  let clinging = 0
+  let clingers = 0
+  let unpressed = 0
+  let slowClimbs = 0
+  let ground = 0
+  let farthest = 0
+  // How far off square each face is seen: the angle between its outward
+  // side and the line from its middle to the eye.
+  const slants: number[] = []
+  const misses: string[] = []
+  // The control: the nearest cell to stand in, whether or not it sees.
+  let blind = 0
+  let blindSlants = 0
+  for (let seed = 0; seed < ROUNDS; seed++) {
+    play(generateLayout(seed).layout, (view: View) => {
+      const plan = planTap(view)
+      if (!plan) return plan
+      const space: Space = { size, solid: (x, y, z) => !view.removed.has(key(BLOCK, x, y, z)) }
+      const t = cellOf(plan.target)
+      const face = { x: t[0], y: t[1], z: t[2], axis: plan.axis, dir: plan.dir }
+      faces++
+      const at = entryFor(face, space, 0.7)
+      if (!at) {
+        misses.push(`seed ${seed} tap ${faces}: nowhere`)
+        return plan
+      }
+      const m = createMiner(at)
+      const eye = eyeOf(m)
+      const hit = firstRock(eye, forwardOf(m.yaw, m.pitch), space)
+      const below = Math.round(m.y - 0.5)
+      const standing =
+        Math.abs(m.y - (below + 0.5)) < 1e-9 &&
+        (below < -UNDER || ([m.x, below, m.z].every((v) => v >= 0 && v < size) && space.solid(m.x, below, m.z)))
+      const onSomething = at.clinging ? besideByJudge(m, space) : standing
+      const clear = !inSolid(m, space)
+      const sees = !!hit && same(hit.cell, t) && hit.axis === plan.axis && hit.dir === plan.dir
+      run(m, STILL, 1, 60, space)
+      const stays = Math.hypot(m.x - at.x, m.y - at.y, m.z - at.z) < 1e-9
+      if (at.clinging) {
+        // Pushed back into the rock it holds, it climbs at once. The rock is
+        // the side it touches, by the judge: a push into it is a stick
+        // turned to the miner's yaw.
+        const side = [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ].find(([dx, dz]) => inSolid({ ...m, x: m.x + dx * 0.01, z: m.z + dz * 0.01 }, space))
+        if (!side) unpressed++
+        else {
+          const fw = forwardOf(m.yaw, 0)
+          const into = { forward: side[0] * fw.x + side[1] * fw.z, strafe: side[0] * Math.cos(m.yaw) - side[1] * Math.sin(m.yaw), jump: false }
+          // It climbs from the first frame and never drops below where it
+          // went in. In a crawlway the ceiling stops the climb a few
+          // hundredths up, which is still a climb.
+          const c = createMiner(at)
+          let climbed = false
+          const r = run(c, (_t, m) => ((climbed ||= m.climbing), into), 0.25, 60, space)
+          climbed ||= c.climbing
+          if (!climbed || r.lowest < at.y - 1e-9 || c.y <= at.y) slowClimbs++
+        }
+        clingers++
+      }
+      if (clear && onSomething && sees && stays) entered++
+      else misses.push(`seed ${seed} tap ${faces}: ${[!clear && 'in rock', !onSomething && 'on nothing', !sees && 'not seen', !stays && 'moved'].filter(Boolean).join(', ')}`)
+      if (at.ducked) ducking++
+      if (at.clinging) clinging++
+      else if (at.y === -UNDER - 0.5) ground++
+      farthest = Math.max(farthest, Math.hypot(eye.x - faceMiddle(plan).x, eye.y - faceMiddle(plan).y, eye.z - faceMiddle(plan).z))
+      slants.push(slant(eye, plan))
+      // The control's pick, by the same measure but blind.
+      const nearest = nearestStand(space, faceMiddle(plan))
+      const look = aim(nearest.eye, faceMiddle(plan))
+      const blindHit = firstRock(nearest.eye, forwardOf(look.yaw, look.pitch), space)
+      if (!(blindHit && same(blindHit.cell, t) && blindHit.axis === plan.axis && blindHit.dir === plan.dir)) blind++
+      if (slant(nearest.eye, plan) > SQUARE_ENOUGH) blindSlants++
+      return plan
+    })
+  }
+  check(
+    `going in at any of the solver's ${faces} faces, the miner stands on something or clings beside rock, clear of rock, with the face first under its crosshair, and stays`,
+    faces > 0 && entered === faces,
+    `${entered} of ${faces}; ${ground} standing on the ground, ${clinging} clinging, ${ducking} ducking, the farthest eye ${farthest.toFixed(1)} cubes from its face${misses.length ? '; ' + misses.slice(0, 3).join(', ') : ''}`,
+  )
+  check('the control: the nearest place to stand, chosen blind, does not see the face in some', blind > 0, `${blind} of ${faces} unseen`)
+  // Clinging is why a face on the block's side is seen from in front of
+  // it: standing alone, the miner stood on the ground and looked up at most
+  // of them edge on, 266 of 487 past this bound (#212).
+  slants.sort((a, b) => a - b)
+  check(
+    `and every face is seen within ${SQUARE_ENOUGH}° of square on`,
+    slants.length === faces && slants[slants.length - 1] <= SQUARE_ENOUGH,
+    `median ${slants[Math.floor(slants.length / 2)].toFixed(1)}°, the most ${slants[slants.length - 1].toFixed(1)}°`,
+  )
+  check(`the control: the nearest place to stand sees some faces past ${SQUARE_ENOUGH}°`, blindSlants > 0, `${blindSlants} of ${faces}`)
+  check(
+    'every miner gone in clinging is pressed to its rock, and pushed back into it climbs at once, never dropping first',
+    clingers > 0 && unpressed === 0 && slowClimbs === 0,
+    `${clingers} clinging; ${unpressed} not touching, ${slowClimbs} dropping or not climbing`,
+  )
+  // And the judge can tell: a miner put in the face's own cube is in rock.
+  const space: Space = { size, solid: () => true }
+  check('and a miner put inside the block is in rock to the judge', inSolid(createMiner({ x: 6, y: 5.5, z: 6 }), space))
+}
+
+// --- clinging (#212) -------------------------------------------------------------
+//
+// Going in may put the miner clinging to rock beside it, in the air. It
+// holds on until it is asked to walk or jump, then it is a miner like any
+// other: pushed into the rock it climbs, and otherwise it falls. It lets go
+// when the rock it holds is drilled away. Put clinging with clinging off is
+// the control.
+
+{
+  // Against the cavern's wall on the +z side, in front of the block, three
+  // cubes over the ground.
+  const at = { x: 6, y: 1.5, z: size - 1 + SHELL + 0.2, yaw: 0, clinging: true }
+  const held = createMiner(at)
+  run(held, STILL, 1, 60, full)
+  check('a miner put clinging holds on for a second with nothing asked of it', held.y === at.y && held.z === at.z && !inSolid(held, full), `y ${held.y.toFixed(2)}`)
+  const looked = createMiner(at)
+  lookMiner(looked, 1, -0.5)
+  run(looked, STILL, 0.5, 60, full)
+  check('and looking about does not let go', looked.y === at.y)
+  const climb = createMiner({ ...at, yaw: Math.PI })
+  run(climb, AHEAD, 0.5, 60, full)
+  check('pushed into the rock it holds, it climbs', climb.y > at.y + 0.5, `${(climb.y - at.y).toFixed(2)} up`)
+  const away = createMiner(at)
+  run(away, AHEAD, 0.5, 60, full)
+  check('walked away from it, it lets go and falls', away.y < at.y - 0.5 && !away.clinging, `${(away.y - at.y).toFixed(2)}`)
+  const jumped = createMiner(at)
+  const j = run(jumped, { forward: 0, strafe: 0, jump: true }, 0.3, 60, full)
+  check('and it can jump off it', j.highest > at.y + 0.5, `${(j.highest - at.y).toFixed(2)} up`)
+  // Clinging to the block's side, and then that side drilled away: a slot
+  // three wide and two deep, top to bottom, where it held.
+  const side = { x: 6, y: 5.5, z: size, clinging: true }
+  const onBlock = createMiner(side)
+  run(onBlock, STILL, 0.5, 60, full)
+  const slot = spaceWhere((x, _y, z) => !(x >= 5 && x <= 7 && z >= size - 2))
+  const bare = createMiner(side)
+  run(bare, STILL, 0.5, 60, slot)
+  check(
+    'clinging to the block’s side it holds, and with that side drilled away it falls',
+    onBlock.y === side.y && bare.y < side.y - 0.5,
+    `${(bare.y - side.y).toFixed(2)}`,
+  )
+  const control = createMiner(at)
+  run(control, STILL, 0.5, 60, full, { cling: false })
+  check('the control: put clinging with clinging off, it falls at once', control.y < at.y - 0.5, `${(control.y - at.y).toFixed(2)}`)
+}
+
+{
+  // With no face, on the middle of the top, looking straight down; and once
+  // a shaft is drilled there, at the bottom of the shaft.
+  const top = entryFor(null, full, 0.7)
+  const down = entryFor(null, shaft, 0.7)
+  check(
+    'with no face, the miner goes in on the middle of the top looking down, or at the bottom of a shaft drilled there',
+    !!top && top.x === 6 && top.y === TOP && top.z === 6 && top.pitch === -MAX_PITCH && top.yaw === 0.7 && !!down && down.y === 8.5,
+    `${JSON.stringify(top)}; ${JSON.stringify(down)}`,
+  )
+}
+
+/** Is there rock within a quarter of a cube of the body's sides, by the test's own judge? */
+function besideByJudge(m: Miner, space: Space): boolean {
+  return [
+    [0.25, 0],
+    [-0.25, 0],
+    [0, 0.25],
+    [0, -0.25],
+  ].some(([dx, dz]) => inSolid({ ...m, x: m.x + dx, z: m.z + dz }, space))
+}
+
+/** The cell nearest a point that a miner can stand in, by its eye: the control's blind choice. */
+function nearestStand(space: Space, to: V): { eye: V } {
+  const open = openIn(space)
+  let best: { eye: V; d: number } | null = null
+  for (let x = LO[0]; x <= HI[0]; x++) {
+    for (let y = LO[1]; y <= HI[1]; y++) {
+      for (let z = LO[2]; z <= HI[2]; z++) {
+        if (!open([x, y, z]) || open([x, y - 1, z])) continue
+        const eye = { x, y: y - 0.5 + (open([x, y + 1, z]) ? STAND_EYE : DUCK_EYE), z }
+        const d = Math.hypot(eye.x - to.x, eye.y - to.y, eye.z - to.z)
+        if (!best || d < best.d) best = { eye, d }
+      }
+    }
+  }
+  return best!
 }
 
 console.log(ok ? '\nALL WALK CHECKS PASS' : '\nWALK CHECKS FAILED')

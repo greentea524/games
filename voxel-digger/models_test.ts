@@ -9,8 +9,8 @@
 // coin pushed out through the pouch is the control.
 import * as THREE from 'three'
 import { CACHE_SPECS, type CacheKind } from './hunt'
-import { INSET, buildCache } from './models'
-import { CACHE } from './palette'
+import { INSET, MINER_BOX, buildCache, buildMiner } from './models'
+import { CACHE, MINER } from './palette'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -63,6 +63,28 @@ for (const { kind } of CACHE_SPECS) {
   coin.position.y += 0.2
   const over = overrun(model, extentOf('coin'))
   check('a coin pushed out through the pouch is caught', over > 0, `${over.toFixed(3)} over`)
+}
+
+// The miner (#212), inside the box it walks in: feet at the origin, so the
+// box runs from 0 up rather than about the middle. A raised hand is the control.
+{
+  const inBox = (model: THREE.Object3D) => {
+    model.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(model, true)
+    const [w, h, d] = MINER_BOX
+    return Math.max(box.max.x - w / 2, -w / 2 - box.min.x, box.max.z - d / 2, -d / 2 - box.min.z, box.max.y - h, -box.min.y)
+  }
+  const over = inBox(buildMiner())
+  check(`the miner stands inside its ${MINER_BOX.join('×')} box`, over <= 1e-9, over > 0 ? `${over.toFixed(3)} over` : 'inside')
+  const colours = new Set<number>()
+  buildMiner().traverse((o) => {
+    if (o instanceof THREE.Mesh) colours.add((o.material as THREE.MeshLambertMaterial).color.getHex(THREE.SRGBColorSpace))
+  })
+  const allowed = new Set(Object.values(MINER))
+  check('and is drawn only in its palette colours', [...colours].every((c) => allowed.has(c)))
+  const raised = buildMiner()
+  raised.children[raised.children.length - 1].position.y += 0.3
+  check('a lamp raised above the head is caught', inBox(raised) > 0, `${inBox(raised).toFixed(3)} over`)
 }
 
 if (!ok) {

@@ -11,10 +11,10 @@
 //   Desktop   drag to orbit, wheel to zoom, click to dig.
 //   Keyboard  arrows orbit, + and - zoom, WASD moves a sight, Space drills.
 //
-// In descend (#208), from the drill head inside the block, a drag looks and
-// a tap or click drills at the crosshair; the arrows look, WASD flies and
-// Space drills. V or the HUD's button switches view. The thumb stick and the
-// mouse's pointer lock are #209's.
+// In descend (#208, #212), through the miner's eyes, a drag looks and a tap
+// or click drills at the crosshair; WASD walks, Space jumps, F or Enter
+// drills and the arrows look. V or the HUD's button switches view. The
+// thumb stick, a jump button and the mouse's pointer lock are #213's.
 //
 // A tap and a drag arrive through the same events and are told apart by how
 // far the pointer moved — no time limit, for the reason written up in
@@ -296,8 +296,14 @@ const AIM_KEYS: Record<string, [number, number]> = {
   KeyD: [1, 0],
 }
 
-/** Keys that drill under the sight, and on the end card deal another round. */
+/**
+ * Keys that drill under the sight, and on the end card deal another round.
+ * In descend Space jumps instead, and F drills as Enter does (#212).
+ */
 const ACT_KEYS = new Set(['Space', 'Enter', 'NumpadEnter'])
+const DESCEND_DRILL_KEYS = new Set(['Enter', 'NumpadEnter', 'KeyF'])
+/** Keys read each frame while held in descend: walking, jumping and looking. */
+const DESCEND_HELD = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', ...['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']])
 
 /** How near the screen's edge the sight may go, as a share of it. */
 const SIGHT_MARGIN = 0.02
@@ -305,6 +311,15 @@ const SIGHT_MARGIN = 0.02
 window.addEventListener('keydown', (e) => {
   // Nothing is drilled, turned or dealt behind How to play.
   if (hud.helpOpen()) return
+  if (game.mode() === 'descend' && game.phase() === 'hunting' && (DESCEND_DRILL_KEYS.has(e.code) || e.code === 'Space')) {
+    const target = e.target instanceof Element ? e.target : null
+    if (target?.closest('button, a, input, select, textarea')) return
+    e.preventDefault()
+    if (e.code === 'Space') held.add(e.code)
+    // A held drill key repeats, and each repeat would spend a charge.
+    else if (!e.repeat) game.dig(0.5, 0.5)
+    return
+  }
   if (ACT_KEYS.has(e.code)) {
     // A focused button or link keeps these keys for itself (Anomaly Room,
     // #185). Acting here cancels the key, so Enter on a focused way back
@@ -316,7 +331,6 @@ window.addEventListener('keydown', (e) => {
     // past the card, and in play each repeat would spend a charge.
     if (e.repeat) return
     if (game.phase() === 'over') game.restart()
-    else if (game.mode() === 'descend') game.dig(0.5, 0.5)
     else if (!sight.shown) showSight()
     else game.dig(sight.nx, sight.ny)
     return
@@ -327,8 +341,8 @@ window.addEventListener('keydown', (e) => {
     return
   }
   if (game.mode() === 'descend') {
-    // WASD flies and the arrows look; both are read each frame while held.
-    if (ORBIT_KEYS.has(e.code) || e.code in AIM_KEYS) {
+    // WASD walks and the arrows look; both are read each frame while held.
+    if (DESCEND_HELD.has(e.code)) {
       held.add(e.code)
       e.preventDefault()
     }
@@ -381,6 +395,7 @@ function pollKeys(now: number) {
     game.steer({
       forward: (on('KeyW') ? 1 : 0) - (on('KeyS') ? 1 : 0),
       strafe: (on('KeyD') ? 1 : 0) - (on('KeyA') ? 1 : 0),
+      jump: on('Space'),
     })
     const turn = LOOK_RATE * dt
     game.look(

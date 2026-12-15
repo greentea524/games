@@ -185,7 +185,8 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   //
   // Under How to play (#208): the view this button goes to. Let go of after
   // a pointer's click, or Space, which drills, would press it again (Anomaly
-  // Room, #185); a click the keyboard made keeps focus, for Tab users.
+  // Room, #185); a click the keyboard made keeps focus, for Tab users. Space
+  // jumps in descend (#212) and is let alone on a focused button too.
 
   const viewBtn = el('button', 'vd-view-btn')
   viewBtn.type = 'button'
@@ -197,7 +198,7 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   function drawView() {
     const inside = game.mode() === 'descend'
     viewBtn.textContent = inside ? 'Survey' : 'Descend'
-    viewBtn.title = inside ? 'Back to the block from outside (V)' : 'Into the block as the drill head (V)'
+    viewBtn.title = inside ? 'Back to the block from outside (V)' : 'Into the block as the miner (V)'
     viewBtn.setAttribute('aria-pressed', String(inside))
     viewBtn.hidden = game.phase() !== 'hunting'
   }
