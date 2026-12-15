@@ -1245,6 +1245,11 @@ or with one rule removed.
 the pre-init sizing script in any `index.html` changes its hash; the browser
 then declines to run it, nothing throws, and every functional check goes on
 passing. `npm run qa:csp` recomputes it. If you touch that script, run it.
+The hash covers the script's line endings too. With `core.autocrlf` on,
+Windows checked all five pages out with CRLF, and `qa:csp` failed on every
+one of them with nothing changed. A page built there was refused its own
+script, because Vite keeps the CR. `.gitattributes` keeps HTML at LF; on an
+older checkout, delete the HTML files and check them out again.
 
 **A check must not assume 60 frames a second.** A container with no GPU
 renders WebGL on the CPU (SwiftShader): Tube Runner and Tilt Maze measured
