@@ -172,8 +172,8 @@ const roomObstacles = (): Obstacle[] =>
     `reached z = ${walker.z.toFixed(2)} (rug at z = ${rug.position.z})`,
   )
 
-  const vanished = applyMutation(bin, { kind: 'vanish' })
-  check('a vanished object leaves no obstacle behind', obstaclesFromPose(bin.id, vanished).length === 0)
+  const hidden = { ...homePose(bin), visible: false }
+  check('a hidden pose leaves no obstacle behind', obstaclesFromPose(bin.id, hidden).length === 0)
 
   const twinMut = bin.mutations.find((m) => m.kind === 'twin')
   if (!twinMut) throw new Error('bin twin mutation missing')

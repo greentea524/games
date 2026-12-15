@@ -18,6 +18,7 @@ import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d
 import { prefersReducedMotion } from '../shared/motion'
 import {
   CANDIDATES,
+  DOOR_ID,
   KEY_LIGHT,
   ROOM_HALF,
   SHELL_SOLIDS,
@@ -25,8 +26,29 @@ import {
   type Candidate,
   type Pose,
 } from './room'
-import { MISSES, ROUNDS, boundsOf, frustumOf, pickRound, seeded, type Rng, type Round } from './rounds'
-import { animatePlayerRig, applyPose, buildModel, buildOutline, buildPlayerModel, resolveHit } from './models'
+import {
+  MISSES,
+  ROUNDS,
+  boundsOf,
+  frustumOf,
+  makeNormalRound,
+  pickRound,
+  planNormalRounds,
+  seeded,
+  tierForRound,
+  type ActiveRound,
+  type Rng,
+} from './rounds'
+import {
+  animatePlayerRig,
+  applyPose,
+  buildDoorOutline,
+  buildExitDoor,
+  buildModel,
+  buildOutline,
+  buildPlayerModel,
+  resolveHit,
+} from './models'
 import {
   CAMERA_FAR,
   CAMERA_FOV,
@@ -107,10 +129,12 @@ export interface AnomalyGame {
    * uses could pass while tapping did the wrong thing.
    */
   probe(nx: number, ny: number): string | null
-  /** What the current round changed — for the summary after it is resolved. */
-  anomaly(): { id: string; label: string; kind: string } | null
-  /** True once the anomaly for this round has actually been applied. */
+  /** What the current round changed (or the exit door on a normal round). */
+  anomaly(): { id: string; label: string; kind: string; summary: string; tier: number } | null
+  /** True once the round has armed (anomaly applied, or normal round ready). */
   armed(): boolean
+  /** QA helper: marks `roundIndex` (0-based) as a "room is normal" round for deterministic checks. */
+  scheduleNormalForQA(roundIndex: number): void
   /**
    * Says where the finger or mouse is, as a normalised viewport point, or
    * nulls for nowhere. Whatever can be flagged there is outlined; returns its
@@ -267,16 +291,24 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
     pieces.push({ candidate, mesh, twin })
   }
 
+  // South-wall exit door: interactive target for declaring "nothing changed".
+  const doorMesh = buildExitDoor()
+  const doorOutline = buildDoorOutline()
+  doorMesh.add(doorOutline)
+  outlines.push(doorOutline)
+  room.add(doorMesh)
+
   function pose(piece: Piece, p: Pose) {
     applyPose(piece.mesh, piece.twin, piece.candidate, p)
   }
 
   let stopped = false
   let rng: Rng = seeded(seed)
+  let normalRounds = planNormalRounds(rng)
   let roundNo = 0
   let misses = 0
   let phase: Phase = 'study'
-  let current: Round | null = null
+  let current: ActiveRound | null = null
   let settleLeft = SETTLE
   const player = createPlayer()
   let view: CameraView = 'first'
@@ -351,10 +383,20 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
     if (current || phase !== 'looking') return
     settleLeft -= dt
     if (settleLeft > 0) return
+    const seen = seenNow()
+    if (normalRounds.has(roundNo)) {
+      // Wait until the player has studied at least one object so normal rounds
+      // share the same cadence as anomaly rounds.
+      if (seen.size === 0) return
+      current = makeNormalRound()
+      notify()
+      return
+    }
     const round = pickRound(camera, rng, {
       used,
       poses,
-      seen: seenNow(),
+      seen,
+      tier: tierForRound(roundNo),
       avoid: { x: player.x, z: player.z, radius: PLAYER_RADIUS },
     })
     if (!round) return
@@ -389,16 +431,14 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
       const hits = raycaster.intersectObjects(room.children, true)
       // The shell is not an answer. Flagging a wall is neither right nor
       // wrong — it is a missed tap, and charging a life for it would make
-      // looking around feel dangerous. Hidden objects are passed over, except
-      // where this round's vanished object stood; `resolveHit` says why.
-      const vanished = current?.mutation.kind === 'vanish' ? current.candidate.id : null
-      return resolveHit(hits, shellIds, vanished)
+      // looking around feel dangerous.
+      return resolveHit(hits, shellIds, null)
     },
     flag(nx, ny) {
       if (phase !== 'looking' || !current) return null
       const id = game.probe(nx, ny)
       if (!id) return null
-      const correct = id === current.candidate.id
+      const correct = id === current.targetId
       if (correct) {
         phase = roundNo + 1 >= ROUNDS ? 'won' : 'right'
         roundNo++
@@ -411,9 +451,18 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
     },
     anomaly: () =>
       current
-        ? { id: current.candidate.id, label: current.candidate.label, kind: current.mutation.kind }
+        ? {
+            id: current.targetId,
+            label: current.label,
+            kind: current.kind === 'normal' ? 'none' : current.mutation.kind,
+            summary: current.summary,
+            tier: current.tier,
+          }
         : null,
     armed: () => current !== null,
+    scheduleNormalForQA(roundIndex) {
+      normalRounds.add(roundIndex)
+    },
     point(nx, ny) {
       const id = nx === null || ny === null ? null : game.probe(nx, ny)
       const changed = id !== pointed
@@ -422,8 +471,11 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
       return game.pointedLabel()
     },
     pointed: () => pointed,
-    pointedLabel: () =>
-      pointed ? (pieces.find((p) => p.candidate.id === pointed)?.candidate.label ?? null) : null,
+    pointedLabel: () => {
+      if (!pointed) return null
+      if (pointed === DOOR_ID) return 'Exit door — nothing changed'
+      return pieces.find((p) => p.candidate.id === pointed)?.candidate.label ?? null
+    },
     showSelectable() {
       showAllLeft = SHOW_ALL_TIME
     },
@@ -472,6 +524,7 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
     },
     restart() {
       rng = seeded(Date.now())
+      normalRounds = planNormalRounds(rng)
       roundNo = 0
       misses = 0
       used.clear()

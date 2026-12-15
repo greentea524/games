@@ -334,7 +334,7 @@ async function run() {
   await hand.tap(PAD, showAt.x, showAt.y)
   await page.waitForTimeout(300)
   const shown = await page.evaluate(() => window.__game.outlined())
-  check('"Show objects" outlines everything that can be chosen', shown === 12, `${shown} of 12`)
+  check('"Show objects" outlines all 12 objects and the exit door', shown === 13, `${shown} of 13`)
   await page.waitForTimeout(3200)
   const faded = await page.evaluate(() => window.__game.outlined())
   check('and they fade again', faded === 0, `${faded} left`)
@@ -361,9 +361,9 @@ async function run() {
   const armed = await waitArmed(page)
   check('and something changes without being asked', armed.armed, armed.anomaly?.label ?? 'nothing')
   check(
-    'to something the player has seen',
-    armed.anomaly !== null && armed.seen.includes(armed.anomaly.id),
-    `${armed.anomaly?.id} among ${armed.seen.length} seen`,
+    'to something the player has seen, starting at tier 1',
+    armed.anomaly !== null && armed.seen.includes(armed.anomaly.id) && armed.anomaly.tier === 1,
+    `${armed.anomaly?.id} (tier ${armed.anomaly?.tier}) among ${armed.seen.length} seen`,
   )
 
   // ------------------------------------------------ tapping a wall is free
@@ -440,9 +440,13 @@ async function run() {
       `round ${beforeHit.round + 1} -> ${afterHit.round + 1} (${beforeHit.view})`,
     )
     const found = await page.evaluate(() => document.querySelector('.ar-panel-body')?.textContent ?? '')
-    // #150. The room keeps its changes by design, and a player who was not
-    // told so took it for a reset that never happened.
-    check('and says the change stays', /stays that way/.test(found), `"${found.split('\n').pop()}"`)
+    // #150. The room keeps its changes by design, and specific anomaly
+    // summaries tell the player exactly what changed.
+    check(
+      'and explains the exact detail that changed and that it stays',
+      /stays that way/.test(found) && Boolean(beforeHit.anomaly?.summary && found.includes(beforeHit.anomaly.summary)),
+      `"${found.replace(/\n/g, ' / ')}"`,
+    )
     await page.evaluate(() => window.__game.setView('first'))
   }
 
@@ -724,18 +728,37 @@ async function desktop(log) {
   // Mouse look button's corner, which holds an object only in some deals.
   // Here the mouse is left on another object and the lock is asked for from
   // the keyboard, so it freezes there in every deal.
-  const lockAim = await aimCentre(true)
-  const decoy = await page.evaluate(() => {
+  const decoyRun = await page.evaluate(() => {
     const g = window.__game
     const wanted = g.anomaly().id
-    for (let ny = 0.06; ny <= 0.94; ny += 0.02) {
-      for (let nx = 0.04; nx <= 0.96; nx += 0.02) {
-        const id = g.probe(nx, ny)
-        if (id && id !== wanted) return { nx, ny, id }
+    const findDecoy = () => {
+      for (let ny = 0.06; ny <= 0.94; ny += 0.04) {
+        for (let nx = 0.04; nx <= 0.96; nx += 0.04) {
+          const id = g.probe(nx, ny)
+          if (id && id !== wanted) return { nx, ny, id }
+        }
+      }
+      return null
+    }
+    // Sweep pitches from level downward/upward so a floor-level target like
+    // the rug is framed alongside room furniture rather than staring straight
+    // down at bare floor.
+    const pitches = []
+    for (let p = -0.35; p <= 0.45; p += 0.07) pitches.push(p)
+    for (let p = -0.42; p >= -1.05; p -= 0.07) pitches.push(p)
+    for (const pitch of pitches) {
+      for (let col = 0; col < 120; col++) {
+        const c = g.look()
+        g.turn(-((col / 120) * Math.PI * 2 - c.yaw), -(pitch - c.pitch))
+        if (g.probe(0.5, 0.5) !== wanted) continue
+        const d = findDecoy()
+        if (d) return { ahead: wanted, decoy: d }
       }
     }
-    return null
+    return { ahead: wanted, decoy: null }
   })
+  const lockAim = decoyRun.ahead
+  const decoy = decoyRun.decoy
   if (decoy) {
     const at = await canvasPoint(page, decoy.nx, decoy.ny, '#stage canvas')
     // Unlocked, a mouse moving with no button held does not drag or flag.
@@ -760,6 +783,9 @@ async function desktop(log) {
   } else {
     check('another object is in view beside the change, to leave the cursor on', false, `${lockAim} ahead`)
   }
+  // Schedule round 3 (index 2) as a "room is normal" round to test the exit
+  // door flow deterministically before playing out the end-of-guesses check.
+  await page.evaluate(() => window.__game.scheduleNormalForQA(2))
   // Clicking Next round with a mouse re-enters mouse view automatically.
   await page.click('.ar-panel .ar-btn-primary')
   await page.waitForTimeout(200)
@@ -767,7 +793,33 @@ async function desktop(log) {
   check('clicking Next round with a mouse re-enters mouse view automatically', relocked === 'CANVAS', `locked ${relocked}`)
   await page.evaluate(() => document.exitPointerLock?.())
   await page.waitForTimeout(150)
-  if (!(await armedFor('and the round after it arms'))) {
+  if (!(await armedFor('and the normal round after it arms'))) {
+    await browser.close()
+    return
+  }
+  const normalState = await state(page)
+  check(
+    'a normal round targets the exit door with nothing changed',
+    normalState.anomaly?.id === 'door' && normalState.anomaly?.kind === 'none',
+    `${normalState.anomaly?.id} (${normalState.anomaly?.kind})`,
+  )
+  // Aim straight at the south-wall exit door and confirm "room is normal".
+  const doorAim = await aimCentre(true)
+  await page.evaluate(() => window.__game.point(0.5, 0.5))
+  const doorLabel = await page.evaluate(() => window.__game.pointedLabel())
+  await key('Space')
+  const normalCleared = await state(page)
+  const normalTitle = await page.evaluate(() => document.querySelector('.ar-panel-title')?.textContent ?? '')
+  check(
+    'flagging the exit door on a normal round clears it cleanly',
+    doorAim === 'door' &&
+      /exit door/i.test(doorLabel ?? '') &&
+      normalCleared.phase === 'right' &&
+      normalTitle === 'Room was normal',
+    `aimed ${doorAim} ("${doorLabel}"), panel "${normalTitle}"`,
+  )
+  await key('Space')
+  if (!(await armedFor('and the round after the normal round arms'))) {
     await browser.close()
     return
   }

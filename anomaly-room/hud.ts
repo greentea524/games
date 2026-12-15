@@ -1,5 +1,6 @@
 // The Anomaly Room's HUD (#114, #118), as DOM over the canvas.
 import { MISSES, ROUNDS, type AnomalyGame } from './game'
+import { DOOR_ID } from './room'
 import type { RoomAudio } from './audio'
 import { loadAnomalySave, recordRun, type AnomalySave } from './save'
 
@@ -12,18 +13,6 @@ function el<K extends keyof HTMLElementTagNameMap>(
   node.className = className
   if (text !== undefined) node.textContent = text
   return node
-}
-
-/** A sentence's first letter up: the labels are written to sit mid-sentence. */
-const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
-
-/** What a round did, in the words a player would use about it. */
-const KIND_TEXT: Record<string, string> = {
-  move: 'had moved',
-  scale: 'had changed size',
-  turn: 'had turned',
-  vanish: 'was gone',
-  twin: 'had a second one',
 }
 
 export interface HudHooks {
@@ -205,11 +194,11 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
     viewBtn.textContent = isThird ? 'View: 3rd' : 'View: 1st'
     viewBtn.setAttribute('aria-pressed', String(isThird))
 
-    // Only while the room is unchanged. Saying "something has changed" before
-    // anything has would be a lie the player could act on.
+    // Only while the round has armed. Phrased neutrally because some rounds
+    // are normal ("nothing changed" -> use the exit door).
     hint.hidden = phase !== 'looking' || !game.armed()
     hint.textContent =
-      'Something is different. Walk with WASD, look with the mouse or arrow keys, press V to switch view, and click, tap or press Space to flag it.'
+      'Check every detail. Walk with WASD, look with the mouse or arrow keys, press V to switch view, and click, tap or press Space to flag (use the exit door if nothing changed).'
 
     // Recorded before the panel is written, so an end screen can say how this
     // run compares with the best — including when this run is the best.
@@ -236,6 +225,7 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
     const label = choosing ? game.pointedLabel() : null
     target.hidden = !label
     target.textContent = label ?? ''
+    target.classList.toggle('is-door', choosing && game.pointed() === DOOR_ID)
 
     // Re-engaging Mouse View automatically when clicking Ready / Next round /
     // Keep looking with a mouse keeps the player seamlessly in FPS view across
@@ -255,8 +245,8 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
       const best = loadAnomalySave().best
       panelTitle.textContent = 'Study the room'
       panelBody.textContent = [
-        'Walk and look around to remember what is where. Once you are ready, something will change while you are looking the other way.',
-        `Find all ${ROUNDS} changes — ${MISSES} wrong guesses end the run.${best > 0 ? ` Your best: ${best} of ${ROUNDS}.` : ''}`,
+        'Walk around and inspect every detail. Each round, something may subtly change behind your back — flag it, or use the exit door behind you if nothing changed.',
+        `Clear all ${ROUNDS} rounds — ${MISSES} wrong guesses end the run.${best > 0 ? ` Your best: ${best} of ${ROUNDS}.` : ''}`,
       ].join('\n')
       panelBtn.textContent = 'Ready'
       panelBtn.onclick = (e) => {
@@ -264,15 +254,18 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
         lockIfMouseClick(e)
       }
     } else if (phase === 'right' || phase === 'won') {
-      panelTitle.textContent = phase === 'won' ? 'Room cleared' : 'Found it'
-      const what = anomaly ? `${sentence(anomaly.label)} ${KIND_TEXT[anomaly.kind] ?? 'had changed'}.` : ''
+      const isNormal = anomaly?.kind === 'none'
+      panelTitle.textContent = phase === 'won' ? 'Room cleared' : isNormal ? 'Room was normal' : 'Found it'
+      const what = anomaly?.summary ?? ''
       // The room keeps its changes — putting one back could happen in plain
       // sight — and a player who was not told so read it as a broken reset
       // (#150). So the panel says it.
       panelBody.textContent =
         phase === 'won'
-          ? [what, `All ${ROUNDS} found.${record ? ` Rooms cleared: ${record.cleared}.` : ''}`].join('\n')
-          : [what, 'It stays that way — the next change will be somewhere else.'].join('\n')
+          ? [what, `All ${ROUNDS} rounds cleared.${record ? ` Rooms cleared: ${record.cleared}.` : ''}`].join('\n')
+          : isNormal
+            ? [what, 'Good eye — stay sharp for the next round.'].join('\n')
+            : [what, 'It stays that way — the next round may change something else, or nothing at all.'].join('\n')
       panelBtn.textContent = phase === 'won' ? 'Again' : 'Next round'
       panelBtn.onclick =
         phase === 'won'
@@ -293,8 +286,8 @@ export function createHud(game: AnomalyGame, audio: RoomAudio, hooks: HudHooks):
       panelTitle.textContent = 'Out of guesses'
       const found = game.round()
       panelBody.textContent = [
-        anomaly ? `It was ${anomaly.label} — it ${KIND_TEXT[anomaly.kind] ?? 'had changed'}.` : '',
-        `You found ${found} of ${ROUNDS}.${record ? (newBest ? ' A new best.' : ` Your best: ${record.best}.`) : ''}`,
+        anomaly?.summary ?? '',
+        `You cleared ${found} of ${ROUNDS}.${record ? (newBest ? ' A new best.' : ` Your best: ${record.best}.`) : ''}`,
       ].join('\n')
       panelBtn.textContent = 'Try again'
       panelBtn.onclick = () => game.restart()

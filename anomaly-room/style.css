@@ -68,6 +68,9 @@
   white-space: nowrap;
   pointer-events: none;
 }
+.ar-target.is-door {
+  color: #8ac8ea;
+}
 .ar-btn-primary { background: #6fb2d8; border-color: #6fb2d8; color: #05161f; }
 .ar-btn-primary:hover, .ar-btn-primary:focus-visible { background: #8ac8ea; }
 
@@ -87,7 +90,7 @@
   z-index: 2;
 }
 .ar-stick.ar-stick-study {
-  bottom: calc(232px + env(safe-area-inset-bottom));
+  bottom: calc(256px + env(safe-area-inset-bottom));
 }
 .ar-stick.is-active {
   border-color: rgba(111, 178, 216, 0.65);
