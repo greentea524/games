@@ -608,6 +608,9 @@ Checked by:
 
 ## The miner (#211 to #213)
 
+The backyard below replaces this from #214 on. #211 and #212 shipped; #213
+was closed before its checks, and its controls carry into #215.
+
 The descend view's player becomes a miner who walks, jumps and climbs, in
 place of the flying drill head. The survey stays as it is, and the two are
 still views of one round. #209, the head's controls, is closed: #213 is its
@@ -840,3 +843,128 @@ As built in #212:
 - **The rock is still one draw call.** The suite counted the frame's calls,
   and the ground and stilts made it five; it takes the world out of the
   scene for a frame and counts the rock alone.
+
+## The backyard (#214 to #217)
+
+Seen from the miner's eyes, Deep Signal looked too much like a well-known
+block game: first person among cubes the size of a body, a dark seam round
+every cube, a crosshair, and jumps up block steps. A drill also took a 3×3
+core four deep, 36 cubes, about twenty times the miner's own size. The
+player asked for the digger to start on top, for the block to be the ground
+under a backyard, for a shovel with a dig to watch, and for less ground
+broken at a time. This plan is the answer, and it replaces the rest of the
+miner's. #213's controls were written and tried before it was closed, and
+#215 takes them in.
+
+| Was | Becomes |
+|---|---|
+| Seen from the miner's eyes, with a crosshair | Seen from behind and above, the camera following |
+| Going in at the face in the middle of the screen | Starting on the lawn, in the middle of the plot |
+| A drill: a 3×3 core four deep | A scoop: one cube |
+| Any face in sight, from either view | The lawn, and the walls and floors of your own pits, within the spade's reach |
+| The survey, a view to drill from | A cutaway of the yard, to read the hunt from; it digs nothing |
+| A block on stilts in a cavern | The ground under a fenced lawn, with a shed and a tree |
+| Cubes with a seam round each | One soil, in layers by depth, cut where it is dug |
+| A miner in a hi-vis suit and helmet | A gardener with a spade |
+| Pins in the holes | Garden stakes where each scoop was |
+
+### The rules (#214)
+
+- **A scoop is one cube.** A cube can be dug when it is on the lawn's
+  surface or beside a cube already dug. The plot's sides and underside are
+  underground, so nothing is dug from them.
+- **Granite takes two scoops,** and bedrock none. A cache is still never
+  sealed behind bedrock.
+- **Every scoop spends a charge and reads,** from the cube it took, with
+  the distance and bands the drill used.
+- **The numbers are measured, not chosen.** How many scoops a round has, how
+  deep the plot is and how deep the caches lie are set so that over 150 raw
+  deals a player reading the detector clears about nine in ten, and one
+  digging straight shafts down a grid without reading about one in ten, as
+  #202's 89% and 11% did. A backyard plot is shallower than it is wide:
+  13 by 13, starting near 7 deep, with the caches 1 to 6 under the lawn.
+  `Block` gains a depth apart from its size.
+- **The spade has a reach,** where the miner had none: the survey drilled
+  anything in sight, so a limit on the miner alone only made it the weaker
+  way to play. Now only the digger digs. The reach is the ticket's to
+  settle, about one and a half cubes from the digger's middle.
+- **The solver plays scoops.** It weighs cells by the readings as it does,
+  and takes the cheapest run of scoops to them from the lawn or a pit, a
+  granite cube counted twice. `walk_test.ts` walks to within reach of every
+  scoop it makes, as #211 walked to every face.
+- **A best is in the score's terms,** and `SCORE_UNIT` is built from the
+  charges, so old bests set themselves aside when the game moves over.
+
+The rules go in beside the drill's, as #202's did beside the guessing
+round's, and nothing on screen changes until #215.
+
+### The digger (#215)
+
+- **Seen from behind and above.** The camera follows on a spring and comes
+  in rather than pass into soil. Every pit is open to the sky, so in one
+  the camera rises and looks down into it. `head.ts`'s near-plane check
+  carries over: the camera is never inside soil.
+- **The body is `walk.ts`'s,** unchanged: 0.6 by 1.7, a jump of one cube,
+  climbing by pushing into soil, and ducking. It is drawn as a gardener in
+  rounded shapes with a spade, not boxes, and in the game's own style.
+- **A scoop is a dig to watch,** about half a second: the spade goes in,
+  levers, and tosses the soil aside as a few clods that land and fade. The
+  cube goes as the spade comes out. Under reduced motion no clods are
+  thrown and the swing is a short dip, held by `qa:motion` as a pair.
+- **The face to be dug is marked,** where the aim meets soil within the
+  spade's reach: a soft dark patch on the face, not a wire box. Nothing in
+  reach, nothing marked, and a dig spends nothing.
+- **The game opens in the yard** with the digger on the lawn, in the middle
+  of the plot. V and the button switch to the cutaway and back, and the
+  digger stays where it was.
+- **The survey digs nothing,** and #205's keyboard sight goes with its
+  drilling. A round ends in the survey with the end card, as now.
+- **The cavern and stilts stay until #216.** Walking off the plot's edge is
+  a fall to the cavern's floor, and climbing gets back up.
+
+| | The yard: the digger | The survey |
+|---|---|---|
+| Touch | left thumb walks (a stick where it lands), right thumb turns the camera, a tap on soil in reach digs it, Dig digs the marked face, Jump | drag turns, pinch zooms |
+| Mouse | a click locks the pointer; the mouse turns the camera and a click digs the marked face; Esc lets go. Refused the lock, a drag turns and a click digs what is under the cursor | drag turns, wheel zooms |
+| Keys | WASD walks, the arrows turn, Space jumps, F or Enter digs | the arrows turn, + and − zoom |
+
+V switches and H opens How to play in both. The pointer lock is Anomaly
+Room's (#185): leaving the yard, How to play and the round's end let go; a
+press under the lock is the click handler's alone, at the marked face; and
+the click that takes the lock digs nothing.
+
+### The yard (#216)
+
+- **The plot is flush with a lawn** that runs a few cubes out to a fence,
+  with a shed and a tree in the yard. The lawn outside the plot can be
+  walked on and not dug. The cavern and stilts go.
+- **The soil is one ground.** No seam is drawn round a cube. Colour and
+  grain follow depth in world space, topsoil to subsoil to clay, so a pit's
+  wall reads as a cut through layers. Granite is stones in the soil, bedrock
+  an old buried slab, and the turf's cut edge shows at a hole's rim.
+- **The survey is a cutaway:** the yard from outside, with the plot's near
+  sides cut open, so every pit and every reading shows in section.
+- **A reading is a garden stake** with a flag in the reading's colour and
+  its number.
+- **Colours stay rules.** `palette_test.ts` holds every reading, cache,
+  stake and the digger clear of every layer, by the floors the shipped
+  game set.
+
+### Holes that look dug (#217)
+
+A scoop's hole is a cube, and a cube is the look this started from. The
+soil is rounded where it is cut. Two ways are tried and measured before one
+is kept: a mesh over the solid cells, built again after each scoop, and
+rounded strips along the cut edges of #210's faces. The digger still walks
+on cubes, so the surface drawn stays within a set distance of the cubes it
+collides with, or it would seem to stand on air. That distance check takes
+the place of #210's "the picture is whole cubes'".
+
+### Tickets
+
+| | |
+|---|---|
+| #214 | The rules: one-cube scoops from the lawn, measured, and reach walked. Headless |
+| #215 | The digger seen from behind, its spade and dig, its controls (#213's), and the game on #214's rules |
+| #216 | The yard and the soil drawn as ground, the cutaway, and the stakes |
+| #217 | Holes that look dug |
