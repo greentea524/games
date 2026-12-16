@@ -100,7 +100,9 @@ const dispatchSimulatedKey = (type: 'keydown' | 'keyup', keyName: string) => {
 // setupDpad below, not as four buttons.
 setupButtons({ dispatch: (type, code) => dispatchSimulatedKey(type, code) })
 
-setupDpad({ dispatch: dispatchSimulatedKey })
+// With diagonals (#219): a mouse is one pointer, and the pad's upper corners
+// are how it runs and jumps at once. Up jumps in this game.
+setupDpad({ dispatch: dispatchSimulatedKey, diagonals: true })
 
 // Overlay logic for Pause and Info
 const overlay = document.getElementById('overlay')
@@ -188,6 +190,7 @@ function toggleOverlay(mode: 'pause' | 'info') {
         <p style="font-size:9px; color:#86b06a;">Light lanterns to unlock abilities.<br/><br/>
         <b>Controls</b><br/>
         Arrows / D-Pad: Move & Jump<br/>
+        D-Pad corner: Run + Jump<br/>
         Z / A Button: Jump<br/>
         X / B Button: Dash<br/>
         Sound: Pause menu, or M<br/><br/>

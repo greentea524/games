@@ -23,9 +23,12 @@
 //   - Drifting slightly off the edge no longer drops the input. A thumb
 //     pivoting at its base does not stay inside a 150px box.
 //
-// Diagonals are deliberately *not* emitted. All five games read the arrows as
-// four-way input, and a pad that could report Up+Right would change movement
-// behaviour rather than just input handling.
+// Diagonals are *not* emitted unless a game asks. All five games read the
+// arrows as four-way input, and a pad that could report Up+Right would change
+// movement behaviour rather than just input handling. Lantern Keeper asks
+// (#219): a mouse is one pointer, so without a diagonal it cannot hold a
+// direction and jump, and YouTube Playables needs the game playable by mouse
+// alone.
 
 /** The four arrow codes, matching the `data-key` attributes in the markup. */
 export type DpadDirection = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight'
@@ -44,6 +47,11 @@ export interface DpadOptions {
   onPress?: () => void
   /** Class toggled on the active arm. `:active` cannot be used — see below. */
   activeClass?: string
+  /**
+   * Report two arrows when the pointer is toward a corner (#219). Off by
+   * default: see the note at the top of this file.
+   */
+  diagonals?: boolean
 }
 
 /**
@@ -112,6 +120,43 @@ export function directionAt(
 }
 
 /**
+ * How far either side of a corner's exact diagonal still counts as both
+ * arrows, in degrees (#219).
+ *
+ * Not the whole corner cell. A thumb on an arm drifts toward a corner, and
+ * on this game Up is a jump: a wide diagonal would jump when the player only
+ * meant to run. Fifteen degrees either way of 45 leaves each arm 60 of every
+ * 90, and still takes in the middle of the corner square, where a mouse
+ * aims.
+ */
+export const DIAGONAL_HALF_ANGLE = 15
+
+/**
+ * The arrows held at a point: none, one, or two toward a corner.
+ *
+ * With `diagonals` off this is `directionAt`, one arrow at most.
+ */
+export function directionsAt(
+  x: number,
+  y: number,
+  rect: { left: number; top: number; width: number; height: number },
+  diagonals: boolean,
+): DpadDirection[] {
+  const one = directionAt(x, y, rect)
+  if (!one || !diagonals) return one ? [one] : []
+  // Not clamped, as `directionAt` clamps: in the slop margin past an edge,
+  // clamping would bend the angle toward the corner, and a thumb rolled off
+  // the top of Up would turn into a jump to the side.
+  const nx = (x - (rect.left + rect.width / 2)) / (rect.width / 2)
+  const ny = (y - (rect.top + rect.height / 2)) / (rect.height / 2)
+  // Both axes past the neutral square, and the angle near 45 degrees.
+  if (Math.abs(nx) < DEAD_ZONE || Math.abs(ny) < DEAD_ZONE) return [one]
+  const angle = (Math.atan2(Math.abs(ny), Math.abs(nx)) * 180) / Math.PI
+  if (Math.abs(angle - 45) > DIAGONAL_HALF_ANGLE) return [one]
+  return [nx > 0 ? 'ArrowRight' : 'ArrowLeft', ny > 0 ? 'ArrowDown' : 'ArrowUp']
+}
+
+/**
  * Takes over `.d-pad` as a single sliding control.
  *
  * The caller must stop attaching its own per-button listeners to `.d-btn`
@@ -134,25 +179,28 @@ export function setupDpad(options: DpadOptions): void {
   // held direction. Fingers on A/B are unaffected: those are separate
   // elements with their own pointer ids.
   let activePointer: number | null = null
-  let held: DpadDirection | null = null
+  // One arrow, or two on a diagonal. Released before the new ones are
+  // pressed, so a roll from Right to Up never has both and a third held.
+  let held: DpadDirection[] = []
 
-  const setHeld = (next: DpadDirection | null) => {
-    if (next === held) return
-    if (held) {
-      options.dispatch('keyup', held)
-      arms.get(held)?.classList.remove(activeClass)
+  const setHeld = (next: DpadDirection[]) => {
+    for (const dir of held) {
+      if (next.includes(dir)) continue
+      options.dispatch('keyup', dir)
+      arms.get(dir)?.classList.remove(activeClass)
     }
-    held = next
-    if (held) {
-      options.dispatch('keydown', held)
+    for (const dir of next) {
+      if (held.includes(dir)) continue
+      options.dispatch('keydown', dir)
       // `:active` only styles the element the pointer is captured to, which is
       // now always the pad itself, so the arms need an explicit class.
-      arms.get(held)?.classList.add(activeClass)
+      arms.get(dir)?.classList.add(activeClass)
     }
+    held = next
   }
 
   const update = (e: PointerEvent) => {
-    setHeld(directionAt(e.clientX, e.clientY, pad.getBoundingClientRect()))
+    setHeld(directionsAt(e.clientX, e.clientY, pad.getBoundingClientRect(), options.diagonals ?? false))
   }
 
   pad.addEventListener('pointerdown', (e) => {
@@ -180,7 +228,7 @@ export function setupDpad(options: DpadOptions): void {
   const end = (e: PointerEvent) => {
     if (e.pointerId !== activePointer) return
     activePointer = null
-    setHeld(null)
+    setHeld([])
   }
   pad.addEventListener('pointerup', end)
   pad.addEventListener('pointercancel', end)

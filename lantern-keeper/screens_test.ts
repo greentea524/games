@@ -54,12 +54,12 @@ for (const [name, paragraphs] of [['the story', STORY], ['the desktop controls',
   check(`${name}: every line fits the panel`, widest <= PAGE_COLS && page.width >= widest * CHAR + 16, `${widest} characters`)
   check(`${name}: the panel is on the screen, with room for the way back under it`, inside(page, screen(W, H)) && page.y + page.height + 30 <= H - 12)
   // The way back sits ten under the panel and is eighteen tall. The menu
-  // scene shows the keeper on the controls and hides them on the story.
+  // scene hides the keeper on both pages, because the story and, since the
+  // pad's corners are named on it (#219), the desktop's Controls reach it.
   const back: Box = { x: 0, y: page.y + page.height + 5, width: W, height: 18 }
   const figure = titleLayout(W, H, ['x'], SIZE.player_idle, SIZE.lanternLit).keeper
   const clear = !overlap(back, figure) && !overlap(page, figure)
-  if (name === 'the story') check('the story reaches the keeper, which is why it is shown without them', !clear)
-  else check(`${name}: and clear of the keeper on the stone`, clear)
+  if (name !== 'the phone controls') check(`${name} reaches the keeper, which is why the pages are shown without them`, !clear)
 }
 check('no word of the story is lost in the wrapping', pageLines(STORY).filter(Boolean).join(' ') === STORY.join(' '))
 check('a phone is told about the pad and buttons, not keys', controls(false).every((l) => !/Arrows|Z |X:|Enter|Shift/.test(l)))

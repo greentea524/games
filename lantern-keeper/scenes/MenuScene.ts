@@ -49,8 +49,9 @@ export class MenuScene extends Phaser.Scene {
 
     const at = titleLayout(GBC_WIDTH, GBC_HEIGHT, specs.map((s) => s.label), SIZE.player_idle, SIZE.lanternLit)
 
-    // The keeper and a lit lantern, on the stone. Not on the story, whose
-    // page is long enough to reach them: `screens_test.ts` says which.
+    // The keeper and a lit lantern, on the stone. Not on either page: the
+    // story is long enough to reach them, and so is the desktop's Controls
+    // since it names the pad's corners (#219).
     this.figures = this.add.container(0, 0, [
       this.add
         .image(at.lantern.x + at.lantern.width / 2, at.lantern.y + at.lantern.height / 2, 'warm_glow')
@@ -157,12 +158,14 @@ export class MenuScene extends Phaser.Scene {
   showControls() {
     this.viewMode = 'controls';
     this.menuView.setVisible(false);
+    this.figures.setVisible(false);
     this.controlsView.setVisible(true);
   }
 
   hideControls() {
     this.viewMode = 'menu';
     this.menuView.setVisible(true);
+    this.figures.setVisible(true);
     this.controlsView.setVisible(false);
   }
 

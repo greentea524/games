@@ -81,6 +81,118 @@ async function waitForPlay(page) {
   await page.waitForTimeout(800)
 }
 
+/** The keeper's state, as the touch suite reads it. */
+const keeper = (page) =>
+  page.evaluate(() => {
+    const s = window.__game.scene.getScene('play')
+    const b = s.player.body
+    return {
+      x: s.player.x,
+      vx: b.velocity.x,
+      vy: b.velocity.y,
+      grounded: b.blocked.down,
+      wall: b.blocked.left ? 'left' : b.blocked.right ? 'right' : null,
+      jumpsLeft: s.jumpsLeft,
+      dashing: s.dashingUntil > s.time.now,
+    }
+  })
+
+/**
+ * The game played by one mouse pointer and nothing else (#219).
+ *
+ * A mouse cannot hold Right and press A at once, which a running jump and a
+ * wall kick both need. The pad's corners are both arrows for this game, and
+ * Up jumps, so the pointer does it by moving rather than by a second press.
+ * The abilities are granted, as the touch suite grants them: what is under
+ * test is the input path, not the order the stages give them in.
+ */
+async function mousePlay(page) {
+  await page.evaluate(() => {
+    const s = window.__game.scene.getScene('play')
+    s.hasDash = true
+    s.hasWallCling = true
+    s.hasDoubleJump = true
+  })
+  const box = await page.locator('.d-pad').boundingBox()
+  const rightArm = { x: box.x + (box.width * 5) / 6, y: box.y + box.height / 2 }
+  const upRight = { x: box.x + (box.width * 5) / 6, y: box.y + box.height / 6 }
+  const B = await page.locator('.a-btn[data-key="KeyX"]').boundingBox()
+  const sample = async (ms, keep) => {
+    const out = []
+    for (let t = 0; t < ms; t += 30) {
+      out.push(await keeper(page))
+      await page.waitForTimeout(30)
+    }
+    return keep ? out.filter(keep) : out
+  }
+
+  // Run and jump at once, from the corner. Read quickly: a jump is about
+  // half a second in the air, and the double jump below must land in it.
+  await page.mouse.move(upRight.x, upRight.y)
+  await page.mouse.down()
+  const run = await sample(150)
+  check(
+    'one pointer on the upper-right corner runs and jumps at once',
+    run.some((k) => k.vy < -60 && k.vx > 30),
+    `peak vx ${Math.max(...run.map((k) => k.vx)).toFixed(0)}, least vy ${Math.min(...run.map((k) => k.vy)).toFixed(0)}`,
+  )
+  // Off the corner and back on is a second press of Up: a double jump.
+  const before = await keeper(page)
+  await page.mouse.move(rightArm.x, rightArm.y, { steps: 2 })
+  await page.waitForTimeout(50)
+  await page.mouse.move(upRight.x, upRight.y, { steps: 2 })
+  await page.waitForTimeout(80)
+  const after = await keeper(page)
+  check(
+    'rolling off the corner and back jumps again in the air',
+    !before.grounded && after.jumpsLeft === before.jumpsLeft - 1,
+    `${before.grounded ? 'landed first' : 'in the air'}, jumps left ${before.jumpsLeft} then ${after.jumpsLeft}`,
+  )
+  await page.mouse.up()
+  await page.waitForTimeout(900)
+
+  // B is a button of its own, so a click dashes in the way the keeper faces.
+  await page.mouse.move(B.x + B.width / 2, B.y + B.height / 2)
+  await page.mouse.down()
+  const dash = await sample(150)
+  await page.mouse.up()
+  check('a click on B dashes', dash.some((k) => k.dashing))
+  await page.waitForTimeout(600)
+
+  // Walk into a wall, jump up it from the corner, cling with Right still
+  // held, then roll off the corner and back: a wall kick away from it.
+  await page.mouse.move(rightArm.x, rightArm.y)
+  await page.mouse.down()
+  let wall = false
+  for (let i = 0; i < 60 && !wall; i++) {
+    await page.waitForTimeout(100)
+    wall = (await keeper(page)).wall === 'right'
+  }
+  check('a wall is reached by holding Right with the mouse', wall)
+  // The jump rises about three tiles and the cling slides at 25 a second,
+  // so the keeper is on the wall for about a second: the roll comes as soon
+  // as the slide is seen.
+  await page.mouse.move(upRight.x, upRight.y, { steps: 3 })
+  const clung = []
+  for (let i = 0; i < 40 && clung.length < 2; i++) {
+    const k = await keeper(page)
+    if (!k.grounded && k.wall === 'right' && k.vy > 0) clung.push(k.vy)
+    await page.waitForTimeout(20)
+  }
+  check(
+    'and the keeper clings to it, falling slowly',
+    clung.length >= 2 && clung.every((v) => v <= 30),
+    `falling vy ${clung.map((v) => v.toFixed(0)).join(',') || '(none)'}`,
+  )
+  await page.mouse.move(rightArm.x, rightArm.y, { steps: 2 })
+  await page.waitForTimeout(40)
+  await page.mouse.move(upRight.x, upRight.y, { steps: 2 })
+  const kick = await sample(200)
+  check('rolling onto the corner again kicks off the wall', kick.some((k) => k.vx < -60 && k.vy < 0), `least vx ${Math.min(...kick.map((k) => k.vx)).toFixed(0)}`)
+  await page.mouse.up()
+  await page.waitForTimeout(800)
+}
+
 // ---------------------------------------------------- a mouse and no touch
 
 async function desktop() {
@@ -124,6 +236,8 @@ async function desktop() {
   await click(await option(page, 'Start Game'))
   await waitForPlay(page)
   check('a click starts the game', await page.evaluate(() => window.__game.scene.isActive('play')))
+
+  await mousePlay(page)
 
   // #218: Esc pauses and resumes, and is never cancelled doing it. Phaser
   // cancels every key it captures, which is the default for `addKey`.
