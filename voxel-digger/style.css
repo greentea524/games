@@ -332,38 +332,55 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vd-status, .vd-panel, .vd-help, .vd-help-btn { backdrop-filter: none; }
+  .vd-status, .vd-panel, .vd-help, .vd-help-btn, .vd-stick, .vd-stick-rest { backdrop-filter: none; }
 }
 
 /* The digger's hands on a touch screen (#213, #215). The stick is drawn
    where the left thumb lands, under it, and takes no touches itself: the
-   canvas has them. Jump and Dig sit at the right thumb, in the foot's column
-   above the hint: placed on their own at the foot, they covered its last
-   two lines on a phone. */
-.vd-stick {
-  position: absolute;
+   canvas has them. It rests at the left of the foot's row, as Anomaly Room's
+   stands at the bottom left, so a player sees there is one; a thumb anywhere
+   on the left half takes it. Jump and Dig sit at the right thumb, in the
+   same row above the hint: placed on their own at the foot, they covered its
+   last two lines on a phone. Both sticks take Anomaly Room's look. */
+.vd-stick,
+.vd-stick-rest {
   width: 96px;
   height: 96px;
-  margin: -48px 0 0 -48px;
+  box-sizing: border-box;
   border-radius: 50%;
-  border: 2px solid rgba(214, 226, 240, 0.35);
-  background: rgba(10, 14, 20, 0.28);
+  background: rgba(10, 14, 20, 0.44);
+  border: 1px solid rgba(214, 226, 240, 0.24);
+  backdrop-filter: blur(4px);
   pointer-events: none;
 }
+/* Held, under the thumb, in the amber of the headings. */
+.vd-stick {
+  position: absolute;
+  margin: -48px 0 0 -48px;
+  background: rgba(10, 14, 20, 0.58);
+  border-color: rgba(224, 161, 60, 0.65);
+}
 .vd-stick[hidden] { display: none; }
+.vd-stick-rest {
+  position: relative;
+  flex: none;
+  margin-right: auto;
+}
+.vd-stick-rest.is-held { visibility: hidden; }
 .vd-stick-knob {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 44px;
-  height: 44px;
-  margin: -22px 0 0 -22px;
+  width: 38px;
+  height: 38px;
+  margin: -19px 0 0 -19px;
+  box-sizing: border-box;
   border-radius: 50%;
-  background: rgba(214, 226, 240, 0.55);
-  border: 2px solid rgba(8, 11, 16, 0.6);
+  background: rgba(214, 226, 240, 0.38);
+  border: 1px solid rgba(232, 239, 246, 0.5);
 }
 .vd-hands {
-  align-self: flex-end;
+  align-self: stretch;
   display: flex;
   align-items: flex-end;
   gap: 12px;

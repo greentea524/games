@@ -1058,6 +1058,12 @@ plan above, or the plan left it open:
     from the chest. `palette_test.ts` holds a hole's colour 13.7 from its
     rock, the three bands 15 apart on every rock, and every hole 13.7 from
     every cache and both glows, each rule with a control that fails it.
+- **The stick rests at the bottom left.** It was drawn only where the
+  left thumb landed. Meanwhile another session gave the old first-person
+  view Anomaly Room's stick, a circle fixed at the bottom left, and the
+  player chose both: the stick rests there in Anomaly Room's look, so a
+  player can see there is one, and a thumb anywhere on the left half takes
+  it, drawn under the thumb while held.
 - **Jump and Dig stand above the hint,** in the foot's column. Placed on
   their own at the foot, they covered the hint's last two lines on a phone.
   The hint goes after the first dig but keeps its room, or the buttons

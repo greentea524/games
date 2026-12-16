@@ -517,6 +517,7 @@ const hudBoxes = (page) =>
       hint: box('.vd-hint'),
       jump: box('.vd-hand-jump'),
       dig: box('.vd-hand-dig'),
+      rest: box('.vd-stick-rest'),
       status: box('.vd-status'),
       panel: box('.vd-panel'),
       chips,
@@ -624,24 +625,35 @@ async function checkStatusLayout(page, shape) {
 const HANDS_AT_FOOT = `.vd-hands { position: absolute !important; right: 16px; bottom: 24px; }`
 
 /**
- * Jump and Dig on a touch screen in the yard: on the screen, and clear of the
- * hint, each other and everything at the top. The control puts them back
- * where they first stood, at the foot over the hint's last lines.
+ * The stick's rest, Jump and Dig on a touch screen in the yard: on the
+ * screen, apart, and clear of the hint and everything at the top, with the
+ * rest under the left thumb and the buttons under the right. The control
+ * puts Jump and Dig back where they first stood, at the foot over the hint's
+ * last lines.
  */
 async function checkHandsLayout(page, shape, control = false) {
   const clearOf = (b) =>
-    ['hint', 'status', 'back', 'help', 'view'].filter((k) => overlaps(b.jump, b[k]) || overlaps(b.dig, b[k]))
+    ['hint', 'status', 'back', 'help', 'view'].filter((k) => overlaps(b.jump, b[k]) || overlaps(b.dig, b[k]) || overlaps(b.rest, b[k]))
   const boxes = await hudBoxes(page)
   const over = clearOf(boxes)
+  const half = boxes.screen.width / 2
   check(
-    `${shape}: Jump and Dig are on the screen, apart, and clear of the hint and the top of the HUD`,
+    `${shape}: the stick's rest, Jump and Dig are on the screen, apart, and clear of the hint and the top of the HUD`,
     !!boxes.jump &&
       !!boxes.dig &&
-      onScreen(boxes.jump, boxes.screen) &&
-      onScreen(boxes.dig, boxes.screen) &&
+      !!boxes.rest &&
+      [boxes.jump, boxes.dig, boxes.rest].every((b) => onScreen(b, boxes.screen)) &&
       !overlaps(boxes.jump, boxes.dig) &&
+      !overlaps(boxes.rest, boxes.jump) &&
+      !overlaps(boxes.rest, boxes.dig) &&
+      boxes.rest.right <= half &&
+      boxes.jump.left >= half &&
       over.length === 0,
-    boxes.dig ? (over.length ? `over ${over.join(', ')}` : `Dig at ${Math.round(boxes.dig.left)},${Math.round(boxes.dig.top)}`) : 'not shown',
+    boxes.dig && boxes.rest
+      ? over.length
+        ? `over ${over.join(', ')}`
+        : `rest at ${Math.round(boxes.rest.left)},${Math.round(boxes.rest.top)}, Dig at ${Math.round(boxes.dig.left)},${Math.round(boxes.dig.top)}`
+      : 'not shown',
   )
   if (!control) return
   await page.evaluate((css) => {
@@ -1033,13 +1045,37 @@ async function run() {
 
   // ------------------------------------------------- walking and turning (#213)
 
-  // The left thumb walks on a stick drawn where it lands. Pushed up, the
-  // digger walks the way it faces: away from the camera behind it.
+  // The left thumb walks on a stick. It rests at the bottom left, and a
+  // thumb anywhere on the left half takes it: it is drawn under the thumb and
+  // the rest stands empty. Pushed up, the digger walks the way it faces:
+  // away from the camera behind it.
+  const stickNow = () =>
+    page.evaluate(() => {
+      const stickEl = document.querySelector('.vd-stick')
+      const rest = document.querySelector('.vd-stick-rest')
+      const r = stickEl.getBoundingClientRect()
+      const q = rest.getBoundingClientRect()
+      return {
+        shown: !stickEl.hidden,
+        x: r.left + r.width / 2,
+        y: r.top + r.height / 2,
+        rest: { x: q.left + q.width / 2, y: q.top + q.height / 2, seen: getComputedStyle(rest).visibility === 'visible' && !rest.closest('[hidden]') },
+      }
+    })
   await page.evaluate((LAWN) => window.__game.setDigger({ x: 6, y: LAWN, z: 9, yaw: 0, pitch: -0.95 }), LAWN)
   await page.waitForTimeout(300)
+  const resting = await stickNow()
+  check('a stick rests at the bottom left, under the left thumb', !resting.shown && resting.rest.seen, `rest at ${Math.round(resting.rest.x)},${Math.round(resting.rest.y)}`)
   const w0 = await page.evaluate(() => ({ d: window.__game.digger(), c: window.__game.camera() }))
   const thumb = at(0.25, 0.7)
   await hand.down(PAD, thumb.x, thumb.y)
+  await hand.settle()
+  const taken = await stickNow()
+  check(
+    'a thumb on the left half away from it takes the stick: drawn under the thumb, and the rest empty',
+    taken.shown && Math.hypot(taken.x - thumb.x, taken.y - thumb.y) < 2 && !taken.rest.seen,
+    `stick at ${Math.round(taken.x)},${Math.round(taken.y)} for a thumb at ${Math.round(thumb.x)},${Math.round(thumb.y)}, rest ${taken.rest.seen ? 'still shown' : 'empty'}`,
+  )
   await hand.move(PAD, thumb.x, thumb.y - 20)
   await hand.move(PAD, thumb.x, thumb.y - 40)
   await hand.settle()
@@ -1059,7 +1095,23 @@ async function run() {
     stickShown && along > 0.5 && Math.abs(across) < along * 0.35,
     `${along.toFixed(2)} ahead, ${across.toFixed(2)} aside`,
   )
-  check('and the stick goes when the thumb lifts', await page.evaluate(() => document.querySelector('.vd-stick').hidden))
+  const lifted = await stickNow()
+  check('and the stick goes back to its rest when the thumb lifts', !lifted.shown && lifted.rest.seen)
+  // A thumb on the rest itself takes it too, and walks. From where the first
+  // walk began, clear of the hole dug above.
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 6, y: LAWN, z: 9, yaw: 0, pitch: -0.95 }), LAWN)
+  await page.waitForTimeout(300)
+  const r0 = await page.evaluate(() => window.__game.digger())
+  await hand.down(PAD, resting.rest.x, resting.rest.y)
+  await hand.move(PAD, resting.rest.x, resting.rest.y - 20)
+  await hand.move(PAD, resting.rest.x, resting.rest.y - 40)
+  await hand.settle()
+  await page.waitForTimeout(500)
+  await hand.up(PAD)
+  await hand.settle()
+  const r1 = await page.evaluate(() => window.__game.digger())
+  const fromRest = Math.hypot(r1.x - r0.x, r1.z - r0.z)
+  check('and a thumb on the rest itself walks the digger', fromRest > 0.4, `${fromRest.toFixed(2)} cubes`)
   // Pushed right, it steps to the right as the camera sees it.
   const s0 = await page.evaluate(() => window.__game.digger())
   await hand.down(PAD, thumb.x, thumb.y)
@@ -1253,8 +1305,10 @@ async function run() {
   check('the digger is drawn in the survey, where it stands', seen.shown && seen.n > 20, `${seen.n} pixels of digger`)
   ;[marker] = await markers(page)
   check('and the reading is on screen there', !!marker && marker.inView, marker ? `"${marker.text}"` : 'no marker')
-  const jumpHidden = await page.evaluate(() => !!document.querySelector('.vd-hand-dig').closest('[hidden]'))
-  check('and the Jump and Dig buttons are put away', jumpHidden)
+  const jumpHidden = await page.evaluate(
+    () => !!document.querySelector('.vd-hand-dig').closest('[hidden]') && !!document.querySelector('.vd-stick-rest').closest('[hidden]'),
+  )
+  check('and the stick, Jump and Dig are put away', jumpHidden)
 
   const centre = at(0.5, 0.5)
   const beforeDrag = await state(page)
@@ -1752,7 +1806,7 @@ async function desktop() {
     look: !document.querySelector('.vd-look-hint').hidden,
     hands: !document.querySelector('.vd-hands').closest('[hidden]') && !document.querySelector('.vd-hands').hidden,
   }))
-  check('with a mouse, the yard says a click looks round, and shows no Jump or Dig', hints.look && !hints.hands)
+  check('with a mouse, the yard says a click looks round, and shows no stick, Jump or Dig', hints.look && !hints.hands)
 
   // The click that takes the lock digs nothing, even with a face marked
   // under the cursor.

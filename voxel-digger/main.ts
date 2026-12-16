@@ -295,6 +295,7 @@ function startStick(id: number, x: number, y: number) {
   stickEl.style.top = `${at.y}px`
   knobEl.style.transform = ''
   stickEl.hidden = false
+  restOf()?.classList.add('is-held')
 }
 
 function moveStick(x: number, y: number) {
@@ -319,6 +320,12 @@ function endStick() {
   stick.id = -1
   stick.forward = stick.strafe = 0
   stickEl.hidden = true
+  restOf()?.classList.remove('is-held')
+}
+
+/** Where the stick waits (hud.ts), empty while a thumb holds the stick. */
+function restOf() {
+  return game.stage.overlay.querySelector<HTMLElement>('.vd-stick-rest')
 }
 
 /** The Jump button held down (#213), as Space is. */

@@ -247,8 +247,8 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
 
   // ----------------------------------------------------- the digger's hands
   //
-  // On a touch screen in the yard (#213, #215): Jump and Dig, at the right
-  // thumb, which also turns. Jump is held, as Space is, so it acts on the
+  // On a touch screen in the yard (#213, #215): the stick's rest at the left
+  // thumb, and Jump and Dig at the right thumb, which also turns. Jump is held, as Space is, so it acts on the
   // press; Dig acts on the click, so two quick taps dig twice (the zoom guard
   // sends the click it cancels), the second once the spade is back. A screen
   // whose main pointer is fine gets neither: a laptop with a touch screen
@@ -260,7 +260,14 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   jumpBtn.type = 'button'
   const digBtn = el('button', 'vd-hand vd-hand-dig', 'Dig')
   digBtn.type = 'button'
-  hands.append(jumpBtn, digBtn)
+  // The stick at rest, at the left thumb, as Anomaly Room's stands, so a
+  // player can see there is one. It takes no touches: a thumb anywhere on the
+  // left half takes the stick (main.ts), which is drawn under it while held,
+  // and this one stands empty until it comes back.
+  const stickRest = el('div', 'vd-stick-rest')
+  stickRest.setAttribute('aria-hidden', 'true')
+  stickRest.append(el('div', 'vd-stick-knob'))
+  hands.append(stickRest, jumpBtn, digBtn)
 
   jumpBtn.addEventListener('pointerdown', (e) => {
     actions.jump(true)

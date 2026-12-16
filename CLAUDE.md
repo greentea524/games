@@ -731,7 +731,7 @@ to play, a keyboard sight and the hub card.
   (#215).** The game is on #214's rules, in the yard: the camera follows
   over the right shoulder (`camera.ts`), the spade's swing is `pose.ts`,
   and the face to dig is the one the digger's own sight meets, marked when
-  the spade reaches it. Five things from the work:
+  the spade reaches it. Six things from the work:
   - **Pins over every hole were a field of little circles.** In the yard a
     reading's number stands for 2.5 s, then the hole's soil and granite
     keep its band's colour and the status bar keeps the number. A hole
@@ -740,6 +740,10 @@ to play, a keyboard sight and the hub card.
     colours, mixed in, put a blue hole 5 from the chest and an amber one 9
     from a found cache's glow. `setHoleTint(false)` is the touch suite's
     control frame.
+  - **The stick rests at the bottom left and is taken from anywhere.** It
+    rests in Anomaly Room's look at the left of the foot's row, and a thumb
+    anywhere on the left half takes it. That replaced a fixed stick another
+    session had given the old first-person view, at the player's choice.
   - **A spent hint keeps its room.** Jump and Dig stand on the hint in the
     foot's column, and a hint taken out of the layout after the first dig
     dropped Dig 59 pixels under the thumb. The suite's control hides it
