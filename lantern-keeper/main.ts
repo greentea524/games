@@ -113,7 +113,7 @@ let pauseSelectedIndex = 0
  * keyboard navigation and its selection marker alike: the count was written
  * out as 3 in two places, which a fourth item (#143) would have left behind.
  */
-const PAUSE_BUTTONS = ['btn-pause-resume', 'btn-pause-controls', 'btn-pause-sound', 'btn-pause-exit']
+const PAUSE_BUTTONS = ['btn-pause-resume', 'btn-pause-controls', 'btn-pause-sound', 'btn-pause-menu']
 /** Sound's label carries its state, as Static's does (#143). */
 const soundLabel = () => `Sound: ${isMuted() ? 'OFF' : 'ON'}`
 const updatePauseMenuSelection = () => {
@@ -150,7 +150,7 @@ function toggleOverlay(mode: 'pause' | 'info') {
           <button id="btn-pause-resume" class="overlay-btn">Resume</button>
           <button id="btn-pause-controls" class="overlay-btn">Controls</button>
           <button id="btn-pause-sound" class="overlay-btn">${soundLabel()}</button>
-          <button id="btn-pause-exit" class="overlay-btn">Exit Game</button>
+          <button id="btn-pause-menu" class="overlay-btn">Main Menu</button>
         </div>
       `
       
@@ -172,7 +172,9 @@ function toggleOverlay(mode: 'pause' | 'info') {
         updatePauseMenuSelection()
       })
 
-      document.getElementById('btn-pause-exit')?.addEventListener('click', () => {
+      // It goes to the title, and says so (#218): Playables forbids an
+      // in-game exit or quit button, and this one never left the game.
+      document.getElementById('btn-pause-menu')?.addEventListener('click', () => {
         toggleOverlay('pause') // close overlay
         game.scene.stop('play')
         game.scene.start('menu')
@@ -205,12 +207,21 @@ function toggleOverlay(mode: 'pause' | 'info') {
 
 
 
+/**
+ * Keys the overlays act on are kept from the page, so an arrow does not
+ * scroll it. Esc never is (#218): Playables forbids cancelling it, because
+ * Safari leaves full screen on it.
+ */
+const keepFromPage = (e: KeyboardEvent) => {
+  if (e.key !== 'Escape') e.preventDefault()
+  e.stopPropagation()
+}
+
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return
 
   if (overlayMode === 'pause') {
-    e.preventDefault()
-    e.stopPropagation()
+    keepFromPage(e)
     if (e.key === 'ArrowUp') {
       pauseSelectedIndex = (pauseSelectedIndex - 1 + PAUSE_BUTTONS.length) % PAUSE_BUTTONS.length
       updatePauseMenuSelection()
@@ -223,8 +234,7 @@ window.addEventListener('keydown', (e) => {
        toggleOverlay('pause')
     }
   } else if (overlayMode === 'info') {
-    e.preventDefault()
-    e.stopPropagation()
+    keepFromPage(e)
     if (e.key === 'Enter' || e.key === 'Escape' || e.key === 'Shift' || e.key === 'z' || e.key === 'Z' || e.key === 'KeyZ' || e.key === 'x' || e.key === 'X' || e.key === 'KeyX') {
        toggleOverlay('info')
     }
