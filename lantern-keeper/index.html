@@ -16,21 +16,18 @@
            policy: nothing on these pages loads from an origin the repo does
            not control. script-src, connect-src and img-src are 'self' and
            local schemes only.
-         - scripts are 'self' plus one sha256 hash (#108). The hash covers the
-           inline pre-init sizing script, which is the only inline script left
-           on these pages — the analytics bootstrap was the other, and #102
-           removed it. `npm run qa:csp` recomputes the hash from this file and
-           fails if it does not match, because a stale hash fails *silently*:
-           the browser simply declines to run the script, and the shell never
-           sizes itself.
-         - style-src keeps 'unsafe-inline'. That same script builds a <style>
-           element at runtime with a computed width and height, and a stylesheet
-           written after the policy is served cannot be hashed ahead of it.
+         - scripts are 'self' only. The other pages hash an inline pre-init
+           sizing script (#108); this one has none since #221, because the
+           whole shell is placed by `shell.ts` from the module, which hides
+           it until then. `npm run qa:csp` holds every hash to a script and
+           every script to a hash, in both directions.
+         - style-src keeps 'unsafe-inline'. The shell is placed with inline
+           styles worked out at runtime, which cannot be hashed ahead.
          - data: and blob: for img/media because every sprite in all five games
            is generated at runtime through canvas, not loaded as a file.
          - frame-ancestors and report-uri are deliberately absent: a meta CSP
            ignores both, and including them only logs a console warning. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-MinEXKFNSchLOxYGqvFyovgoIJasWxYsU/EyW2pXcAQ='; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; media-src 'self' data: blob:; base-uri 'none'; form-action 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; media-src 'self' data: blob:; base-uri 'none'; form-action 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <title>Lantern Keeper</title>
@@ -47,35 +44,21 @@
         src: url('/games/fonts/press-start-2p-latin.woff2') format('woff2');
       }
     </style>
-    <script>
-      (function() {
-        var gbcW = 240, gbcH = 216;
-        var isDesktop = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-        var availH = window.innerHeight - (isDesktop ? 250 : 380);
-        // Sized in device pixels, not CSS pixels (#171), as the other games
-        // are: at 240 wide a whole CSS multiple gives a phone a 1x box.
-        var dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 4));
-        var zoom = Math.max(1, Math.min(
-          Math.floor((window.innerWidth - 40) * dpr / gbcW),
-          Math.floor(availH * dpr / gbcH)
-        )) / dpr;
-        var style = document.createElement('style');
-        style.id = 'pre-init-game-style';
-        style.innerHTML = '#game { width: ' + (gbcW * zoom) + 'px; height: ' + (gbcH * zoom) + 'px; }';
-        document.head.appendChild(style);
-      })();
-    </script>
+    <!-- The shell is placed by `shell.ts` once the module runs (#221), and
+         is hidden until then, so it never shows in the wrong place. -->
+    <style>
+      .gb-shell { visibility: hidden; }
+      body.lk-placed .gb-shell { visibility: visible; }
+    </style>
   </head>
-  <body>
+  <body class="lk">
     <div class="gb-shell">
-      <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; max-width: 400px; margin-bottom: 15px; padding: 0 10px; box-sizing: border-box;">
-        <div style="flex: 1; display: flex; justify-content: flex-start;">
-          <a href="https://greentea524.github.io/games/" style="color: #777; text-decoration: none; font-family: sans-serif; font-weight: bold; font-size: 0.9rem;">&lt; Games</a>
+      <div class="lk-bar">
+        <div class="lk-bar-side">
+          <a class="lk-back" href="https://greentea524.github.io/games/">&lt; Games</a>
         </div>
-        <div style="flex: 1; display: flex; justify-content: center;">
-          <div class="gb-logo" style="font-family: 'Press Start 2P', monospace; font-size: 11px; color: #555; text-shadow: -1px -1px 0px #222, 1px 1px 0px #ffffff; letter-spacing: 2px; margin-bottom: 0; white-space: nowrap;">LANTERN KEEPER</div>
-        </div>
-        <div style="flex: 1;"></div>
+        <div class="gb-logo lk-logo">LANTERN KEEPER</div>
+        <div class="lk-bar-side"></div>
       </div>
       <div id="game">
         <div id="overlay" class="overlay hidden">

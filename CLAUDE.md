@@ -1159,6 +1159,30 @@ play. `qa/touch/lantern-keeper.mjs` holds what this game owes it.
   `completed` says the game was ever finished, and New Game keeps it, so the
   hub's badge survives a second run. A save from before #220 that says
   `completed` was written at the tree, so it loads as over.
+- **The shell is placed by `shell.ts`, at any shape of screen (#221).**
+  The column of `shared/shell.css` fell off a phone on its side and off a
+  32:9 window, and cut A off at 9:32. `shellLayout` tries a stacked, a
+  narrow and a side-by-side arrangement and keeps the one with the bigger
+  picture; `main.ts` puts every part on its box, before the game is made
+  and on each resize, and `shell.css` only takes the column's own placing
+  away. The picture is a whole number of device pixels to the game's pixel
+  wherever one fits; at 225 wide on a 1x screen none does, and it is a
+  fraction there by design. `shell_test.ts` holds every view from 9:32 to
+  32:9 down to 320 on the short side, with the old shell as its control,
+  and the suite holds the five shapes the ticket names on a real page, a
+  resize in the middle of a stage, and a start in a frame of no size. The
+  sizing script is gone from this page and its hash from the policy.
+  - **A smaller pad, buttons and frame for small screens changed nothing.**
+    Breaking them out of the layout passed every check: the full sizes fit
+    every view held. So there is one size.
+  - **The picture must be checked to fill its frame.** The canvas is held
+    to `max-width: 100%`, so a resize that never changed the zoom still
+    looked right while the screen shrank. Only growing past the starting
+    size shows it.
+  - **SELECT and START are shown on a desktop now.** A mouse has no Enter
+    key, and pausing is something a mouse alone must reach.
+  - **A finger's press has a length.** A tap of none on START falls between
+    the frames on which the game reads its keys; the check holds it 120 ms.
 - **A suite that throws must still fail.** Each half of the suite runs under
   a catch that fails a named check, the title wait returns instead of timing
   out, and the last line counts every check. Before that, a break that

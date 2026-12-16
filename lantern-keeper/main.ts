@@ -12,27 +12,43 @@ import { setupButtons } from '../shared/buttons'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/shell.css'
+import './shell.css'
+import { shellLayout, type Box, type ShellLayout } from './shell'
+
+/** Puts an element on a box of `shellLayout`'s, in CSS pixels. */
+function place(el: Element | null, box: Box) {
+  if (!(el instanceof HTMLElement)) return
+  el.style.left = `${box.x}px`
+  el.style.top = `${box.y}px`
+  el.style.width = `${box.w}px`
+  el.style.height = `${box.h}px`
+}
 
 /**
- * How much the canvas is enlarged, in CSS pixels to the game pixel.
- *
- * Must match the #game box sizing in index.html's pre-init script. Counted in
- * device pixels since #171, as the other games are: at 240 wide a whole CSS
- * multiple gives a phone a 1x box, where the 160-wide screen got 2x.
+ * Places the shell for the view as it is now (#221) and returns the layout.
+ * Run before the game is made, so it starts at its size, and on every resize,
+ * which changes the size of the picture and never the game in it.
  */
-function integerZoom(): number {
-  const isDesktop = window.matchMedia('(hover: hover) and (pointer: fine)').matches
-  const availableHeight = window.innerHeight - (isDesktop ? 250 : 380)
-  const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 4))
-  return (
-    Math.max(
-      1,
-      Math.min(
-        Math.floor(((window.innerWidth - 40) * dpr) / GBC_WIDTH),
-        Math.floor((availableHeight * dpr) / GBC_HEIGHT),
-      ),
-    ) / dpr
-  )
+function placeShell(): ShellLayout {
+  const l = shellLayout(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1)
+  const game = document.getElementById('game')
+  if (game) {
+    // The picture is the content box; the frame is its border.
+    place(game, { x: l.frame.x, y: l.frame.y, w: l.picture.w, h: l.picture.h })
+    game.style.borderWidth = `${l.bezel}px`
+    // The inner corner keeps the 25 it had with the full frame.
+    game.style.borderRadius = `10px 10px ${l.bezel + 25}px 10px`
+  }
+  place(document.querySelector('.lk-bar'), l.bar)
+  document.querySelector('.lk-logo')?.classList.toggle('lk-hidden', !l.title)
+  place(document.querySelector('.d-pad'), l.pad)
+  place(document.querySelector('.a-btn[data-key="KeyX"]'), l.b)
+  place(document.querySelector('.a-btn[data-key="KeyZ"]'), l.a)
+  place(document.getElementById('btn-select')?.parentElement ?? null, l.select)
+  place(document.getElementById('btn-start')?.parentElement ?? null, l.start)
+  document.body.dataset.arrangement = l.arrangement
+  document.body.classList.add('lk-placed')
+  return l
 }
 
 let game: Phaser.Game
@@ -43,7 +59,7 @@ function createGame() {
     parent: 'game',
     width: GBC_WIDTH,
     height: GBC_HEIGHT,
-    zoom: integerZoom(),
+    zoom: placeShell().scale,
     pixelArt: true,
     backgroundColor: '#0f1a12',
     physics: {
@@ -60,17 +76,15 @@ function createGame() {
     input: { windowEvents: false },
     scene: [BootScene, MenuScene, MapScene, PlayScene, HudScene, EndScene],
   })
-  window.addEventListener('resize', () => {
-    const zoom = integerZoom()
-    game.scale.setZoom(zoom)
-    const preStyle = document.getElementById('pre-init-game-style')
-    if (preStyle) {
-      preStyle.innerHTML = `#game { width: ${GBC_WIDTH * zoom}px; height: ${GBC_HEIGHT * zoom}px; }`
-    }
-  })
+  // A resize changes the size of the picture and nothing in the game: the
+  // stage, the keeper and the lanterns are as they were (#221).
+  window.addEventListener('resize', () => game.scale.setZoom(placeShell().scale))
   exposeForQA(game)
   exposeSoundForQA({ muted: isMuted, effect: () => sfx.jump(), silence: () => music.stop() })
 }
+
+// The shell shows at once, while the font loads.
+placeShell()
 
 // Load the pixel font before booting so canvas text renders with it from
 // the first frame; boot anyway if the font fails (offline etc.).

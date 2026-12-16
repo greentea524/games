@@ -389,9 +389,219 @@ async function phone() {
   await t.browser.close()
 }
 
+// ------------------------------------------------- every shape of screen (#221)
+
+/** Everything the player sees or presses, by name, as the page placed it. */
+const shellBoxes = (page) =>
+  page.evaluate(() => {
+    const box = (el) => {
+      const r = el.getBoundingClientRect()
+      return { x: r.x, y: r.y, w: r.width, h: r.height }
+    }
+    const logo = document.querySelector('.lk-logo')
+    return {
+      arrangement: document.body.dataset.arrangement,
+      view: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
+      canvas: box(document.querySelector('#game canvas')),
+      parts: {
+        'the frame': box(document.querySelector('#game')),
+        'the title bar': box(document.querySelector('.lk-bar')),
+        'the pad': box(document.querySelector('.d-pad')),
+        B: box(document.querySelector('.a-btn[data-key="KeyX"]')),
+        A: box(document.querySelector('.a-btn[data-key="KeyZ"]')),
+        // The turned pill and the word under it, each as drawn.
+        'SELECT': box(document.querySelector('#btn-select')),
+        'the word SELECT': box(document.querySelector('#btn-select + span')),
+        'START': box(document.querySelector('#btn-start')),
+        'the word START': box(document.querySelector('#btn-start + span')),
+      },
+      logo: getComputedStyle(logo).visibility === 'visible' ? box(logo) : null,
+      // The space inside the frame, which the picture must fill.
+      inner: (() => {
+        const g = document.querySelector('#game')
+        const r = g.getBoundingClientRect()
+        const cs = getComputedStyle(g)
+        const px = (v) => parseFloat(v) || 0
+        return { w: r.width - px(cs.borderLeftWidth) - px(cs.borderRightWidth), h: r.height - px(cs.borderTopWidth) - px(cs.borderBottomWidth) }
+      })(),
+      bar: box(document.querySelector('.lk-bar')),
+      // What a finger at the middle of each control lands on.
+      hits: Object.fromEntries(
+        [['the pad', '.d-pad'], ['B', '.a-btn[data-key="KeyX"]'], ['A', '.a-btn[data-key="KeyZ"]'], ['SELECT', '#btn-select'], ['START', '#btn-start']].map(([name, sel]) => {
+          const el = document.querySelector(sel)
+          const r = el.getBoundingClientRect()
+          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+          return [name, !!hit && (el === hit || el.contains(hit))]
+        }),
+      ),
+    }
+  })
+
+const overlaps = (a, b) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5
+
+/** The checks #221 asks of one view. */
+function holdShell(s, label) {
+  const { w, h, dpr } = s.view
+  const named = Object.entries(s.parts)
+  const off = named.filter(([, b]) => b.x < -0.5 || b.y < -0.5 || b.x + b.w > w + 0.5 || b.y + b.h > h + 0.5).map(([n]) => n)
+  check(`${label}: the whole screen and every control are in view`, off.length === 0, off.length ? `off: ${off.join(', ')}` : s.arrangement)
+  const clash = []
+  for (let i = 0; i < named.length; i++)
+    for (let j = i + 1; j < named.length; j++) {
+      // A word belongs under its own pill.
+      if (named[j][0] === `the word ${named[i][0]}`) continue
+      if (overlaps(named[i][1], named[j][1])) clash.push(`${named[i][0]} / ${named[j][0]}`)
+    }
+  check(`${label}: and apart`, clash.length === 0, clash.join(', ') || 'none touch')
+  const covered = Object.entries(s.hits).filter(([, ok]) => !ok).map(([n]) => n)
+  check(`${label}: a finger on each control reaches it`, covered.length === 0, covered.join(', ') || 'all')
+  check(
+    `${label}: the picture fills its frame`,
+    Math.abs(s.canvas.w - s.inner.w) < 1 && Math.abs(s.canvas.h - s.inner.h) < 1,
+    `picture ${s.canvas.w.toFixed(1)}x${s.canvas.h.toFixed(1)} in ${s.inner.w.toFixed(1)}x${s.inner.h.toFixed(1)}`,
+  )
+  const k = (s.canvas.w * dpr) / 240
+  check(`${label}: the picture is a whole number of device pixels to the game's`, Math.abs(k - Math.round(k)) < 0.01 && k >= 1, `${k.toFixed(2)}`)
+  check(`${label}: the name, where shown, is not cut off`, !s.logo || s.logo.x + s.logo.w <= s.bar.x + s.bar.w + 0.5, s.logo ? 'shown' : 'not shown')
+}
+
+const SHAPES = [
+  [390, 844, 'stacked'],
+  [844, 390, 'side'],
+  [700, 700, 'stacked'],
+  [225, 800, 'narrow'],
+  [1600, 450, 'side'],
+]
+
+async function shapes() {
+  const browser = await chromium.launch(browserLaunchOptions())
+  try {
+    // A phone at 3x for each shape, and a desktop at 1x for the two a desktop
+    // window is likely to be: a mouse needs START too.
+    for (const [w, h, arrangement] of SHAPES) {
+      for (const touch of [true, false]) {
+        if (!touch && w < 600) continue
+        const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: touch ? 3 : 1, hasTouch: touch, isMobile: touch })
+        const page = await context.newPage()
+        const errors = []
+        page.on('pageerror', (e) => errors.push(e.message))
+        await page.goto(gameUrl('lantern-keeper') + '?qa=1')
+        await atTitle(page)
+        const label = `${w}x${h}${touch ? '' : ' with a mouse'}`
+        const s = await shellBoxes(page)
+        check(`${label}: laid out ${arrangement}`, s.arrangement === arrangement, s.arrangement)
+        holdShell(s, label)
+        // START is reached by a mouse as well as a finger.
+        await page.evaluate(() => window.__game.scene.getScene('menu').newGame())
+        await waitForPlay(page)
+        const st = await page.locator('#btn-start').boundingBox()
+        const [sx, sy] = [st.x + st.width / 2, st.y + st.height / 2]
+        if (touch) {
+          // Held as a finger is: a press of no length falls between the
+          // frames on which the game reads its keys.
+          const cdp = await context.newCDPSession(page)
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: sx, y: sy, id: 1 }] })
+          await page.waitForTimeout(120)
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        } else await page.mouse.click(sx, sy, { delay: 120 })
+        await page.waitForTimeout(300)
+        check(`${label}: START opens the pause menu`, (await overlay(page)) === 'PAUSED')
+        check(`${label}: no page errors`, errors.length === 0, errors.join(' | '))
+        await context.close()
+      }
+    }
+
+    // A resize in the middle of a stage keeps the stage, the keeper and the
+    // lanterns, and only the picture's size changes.
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true })
+      const page = await context.newPage()
+      await page.goto(gameUrl('lantern-keeper') + '?qa=1')
+      await atTitle(page)
+      await page.evaluate(() => window.__game.scene.getScene('menu').scene.start('play', { levelKey: 'grove', hasDoubleJump: true, hasDash: false, hasWallCling: false, totalLanternsLit: 7 }))
+      await waitForPlay(page)
+      await page.evaluate(() => {
+        const s = window.__game.scene.getScene('play')
+        s.lightLantern(s.lanterns.find((l) => !l.lit && l.name !== 'heart_tree'))
+      })
+      await page.waitForTimeout(1500)
+      const state = () =>
+        page.evaluate(() => {
+          const s = window.__game.scene.getScene('play')
+          return {
+            playing: window.__game.scene.isActive('play'),
+            level: s.levelKey,
+            x: s.player.x,
+            y: s.player.y,
+            lit: s.lanterns.filter((l) => l.lit).length,
+            total: s.totalLanternsLit,
+            canvas: document.querySelector('#game canvas').getBoundingClientRect().width,
+          }
+        })
+      const before = await state()
+      let last = before
+      // Smaller, then larger than it began: a picture that only shrinks to
+      // its frame would pass the first two.
+      for (const [w, h, arrangement] of [[225, 800, 'narrow'], [844, 390, 'side'], [1600, 450, 'side'], [390, 844, 'stacked']]) {
+        await page.setViewportSize({ width: w, height: h })
+        await page.waitForTimeout(700)
+        const now = await state()
+        const s = await shellBoxes(page)
+        check(
+          `a resize to ${w}x${h} in the middle of a stage keeps the stage, the keeper and the lanterns`,
+          now.playing && now.level === before.level && now.lit === before.lit && now.total === before.total && Math.abs(now.x - before.x) < 1 && Math.abs(now.y - before.y) < 1,
+          `${now.level}, keeper at ${now.x.toFixed(1)},${now.y.toFixed(1)} from ${before.x.toFixed(1)},${before.y.toFixed(1)}, ${now.lit} lit`,
+        )
+        // The picture's size may stay: 390x844 and 844x390 both fit 4 device
+        // pixels to the game's. The arrangement is what must follow the shape.
+        check(`and lays out ${arrangement}`, s.arrangement === arrangement, `${s.arrangement}, ${last.canvas.toFixed(0)} to ${now.canvas.toFixed(0)} wide`)
+        holdShell(s, `after the resize to ${w}x${h}`)
+        last = now
+      }
+      await context.close()
+    }
+
+    // YouTube loads a Playable hidden, in a view of no size, first. The frame
+    // is on the game's own origin, so this is about size alone: in a frame
+    // from another origin this browser also denies storage, which is a
+    // different failure with a check of its own.
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true })
+      const page = await context.newPage()
+      const errors = []
+      page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+      page.on('pageerror', (e) => errors.push(e.message))
+      const host = new URL('/__zero-view', gameUrl('lantern-keeper')).toString()
+      await page.route(host, (r) =>
+        r.fulfill({ contentType: 'text/html', body: `<body style="margin:0"><iframe id="f" style="border:0;width:0;height:0;display:block" src="${gameUrl('lantern-keeper')}?qa=1"></iframe></body>` }),
+      )
+      await page.goto(host)
+      // Attached, not visible: a frame of no size is never visible.
+      const frame = await (await page.waitForSelector('#f', { state: 'attached' })).contentFrame()
+      let started = true
+      try {
+        await frame.waitForFunction(() => window.__game?.scene?.isActive('menu'), null, { timeout: 20000 })
+      } catch {
+        started = false
+      }
+      const size = await frame.evaluate(() => [innerWidth, innerHeight])
+      check('a view of no size starts the game to its title', started && size[0] === 0 && size[1] === 0, `view ${size.join('x')}`)
+      await page.evaluate(() => Object.assign(document.getElementById('f').style, { width: '390px', height: '844px' }))
+      await frame.waitForTimeout(700)
+      const s = await shellBoxes(frame)
+      check('and when it is given its size, it lays out to fit', s.arrangement === 'stacked' && s.canvas.w > 200, `${s.arrangement}, picture ${s.canvas.w.toFixed(0)} wide`)
+      holdShell(s, 'after starting with no size')
+      check('and nothing failed on the way', errors.length === 0, errors.join(' | ') || 'no errors')
+      await context.close()
+    }
+  } finally {
+    await browser.close()
+  }
+}
+
 // A half that throws is a failure with its name, and the other half still
 // runs: a break early in one should not hide what the other would find.
-for (const [name, half] of [['the desktop', desktop], ['the phone', phone]]) {
+for (const [name, half] of [['the desktop', desktop], ['the phone', phone], ['the shapes', shapes]]) {
   try {
     await half()
   } catch (e) {
