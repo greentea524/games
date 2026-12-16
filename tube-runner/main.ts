@@ -16,9 +16,10 @@
 import { createGame, STEER_LEFT, STEER_RIGHT } from './game'
 import { ALT, OPENING } from './course'
 import { createHud } from './hud'
-import { exposeForQA } from '../shared/devtools'
+import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
-import { ensureCtx, isMuted, playBlip, setMuted } from './audio'
+import { ensureCtx, isMuted, playBlip, setMusicState, setMuted, stopMusic } from './audio'
+import { zoneIndexAt } from './zones'
 import '../shared/stage3d.css'
 import './style.css'
 
@@ -33,7 +34,26 @@ const track = requested === ALT.id ? ALT : OPENING
 
 const game = createGame(parent, { track })
 exposeForQA(game)
+exposeSoundForQA({
+  muted: isMuted,
+  effect: () => playBlip(),
+  silence: stopMusic,
+})
 preventZoomGestures()
+
+let lastMusicScreen = ''
+let lastMusicZone = -1
+function syncMusic() {
+  const s = game.screen()
+  const z = zoneIndexAt(game.position())
+  if (s === lastMusicScreen && z === lastMusicZone) return
+  lastMusicScreen = s
+  lastMusicZone = z
+  setMusicState(s, z)
+}
+game.onChange(syncMusic)
+window.setInterval(syncMusic, 250)
+syncMusic()
 createHud(game, {
   muted: isMuted,
   setMuted(next) {
@@ -150,6 +170,15 @@ const CONFIRM = new Set(['KeyZ', 'KeyX', 'Space', 'Enter', 'NumpadEnter'])
 const keys = new Set<string>()
 
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM') {
+    e.preventDefault()
+    if (!e.repeat) {
+      const next = !isMuted()
+      setMuted(next)
+      if (!next) playBlip()
+    }
+    return
+  }
   // A focused button or link owns Space and Enter. Without this, choosing a
   // track with the keyboard would also start a run on the same press, and the
   // picker could never be used.

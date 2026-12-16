@@ -11,7 +11,16 @@ import { createGame, nextLevel } from './game'
 import { createHud } from './hud'
 import { LEVELS } from './levels'
 import { loadTiltSave, recordProgress } from './save'
-import { exposeForQA } from '../shared/devtools'
+import {
+  ensureCtx,
+  isMuted,
+  playRestart,
+  playUiBlip,
+  setMusicTheme,
+  setMuted,
+  stopMusic,
+} from './audio'
+import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/stage3d.css'
 import './style.css'
@@ -21,6 +30,11 @@ if (!parent) throw new Error('#stage is missing from the page')
 
 const game = createGame(parent)
 exposeForQA(game)
+exposeSoundForQA({
+  muted: isMuted,
+  effect: () => playRestart(),
+  silence: stopMusic,
+})
 preventZoomGestures()
 
 // Resume where the player got to. Never past the end, and never a level they
@@ -30,12 +44,31 @@ if (saved.reached > 0 && saved.reached < LEVELS.length && !saved.completed) {
   game.goTo(saved.reached)
 }
 
-createHud(game, () => {
-  nextLevel(game)
-  recordProgress(game.level(), false)
-})
+const hud = createHud(
+  game,
+  () => {
+    ensureCtx()
+    nextLevel(game)
+    recordProgress(game.level(), false)
+  },
+  {
+    muted: isMuted,
+    setMuted(next) {
+      setMuted(next)
+      if (!next) playUiBlip()
+    },
+    onRestart() {
+      ensureCtx()
+      playRestart()
+    },
+  },
+)
+
+const syncMusic = () => setMusicTheme(game.theme())
+syncMusic()
 
 game.onChange(() => {
+  syncMusic()
   const phase = game.phase()
   if (phase === 'complete') recordProgress(LEVELS.length - 1, true)
 })
@@ -63,6 +96,7 @@ function dragRadius(): number {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
+  ensureCtx()
   if (dragId !== null) return
   dragId = e.pointerId
   originX = e.clientX
@@ -112,11 +146,24 @@ const keyX = () => axis(LEFT, RIGHT)
 const keyZ = () => axis(UP, DOWN)
 
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM') {
+    e.preventDefault()
+    if (!e.repeat) {
+      const next = !isMuted()
+      setMuted(next)
+      if (!next) playUiBlip()
+      hud.refresh()
+    }
+    return
+  }
   if (e.code === 'KeyR') {
+    ensureCtx()
+    playRestart()
     game.restart()
     return
   }
   if (![...LEFT, ...RIGHT, ...UP, ...DOWN].includes(e.code)) return
+  ensureCtx()
   // The arrows scroll a page. This one has nothing to scroll, but the default
   // still fights a held key on some browsers.
   e.preventDefault()

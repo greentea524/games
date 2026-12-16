@@ -1685,8 +1685,20 @@ async function run() {
   await page.waitForSelector('#stage canvas')
   await page.waitForTimeout(900)
   await hand.tap(PAD, right.x, right.y)
-  // The press's own start blip, then settle.
-  await page.waitForTimeout(500)
+  // The press's own start blip, then listen to the run's soundtrack before
+  // silencing music so the coin pickup below is still heard alone.
+  await page.waitForTimeout(350)
+  await resetAudio(page)
+  await page.waitForTimeout(450)
+  const runMusic = await audioPeak(page)
+  check(
+    'a run plays background music',
+    !runMusic.missing && runMusic.peak >= AUDIBLE,
+    runMusic.missing
+      ? 'window.__audio is absent'
+      : `peak ${runMusic.peak.toFixed(4)} against floor ${AUDIBLE}`,
+  )
+  await page.evaluate(() => window.__sound.silence())
 
   const audibleJump = await jumpAt(page, firstHurdle - 2.2)
   // Past the jump's note (100 ms, from take-off) and short of the first coin.
@@ -1699,7 +1711,7 @@ async function run() {
     position: window.__game.position(),
   }))
   check(
-    'the deck between the jump and the coins is silent, so the listen is the coins alone',
+    'with music silenced, the deck between the jump and the coins is silent, so the listen is the coins alone',
     audibleJump.ok &&
       pastNote.screen === 'run' &&
       bed.peak < AUDIBLE &&

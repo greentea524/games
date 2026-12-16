@@ -28,7 +28,16 @@
 // longer than any threshold worth setting.
 import { createGame, type VoxelGame } from './game'
 import { createHud } from './hud'
-import { exposeForQA } from '../shared/devtools'
+import {
+  ensureCtx,
+  isMuted,
+  playReading,
+  playUiBlip,
+  setMusicState,
+  setMuted,
+  stopMusic,
+} from './audio'
+import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/stage3d.css'
 import './style.css'
@@ -38,19 +47,38 @@ if (!parent) throw new Error('#stage is missing from the page')
 
 const game = createGame(parent)
 exposeForQA(game)
+exposeSoundForQA({
+  muted: isMuted,
+  effect: () => playReading('hot'),
+  silence: stopMusic,
+})
 preventZoomGestures()
 // Before the HUD, which asks at once whether the pointer is locked to it.
 const canvas = game.stage.renderer.domElement
 const hud = createHud(game, {
   toggleView,
   jump: (down) => {
+    if (down) ensureCtx()
     jumpHeld = down
   },
   dig: () => {
+    ensureCtx()
     if (inYard()) game.dig()
   },
   locked: () => locked(),
+  muted: isMuted,
+  setMuted(next) {
+    setMuted(next)
+    if (!next) playUiBlip()
+  },
 })
+
+function syncMusic() {
+  const lawnY = game.world().height - 0.5
+  const inPit = game.digger().y < lawnY - 0.5
+  setMusicState(game.mode(), game.phase(), inPit)
+}
+syncMusic()
 
 /** Radians of orbit per CSS pixel of drag, in the survey. */
 const ORBIT_PER_PIXEL = 0.008
@@ -160,6 +188,7 @@ document.addEventListener('pointerlockchange', () => {
 })
 
 canvas.addEventListener('pointerdown', (e) => {
+  ensureCtx()
   if (locked()) {
     lockedOnDown = true
     e.preventDefault()
@@ -348,6 +377,7 @@ function letGo(g: VoxelGame) {
 
 let wasInYard = inYard()
 game.onChange(() => {
+  syncMusic()
   letGo(game)
   // A refusal was for that visit: the next one asks again.
   const now = inYard()
@@ -368,6 +398,7 @@ canvas.addEventListener(
 
 /** To the survey and back. Not on the end card, which is the survey's. */
 function toggleView() {
+  ensureCtx()
   if (game.phase() !== 'hunting') return
   game.setMode(game.mode() === 'yard' ? 'survey' : 'yard')
 }
@@ -399,6 +430,16 @@ function onControl(e: KeyboardEvent) {
 window.addEventListener('keydown', (e) => {
   // Nothing is dug, walked, turned or dealt behind How to play.
   if (hud.helpOpen()) return
+  if (e.code === 'KeyM') {
+    e.preventDefault()
+    if (!e.repeat) {
+      const next = !isMuted()
+      setMuted(next)
+      if (!next) playUiBlip()
+      hud.refresh()
+    }
+    return
+  }
   if (e.code === 'KeyV') {
     e.preventDefault()
     if (!e.repeat) toggleView()
@@ -407,6 +448,7 @@ window.addEventListener('keydown', (e) => {
   if (game.phase() === 'over') {
     if (!DEAL_KEYS.has(e.code) || onControl(e)) return
     e.preventDefault()
+    ensureCtx()
     // A held key repeats, and through the dig that ends a round it would
     // deal past the card.
     if (!e.repeat) game.restart()
@@ -416,10 +458,12 @@ window.addEventListener('keydown', (e) => {
     if ((DIG_KEYS.has(e.code) || e.code === 'Space') && onControl(e)) return
     if (DIG_KEYS.has(e.code)) {
       e.preventDefault()
+      ensureCtx()
       if (!e.repeat) game.dig()
       return
     }
     if (YARD_HELD.has(e.code)) {
+      ensureCtx()
       held.add(e.code)
       e.preventDefault()
     }

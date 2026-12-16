@@ -80,6 +80,7 @@ export const HOW_TO_PLAY: { heading: string; lines: string[] }[] = [
 export interface Hud {
   /** Whether How to play is open over the plot: nothing is played behind it. */
   helpOpen(): boolean
+  refresh(): void
 }
 
 /** What the HUD's buttons ask of the controls. */
@@ -92,6 +93,8 @@ export interface HudActions {
   dig(): void
   /** Whether the mouse is locked to look round (#213). */
   locked(): boolean
+  muted(): boolean
+  setMuted(muted: boolean): void
 }
 
 /** A cache's mark, in its own colours: a pouch is round, a chest is long and a gem is a diamond. */
@@ -205,6 +208,20 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     viewBtn.title = inYard ? 'See the plot from outside (V)' : 'Back to the digger (V)'
     viewBtn.setAttribute('aria-pressed', String(!inYard))
     viewBtn.hidden = game.phase() !== 'hunting'
+  }
+
+  const soundBtn = el('button', 'vd-sound-btn')
+  soundBtn.type = 'button'
+  soundBtn.title = 'Toggle sound (M)'
+  soundBtn.onclick = (e) => {
+    actions.setMuted(!actions.muted())
+    drawSound()
+    if (e.detail > 0) soundBtn.blur()
+  }
+  overlay.append(soundBtn)
+  function drawSound() {
+    soundBtn.textContent = actions.muted() ? '♪ off' : '♪ on'
+    soundBtn.setAttribute('aria-pressed', String(actions.muted()))
   }
 
   // ------------------------------------------------------------ the status
@@ -428,6 +445,7 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     panel.hidden = !over
     foot.hidden = over
     drawView()
+    drawSound()
     drawHands()
     if (over) showEnd()
     clearForPanel()
@@ -436,5 +454,5 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   game.onChange(refresh)
   refresh()
 
-  return { helpOpen: () => helpShown }
+  return { helpOpen: () => helpShown, refresh }
 }

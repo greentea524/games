@@ -1,11 +1,15 @@
 // Touch, framing, keyboard, audio, and persistence QA for Potion Sort (#192).
 import {
-  launchTouch,
-  gameUrl,
-  checker,
-  checkSound,
-  centreOf,
+  AUDIBLE,
+  MUTE_SETTLE_MS,
   PAD,
+  audioPeak,
+  centreOf,
+  checkSound,
+  checker,
+  gameUrl,
+  launchTouch,
+  resetAudio,
 } from './driver.mjs'
 
 const { check, finish } = checker()
@@ -582,6 +586,36 @@ async function run() {
       await page.waitForTimeout(300)
     },
   })
+
+  // Workshop music plays on its own without effects, and can be silenced cleanly.
+  await page.waitForTimeout(350)
+  await resetAudio(page)
+  await page.waitForTimeout(800)
+  const music = await audioPeak(page)
+  check(
+    'workshop music is audible on its own',
+    !music.missing && music.peak >= AUDIBLE,
+    `peak ${music.peak?.toFixed(4)} against floor ${AUDIBLE}`,
+  )
+  await page.evaluate(() => window.__sound.silence())
+  await page.waitForTimeout(MUTE_SETTLE_MS)
+  await resetAudio(page)
+  await page.waitForTimeout(400)
+  const silenced = await audioPeak(page)
+  check(
+    'silencing the music leaves the room quiet',
+    silenced.peak < AUDIBLE,
+    `peak ${silenced.peak?.toExponential(2)} against floor ${AUDIBLE}`,
+  )
+  await resetAudio(page)
+  await page.evaluate(() => window.__sound.effect())
+  await page.waitForTimeout(250)
+  const effectOnly = await audioPeak(page)
+  check(
+    'and effects remain audible on their own',
+    effectOnly.peak >= AUDIBLE,
+    `peak ${effectOnly.peak?.toFixed(4)} against floor ${AUDIBLE}`,
+  )
 
   // ------------------------------------------------------- daily puzzle mode
 

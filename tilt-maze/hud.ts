@@ -12,6 +12,12 @@ export interface Hud {
   refresh(): void
 }
 
+export interface HudHooks {
+  muted(): boolean
+  setMuted(muted: boolean): void
+  onRestart(): void
+}
+
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className: string,
@@ -23,19 +29,34 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node
 }
 
-export function createHud(game: TiltGame, onNext: () => void): Hud {
+export function createHud(game: TiltGame, onNext: () => void, hooks: HudHooks): Hud {
   const overlay = game.stage.overlay
 
   const back = el('a', 'stage3d-back', '← Games')
   back.href = `${import.meta.env.BASE_URL}`
   overlay.append(back)
 
+  // Distinct class (not `.tm-btn`) so the Restart button stays first in `.tm-btn` queries.
+  const soundBtn = el('button', 'tm-sound-btn')
+  soundBtn.type = 'button'
+  soundBtn.title = 'Toggle sound (M)'
+  soundBtn.onclick = (e) => {
+    hooks.setMuted(!hooks.muted())
+    refresh()
+    if (e.detail > 0) soundBtn.blur()
+  }
+  overlay.append(soundBtn)
+
   const status = el('div', 'tm-status')
   const levelLabel = el('span', 'tm-level')
   const dropLabel = el('span', 'tm-drops')
   const restart = el('button', 'tm-btn', 'Restart')
   restart.type = 'button'
-  restart.addEventListener('click', () => game.restart())
+  restart.addEventListener('click', (e) => {
+    hooks.onRestart()
+    game.restart()
+    if (e.detail > 0) restart.blur()
+  })
   status.append(levelLabel, dropLabel, restart)
   overlay.append(status)
 
@@ -61,6 +82,8 @@ export function createHud(game: TiltGame, onNext: () => void): Hud {
   overlay.append(panel)
 
   function refresh() {
+    soundBtn.textContent = hooks.muted() ? '♪ off' : '♪ on'
+    soundBtn.setAttribute('aria-pressed', String(hooks.muted()))
     const level = game.level()
     levelLabel.textContent = `${level + 1} / ${LEVELS.length}  ${game.levelName()}`
     const drops = game.drops()

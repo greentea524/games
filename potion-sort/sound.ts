@@ -1,49 +1,257 @@
 /**
- * Procedural Web Audio synthesis for Potion Sort (#191).
+ * Procedural Web Audio synthesis and cozy chapter-themed workshop waltzes for
+ * Potion Sort (#191).
  *
  * Ships zero external audio files and silences `masterGain` instantaneously on
  * mute so automated RMS probes (#136) see zero lingering ramp.
  */
+import {
+  createAudioBus,
+  createMusicEngine,
+  seq,
+  type MusicTrack,
+} from '../shared/music'
 
-let ctx: AudioContext | null = null
-let masterGain: GainNode | null = null
-let muted = false
+const bus = createAudioBus()
+
+/**
+ * Five cozy 3/4 workbench waltzes — one per chapter in `bench.ts`:
+ *   0 Apprentice Walnut      — F major warm hearth waltz
+ *   1 Alchemist Oak          — D Dorian scholarly harp & box
+ *   2 Grand Distillery Cedar — G major copper-kettle swing
+ *   3 Master Slate           — E minor crystalline celesta
+ *   4 Philosopher's Obsidian — Eb Lydian starry celestial waltz
+ */
+export const TRACKS: readonly MusicTrack[] = [
+  // Chapter 0: Apprentice Walnut (F major, 3/4, 6 eighth-note steps per bar)
+  {
+    id: 'chapter-0',
+    bpm: 88,
+    stepsPerBeat: 2,
+    cutoffHz: 2600,
+    voices: [
+      {
+        wave: 'triangle',
+        gain: 0.044,
+        attack: 0.015,
+        release: 0.22,
+        gate: 0.65,
+        filterHz: 700,
+        steps: seq('F2 . . . . . | C3 . . . . . | D3 . . . . . | Bb2 . . C3 . .'),
+      },
+      {
+        wave: 'sine',
+        gain: 0.026,
+        attack: 0.012,
+        release: 0.2,
+        gate: 0.42,
+        steps: seq('. . A3 . C4 . | . . G3 . Bb3 . | . . A3 . F3 . | . . F3 . G3 .'),
+      },
+      {
+        wave: 'triangle',
+        gain: 0.036,
+        attack: 0.012,
+        release: 0.24,
+        gate: 0.55,
+        filterHz: 2200,
+        steps: seq(
+          'C5 - A4 F4 G4 A4 | G4 - - E4 - . | A4 - F4 D4 F4 A4 | G4 - . C4 - . | A4 - C5 D5 C5 A4 | G4 - E4 C4 - . | F4 - A4 G4 - E4 | F4 - - - . .',
+        ),
+      },
+    ],
+  },
+  // Chapter 1: Alchemist Oak (D Dorian, 3/4)
+  {
+    id: 'chapter-1',
+    bpm: 86,
+    stepsPerBeat: 2,
+    cutoffHz: 2700,
+    voices: [
+      {
+        wave: 'triangle',
+        gain: 0.044,
+        attack: 0.015,
+        release: 0.22,
+        gate: 0.65,
+        filterHz: 680,
+        steps: seq('D2 . . . . . | G2 . . . . . | C3 . . . . . | A2 . . G2 . .'),
+      },
+      {
+        wave: 'sine',
+        gain: 0.026,
+        attack: 0.012,
+        release: 0.2,
+        gate: 0.4,
+        steps: seq('. . F3 . A3 . | . . B3 . D4 . | . . G3 . E3 . | . . E3 . C3 .'),
+      },
+      {
+        wave: 'triangle',
+        gain: 0.035,
+        attack: 0.01,
+        release: 0.26,
+        gate: 0.5,
+        filterHz: 2400,
+        steps: seq(
+          'A4 - F4 D4 E4 F4 | G4 - B4 A4 - . | G4 - E4 C4 D4 E4 | F4 - E4 D4 - . | D5 - C5 A4 - F4 | B4 - G4 D4 - . | E4 - G4 F4 - E4 | D4 - - - . .',
+        ),
+      },
+    ],
+  },
+  // Chapter 2: Grand Distillery Cedar (G major, 3/4)
+  {
+    id: 'chapter-2',
+    bpm: 90,
+    stepsPerBeat: 2,
+    cutoffHz: 2800,
+    voices: [
+      {
+        wave: 'triangle',
+        gain: 0.044,
+        attack: 0.014,
+        release: 0.22,
+        gate: 0.68,
+        filterHz: 740,
+        steps: seq('G2 . . . . . | D3 . . . . . | E3 . . . . . | C3 . . D3 . .'),
+      },
+      {
+        wave: 'sine',
+        gain: 0.026,
+        attack: 0.012,
+        release: 0.18,
+        gate: 0.42,
+        steps: seq('. . B3 . D4 . | . . A3 . C4 . | . . G3 . B3 . | . . G3 . A3 .'),
+      },
+      {
+        wave: 'triangle',
+        gain: 0.036,
+        attack: 0.01,
+        release: 0.24,
+        gate: 0.52,
+        filterHz: 2400,
+        steps: seq(
+          'D5 - B4 G4 A4 B4 | A4 - - F#4 - . | B4 - G4 E4 G4 B4 | A4 - . D4 - . | B4 - D5 E5 D5 B4 | C5 - A4 F#4 - . | G4 - B4 A4 - F#4 | G4 - - - . .',
+        ),
+      },
+    ],
+  },
+  // Chapter 3: Master Slate (E minor crystalline celesta, 3/4)
+  {
+    id: 'chapter-3',
+    bpm: 84,
+    stepsPerBeat: 2,
+    cutoffHz: 3200,
+    voices: [
+      {
+        wave: 'sine',
+        gain: 0.044,
+        attack: 0.02,
+        release: 0.28,
+        gate: 0.72,
+        steps: seq('E2 . . . . . | C3 . . . . . | A2 . . . . . | B2 . . . . .'),
+      },
+      {
+        wave: 'sine',
+        gain: 0.026,
+        attack: 0.01,
+        release: 0.28,
+        gate: 0.38,
+        detune: 4,
+        steps: seq('. . G3 . B3 . | . . G3 . E3 . | . . E3 . C4 . | . . F#3 . B3 .'),
+      },
+      {
+        wave: 'sine',
+        gain: 0.035,
+        attack: 0.008,
+        release: 0.34,
+        gate: 0.45,
+        steps: seq(
+          'B4 - G4 E4 F#4 G4 | E5 - C5 G4 - . | A4 - C5 B4 - A4 | F#4 - - B4 - . | G5 - E5 B4 - G4 | E5 - C5 G4 - . | A4 - F#4 G4 - F#4 | E4 - - - . .',
+        ),
+      },
+    ],
+  },
+  // Chapter 4: Philosopher's Obsidian (Eb Lydian starry celestial waltz, 3/4)
+  {
+    id: 'chapter-4',
+    bpm: 82,
+    stepsPerBeat: 2,
+    cutoffHz: 3400,
+    voices: [
+      {
+        wave: 'sine',
+        gain: 0.044,
+        attack: 0.03,
+        release: 0.32,
+        gate: 0.78,
+        steps: seq('Eb2 . . . . . | F2 . . . . . | G2 . . . . . | Bb2 . . F2 . .'),
+      },
+      {
+        wave: 'triangle',
+        gain: 0.025,
+        attack: 0.015,
+        release: 0.3,
+        gate: 0.44,
+        filterHz: 1800,
+        detune: -5,
+        steps: seq('. . Bb3 . G3 . | . . C4 . A3 . | . . D4 . Bb3 . | . . D4 . C4 .'),
+      },
+      {
+        wave: 'sine',
+        gain: 0.034,
+        attack: 0.01,
+        release: 0.36,
+        gate: 0.46,
+        detune: 5,
+        steps: seq(
+          'Bb4 - G4 Eb4 F4 G4 | A4 - C5 F4 - . | D5 - Bb4 G4 A4 Bb4 | F4 - - . . . | G5 - F5 D5 - Bb4 | C5 - A4 F4 - . | G4 - Bb4 A4 - F4 | G4 - - - . .',
+        ),
+      },
+    ],
+  },
+]
+
+const music = createMusicEngine(TRACKS, 'chapter-0')
+let musicSilenced = false
+
+bus.onWake((ac, master) => {
+  music.attach(ac, master)
+  if (!musicSilenced && !music.isPlaying()) music.start()
+})
 
 /** Creates or resumes the shared `AudioContext`, returning `null` if blocked. */
 export function ensureCtx(): AudioContext | null {
-  try {
-    if (!ctx) {
-      const Ctor =
-        window.AudioContext ??
-        (window as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext
-      if (!Ctor) return null
-      ctx = new Ctor()
-      masterGain = ctx.createGain()
-      masterGain.gain.setValueAtTime(muted ? 0 : 1, ctx.currentTime)
-      masterGain.connect(ctx.destination)
-    }
-    if (ctx.state === 'suspended') void ctx.resume()
-    return ctx
-  } catch {
-    return null
-  }
+  return bus.ensureCtx()
 }
 
 export function isMuted(): boolean {
-  return muted
+  return bus.isMuted()
 }
 
 export function setMuted(next: boolean): void {
-  muted = next
-  if (ctx && masterGain) {
-    masterGain.gain.setValueAtTime(muted ? 0 : 1, ctx.currentTime)
+  bus.setMuted(next)
+  if (!next) {
+    musicSilenced = false
+    ensureCtx()
   }
 }
 
 export function toggleMuted(): boolean {
-  setMuted(!muted)
-  return muted
+  const next = !isMuted()
+  setMuted(next)
+  return next
+}
+
+/** Selects the chapter workbench waltz (0..4). */
+export function setMusicChapter(chapterIndex: number): void {
+  const idx = ((chapterIndex % TRACKS.length) + TRACKS.length) % TRACKS.length
+  music.setTrack(`chapter-${idx}`)
+  if (!musicSilenced && !music.isPlaying()) music.start()
+}
+
+/** Stops background music immediately without muting SFX (used by QA). */
+export function stopMusic(): void {
+  musicSilenced = true
+  music.stop()
 }
 
 function tone(
@@ -54,31 +262,14 @@ function tone(
   gain: number,
   delaySec = 0,
 ): void {
-  if (muted) return
-  const ac = ensureCtx()
-  if (!ac || !masterGain) return
-
-  const start = ac.currentTime + delaySec
-  const dur = durationMs / 1000
-  const osc = ac.createOscillator()
-  const amp = ac.createGain()
-
-  osc.type = type
-  osc.frequency.setValueAtTime(freq, start)
-  if (endFreq !== freq) {
-    osc.frequency.exponentialRampToValueAtTime(
-      Math.max(1, endFreq),
-      start + dur,
-    )
-  }
-
-  amp.gain.setValueAtTime(0.0001, start)
-  amp.gain.exponentialRampToValueAtTime(gain, start + 0.006)
-  amp.gain.exponentialRampToValueAtTime(0.0001, start + dur)
-
-  osc.connect(amp).connect(masterGain)
-  osc.start(start)
-  osc.stop(start + dur + 0.02)
+  bus.tone({
+    freq,
+    endFreq,
+    durationMs,
+    type,
+    gain,
+    delayMs: delaySec * 1000,
+  })
 }
 
 /** Crisp glass clink when lifting/selecting a flask. */

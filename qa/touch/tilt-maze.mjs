@@ -13,7 +13,18 @@
 // `npm run qa:units`, where they run headless in milliseconds. This file
 // covers the seam: that the stage sizes itself and keeps up, that a drag
 // leans the board, and that a level can be won with a thumb.
-import { launchTouch, canvasPoint, gameUrl, checker, PAD } from './driver.mjs'
+import {
+  AUDIBLE,
+  MUTE_SETTLE_MS,
+  PAD,
+  audioPeak,
+  canvasPoint,
+  checkSound,
+  checker,
+  gameUrl,
+  launchTouch,
+  resetAudio,
+} from './driver.mjs'
 
 const { check, finish } = checker()
 let ok = true
@@ -597,6 +608,47 @@ async function run() {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(400)
 
+  // ------------------------------------------------------------- the sound
+
+  await checkSound({
+    page,
+    check,
+    selector: '.tm-sound-btn',
+    play: async () => {
+      await page.evaluate(() => window.__sound.effect())
+      await page.waitForTimeout(350)
+    },
+  })
+
+  await page.waitForTimeout(350)
+  await resetAudio(page)
+  await page.waitForTimeout(750)
+  const music = await audioPeak(page)
+  check(
+    'chapter music is audible on its own',
+    !music.missing && music.peak >= AUDIBLE,
+    `peak ${music.peak?.toFixed(4)} against floor ${AUDIBLE}`,
+  )
+  await page.evaluate(() => window.__sound.silence())
+  await page.waitForTimeout(MUTE_SETTLE_MS)
+  await resetAudio(page)
+  await page.waitForTimeout(400)
+  const silenced = await audioPeak(page)
+  check(
+    'silencing the music leaves the room quiet',
+    silenced.peak < AUDIBLE,
+    `peak ${silenced.peak?.toExponential(2)} against floor ${AUDIBLE}`,
+  )
+  await resetAudio(page)
+  await page.evaluate(() => window.__sound.effect())
+  await page.waitForTimeout(250)
+  const effectOnly = await audioPeak(page)
+  check(
+    'and marble effects remain audible on their own',
+    effectOnly.peak >= AUDIBLE,
+    `peak ${effectOnly.peak?.toFixed(4)} against floor ${AUDIBLE}`,
+  )
+
   ok = finish(t.log) && ok
   await t.browser.close()
 }
@@ -640,6 +692,47 @@ async function reducedMotion() {
     'and the marble still rolls',
     during.ball.x > before.ball.x,
     `x ${before.ball.x.toFixed(2)} -> ${during.ball.x.toFixed(2)}`,
+  )
+
+  // ------------------------------------------------------------- the sound
+
+  await checkSound({
+    page,
+    check,
+    selector: '.tm-sound-btn',
+    play: async () => {
+      await page.evaluate(() => window.__sound.effect())
+      await page.waitForTimeout(350)
+    },
+  })
+
+  await page.waitForTimeout(350)
+  await resetAudio(page)
+  await page.waitForTimeout(750)
+  const music = await audioPeak(page)
+  check(
+    'chapter music is audible on its own',
+    !music.missing && music.peak >= AUDIBLE,
+    `peak ${music.peak?.toFixed(4)} against floor ${AUDIBLE}`,
+  )
+  await page.evaluate(() => window.__sound.silence())
+  await page.waitForTimeout(MUTE_SETTLE_MS)
+  await resetAudio(page)
+  await page.waitForTimeout(400)
+  const silenced = await audioPeak(page)
+  check(
+    'silencing the music leaves the room quiet',
+    silenced.peak < AUDIBLE,
+    `peak ${silenced.peak?.toExponential(2)} against floor ${AUDIBLE}`,
+  )
+  await resetAudio(page)
+  await page.evaluate(() => window.__sound.effect())
+  await page.waitForTimeout(250)
+  const effectOnly = await audioPeak(page)
+  check(
+    'and marble effects remain audible on their own',
+    effectOnly.peak >= AUDIBLE,
+    `peak ${effectOnly.peak?.toFixed(4)} against floor ${AUDIBLE}`,
   )
 
   ok = finish(t.log) && ok

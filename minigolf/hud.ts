@@ -88,11 +88,17 @@ export interface Hud {
    * so the keyboard does not putt behind it.
    */
   helpOpen(): boolean
+  refresh(): void
+}
+
+export interface HudHooks {
+  muted(): boolean
+  setMuted(muted: boolean): void
 }
 
 const parOf = (course: Course) => course.holes.reduce((a, h) => a + h.par, 0)
 
-export function createHud(game: MinigolfGame): Hud {
+export function createHud(game: MinigolfGame, hooks: HudHooks): Hud {
   const overlay = game.stage.overlay
 
   const back = el('a', 'stage3d-back', '← Games')
@@ -126,6 +132,16 @@ export function createHud(game: MinigolfGame): Hud {
   const coursesDots = el('span', 'mg-swatches')
   coursesBtn.append(el('span', 'mg-courses-kicker', 'Course'), coursesName, coursesDots, el('span', 'mg-caret', '▾'))
   overlay.append(coursesBtn)
+
+  const soundBtn = el('button', 'mg-sound-btn')
+  soundBtn.type = 'button'
+  soundBtn.title = 'Toggle sound (M)'
+  soundBtn.onclick = (e) => {
+    hooks.setMuted(!hooks.muted())
+    refresh()
+    if (e.detail > 0) soundBtn.blur()
+  }
+  overlay.append(soundBtn)
 
   const help = el('div', 'mg-help')
   help.dataset.interactive = ''
@@ -270,6 +286,8 @@ export function createHud(game: MinigolfGame): Hud {
   overlay.append(help, picker)
 
   function refresh() {
+    soundBtn.textContent = hooks.muted() ? '♪ off' : '♪ on'
+    soundBtn.setAttribute('aria-pressed', String(hooks.muted()))
     const holeNo = game.hole()
     const par = game.par()
     const course = game.course()
@@ -335,5 +353,5 @@ export function createHud(game: MinigolfGame): Hud {
   window.setInterval(refresh, 100)
   refresh()
 
-  return { helpOpen: () => helpShown || pickerShown }
+  return { helpOpen: () => helpShown || pickerShown, refresh }
 }

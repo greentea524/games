@@ -11,7 +11,19 @@
 // the reason #113's original design was rewritten — it specified a charging
 // meter on a d-pad, which went with the GameBoy shell — so it is the thing
 // most worth driving with an actual finger.
-import { launchTouch, canvasPoint, centreOf, gameUrl, checker, PAD } from './driver.mjs'
+import {
+  AUDIBLE,
+  MUTE_SETTLE_MS,
+  PAD,
+  audioPeak,
+  canvasPoint,
+  centreOf,
+  checkSound,
+  checker,
+  gameUrl,
+  launchTouch,
+  resetAudio,
+} from './driver.mjs'
 
 const { check, finish } = checker()
 
@@ -639,6 +651,56 @@ async function run() {
   await hand.settle()
   const home = await playing()
   check('and the Parkland is a tap away again', home.course === 'parkland' && home.hole === 0, home.label)
+
+  // ------------------------------------------------------------- the sound
+
+  await checkSound({
+    page,
+    check,
+    selector: '.mg-sound-btn',
+    play: async () => {
+      await page.evaluate(() => window.__sound.effect())
+      await page.waitForTimeout(350)
+    },
+  })
+
+  await page.waitForTimeout(350)
+  await resetAudio(page)
+  await page.waitForTimeout(750)
+  const music = await audioPeak(page)
+  check(
+    'course music is audible on its own',
+    !music.missing && music.peak >= AUDIBLE,
+    `peak ${music.peak?.toFixed(4)} against floor ${AUDIBLE}`,
+  )
+  await page.evaluate(() => window.__sound.silence())
+  await page.waitForTimeout(MUTE_SETTLE_MS)
+  await resetAudio(page)
+  await page.waitForTimeout(400)
+  const silenced = await audioPeak(page)
+  check(
+    'silencing the music leaves the room quiet',
+    silenced.peak < AUDIBLE,
+    `peak ${silenced.peak?.toExponential(2)} against floor ${AUDIBLE}`,
+  )
+  await resetAudio(page)
+  await page.evaluate(() => window.__sound.effect())
+  await page.waitForTimeout(250)
+  const effectOnly = await audioPeak(page)
+  check(
+    'and golf effects remain audible on their own',
+    effectOnly.peak >= AUDIBLE,
+    `peak ${effectOnly.peak?.toFixed(4)} against floor ${AUDIBLE}`,
+  )
+
+  const soundClear = await page.evaluate(() => {
+    const r = (sel) => document.querySelector(sel)?.getBoundingClientRect()
+    const overlaps = (a, b) => !!a && !!b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+    const sound = r('.mg-sound-btn')
+    const others = ['.stage3d-back', '.mg-help-btn', '.mg-courses-btn', '.mg-status'].map(r)
+    return !!sound && sound.left >= 0 && sound.right <= innerWidth && sound.bottom <= innerHeight && others.every((o) => !overlaps(sound, o))
+  })
+  check('the sound button sits on screen clear of the other HUD controls', soundClear)
 
   // ------------------------------------------------------- back to the hub
 

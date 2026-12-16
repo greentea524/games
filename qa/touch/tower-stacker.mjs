@@ -16,7 +16,18 @@
 // The stacking arithmetic, and the frustum that has to be wide enough for the
 // slide on any shape of screen, are in `tower-stacker/stack_test.ts` under
 // `npm run qa:units`.
-import { launchTouch, canvasPoint, gameUrl, checker, PAD, checkSound } from './driver.mjs'
+import {
+  AUDIBLE,
+  MUTE_SETTLE_MS,
+  PAD,
+  audioPeak,
+  canvasPoint,
+  checkSound,
+  checker,
+  gameUrl,
+  launchTouch,
+  resetAudio,
+} from './driver.mjs'
 
 const { check, finish } = checker()
 
@@ -371,6 +382,37 @@ async function run() {
       }
     },
   })
+
+  // Background music plays on its own with no drops, and can be silenced so
+  // an effect is heard independently.
+  await page.waitForTimeout(400)
+  await resetAudio(page)
+  await page.waitForTimeout(650)
+  const music = await audioPeak(page)
+  check(
+    'background music is audible on its own',
+    !music.missing && music.peak >= AUDIBLE,
+    `peak ${music.peak?.toFixed(4)} against floor ${AUDIBLE}`,
+  )
+  await page.evaluate(() => window.__sound.silence())
+  await page.waitForTimeout(MUTE_SETTLE_MS)
+  await resetAudio(page)
+  await page.waitForTimeout(350)
+  const silenced = await audioPeak(page)
+  check(
+    'silencing the music leaves the room quiet',
+    silenced.peak < AUDIBLE,
+    `peak ${silenced.peak?.toExponential(2)} against floor ${AUDIBLE}`,
+  )
+  await resetAudio(page)
+  await page.evaluate(() => window.__sound.effect())
+  await page.waitForTimeout(250)
+  const sfxOnly = await audioPeak(page)
+  check(
+    'and effects remain audible on their own',
+    sfxOnly.peak >= AUDIBLE,
+    `peak ${sfxOnly.peak?.toFixed(4)} against floor ${AUDIBLE}`,
+  )
 
   check(
     'there is a way back to the hub',

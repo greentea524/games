@@ -96,9 +96,11 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
 
   const sound = el('button', 'tr-btn tr-sound')
   sound.type = 'button'
-  sound.onclick = () => {
+  sound.title = 'Toggle sound (M)'
+  sound.onclick = (e) => {
     hooks.setMuted(!hooks.muted())
     refresh()
+    if (e.detail > 0) sound.blur()
   }
   overlay.append(sound)
 

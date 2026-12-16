@@ -11,9 +11,9 @@
 // pointer, so every key someone might reach for still drops.
 import { createGame } from './game'
 import { createHud } from './hud'
-import { exposeForQA } from '../shared/devtools'
+import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
-import { ensureCtx, isMuted, playBlip, setMuted } from './audio'
+import { ensureCtx, isMuted, playBlip, setMusicState, setMuted, stopMusic } from './audio'
 import '../shared/stage3d.css'
 import './style.css'
 
@@ -22,7 +22,15 @@ if (!parent) throw new Error('#stage is missing from the page')
 
 const game = createGame(parent)
 exposeForQA(game)
+exposeSoundForQA({
+  muted: isMuted,
+  effect: () => playBlip(),
+  silence: stopMusic,
+})
 preventZoomGestures()
+const syncMusic = () => setMusicState(game.screen(), game.height())
+game.onChange(syncMusic)
+syncMusic()
 createHud(game, {
   muted: isMuted,
   setMuted(next) {
@@ -65,6 +73,15 @@ const DROP_KEYS = new Set(['KeyZ', 'KeyX', 'Space', 'Enter', 'ArrowDown', 'Numpa
 const held = new Set<string>()
 
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM') {
+    e.preventDefault()
+    if (!e.repeat) {
+      const next = !isMuted()
+      setMuted(next)
+      if (!next) playBlip()
+    }
+    return
+  }
   if (!DROP_KEYS.has(e.code)) return
   // Space and the arrows scroll the page.
   e.preventDefault()

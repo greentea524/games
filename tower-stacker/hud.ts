@@ -41,9 +41,11 @@ export function createHud(game: TowerGame, hooks: HudHooks): void {
 
   const sound = el('button', 'ts-btn ts-sound')
   sound.type = 'button'
-  sound.onclick = () => {
+  sound.title = 'Toggle sound (M)'
+  sound.onclick = (e) => {
     hooks.setMuted(!hooks.muted())
     refresh()
+    if (e.detail > 0) sound.blur()
   }
   overlay.append(sound)
 

@@ -20,6 +20,7 @@ import { createScenery } from './scenery'
 import { CUP, TERRAINS, type Terrain } from './terrain'
 import { createConfetti } from './confetti'
 import { createClippings, type ClippingsState } from './clippings'
+import { playCard, playCupDrop, playOutOfBounds, playPutt } from './audio'
 import { prefersReducedMotion } from '../shared/motion'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 
@@ -682,12 +683,14 @@ export function createGame(parent: HTMLElement): MinigolfGame {
         sim.tee()
         phase = 'aiming'
         aimAtCup()
+        playOutOfBounds()
         notify()
       } else if (sim.holed()) {
         phase = 'holed'
         scores[holeIndex] = strokes
         holedFor = 0
         confetti.burst(hole.cup.x, hole.cup.y, hole.cup.z)
+        playCupDrop(strokes < hole.par)
         notify()
       } else if (phase === 'rolling' && sim.atRest()) {
         // The gate #113 asks for. Until the detector says the ball has
@@ -823,12 +826,14 @@ export function createGame(parent: HTMLElement): MinigolfGame {
     },
     strike() {
       if (phase !== 'aiming' || !sim.atRest() || aimPower < MIN_POWER) return false
+      const power = aimPower
       strokes++
-      sim.putt(aimX, aimZ, aimPower)
+      sim.putt(aimX, aimZ, power)
       aimPower = 0
       aimPreview = false
       phase = 'rolling'
       viewMode = 'follow'
+      playPutt(power)
       notify()
       return true
     },
@@ -839,6 +844,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
     nextHole() {
       if (holeIndex >= current.holes.length - 1) {
         phase = 'card'
+        playCard()
         notify()
         return
       }

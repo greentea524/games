@@ -133,7 +133,7 @@
 .mg-card-score { font-weight: 700; min-width: 2ch; text-align: right; }
 
 /* How to play: a button under the way back, and a card over the course. */
-.mg-help-btn, .mg-courses-btn {
+.mg-help-btn, .mg-courses-btn, .mg-sound-btn {
   pointer-events: auto;
   position: absolute;
   top: 52px;
@@ -150,10 +150,12 @@
   backdrop-filter: blur(6px);
 }
 .mg-help-btn:hover, .mg-help-btn:focus-visible,
-.mg-courses-btn:hover, .mg-courses-btn:focus-visible {
+.mg-courses-btn:hover, .mg-courses-btn:focus-visible,
+.mg-sound-btn:hover, .mg-sound-btn:focus-visible {
   background: rgba(53, 214, 138, 0.22);
   border-color: rgba(53, 214, 138, 0.6);
 }
+.mg-sound-btn { top: 124px; }
 .mg-help, .mg-picker {
   position: absolute;
   inset: 0;
@@ -255,5 +257,5 @@
 .mg-panel-buttons [hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .mg-status, .mg-panel, .mg-help, .mg-help-btn, .mg-picker, .mg-courses-btn { backdrop-filter: none; }
+  .mg-status, .mg-panel, .mg-help, .mg-help-btn, .mg-picker, .mg-courses-btn, .mg-sound-btn { backdrop-filter: none; }
 }

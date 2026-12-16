@@ -85,7 +85,7 @@
    block. The card centres when it fits and scrolls from its top when it does
    not: centring an overflowing card cut its title off above the screen
    (Minigolf). */
-.vd-help-btn, .vd-view-btn {
+.vd-help-btn, .vd-view-btn, .vd-sound-btn {
   position: absolute;
   top: 52px;
   left: 12px;
@@ -101,13 +101,15 @@
   backdrop-filter: blur(6px);
 }
 .vd-help-btn:hover, .vd-help-btn:focus-visible,
-.vd-view-btn:hover, .vd-view-btn:focus-visible {
+.vd-view-btn:hover, .vd-view-btn:focus-visible,
+.vd-sound-btn:hover, .vd-sound-btn:focus-visible {
   color: #fff;
   border-color: rgba(224, 161, 60, 0.7);
 }
 /* The view switch (#208), under How to play. */
 .vd-view-btn { top: 88px; }
 .vd-view-btn[hidden] { display: none; }
+.vd-sound-btn { top: 124px; }
 .vd-help {
   position: absolute;
   inset: 0;
@@ -332,7 +334,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vd-status, .vd-panel, .vd-help, .vd-help-btn, .vd-stick, .vd-stick-rest { backdrop-filter: none; }
+  .vd-status, .vd-panel, .vd-help, .vd-help-btn, .vd-view-btn, .vd-sound-btn, .vd-stick, .vd-stick-rest { backdrop-filter: none; }
 }
 
 /* The digger's hands on a touch screen (#213, #215). The stick is drawn

@@ -33,6 +33,27 @@
 }
 .tm-btn:hover, .tm-btn:focus-visible { background: rgba(232, 236, 241, 0.18); }
 
+.tm-sound-btn {
+  pointer-events: auto;
+  position: absolute;
+  top: 52px;
+  left: 12px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 236, 241, 0.22);
+  background: rgba(11, 15, 20, 0.55);
+  color: #e8ecf1;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+.tm-sound-btn:hover, .tm-sound-btn:focus-visible {
+  background: rgba(53, 214, 164, 0.22);
+  border-color: rgba(53, 214, 164, 0.6);
+}
+
 .tm-btn-primary {
   padding: 10px 22px;
   font-size: 0.95rem;
@@ -83,5 +104,5 @@
 .tm-panel-body { margin: 0 0 8px; color: #9fb0c4; }
 
 @media (prefers-reduced-motion: reduce) {
-  .tm-status, .tm-panel { backdrop-filter: none; }
+  .tm-status, .tm-panel, .tm-sound-btn { backdrop-filter: none; }
 }

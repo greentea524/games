@@ -7,13 +7,20 @@ import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/stage3d.css'
 import { createGame } from './game'
 import { createHud } from './hud'
-import { LEVELS } from './levels'
+import { chapterOf, LEVELS } from './levels'
 import {
   loadPotionSave,
   recordDailyClear,
   recordLevelClear,
 } from './save'
-import { ensureCtx, isMuted, playSelect, toggleMuted } from './sound'
+import {
+  ensureCtx,
+  isMuted,
+  playSelect,
+  setMusicChapter,
+  stopMusic,
+  toggleMuted,
+} from './sound'
 import './style.css'
 
 const parent = document.getElementById('stage')
@@ -24,7 +31,7 @@ exposeForQA(game)
 exposeSoundForQA({
   muted: isMuted,
   effect: () => playSelect(),
-  silence: () => {},
+  silence: stopMusic,
 })
 preventZoomGestures()
 
@@ -44,7 +51,21 @@ const hud = createHud(game, {
   },
 })
 
+function syncMusic(): void {
+  if (game.mode() === 'daily') {
+    const key = game.dailyDate()
+    let sum = 0
+    for (let i = 0; i < key.length; i++) sum += key.charCodeAt(i)
+    setMusicChapter(sum % 5)
+  } else {
+    setMusicChapter(chapterOf(game.level()))
+  }
+}
+
+syncMusic()
+
 game.onChange(() => {
+  syncMusic()
   if (game.isSolved() && !game.isAnimating()) {
     if (game.mode() === 'daily') {
       const dateKey = game.dailyDate()

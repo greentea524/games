@@ -34,7 +34,18 @@
 // Rounds are dealt from fixed seeds through `restart(seed)`: which caches are
 // where is random, and a check that passes on most deals is a flake waiting
 // to happen (#153).
-import { launchTouch, gameUrl, checker, PAD, ACT } from './driver.mjs'
+import {
+  ACT,
+  AUDIBLE,
+  MUTE_SETTLE_MS,
+  PAD,
+  audioPeak,
+  checkSound,
+  checker,
+  gameUrl,
+  launchTouch,
+  resetAudio,
+} from './driver.mjs'
 import { chromium } from 'playwright-core'
 import { browserLaunchOptions } from '../harness.mjs'
 
@@ -514,6 +525,7 @@ const hudBoxes = (page) =>
       back: box('.stage3d-back'),
       help: box('.vd-help-btn'),
       view: box('.vd-view-btn'),
+      sound: box('.vd-sound-btn'),
       hint: box('.vd-hint'),
       jump: box('.vd-hand-jump'),
       dig: box('.vd-hand-dig'),
@@ -563,7 +575,8 @@ async function checkEndLayout(page, shape, controls = []) {
       !boxes.panelScrolls &&
       !overlaps(boxes.panel, boxes.status) &&
       !overlaps(boxes.panel, boxes.back) &&
-      !overlaps(boxes.panel, boxes.help),
+      !overlaps(boxes.panel, boxes.help) &&
+      !overlaps(boxes.panel, boxes.sound),
     JSON.stringify(boxes.panel),
   )
   check(
@@ -619,6 +632,16 @@ async function checkStatusLayout(page, shape) {
       !overlaps(boxes.view, boxes.help),
     boxes.view ? `at ${Math.round(boxes.view.left)},${Math.round(boxes.view.top)}` : 'no button',
   )
+  check(
+    `${shape}: the sound button is on the screen, clear of the way back, status, How to play and view switch`,
+    !!boxes.sound &&
+      onScreen(boxes.sound, boxes.screen) &&
+      !overlaps(boxes.sound, boxes.back) &&
+      !overlaps(boxes.sound, boxes.status) &&
+      !overlaps(boxes.sound, boxes.help) &&
+      !overlaps(boxes.sound, boxes.view),
+    boxes.sound ? `at ${Math.round(boxes.sound.left)},${Math.round(boxes.sound.top)}` : 'no button',
+  )
 }
 
 /** The way the Jump and Dig buttons were placed before they joined the foot: over its hint. */
@@ -633,7 +656,7 @@ const HANDS_AT_FOOT = `.vd-hands { position: absolute !important; right: 16px; b
  */
 async function checkHandsLayout(page, shape, control = false) {
   const clearOf = (b) =>
-    ['hint', 'status', 'back', 'help', 'view'].filter((k) => overlaps(b.jump, b[k]) || overlaps(b.dig, b[k]) || overlaps(b.rest, b[k]))
+    ['hint', 'status', 'back', 'help', 'view', 'sound'].filter((k) => overlaps(b.jump, b[k]) || overlaps(b.dig, b[k]) || overlaps(b.rest, b[k]))
   const boxes = await hudBoxes(page)
   const over = clearOf(boxes)
   const half = boxes.screen.width / 2
@@ -1747,6 +1770,47 @@ async function run() {
     'and in every frame played in the yard since the control, the camera was out of the soil',
     watched.frames > 100 && watched.soil === 0,
     `${watched.soil} of ${watched.frames} frames${watched.worst ? `, first at ${JSON.stringify(watched.worst)}` : ''}`,
+  )
+
+  // ------------------------------------------------------------- the sound
+
+  await checkSound({
+    page,
+    check,
+    selector: '.vd-sound-btn',
+    play: async () => {
+      await page.evaluate(() => window.__sound.effect())
+      await page.waitForTimeout(350)
+    },
+  })
+
+  await page.waitForTimeout(350)
+  await resetAudio(page)
+  await page.waitForTimeout(950)
+  const music = await audioPeak(page)
+  check(
+    'subterranean ambient music is audible on its own',
+    !music.missing && music.peak >= AUDIBLE,
+    `peak ${music.peak?.toFixed(4)} against floor ${AUDIBLE}`,
+  )
+  await page.evaluate(() => window.__sound.silence())
+  await page.waitForTimeout(MUTE_SETTLE_MS)
+  await resetAudio(page)
+  await page.waitForTimeout(450)
+  const silenced = await audioPeak(page)
+  check(
+    'silencing the music leaves the room quiet',
+    silenced.peak < AUDIBLE,
+    `peak ${silenced.peak?.toExponential(2)} against floor ${AUDIBLE}`,
+  )
+  await resetAudio(page)
+  await page.evaluate(() => window.__sound.effect())
+  await page.waitForTimeout(300)
+  const effectOnly = await audioPeak(page)
+  check(
+    'and detector effects remain audible on their own',
+    effectOnly.peak >= AUDIBLE,
+    `peak ${effectOnly.peak?.toFixed(4)} against floor ${AUDIBLE}`,
   )
 
   check(

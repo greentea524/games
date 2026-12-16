@@ -9,7 +9,16 @@
 import { createGame, MIN_POWER } from './game'
 import { createHud } from './hud'
 import { loadGolfSave, recordRound } from './save'
-import { exposeForQA } from '../shared/devtools'
+import {
+  ensureCtx,
+  isMuted,
+  playPutt,
+  playUiBlip,
+  setMusicCourse,
+  setMuted,
+  stopMusic,
+} from './audio'
+import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/stage3d.css'
 import './style.css'
@@ -19,10 +28,25 @@ if (!parent) throw new Error('#stage is missing from the page')
 
 const game = createGame(parent)
 exposeForQA(game)
+exposeSoundForQA({
+  muted: isMuted,
+  effect: () => playPutt(0.6),
+  silence: stopMusic,
+})
 preventZoomGestures()
-const hud = createHud(game)
+const hud = createHud(game, {
+  muted: isMuted,
+  setMuted(next) {
+    setMuted(next)
+    if (!next) playUiBlip()
+  },
+})
+
+const syncMusic = () => setMusicCourse(game.course().id)
+syncMusic()
 
 game.onChange(() => {
+  syncMusic()
   if (game.phase() === 'card') {
     const card = game.card()
     recordRound(game.course(), card.reduce((a, b) => a + b, 0))
@@ -62,6 +86,7 @@ function aimFrom(dx: number, dy: number) {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
+  ensureCtx()
   if (dragId !== null || !game.canPutt()) return
   dragId = e.pointerId
   originX = e.clientX
@@ -162,9 +187,20 @@ function turnAim(by: number) {
 window.addEventListener('keydown', (e) => {
   // Nothing turns or putts behind the how-to-play panel.
   if (hud.helpOpen()) return
+  if (e.code === 'KeyM') {
+    e.preventDefault()
+    if (!e.repeat) {
+      const next = !isMuted()
+      setMuted(next)
+      if (!next) playUiBlip()
+      hud.refresh()
+    }
+    return
+  }
   const left = e.code === 'ArrowLeft' || e.code === 'KeyA'
   const right = e.code === 'ArrowRight' || e.code === 'KeyD'
   if (left || right) {
+    ensureCtx()
     // Held keys turn in the frame loop below, smoothly, rather than in steps
     // at the system's key-repeat rate. A first press also turns a little at
     // once, so a tap shorter than a frame still does something.
@@ -180,6 +216,7 @@ window.addEventListener('keydown', (e) => {
     game.toggleView()
     e.preventDefault()
   } else if (e.code === 'Space' && !charging && game.canPutt()) {
+    ensureCtx()
     charging = true
     chargeStart = performance.now()
     e.preventDefault()

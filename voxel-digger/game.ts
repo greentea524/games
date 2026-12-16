@@ -89,6 +89,13 @@ import {
   type Spring,
 } from './camera'
 import { DIG_LIFT, DIG_TIME, DIP_LIFT, DIP_TIME, REST, applyStance, digPose, swingOf, type SpadePose } from './pose'
+import {
+  playCacheFound,
+  playCrackGranite,
+  playDigSoil,
+  playReading,
+  playRoundOver,
+} from './audio'
 
 export type Phase = 'hunting' | 'over'
 
@@ -1367,17 +1374,26 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     d.applied = true
     const kind = hunt.layout.rock[d.cell] as keyof typeof ROCK
     const colour = shadeOf(d.cell, ROCK[kind], tint).getHex()
+    const foundBefore = hunt.found.filter(Boolean).length
     const result = scoop(hunt, d.cell)
     if (!result) return
     // Before the faces are drawn: the ones the scoop uncovers look into it.
     if (result.reading) holeBands.set(result.reading.at, bandOf(result.reading.value))
     if (result.cracked) {
       retint(d.cell)
+      playCrackGranite()
     } else {
       // A scoop touches a few slots however big the plot is: that is the point of the swap.
       for (const slot of rockFaces.drill([d.cell])) writeSlot(slot, rockFaces.index.cellOf(slot))
       flagRock()
       if (!d.reduced) throwClods(unkey(PLOT, d.cell), colour)
+      playDigSoil()
+    }
+    const foundAfter = hunt.found.filter(Boolean).length
+    if (foundAfter > foundBefore) {
+      playCacheFound(foundAfter === hunt.found.length)
+    } else if (result.reading) {
+      playReading(bandOf(result.reading.value))
     }
     if (result.reading) addMarker(result.reading, d.face.axis, d.face.dir)
     if (isOver(hunt)) {
@@ -1385,6 +1401,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       // The end card frames the plot from outside, with the caches missed
       // glowing where they were (#204).
       leaveYard()
+      playRoundOver(hunt.found.every(Boolean))
     }
     showCaches()
     notify()

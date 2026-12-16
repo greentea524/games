@@ -30,6 +30,7 @@ import { createCellArt } from './cells'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 import { fitDistance, reachableCorners, FOV, VIEW_DIR } from './framing'
 import { createTiltScenery } from './scenery'
+import { playDrop, playWin } from './audio'
 
 // The board's colours are each chapter's, in `terrain.ts` (#198).
 export type Phase = 'playing' | 'won' | 'complete'
@@ -287,9 +288,11 @@ export function createGame(parent: HTMLElement): TiltGame {
       const outcome = run.frame(dt, wantX, wantZ)
       if (outcome === 'fell') {
         dropCount++
+        playDrop()
         notify()
       } else if (outcome === 'rested') {
         phase = levelIndex >= LEVELS.length - 1 ? 'complete' : 'won'
+        playWin(phase === 'complete')
         board.updateMatrixWorld()
         const winPos = new THREE.Vector3(
           sim.ball.position.x,
