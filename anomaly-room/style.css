@@ -117,6 +117,47 @@
 .ar-panel-title { margin: 0; font-size: clamp(1.6rem, 6vw, 2.4rem); font-weight: 700; }
 .ar-panel-body { margin: 0 0 6px; color: #9fb4c6; white-space: pre-line; }
 
+/* The phone's look joystick, bottom-left. The knob is moved by anomaly-room/main.ts;
+   only the base takes pointers, so a thumb that slides off it stays captured. */
+.ar-stick {
+  position: absolute;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: rgba(6, 9, 12, 0.38);
+  border: 1px solid rgba(210, 224, 236, 0.24);
+  box-shadow: inset 0 0 0 1px rgba(210, 224, 236, 0.08);
+  pointer-events: auto;
+  touch-action: none;
+}
+.ar-stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46px;
+  height: 46px;
+  margin: -23px 0 0 -23px;
+  border-radius: 50%;
+  background: rgba(210, 224, 236, 0.46);
+  border: 1px solid rgba(231, 238, 245, 0.72);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  /* Leave the joystick's corner to it: the study bar's words and button are
+     centred in the space beside it instead of under the thumb. */
+  .ar-panel.ar-panel-study {
+    padding-left: calc(148px + env(safe-area-inset-left));
+    padding-right: calc(16px + env(safe-area-inset-right));
+  }
+  .ar-hint {
+    bottom: calc(154px + env(safe-area-inset-bottom));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ar-status, .ar-panel { backdrop-filter: none; }
 }

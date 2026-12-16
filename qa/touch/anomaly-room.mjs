@@ -144,8 +144,8 @@ async function run() {
   const dragged = await state(page)
   await hand.up(PAD)
   check(
-    'dragging left turns the head right',
-    dragged.look.yaw < before.look.yaw - 0.3,
+    'dragging left turns the head left',
+    dragged.look.yaw > before.look.yaw + 0.3,
     `yaw ${before.look.yaw.toFixed(2)} -> ${dragged.look.yaw.toFixed(2)}`,
   )
 
@@ -157,8 +157,8 @@ async function run() {
   const pitched = await state(page)
   await hand.up(PAD)
   check(
-    'and dragging down looks up',
-    pitched.look.pitch > beforePitch + 0.3,
+    'and dragging down looks down',
+    pitched.look.pitch < beforePitch - 0.3,
     `pitch ${beforePitch.toFixed(2)} -> ${pitched.look.pitch.toFixed(2)}`,
   )
 
@@ -172,7 +172,7 @@ async function run() {
   }
   const pinned = await state(page)
   check(
-    'pitch stops short of straight up however far you drag',
+    'pitch stops short of straight up or down however far you drag',
     Math.abs(pinned.look.pitch) <= (80 * Math.PI) / 180 + 1e-6,
     `${((pinned.look.pitch * 180) / Math.PI).toFixed(1)} degrees`,
   )
@@ -182,13 +182,74 @@ async function run() {
     'yaw before pitch, so looking around cannot tip the room',
   )
 
+  // ------------------------------------------------ the look joystick
+
+  const stickBox = await page.evaluate(() => {
+    const el = document.querySelector('.ar-stick')
+    const r = el?.getBoundingClientRect()
+    const button = document.querySelector('.ar-panel .ar-btn-primary')?.getBoundingClientRect()
+    const overlaps = (a, b) =>
+      Boolean(a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)
+    return {
+      shown: Boolean(el && !el.hidden && r && r.width > 0),
+      inViewport: Boolean(
+        r && r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight,
+      ),
+      overlapsButton: overlaps(r, button),
+      cx: r ? r.left + r.width / 2 : 0,
+      cy: r ? r.top + r.height / 2 : 0,
+      rect: r ? `${Math.round(r.width)}x${Math.round(r.height)} at ${Math.round(r.left)},${Math.round(r.top)}` : 'none',
+    }
+  })
+  check(
+    'a look joystick is on screen, inside the viewport, on a touch device',
+    stickBox.shown && stickBox.inViewport,
+    stickBox.rect,
+  )
+  check(
+    'and the study panel keeps its button clear of the joystick',
+    stickBox.shown && !stickBox.overlapsButton,
+    stickBox.overlapsButton ? 'button lies under the stick' : 'clear',
+  )
+
+  await lookAt(page, 0, 0)
+  await hand.down(PAD, stickBox.cx, stickBox.cy)
+  await hand.move(PAD, stickBox.cx + 44, stickBox.cy)
+  await page.waitForTimeout(600)
+  const stickRight = await state(page)
+  await hand.move(PAD, stickBox.cx, stickBox.cy)
+  await hand.move(PAD, stickBox.cx, stickBox.cy - 44)
+  await page.waitForTimeout(600)
+  const stickUp = await state(page)
+  await hand.up(PAD)
+  await page.waitForTimeout(200)
+  const stickStopped = await state(page)
+  await page.waitForTimeout(400)
+  const stickSettled = await state(page)
+  check(
+    'pushing the joystick right turns the head right',
+    stickRight.look.yaw < -0.15,
+    `yaw 0.00 -> ${stickRight.look.yaw.toFixed(2)}`,
+  )
+  check(
+    'and pushing it up looks up',
+    stickUp.look.pitch > stickRight.look.pitch + 0.15,
+    `pitch ${stickRight.look.pitch.toFixed(2)} -> ${stickUp.look.pitch.toFixed(2)}`,
+  )
+  check(
+    'letting go of the joystick stops the turn',
+    Math.abs(stickSettled.look.yaw - stickStopped.look.yaw) < 0.02 &&
+      Math.abs(stickSettled.look.pitch - stickStopped.look.pitch) < 0.02,
+    `yaw ${stickStopped.look.yaw.toFixed(3)} -> ${stickSettled.look.yaw.toFixed(3)}, pitch ${stickStopped.look.pitch.toFixed(3)} -> ${stickSettled.look.pitch.toFixed(3)}`,
+  )
+
   // --------------------------------------------- a drag is not a tap
 
   const steady = await state(page)
   check(
     'turning the room around costs no guesses',
     steady.misses === 0 && steady.round === 0,
-    `${steady.misses} miss(es) after six full drags`,
+    `${steady.misses} miss(es) after six full drags and joystick turns`,
   )
 
   // ------------------------------------- what can be chosen is shown (#176)
@@ -453,6 +514,12 @@ async function desktop(log) {
       }
       return null
     }, wantAnomaly)
+
+  check(
+    'a desktop has no look joystick',
+    await page.evaluate(() => document.querySelector('.ar-stick')?.hidden === true),
+    'the mouse and arrow keys are the controls there',
+  )
 
   // Study, by keyboard.
   await key('Space')

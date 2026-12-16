@@ -6,9 +6,11 @@
 // better — deliberate, GameBoy-ish head turns"; that reasoning went with the
 // shell, and what is left is a game about turning your head.
 //
-//   Touch    drag to look, one-to-one with the finger. Tap to flag whatever is
-//            under the tap — not under a reticle, because the reticle only
-//            existed to work around the d-pad.
+//   Touch    drag to look, with the camera following the finger (drag right
+//            looks right, drag down looks down). A thumbstick in the corner
+//            also turns the head while held. Tap to flag whatever is under the
+//            tap — not under a reticle, because the reticle only existed to
+//            work around the d-pad.
 //   Desktop  drag works too, and the HUD's "Mouse look" button turns on
 //            pointer lock, where the mouse is the head and a click flags what
 //            is straight ahead. Escape releases it. Behind a button rather
@@ -144,11 +146,11 @@ canvas.addEventListener('pointermove', (e) => {
   travelled += Math.hypot(dx, dy)
   // Once it is a drag it is not a choice, and the outline goes.
   if (travelled > TAP_SLOP * 2) game.point(null, null)
-  // Negated, because a drag moves the *room*: pull left and what was off the
-  // right edge comes into view, which means the head turned right. Mouse look
-  // above is the opposite convention and deliberately so — under pointer lock
-  // the mouse is the head, not a hand on the world.
-  game.turn(-dx * LOOK_PER_PIXEL, -dy * LOOK_PER_PIXEL)
+  // A finger moves the *camera*, the same way the mouse is the head under
+  // pointer lock: drag right and the head turns right, drag down and it looks
+  // down. Mouse drag on a desktop keeps the older "hand on the room" sign.
+  const sign = e.pointerType === 'mouse' ? -1 : 1
+  game.turn(sign * dx * LOOK_PER_PIXEL, sign * dy * LOOK_PER_PIXEL)
   e.preventDefault()
 })
 
@@ -172,6 +174,83 @@ canvas.addEventListener('pointerleave', () => {
 })
 canvas.addEventListener('pointercancel', endDrag)
 
+// ------------------------------------------------------- look joystick
+//
+// A phone player without a free finger can hold this stick to turn the head:
+// right looks right, up looks up, and the speed follows how far it is pushed.
+// It is added after the HUD so it sits above the study bar, and only on a
+// coarse pointer — a desktop already has the mouse and the arrow keys.
+
+const touchDevice = window.matchMedia('(pointer: coarse)').matches
+const stick = document.createElement('div')
+stick.className = 'ar-stick'
+const knob = document.createElement('div')
+knob.className = 'ar-stick-knob'
+stick.append(knob)
+stick.hidden = !touchDevice
+game.stage.overlay.append(stick)
+
+let stickId: number | null = null
+let stickX = 0
+let stickY = 0
+
+function moveStick(clientX: number, clientY: number): void {
+  const rect = stick.getBoundingClientRect()
+  const max = Math.max(1, rect.width / 2 - knob.offsetWidth / 2)
+  let dx = clientX - (rect.left + rect.width / 2)
+  let dy = clientY - (rect.top + rect.height / 2)
+  const length = Math.hypot(dx, dy)
+  if (length > max) {
+    dx = (dx / length) * max
+    dy = (dy / length) * max
+  }
+  stickX = dx / max
+  stickY = dy / max
+  knob.style.transform = `translate(${dx}px, ${dy}px)`
+}
+
+function releaseStick(): void {
+  stickId = null
+  stickX = 0
+  stickY = 0
+  knob.style.transform = ''
+}
+
+stick.addEventListener('pointerdown', (e) => {
+  if (stickId !== null) return
+  stickId = e.pointerId
+  audio.wake()
+  try {
+    stick.setPointerCapture(e.pointerId)
+  } catch {
+    // Safari has thrown here for pointers that ended in the same frame.
+  }
+  moveStick(e.clientX, e.clientY)
+  e.preventDefault()
+})
+
+stick.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== stickId) return
+  moveStick(e.clientX, e.clientY)
+  e.preventDefault()
+})
+
+const endStick = (e: PointerEvent) => {
+  if (e.pointerId !== stickId) return
+  releaseStick()
+}
+stick.addEventListener('pointerup', endStick)
+stick.addEventListener('pointercancel', endStick)
+stick.addEventListener('lostpointercapture', endStick)
+
+/** Shows the stick only on a phone and only while the room can be looked at. */
+function refreshStick(): void {
+  stick.hidden = !touchDevice || !inRoom()
+  if (stick.hidden) releaseStick()
+}
+game.onChange(refreshStick)
+refreshStick()
+
 // ---------------------------------------------------------- pointer lock
 
 canvas.addEventListener('click', (e) => {
@@ -188,6 +267,10 @@ canvas.addEventListener('click', (e) => {
 // also the only way to play without a pointer at all.
 
 const KEY_STEP = 0.06
+/** Radians a second at full joystick deflection. */
+const STICK_LOOK_RATE = 2.4
+/** Fraction of the stick's travel that does nothing, so a resting thumb is still. */
+const STICK_DEAD_ZONE = 0.14
 const held = new Set<string>()
 
 const LOOK_KEYS = new Set([
@@ -236,7 +319,10 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => held.delete(e.code))
 window.addEventListener('blur', () => held.clear())
 
-function pollKeys() {
+let lastPoll = performance.now()
+function pollKeys(now: number) {
+  const dt = Math.min(0.1, Math.max(0, (now - lastPoll) / 1000))
+  lastPoll = now
   let yaw = 0
   let pitch = 0
   if (held.has('ArrowLeft') || held.has('KeyA')) yaw -= KEY_STEP
@@ -250,6 +336,15 @@ function pollKeys() {
     game.turn(yaw, pitch)
     // With the keys, Space flags the centre — so that is what is outlined.
     game.point(0.5, 0.5)
+  }
+  // The stick turns by time rather than by frame, so it feels the same when
+  // the renderer is slow. Right looks right and up looks up, matching touch
+  // drag; the dead zone keeps a resting thumb from drifting the view.
+  const length = Math.hypot(stickX, stickY)
+  if (length > STICK_DEAD_ZONE && inRoom()) {
+    const gain = (length - STICK_DEAD_ZONE) / (1 - STICK_DEAD_ZONE) / length
+    const step = STICK_LOOK_RATE * dt
+    game.turn(stickX * gain * step, stickY * gain * step)
   }
   requestAnimationFrame(pollKeys)
 }
