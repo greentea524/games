@@ -1,18 +1,17 @@
-// The block, and the things buried in it (#115).
+// The block (#115): a cube of cells, and how to walk it.
 //
-// A cube of rock with something inside. Both are the same grid, and that is
-// the whole data model: a cell is either rock, part of the buried shape, or
-// empty because it has been dug out.
+// Since #214 it can also be a plot: a box of cells sunk in a lawn, shallower
+// than it is wide, with only its top open to the air. Its sides and underside
+// are underground, so "on the surface" means the top layer alone, and every
+// rule that asks it (what is in sight, where a cache may lie, where digging
+// can start) is right for a plot without knowing about one.
 //
-// The shapes are authored as ASCII layers rather than coordinate lists, for
-// the reason `tilt-maze/levels.ts` does it: a reviewer has to be able to see
-// what the thing looks like. A list of 40 triples is unreadable and a typo in
-// it is invisible; a stack of pictures is neither.
+// A cell is packed into one integer, so a set of cells is a `Set<number>`.
+// What is in a cell, rock or a cache or nothing, is the hunt's business
+// (`hunt.ts`); this file knows only the grid.
 //
-// Every candidate shape occupies the same anchored box, which matters more
-// than it looks. Identifying the buried thing means ruling the others out, and
-// that is only about *which cells are filled* — if two candidates sat in
-// different places, digging anywhere near one would give it away immediately.
+// It held the four buried shapes of the guessing round too, drawn as ASCII
+// layers, until #204 retired that round.
 
 export interface Cell {
   x: number
@@ -20,177 +19,62 @@ export interface Cell {
   z: number
 }
 
-/**
- * A block: how big it is, and where in it the buried shape sits.
- *
- * The dimensions are a value rather than module constants because how deeply
- * the shape is buried is the thing the dig budget has to cover, and #115 asks
- * for a check that fails when a shape is buried deeper than the budget allows.
- * With the size baked in as a constant there is no way to state that layout,
- * and the check would only ever have seen the one arrangement that works.
- */
+/** A block: how many cells it is on a side. */
 export interface Block {
+  /** Cells across, in x and z. */
   size: number
-  shapeSize: number
-  /** Index of the shape box's low corner, on every axis. */
-  shapeMin: number
+  /** Cells deep, in y: `size` unless given (#214). */
+  height?: number
+  /**
+   * Sunk in the ground, with only its top open to the air: the backyard's
+   * plot (#214). A block that is not sunk stands in the open on every side.
+   */
+  sunk?: boolean
 }
 
-/** Every shape is authored in a cube this many cells on a side. */
-export const SHAPE_SIZE = 7
-
-export function makeBlock(size: number, shapeSize = SHAPE_SIZE): Block {
-  return { size, shapeSize, shapeMin: Math.floor((size - shapeSize) / 2) }
-}
-
-/**
- * The block the game is played on.
- *
- * Thirteen for overburden. At nine there are two cells of rock between the
- * surface and the find and the best possible round is three digs, which leaves
- * a score of "how few digs" almost nothing to say. Four cells of cover puts
- * the floor around five and gives a careful player somewhere to be careful.
- * (Written when a dig was one cube and the shapes were five on a side. A
- * drill reaches the find in one tap whatever the cover, #152, and the shapes
- * are seven on a side, #153, under three cells of cover: enough to hide what
- * is buried, in a block small enough that the find is most of what you see.)
- */
-export const BLOCK = makeBlock(13)
+/** How many cells deep a block is. */
+export const heightOf = (b: Block): number => b.height ?? b.size
+/** How many cells a block holds. */
+export const cellCount = (b: Block): number => b.size * heightOf(b) * b.size
+/** The top layer's y. */
+export const topOf = (b: Block): number => heightOf(b) - 1
 
 /**
- * The bound the solvability proof works inside, in single cubes.
+ * The block the game is played on: thirteen a side.
  *
- * This was the player's dig limit until #152. The game no longer stops anyone
- * digging — the score is the number of digs, and a limit on top of it only
- * ever ended rounds before the find had been seen. It stays as the bound
- * `dig_test.ts` proves every layout solvable within, one cube at a time, which
- * is a stricter question than anything a drill asks.
+ * Thirteen holds three caches with room between them for the readings to
+ * tell apart, and puts the gem, which is always in the inner five, under four
+ * cells of cover on every side (`hunt.ts`).
  */
-export const PROOF_BUDGET = 40
+export const BLOCK: Block = { size: 13 }
 
-/** Cells pack into one integer so they can live in a `Set`. */
+/**
+ * The backyard's plot (#214): thirteen across, as the block was, and
+ * shallower than it is wide, sunk in a lawn with only its top open. A pit
+ * thirteen deep would be over seven times the digger's height; the depth is
+ * measured, with the round's scoops, by `solve_test.ts`.
+ */
+export const PLOT: Block = { size: 13, height: 7, sunk: true }
+
+/**
+ * Cells pack into one integer so they can live in a `Set`. For a cube this
+ * is the packing it always was, so a cell's key is unchanged.
+ */
 export const key = (b: Block, x: number, y: number, z: number): number =>
-  (x * b.size + y) * b.size + z
+  (x * heightOf(b) + y) * b.size + z
 export const unkey = (b: Block, k: number): Cell => ({
-  x: Math.floor(k / (b.size * b.size)),
-  y: Math.floor(k / b.size) % b.size,
+  x: Math.floor(k / (heightOf(b) * b.size)),
+  y: Math.floor(k / b.size) % heightOf(b),
   z: k % b.size,
 })
 export const inside = (b: Block, x: number, y: number, z: number): boolean =>
-  x >= 0 && y >= 0 && z >= 0 && x < b.size && y < b.size && z < b.size
-
-export interface Shape {
-  id: string
-  name: string
-  /**
-   * Layers bottom to top, each `SHAPE_SIZE` rows of `SHAPE_SIZE` characters.
-   * `#` is the shape, anything else is rock.
-   *
-   * A row runs along +x and rows run along +z, so a layer reads like a plan
-   * view with north at the top.
-   */
-  layers: string[][]
-}
-
-/**
- * Four things that could be down there.
- *
- * Drawn seven cubes on a side (#153). At five they were blobs that shared
- * their top two layers — a cap added so the first dig told nothing — and none
- * of them looked like its name: the skull's eye sockets were sealed inside it.
- * At seven there is room for the features a name promises, and each is drawn
- * to be recognised from its front, which faces +z: the bottom row of every
- * layer below.
- *
- * What matters for play is not that they look different but that every pair
- * disagrees somewhere the player can *get to*. A difference sealed inside a
- * shape is invisible for ever: rock cannot be dug through the buried object,
- * so a pocket enclosed on all six faces is unreachable. None of these has
- * one, and `dig_test.ts` stages one to check it would be caught.
- */
-export const SHAPES: Shape[] = [
-  {
-    id: 'skull',
-    name: 'Skull',
-    // A domed cranium over two open sockets, a nose hole, and a narrower jaw
-    // with a row of teeth.
-    layers: [
-      ['.......', '.......', '..###..', '.#####.', '.#####.', '.#####.', '.#.#.#.'],
-      ['.......', '..###..', '.#####.', '.#####.', '.#####.', '.#####.', '.#####.'],
-      ['..###..', '.#####.', '#######', '#######', '#######', '###.###', '.##.##.'],
-      ['..###..', '.#####.', '#######', '#######', '#######', '#..#..#', '...#...'],
-      ['..###..', '.#####.', '#######', '#######', '#######', '#..#..#', '...#...'],
-      ['..###..', '.#####.', '#######', '#######', '#######', '#######', '.#####.'],
-      ['.......', '..###..', '.#####.', '.#####.', '.#####.', '..###..', '.......'],
-    ],
-  },
-  {
-    id: 'fish',
-    name: 'Fish',
-    // Side-on: a forked tail at the left, a fin above and below, and an eye
-    // that goes clean through the head. The body is three cubes thick and the
-    // tail and fins one, so it reads as a fish from the side and as a blade
-    // from either end.
-    layers: [
-      ['.......', '.......', '.......', '...##..', '.......', '.......', '.......'],
-      ['.......', '.......', '..####.', '#.####.', '..####.', '.......', '.......'],
-      ['.......', '.......', '..#####', '#######', '..#####', '.......', '.......'],
-      ['.......', '.......', '..#####', '.######', '..#####', '.......', '.......'],
-      ['.......', '.......', '..###.#', '#####.#', '..###.#', '.......', '.......'],
-      ['.......', '.......', '..####.', '#.####.', '..####.', '.......', '.......'],
-      ['.......', '.......', '.......', '...##..', '.......', '.......', '.......'],
-    ],
-  },
-  {
-    id: 'coil',
-    name: 'Coil',
-    // A spring: one continuous strip winding up the outside, half a turn to
-    // a layer, around an empty middle.
-    layers: [
-      ['#######', '......#', '......#', '......#', '......#', '......#', '......#'],
-      ['#......', '#......', '#......', '#......', '#......', '#......', '#######'],
-      ['#######', '......#', '......#', '......#', '......#', '......#', '......#'],
-      ['#......', '#......', '#......', '#......', '#......', '#......', '#######'],
-      ['#######', '......#', '......#', '......#', '......#', '......#', '......#'],
-      ['#......', '#......', '#......', '#......', '#......', '#......', '#######'],
-      ['#######', '......#', '......#', '......#', '......#', '......#', '......#'],
-    ],
-  },
-  {
-    id: 'key',
-    name: 'Key',
-    // Standing on its bit: a ring to hold it by, a shaft, and two teeth.
-    layers: [
-      ['.......', '.......', '...##..', '...##..', '...##..', '.......', '.......'],
-      ['.......', '.......', '...###.', '...###.', '...###.', '.......', '.......'],
-      ['.......', '.......', '...#...', '...#...', '...#...', '.......', '.......'],
-      ['.......', '.......', '.#####.', '.#####.', '.#####.', '.......', '.......'],
-      ['.......', '.......', '.#...#.', '.#...#.', '.#...#.', '.......', '.......'],
-      ['.......', '.......', '.#...#.', '.#...#.', '.#...#.', '.......', '.......'],
-      ['.......', '.......', '.#####.', '.#####.', '.#####.', '.......', '.......'],
-    ],
-  },
-]
-
-/** The grid cells a shape fills, in block coordinates. */
-export function cellsOf(b: Block, shape: Shape): Set<number> {
-  const out = new Set<number>()
-  const m = b.shapeMin
-  shape.layers.forEach((layer, y) => {
-    layer.forEach((row, z) => {
-      for (let x = 0; x < row.length; x++) {
-        if (row[x] === '#') out.add(key(b, m + x, m + y, m + z))
-      }
-    })
-  })
-  return out
-}
+  x >= 0 && y >= 0 && z >= 0 && x < b.size && y < heightOf(b) && z < b.size
 
 /** Every cell in the block. */
 export function allCells(b: Block): number[] {
   const out: number[] = []
   for (let x = 0; x < b.size; x++) {
-    for (let y = 0; y < b.size; y++) {
+    for (let y = 0; y < heightOf(b); y++) {
       for (let z = 0; z < b.size; z++) out.push(key(b, x, y, z))
     }
   }
@@ -216,9 +100,13 @@ export function neighbours(b: Block, k: number): number[] {
   return out
 }
 
-/** True when a cell touches the outside of the block on at least one face. */
+/**
+ * True when a cell touches the air on at least one face: any outside face of
+ * a block in the open, or the top of a sunk one.
+ */
 export function onSurface(b: Block, k: number): boolean {
   const { x, y, z } = unkey(b, k)
+  if (b.sunk) return y === topOf(b)
   const last = b.size - 1
-  return x === 0 || y === 0 || z === 0 || x === last || y === last || z === last
+  return x === 0 || y === 0 || z === 0 || x === last || y === topOf(b) || z === last
 }

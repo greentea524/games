@@ -15,9 +15,10 @@
 // most of what makes a small change findable at all.
 import * as THREE from 'three'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
+import { prefersReducedMotion } from '../shared/motion'
 import {
   CANDIDATES,
-  EYE,
+  DOOR_ID,
   KEY_LIGHT,
   ROOM_HALF,
   SHELL_SOLIDS,
@@ -25,8 +26,44 @@ import {
   type Candidate,
   type Pose,
 } from './room'
-import { MISSES, ROUNDS, boundsOf, frustumOf, pickRound, seeded, type Rng, type Round } from './rounds'
-import { applyPose, buildModel, buildOutline, resolveHit } from './models'
+import {
+  MISSES,
+  ROUNDS,
+  boundsOf,
+  frustumOf,
+  makeNormalRound,
+  pickRound,
+  planNormalRounds,
+  seeded,
+  tierForRound,
+  type ActiveRound,
+  type Rng,
+} from './rounds'
+import {
+  animatePlayerRig,
+  applyPose,
+  buildDoorOutline,
+  buildExitDoor,
+  buildModel,
+  buildOutline,
+  buildPlayerModel,
+  resolveHit,
+} from './models'
+import {
+  CAMERA_FAR,
+  CAMERA_FOV,
+  CAMERA_NEAR,
+  PLAYER_RADIUS,
+  cameraPoseFor,
+  createPlayer,
+  obstaclesFromPose,
+  resetPlayer,
+  stepPlayer,
+  turnPlayer,
+  type CameraView,
+  type MoveInput,
+  type Obstacle,
+} from './player'
 
 /** How long the room sits unchanged at the start of a round, in seconds. */
 const SETTLE = 0.6
@@ -43,15 +80,13 @@ const SHOW_ALL_TIME = 2.5
 export const SEEN_TIME = 0.3
 
 export { MISSES, ROUNDS }
+export type { CameraView }
 
 /**
  * `study` opens every run (#148): the player looks round and learns the room,
  * and nothing changes until they say they are ready.
  */
 export type Phase = 'study' | 'looking' | 'right' | 'wrong' | 'over' | 'won'
-
-/** Pitch clamp. #114 asks for roughly 80 degrees, which is this in radians. */
-const PITCH_LIMIT = (80 * Math.PI) / 180
 
 export interface AnomalyGame {
   stage: Stage3D
@@ -72,11 +107,10 @@ export interface AnomalyGame {
    * Turns the head. Positive `dYaw` looks right, positive `dPitch` looks down,
    * and pitch is clamped.
    *
-   * The sign convention is stated because the two input paths use opposite
-   * ones and both are correct: under pointer lock the mouse *is* the head, so
-   * moving it right looks right; a touch drag moves the *room*, so pulling
-   * left brings what was off the right edge into view — which is the head
-   * turning right.
+   * The sign convention is stated because the input paths use it: under
+   * pointer lock the mouse *is* the head, so moving it right looks right; a
+   * touch drag moves the camera with the finger, so dragging right also looks
+   * right and dragging down looks down.
    */
   turn(dYaw: number, dPitch: number): void
   /**
@@ -94,10 +128,12 @@ export interface AnomalyGame {
    * uses could pass while tapping did the wrong thing.
    */
   probe(nx: number, ny: number): string | null
-  /** What the current round changed — for the summary after it is resolved. */
-  anomaly(): { id: string; label: string; kind: string } | null
-  /** True once the anomaly for this round has actually been applied. */
+  /** What the current round changed (or the exit door on a normal round). */
+  anomaly(): { id: string; label: string; kind: string; summary: string; tier: number } | null
+  /** True once the round has armed (anomaly applied, or normal round ready). */
   armed(): boolean
+  /** QA helper: marks `roundIndex` (0-based) as a "room is normal" round for deterministic checks. */
+  scheduleNormalForQA(roundIndex: number): void
   /**
    * Says where the finger or mouse is, as a normalised viewport point, or
    * nulls for nowhere. Whatever can be flagged there is outlined; returns its
@@ -114,6 +150,24 @@ export interface AnomalyGame {
   outlined(): number
   /** Candidates that have been on screen long enough to count as seen. */
   seen(): string[]
+  /** Current camera perspective: `'first'` (default) or `'third'`. */
+  view(): CameraView
+  /** Switches between first-person and third-person camera views. */
+  setView(view: CameraView): void
+  /** Toggles between `'first'` and `'third'` and returns the new view. */
+  toggleView(): CameraView
+  /** Sets desired horizontal walking input (each in −1..1). */
+  setMove(forward: number, strafe: number): void
+  /** The player's world position on the room floor. */
+  position(): { x: number; y: number; z: number }
+  /** Where the active camera is currently rendered from. */
+  cameraPosition(): { x: number; y: number; z: number }
+  /** True when the 3D player character mesh is currently visible. */
+  playerVisible(): boolean
+  /** Decorative walking head-bob and distance walked, for `qa:motion`. */
+  motionSample(): { bobY: number; distance: number }
+  /** Fires whenever walking completes a footstep stride (`0` left, `1` right). */
+  onStep(fn: (foot: 0 | 1) => void): void
   /** Ends the study phase. Nothing changes before this. */
   ready(): void
   next(): void
@@ -145,8 +199,7 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
   // in a screenshot, unplayable in a game about noticing small changes.
   scene.fog = new THREE.Fog(COLOURS.fog, 11, 34)
 
-  const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 60)
-  camera.position.set(EYE.x, EYE.y, EYE.z)
+  const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, CAMERA_NEAR, CAMERA_FAR)
   // YXZ so yaw is applied before pitch. With the default XYZ order, pitching
   // after a yaw rolls the horizon, and the room tips as you look around.
   camera.rotation.order = 'YXZ'
@@ -187,6 +240,12 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
 
   const room = new THREE.Group()
   scene.add(room)
+
+  // Placed directly on the scene rather than inside `room`, so object
+  // raycasting (`room.children`) never encounters the character mesh even in
+  // addition to per-mesh raycast disabling.
+  const playerRig = buildPlayerModel()
+  scene.add(playerRig.root)
 
   const shellIds = new Set<string>()
   for (const solid of SHELL_SOLIDS) {
@@ -231,17 +290,28 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
     pieces.push({ candidate, mesh, twin })
   }
 
+  // South-wall exit door: interactive target for declaring "nothing changed".
+  const doorMesh = buildExitDoor()
+  const doorOutline = buildDoorOutline()
+  doorMesh.add(doorOutline)
+  outlines.push(doorOutline)
+  room.add(doorMesh)
+
   function pose(piece: Piece, p: Pose) {
     applyPose(piece.mesh, piece.twin, piece.candidate, p)
   }
 
   let stopped = false
   let rng: Rng = seeded(seed)
+  let normalRounds = planNormalRounds(rng)
   let roundNo = 0
   let misses = 0
   let phase: Phase = 'study'
-  let current: Round | null = null
+  let current: ActiveRound | null = null
   let settleLeft = SETTLE
+  const player = createPlayer()
+  let view: CameraView = 'first'
+  const moveInput: MoveInput = { forward: 0, strafe: 0 }
   const used = new Set<string>()
   /** Seconds each candidate has spent on screen this run. */
   const onScreenFor = new Map<string, number>()
@@ -250,7 +320,28 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
   /** Where each candidate is now. Only `restart` puts the room back. */
   const poses = new Map<string, Pose>()
   const listeners: (() => void)[] = []
+  const stepListeners: ((foot: 0 | 1) => void)[] = []
   const notify = () => listeners.forEach((fn) => fn())
+
+  function activeObstacles(): Obstacle[] {
+    const out: Obstacle[] = []
+    for (const piece of pieces) {
+      const p = poses.get(piece.candidate.id) ?? homePose(piece.candidate)
+      out.push(...obstaclesFromPose(piece.candidate.id, p))
+    }
+    return out
+  }
+
+  function syncCamera() {
+    const cam = cameraPoseFor(player, view)
+    camera.position.set(cam.position.x, cam.position.y, cam.position.z)
+    camera.rotation.set(cam.pitch, cam.yaw, 0)
+    camera.updateMatrixWorld()
+    playerRig.root.position.set(player.x, 0, player.z)
+    playerRig.root.rotation.y = player.yaw
+    playerRig.root.visible = cam.showPlayer
+    animatePlayerRig(playerRig, player.stride, player.gait, player.pitch)
+  }
 
   function resetRoom() {
     poses.clear()
@@ -291,7 +382,22 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
     if (current || phase !== 'looking') return
     settleLeft -= dt
     if (settleLeft > 0) return
-    const round = pickRound(camera, rng, { used, poses, seen: seenNow() })
+    const seen = seenNow()
+    if (normalRounds.has(roundNo)) {
+      // Wait until the player has studied at least one object so normal rounds
+      // share the same cadence as anomaly rounds.
+      if (seen.size === 0) return
+      current = makeNormalRound()
+      notify()
+      return
+    }
+    const round = pickRound(camera, rng, {
+      used,
+      poses,
+      seen,
+      tier: tierForRound(roundNo),
+      avoid: { x: player.x, z: player.z, radius: PLAYER_RADIUS },
+    })
     if (!round) return
     current = round
     used.add(round.candidate.id)
@@ -312,12 +418,8 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
     phase: () => phase,
     look: () => ({ yaw: camera.rotation.y, pitch: camera.rotation.x, roll: camera.rotation.z }),
     turn(dYaw, dPitch) {
-      camera.rotation.y -= dYaw
-      camera.rotation.x = Math.max(
-        -PITCH_LIMIT,
-        Math.min(PITCH_LIMIT, camera.rotation.x - dPitch),
-      )
-      camera.updateMatrixWorld()
+      turnPlayer(player, dYaw, dPitch)
+      syncCamera()
     },
     probe(nx, ny) {
       // #114 asks for the tap point itself rather than a fixed reticle: with
@@ -328,16 +430,14 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
       const hits = raycaster.intersectObjects(room.children, true)
       // The shell is not an answer. Flagging a wall is neither right nor
       // wrong — it is a missed tap, and charging a life for it would make
-      // looking around feel dangerous. Hidden objects are passed over, except
-      // where this round's vanished object stood; `resolveHit` says why.
-      const vanished = current?.mutation.kind === 'vanish' ? current.candidate.id : null
-      return resolveHit(hits, shellIds, vanished)
+      // looking around feel dangerous.
+      return resolveHit(hits, shellIds, null)
     },
     flag(nx, ny) {
       if (phase !== 'looking' || !current) return null
       const id = game.probe(nx, ny)
       if (!id) return null
-      const correct = id === current.candidate.id
+      const correct = id === current.targetId
       if (correct) {
         phase = roundNo + 1 >= ROUNDS ? 'won' : 'right'
         roundNo++
@@ -350,9 +450,18 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
     },
     anomaly: () =>
       current
-        ? { id: current.candidate.id, label: current.candidate.label, kind: current.mutation.kind }
+        ? {
+            id: current.targetId,
+            label: current.label,
+            kind: current.kind === 'normal' ? 'none' : current.mutation.kind,
+            summary: current.summary,
+            tier: current.tier,
+          }
         : null,
     armed: () => current !== null,
+    scheduleNormalForQA(roundIndex) {
+      normalRounds.add(roundIndex)
+    },
     point(nx, ny) {
       const id = nx === null || ny === null ? null : game.probe(nx, ny)
       const changed = id !== pointed
@@ -361,13 +470,39 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
       return game.pointedLabel()
     },
     pointed: () => pointed,
-    pointedLabel: () =>
-      pointed ? (pieces.find((p) => p.candidate.id === pointed)?.candidate.label ?? null) : null,
+    pointedLabel: () => {
+      if (!pointed) return null
+      if (pointed === DOOR_ID) return 'Exit door — nothing changed'
+      return pieces.find((p) => p.candidate.id === pointed)?.candidate.label ?? null
+    },
     showSelectable() {
       showAllLeft = SHOW_ALL_TIME
     },
     outlined: () => outlines.filter((o) => o.visible && o.parent?.visible).length,
     seen: () => [...seenNow()],
+    view: () => view,
+    setView(next) {
+      if (next === view) return
+      view = next
+      syncCamera()
+      notify()
+    },
+    toggleView() {
+      const next: CameraView = view === 'first' ? 'third' : 'first'
+      game.setView(next)
+      return next
+    },
+    setMove(forward, strafe) {
+      moveInput.forward = Math.max(-1, Math.min(1, forward))
+      moveInput.strafe = Math.max(-1, Math.min(1, strafe))
+    },
+    position: () => ({ x: player.x, y: 0, z: player.z }),
+    cameraPosition: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z }),
+    playerVisible: () => playerRig.root.visible,
+    motionSample: () => ({ bobY: player.bobY, distance: player.distance }),
+    onStep(fn) {
+      stepListeners.push(fn)
+    },
     ready() {
       if (phase !== 'study') return
       beginRound()
@@ -388,6 +523,7 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
     },
     restart() {
       rng = seeded(Date.now())
+      normalRounds = planNormalRounds(rng)
       roundNo = 0
       misses = 0
       used.clear()
@@ -397,6 +533,10 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
       // comment on `poses` always claimed restart did, while the last run's
       // eight changes carried silently into the next.
       resetRoom()
+      resetPlayer(player)
+      moveInput.forward = 0
+      moveInput.strafe = 0
+      syncCamera()
       onScreenFor.clear()
       current = null
       phase = 'study'
@@ -416,11 +556,24 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
     if (stopped) return
     const dt = Math.min(0.1, (now - last) / 1000)
     last = now
+    const choosing = phase === 'study' || phase === 'looking'
+    if (choosing) {
+      const step = stepPlayer(player, moveInput, dt, activeObstacles(), {
+        reducedMotion: prefersReducedMotion(),
+      })
+      if (step.stepped) stepListeners.forEach((fn) => fn(step.foot))
+    } else {
+      player.vx = 0
+      player.vz = 0
+      player.gait = 0
+      player.bobX = 0
+      player.bobY = 0
+    }
+    syncCamera()
     watch(dt)
     tryArm(dt)
     // Outlines: full on the object pointed at, fainter and fading on the rest
     // while they are all being shown. Only while a tap would mean something.
-    const choosing = phase === 'study' || phase === 'looking'
     showAllLeft = Math.max(0, showAllLeft - dt)
     const all = choosing ? Math.min(1, showAllLeft / 0.5) * 0.7 : 0
     for (const outline of outlines) {
@@ -433,6 +586,7 @@ export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame 
   }
 
   resetRoom()
+  syncCamera()
   requestAnimationFrame(frame)
   return game
 }

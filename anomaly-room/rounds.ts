@@ -1,42 +1,20 @@
-// Choosing what changes, and proving it changed out of sight (#114).
-//
-// The whole illusion rests on one rule: **never mutate something the player is
-// currently looking at.** Break it and the game stops being "something is
-// different" and becomes "I watched a chair jump", which is not the same game
-// and cannot be un-seen.
-//
-// So a round picks only from candidates whose bounds are entirely outside the
-// camera's frustum, using three.js's own `Frustum` against the same projection
-// the renderer draws with — not a re-derived cone with its own idea of the
-// aspect ratio. `anomaly_test.ts` samples hundreds of rounds at random yaws to
-// check it holds, and turns the filter off to watch the check fail.
-//
-// The object's own bounds are not the whole of what the player can see of it.
-// The room is lit by one hard directional key, so everything throws a shadow,
-// and an object standing behind the player can lay its shadow across the floor
-// in front of them — where a change to it is as visible as the object itself.
-// So the test covers the object *and* the shadow it casts.
+// Choosing what changes, escalating difficulty across rounds, scheduling
+// "room is normal" rounds, and proving nothing ever mutates on screen (#114).
 import * as THREE from 'three'
 import {
   CANDIDATES,
+  DOOR_ID,
   KEY_LIGHT,
   applyMutation,
   homePose,
   type Candidate,
+  type DifficultyTier,
   type Mutation,
   type Pose,
 } from './room'
+import { ANOMALY_AVOID_MARGIN, poseOverlapsCircle } from './player'
 
-/**
- * Rounds in a run, and wrong flags allowed across the whole run.
- *
- * `ROUNDS` is capped by the number of candidates, and that is load-bearing
- * rather than tidy: a run never reuses a candidate, so every round's "before"
- * state is the object's home pose — which is the state `anomaly_test.ts`
- * measured every mutation's visibility from. Allow more rounds than there are
- * things in the room and rounds start mutating already-mutated objects, from
- * poses nothing has checked.
- */
+/** Rounds in a run, and wrong flags allowed across the whole run. */
 export const ROUNDS = 8
 export const MISSES = 3
 
@@ -54,16 +32,34 @@ export function seeded(seed: number): Rng {
   }
 }
 
-const V = new THREE.Vector3()
+/**
+ * Target difficulty tier for a 0-based round index:
+ *   - Rounds 1–2 (0, 1): Tier 1 (warm-up)
+ *   - Rounds 3–5 (2, 3, 4): Tier 2 (uncanny)
+ *   - Rounds 6–8 (5, 6, 7): Tier 3 (subtle / close-up)
+ */
+export function tierForRound(roundIndex: number): DifficultyTier {
+  if (roundIndex < 2) return 1
+  if (roundIndex < 5) return 2
+  return 3
+}
 
 /**
- * World-space bounds of a pose, yaw included.
+ * Chooses which rounds in an 8-round run are "room is normal" rounds (nothing
+ * changes; the player confirms via the exit door).
  *
- * A rotated box's axis-aligned bounds are not its own extents — a square
- * turned 45 degrees is wider than its side — and using the unrotated size
- * would under-report the space it occupies, which for the frustum test means
- * calling something out of view when a corner of it is on screen.
+ * Always schedules 2 normal rounds — one in rounds 3–5 and one in rounds 6–8 —
+ * never on round 1 or 2 so every run opens by teaching real changes first.
  */
+export function planNormalRounds(rng: Rng): Set<number> {
+  const mid = 2 + Math.floor(rng() * 3) // 2, 3, or 4 (Rounds 3–5)
+  const late = 5 + Math.floor(rng() * 3) // 5, 6, or 7 (Rounds 6–8)
+  return new Set([mid, late])
+}
+
+const V = new THREE.Vector3()
+
+/** World-space axis-aligned bounds of a pose, yaw and twin included. */
 export function boundsOf(pose: Pose): THREE.Box3 {
   const box = new THREE.Box3()
   if (!pose.visible) return box.makeEmpty()
@@ -89,16 +85,7 @@ const LIGHT_DIR = new THREE.Vector3(
   KEY_LIGHT.target.z - KEY_LIGHT.position.z,
 ).normalize()
 
-/**
- * Bounds covering a pose *and* the shadow it throws on the floor.
- *
- * Each corner of the object's box is swept along the light until it reaches
- * the floor, and the result is the box containing all of it. Generous rather
- * than exact — the true shadow is a hexagon inside this box — and generous is
- * the right direction to be wrong in: it can only make the picker skip a
- * candidate it might have got away with, never let it change something the
- * player is watching.
- */
+/** Bounds covering a pose *and* the shadow it throws on the floor. */
 export function litBoundsOf(pose: Pose): THREE.Box3 {
   const box = boundsOf(pose)
   if (box.isEmpty() || LIGHT_DIR.y >= 0) return box
@@ -124,13 +111,7 @@ export function frustumOf(camera: THREE.PerspectiveCamera): THREE.Frustum {
   )
 }
 
-/**
- * Is any part of `pose` — or the pose the mutation would put it in — on screen?
- *
- * Both, because a `move` sweeps between two places and a `twin` puts a copy
- * somewhere new. Testing only the home pose would let a round drop a duplicate
- * bin into the middle of the player's view.
- */
+/** Is any part of `before` or `after` (or their shadows) on screen? */
 export function onScreen(
   frustum: THREE.Frustum,
   before: Pose,
@@ -145,63 +126,77 @@ export function onScreen(
 }
 
 export interface Round {
+  kind: 'anomaly'
+  targetId: string
+  label: string
+  summary: string
+  tier: DifficultyTier
   candidate: Candidate
   mutation: Mutation
   pose: Pose
 }
 
+export interface NormalRound {
+  kind: 'normal'
+  targetId: typeof DOOR_ID
+  label: string
+  summary: string
+  tier: 0
+}
+
+export type ActiveRound = Round | NormalRound
+
+export function makeNormalRound(): NormalRound {
+  return {
+    kind: 'normal',
+    targetId: DOOR_ID,
+    label: 'the exit door',
+    summary: 'Nothing had changed — the room was normal.',
+    tier: 0,
+  }
+}
+
 export interface PickOptions {
   /** Candidate ids already used this run, so a run does not repeat itself. */
   used?: ReadonlySet<string>
-  /**
-   * Where each candidate is *now*, for candidates no longer at home.
-   *
-   * The room accumulates: a round does not put the last round's change back.
-   * Snapping an object home between rounds would do it while the player might
-   * be looking straight at it, which is the one thing this game must never do
-   * — and a room that quietly drifts over eight rounds is better atmosphere
-   * than one that resets.
-   */
+  /** Where each candidate is *now*, for candidates no longer at home. */
   poses?: ReadonlyMap<string, Pose>
-  /**
-   * Candidates the player has actually had on screen, when given.
-   *
-   * Out of view is not enough on its own (#148). The first round armed 0.6 s
-   * after load, from whatever was behind a player who had not yet turned
-   * round — so it always changed something they had never seen, and the round
-   * was a blind guess: 0 of 2,000 seeds landed on anything in the opening
-   * view. A change is only findable if the player knew the "before".
-   */
+  /** Candidates the player has actually had on screen, when given (#148). */
   seen?: ReadonlySet<string>
-  /**
-   * Off, the picker ignores the frustum entirely. Nothing in the game passes
-   * this — it exists so `anomaly_test.ts` can degrade the rule and watch the
-   * check that guards it go red.
-   */
+  /** Preferred difficulty tier for this round (falls back gracefully if none out of view). */
+  tier?: DifficultyTier
+  /** Player footprint to keep clear of so nothing spawns or shifts onto the player. */
+  avoid?: { x: number; z: number; radius: number }
+  /** Test-only control: disable frustum culling. */
   frustumFilter?: boolean
-  /**
-   * Off, the picker considers only the object and not the shadow it casts.
-   * Also only for the test: it is the weaker rule the first version shipped.
-   */
+  /** Test-only control: disable shadow culling. */
   shadowFilter?: boolean
 }
 
 /**
- * Picks a candidate and a mutation for the next round, or null if nothing is
- * eligible — which the caller should treat as "wait and ask again", not as an
- * error. In a room where the player can see maybe a sixth of the space at
- * once, eligible candidates are the overwhelming majority; running out means
- * they are staring at the one wall everything is against, or have not yet
- * looked at anything that is now behind them.
+ * Picks a candidate and mutation for an anomaly round, or null if nothing is
+ * currently eligible (behind the player's back, seen before, clear of player).
+ *
+ * Prefers unused candidates matching `options.tier`, falling back to any other
+ * unused candidate before repeating an already-used candidate.
  */
 export function pickRound(
   camera: THREE.PerspectiveCamera,
   rng: Rng,
   options: PickOptions = {},
 ): Round | null {
-  const { used = new Set<string>(), poses, seen, frustumFilter = true, shadowFilter = true } = options
+  const {
+    used = new Set<string>(),
+    poses,
+    seen,
+    tier,
+    avoid,
+    frustumFilter = true,
+    shadowFilter = true,
+  } = options
   const frustum = frustumOf(camera)
 
+  const preferred: Round[] = []
   const eligible: Round[] = []
   const fallback: Round[] = []
   for (const candidate of CANDIDATES) {
@@ -209,15 +204,33 @@ export function pickRound(
     const before = poses?.get(candidate.id) ?? homePose(candidate)
     for (const mutation of candidate.mutations) {
       const after = applyMutation(candidate, mutation)
-      const round = { candidate, mutation, pose: after }
       if (frustumFilter && onScreen(frustum, before, after, shadowFilter)) continue
-      ;(used.has(candidate.id) ? fallback : eligible).push(round)
+      if (
+        avoid &&
+        poseOverlapsCircle(candidate.id, after, avoid.x, avoid.z, avoid.radius + ANOMALY_AVOID_MARGIN)
+      ) {
+        continue
+      }
+      const round: Round = {
+        kind: 'anomaly',
+        targetId: candidate.id,
+        label: candidate.label,
+        summary: mutation.summary,
+        tier: mutation.tier,
+        candidate,
+        mutation,
+        pose: after,
+      }
+      if (used.has(candidate.id)) {
+        fallback.push(round)
+      } else {
+        eligible.push(round)
+        if (tier !== undefined && mutation.tier === tier) preferred.push(round)
+      }
     }
   }
 
-  // Unused candidates first, so a run of eight rounds shows eight different
-  // things before it starts repeating itself.
-  const pool = eligible.length > 0 ? eligible : fallback
+  const pool = preferred.length > 0 ? preferred : eligible.length > 0 ? eligible : fallback
   if (pool.length === 0) return null
   return pool[Math.floor(rng() * pool.length) % pool.length]
 }

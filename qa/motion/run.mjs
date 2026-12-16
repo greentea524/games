@@ -28,20 +28,13 @@
 // They read the current game now: the coins' spin and the runner's bob are
 // game objects, and the saved-best pulse is CSS, which only the DOM can see.
 //
-// ## The four games that do not call it are correct
+// ## The three games that do not call it are correct
 //
 // #138 asked whether Minigolf, Tilt Maze, Anomaly Room and Voxel Digger were
-// omissions. (Since then Tilt Maze's chapters, #198, and Minigolf's Alpine
-// course, #197, added weather, and Minigolf's turf grass clippings, which
-// are decoration; all have pairs below.) They are not, and the answer is not a matter of taste: none of
-// them has any decorative motion to suppress. A putt rolling, a ball under a
-// tilt, a block turning under the player's finger — each is the simulation the
-// player is acting on, and suppressing it would suppress the game. Anomaly Room
-// is the strongest case and read the other way at first glance, since its whole
-// premise is noticing a small visual change; grepping its renderer for any
-// time-varying transform — `elapsed`, `clock`, `dt`, `Math.sin`, `Math.cos` —
-// returns nothing at all. The room is *still* by design. There is nothing there
-// to turn off.
+// omissions. (Since then Tilt Maze's chapters, #198, Minigolf's Alpine course,
+// #197, Minigolf's turf grass clippings, and Anomaly Room's first-person
+// walking head-bob added decorative motion; all have pairs below.) Voxel Digger
+// still has no decorative motion to suppress.
 //
 // So the four below are the whole population, and a fifth game joining them is
 // a question for whoever writes it rather than a gap here.
@@ -715,6 +708,37 @@ const GAMES = [
         ],
         ['potion-sort: and hold still under the preference', still.changed === 0, `${still.changed} frame(s) changed`],
       ]
+    },
+  },
+  {
+    // Anomaly Room's first-person walking head-bob is decorative motion: under
+    // the preference the player walks the exact same distance with a level
+    // camera. Distance walked is the denominator so a player that never moved
+    // cannot pass the second half.
+    game: 'anomaly-room',
+    what: 'walking in first-person bobs the camera',
+    async measure({ page }) {
+      await page.waitForSelector('#stage canvas')
+      await page.waitForTimeout(800)
+      const out = await page.evaluate(async () => {
+        const g = window.__game
+        // Walk south across the open rug (4.68 m unobstructed floor).
+        g.setMove(-1, 0)
+        let peak = 0
+        const t0 = performance.now()
+        while (performance.now() - t0 < 900) {
+          await new Promise((r) => requestAnimationFrame(r))
+          peak = Math.max(peak, Math.abs(g.motionSample().bobY))
+        }
+        g.setMove(0, 0)
+        const s = g.motionSample()
+        return { peak, distance: s.distance }
+      })
+      return {
+        value: out.peak,
+        note: `peak bob ${(out.peak * 1000).toFixed(1)} mm over ${out.distance.toFixed(2)} m walked`,
+        busy: out.distance,
+      }
     },
   },
 ]

@@ -476,41 +476,257 @@ already is: moving there first is a movement under the lock and turns the
 head off the target. Every new check after the first two fails on the old
 code.
 
-**Voxel Digger's tap drills, and a check must play from the angle a player
-does (#151, #152).** #151 widened the dig to a 3×3 patch and was verified by a
-player who looked straight down every shaft. From the angle the game opens at,
-that fix did nothing. The second tap at one spot lands on the hole's wall and
-digs sideways, and six taps found nothing. A tap now drills: `drillCells`
-carries the 3×3 straight in from the tapped face until each column meets the
-find or leaves the block. Every cube it takes is one a single dig could have
-taken, in that order, and `dig_test.ts` replays random drills to hold it to
-that.
+That run studies the room before it presses Ready. A round arms in a frame,
+and only on an object that was seen and is now out of view (#148). Pressed at
+once, Ready starts a round that cannot arm until the head turns. The check
+aimed inside one `evaluate`, where no frame runs, and passed only when a
+frame fell between the aim and the Space. Now it holds an arrow until the
+game counts all twelve objects seen. It waits for the round on animation
+frames, and stops on a failed check if none arms. `aimCentre` refuses an
+unarmed round, and its grid is 2 degrees each way. The old grid could not
+aim at the change in 35 of 128 dealt rounds. The rug at the player's feet
+was out of its reach, and so were a moved clock and a moved lamp.
 
-Three things had to come with it, and each was invisible to the old checks:
+A press under Mouse look belongs to the click handler alone. Under pointer
+lock, a pointer event's `clientX` and `clientY` stay where the lock began.
+`pointerdown` took the press as a tap there as well. So one click flagged
+whatever the cursor had been over, and only then the centre, and could spend
+a guess the player never aimed. Clicking the Mouse look button leaves the
+cursor in its corner, so the old check caught this in some deals only. The
+check now leaves the mouse on another object and asks for the lock from the
+keyboard, so the lock freezes there in every deal.
 
-- **Glow.** Uncovered find cubes are drawn again with `GreaterDepth`, so they
-  show through the rock from any side. The touch suite counts orange pixels
-  with the glow on and off.
-- **Pictures.** The guesses were four words with nothing to compare the find
-  against. Each now has a picture from `preview.ts`, drawn for the side the
-  block is seen from.
-- **Fit.** The block did not fit a phone screen. The camera distance now
-  follows the screen's shape.
+**Deep Signal, in `voxel-digger/`, is a detector hunt (#202 to #205).** It
+shipped as Voxel Digger, one shape buried in a block to dig out and name.
+Three caches are buried now, a round has 12 charges, and each drill reads the
+distance to the nearest cache not yet found. `voxel-digger/DESIGN.md` has the
+design. The folder, the URL and the save's key keep the old name, so links and
+saves still work. Two lessons from the guessing round still hold:
 
-There is no dig limit; `PROOF_BUDGET` is only the bound the solvability proof
-works within. A best is stored with `SCORE_UNIT`, so a best from an earlier
-brush drops out of the game and off the hub badge, as Minigolf's does when its
-course changes. The overlay holds canvases too now, so select the game's own
-with `#stage > canvas`.
+- **Play from the angle the game opens at (#151, #152).** #151 widened the dig
+  to a 3×3 patch and was verified by looking straight down every shaft. From
+  the opening angle a second tap at one spot lands on the hole's wall and digs
+  sideways, and six taps found nothing. So a tap drills (`drillCells`), what
+  it uncovers glows through the rock (`GreaterDepth`), and the camera distance
+  follows the screen's shape. A check that taps must tap from where a player
+  does.
+- **Deal from fixed seeds (#153).** Which shape was buried was random, and a
+  check that passes on three deals in four is a flake waiting to happen. The
+  touch suite and the hub card deal from fixed seeds.
 
-**Voxel Digger's shapes are seven cubes a side and share nothing (#153).** At
-five they were blobs under a common two-layer cap, and none looked like its
-name. They are redrawn to be recognised: a skull with open sockets, a side-on
-fish, a coil that winds, a key. Two things follow. The coil is hollow, so a
-drill down its middle finds nothing; any check that taps must not assume the
-first tap hits. And which shape is buried is random, so the touch suite deals
-each of the four in turn and the hub card always deals the skull. A check that
-passes on three shapes in four is a flake waiting to happen.
+#202 added the rules alone, in `hunt.ts`, `solve.ts` and `generate.ts`. #203
+moved the game onto them and drew the rock, readings and caches. #204 built
+the round: the charges and a chip per cache on the HUD, an end card with the
+score and the best, and a save in the hunt's unit. #205 gave it its name, How
+to play, a keyboard sight and the hub card.
+
+- **The drill bites four deep.** The old drill went clean through the block,
+  and with it a player who never read the detector cleared 67% of rounds with
+  a 3×3 grid down the top. At four deep that player clears 11% and a reader
+  89%. `solve_test.ts` keeps the through-drill as its control.
+- **The solver is given a `View`, never the layout.** A view is what has been
+  dug, the rock in sight, the caches found and the readings. The test plays
+  two rounds a player cannot tell apart side by side and requires the same
+  taps, with a solver that peeks at the coin as the control.
+- **Every round dealt is cleared by the solver.** `generateLayout` throws away
+  the deals it cannot clear, about one in nine. A rate measured on dealt
+  rounds would be 100% by construction, so the detector's checks are measured
+  on raw deals.
+- **A round with no caches is over before it starts.** `found.every` is true
+  of an empty list. A hand-made test layout needs a cache somewhere, even one
+  out of every reading's range.
+- **An unfound cache is not drawn, and the check is a glow-on, glow-off
+  pair.** The touch suite renders each frame with the glow and without it
+  and counts the pixels that change: zero at four angles before anything is
+  found, and thousands once the misses are revealed, which is what makes the
+  zero mean something. Drawing every cache all the time fails it at once.
+- **The readings are page elements, so `elementFromPoint` cannot see them.**
+  The overlay is `pointer-events: none`, and the hit test passes over it to
+  the canvas. The suite makes the overlay hit-testable for the one reading.
+  The pin's point is checked against where the game draws the hole's bottom
+  cube, from `pointOf`; a pin moved three cubes up the hole is 43 pixels out.
+- **A cache can be found by its side.** A drill passes through the open
+  cubes of the one before, so the columns beside the middle go deeper and
+  uncover a cache's side while its top is still rock. A check that wants to
+  see a cache from above drills until its top shows.
+- **The colours' floors are the shipped game's.** `palette_test.ts` holds
+  every reading, cache and glow as far from every rock as the old orange find
+  and its glow stood from the old rock. Those had passed a check on screen.
+- **A best is a best only in its unit, and the unit is the score's terms.**
+  `SCORE_UNIT` in `save.ts` is built from each cache's value, the bonus and
+  the charges, so retuning any of them sets old bests aside without anyone
+  remembering to. The shipped "fewest digs" save is the control in
+  `save_test.ts`, and its round count is reset on purpose: it counted shapes
+  named, not hunts. The game and the hub read through `reviveDiggerSave`.
+- **The end card covers none of the block.** The caches missed glow on the
+  block, and #203's card at the foot covered its lower third on a desktop.
+  The card stands at the foot of an upright screen and at the right of a wide
+  one (`--vd-panel-edge` in the stylesheet says which), and the HUD tells the
+  game what it covers through `setClearance`, which frames the block in the
+  rest. The touch suite counts the canvas pixels under the card at three
+  shapes of screen, with #203's card as the control.
+- **Space and Enter on the card deal another round, and a focused button or
+  link keeps its own.** The handler cancels the keys it acts on, so on the
+  card's own button a missing guard changes nothing visible. The check that
+  fails without it is Enter on the focused way back. A key's repeats are
+  ignored, or Space held through the last drill would deal past the card.
+- **A keyboard player aims with a sight (#205).** Until then the keys could
+  turn and zoom the block and nothing else. WASD moves the sight a cube at a
+  time over the screen (`cubeOnScreen`), and Space or Enter drills under it
+  through `dig`, the path a tap takes. The first press only shows it, so a
+  Space pressed blind spends nothing; a pointer on the block hides it; a held
+  Space drills once. It is four ticks round an open middle, under the
+  readings: a ring over the middle hid the number of the reading it had just
+  made. The touch suite plays a whole round on the keys, with Space held
+  through the last drill to the card.
+- **How to play takes its numbers from the rules.** `HOW_TO_PLAY` in `hud.ts`
+  is built from `CHARGES`, `CACHE_SPECS`, `DRILL_DEPTH`, `READING_RANGE` and
+  `CLEAR_BONUS`, and the suite reads the game's own values off the panel. It
+  fits a 390-by-844 phone unscrolled, nothing is played behind it, and the
+  dimmed screen round it closes on the click, not the press (#200). Its check
+  that focus is let go passes without the `blur()`: Chrome drops focus from a
+  button that is hidden. The blur stays for the browsers that do not, and that
+  check does not cover it. `qa/touch/hints.mjs` presses H wherever a hint says
+  "H for how to play", which holds Minigolf's to it too.
+- **The hub card finds the chest.** `thumbnail.mjs` deals seed 7, takes one
+  reading in each band and finds the chest from the front, then turns the
+  block so the dash in the chest's hole does not cover it. A drill the pose
+  cannot make throws, so a changed deal fails the capture rather than
+  photographing something else.
+- **The descend view's camera is measured, not yet played (#206).** #206 to
+  #209 add a first-person view from a flying drill head beside the survey,
+  and `DESIGN.md` has the plan. #206 is a camera checks place with
+  `setHead`, and `head.ts` is its arithmetic. The near plane is inside the
+  head's 0.3 body at its *corners*, which are further out than its middle:
+  the touch suite presses the head under a ceiling one cube thick and counts
+  sky pixels, 0 against 720,000 with the plane at 0.5. A point behind a
+  camera projects to its mirror in front, so a pin behind the head is hidden,
+  and one through rock is faded by `lineOfSight`, a walk through the grid.
+  The lamp and fog stay in the scene in the survey, at nothing, because
+  adding either recompiles the shader. Pins stack nearest on top, so their
+  layer is isolated, or they rose over How to play. `frames.mjs` times
+  views: inside on an integrated GPU is near the 60 Hz budget, which points
+  at rock drawn behind rock.
+- **The head flew by `fly.ts`, and reach was flown, not searched (#207).**
+  #212 took the head and `fly.ts` out for the miner; what was learned holds.
+  A sphere of 0.3 in substeps of half that, pushed out of the deepest cube
+  it overlaps, with an ease solved exactly so frame rates agree. Three things
+  measured against the plan:
+  - **The tunnelling control is a stall, not 12 frames a second.** A frame
+    there moves a third of a cube, and a head stepped once a frame only
+    comes out the far side of a wall if it lands past the cube's middle.
+  - **The order contacts are resolved in barely matters.** Deepest first was
+    meant to stop a slide catching on seams; the first contact found instead
+    lost half a percent. The slide's control is a head that undoes a substep
+    against rock, which sticks.
+  - **The reach check plans a route over cells and proves it by flying it.**
+    A planner that found no route would fail the sealed pocket without
+    testing `fly.ts`, so that control is also given a route through the
+    seal, and the flight must stop. A head 1.1 across still reaches 94 of 98
+    faces: most drills leave a hole three wide.
+- **Descend is in the game, with enough controls to play (#208).** `main`
+  deploys straight to the site, so the view went in with its keys, a drag
+  to look and a tap at the crosshair; #209 adds the stick and pointer lock.
+  `setMode` switches and `setHead` only stages a pose for checks. Three
+  things from the work:
+  - **The keyboard's sight outlives the round that showed it.** Only a
+    finger on the block hides it, and descend goes in under it when it is
+    shown. The first descend check tapped Descend after the keyboard round
+    and went in under a sight it never saw. A check that wants the middle
+    of the screen drills by finger first.
+  - **The head went in two cubes out from the face, not one.** One out, a
+    single cube fills an upright phone's screen. #212's `entryFor` keeps
+    that as a cost: the miner's eye goes nearest a point 1.75 out.
+  - **The crosshair is under the pins, as the sight is (#205).** Down a
+    tunnel the next reading is pinned just above the middle of the screen.
+    "Nothing covers it" is held against the HUD, at three shapes of screen.
+- **The rock is drawn as the faces in view, not whole cubes (#210).** From
+  inside a tunnel whole cubes drew most of the block one behind another,
+  and looking in took 16.6 ms of a 16.7 ms frame on a laptop GPU; it takes
+  5.9 now. `faces.ts` keeps the faces with no rock across them as drills
+  uncover more, one instance each, through `instances.ts` as cubes were.
+  Three things from the work:
+  - **Time the order before changing the build.** The same frames drawn
+    with the nearest cubes first took 4.8 ms against 12.5, and farthest
+    first 19.8. That settled the cause before anything was built.
+  - **Whole cubes are kept as a control, `setWholeCubes`.** The picture
+    must be theirs: it is, but for a few pixels inside a tunnel. Putting them
+    back rebuilds the faces from scratch. So the check deals and drills
+    afresh before each view, or it holds only the from-scratch build and
+    never the faces drilling kept.
+  - **A tap is checked against a walk through the grid, not against the
+    renderer.** A face's side gives the drill's axis and way in. The hit's
+    normal no longer does, because a turned square's normal is in its own
+    space.
+- **The miner walks by `walk.ts`, and reach is walked, not searched
+  (#211).** The descend view's player becomes a miner who walks, jumps,
+  climbs and crawls; #212 puts it in the game. It is a box against the
+  cubes, an axis at a time, in fixed steps of 1/120 s, so a jump follows one
+  path at every frame rate. `walk_test.ts` plans a route over the cells it
+  can stand in to every face the solver drills, and drives `walk.ts` along
+  it. Three things from the work:
+  - **Duck only on the ground.** Ducking wherever standing was blocked made
+    a jump at the block's side tuck under the gap beneath the block, and the
+    miner never caught the side.
+  - **The ground is 2 cubes under the block, not the 2.5 planned,** so it is
+    whole cells in the rock's grid. The block's sides start 2 cubes up, and
+    nearly every climb onto them begins with a jump to catch the side: 88
+    jumps against 5 standing climbs over 60 rounds.
+  - **A pilot must arrive stopped.** At 12 frames a second the scripted
+    miner reached a cell's middle still moving and slid 0.19 past it. From
+    there a face it had stopped to see was hidden by the edge of a hole.
+- **Descend is the miner, and it goes in standing or clinging (#212).**
+  The block stands on stilts over the ground of a cavern 2 cubes round it,
+  all drawn, and the survey shows the miner where it stands. `setHead`
+  still holds the eye for checks of the view; `setMiner` puts the miner.
+  Space jumps in descend, and F or Enter drills. Four things from the work:
+  - **A face on the block's side has nowhere to stand in front of it.**
+    The first entry stood on the ground below and looked up at 86° at a
+    face seen edge on. The miner clings now: it holds on to rock straight
+    out from a side until asked to move. 346 of the solver's 487 faces go
+    in clinging, pressed to the rock behind, so a push back climbs at once.
+  - **The framing is measured by the screen's edge, not the end card.**
+    Framed round the block alone, the card covered nothing at any of 84
+    angles and three screens; the ground was cut off at the screen's edge
+    at a third of an upright phone's. So the block is framed with the
+    ground at 0.85 of its size, and the suite sweeps the edges.
+  - **A check that counts the frame counts everything in it.** "The rock
+    is one draw call" read the frame's calls, and the ground and stilts
+    made it five. It takes the world out of the scene for a frame and
+    counts the rock alone. Edit nothing Vite serves while a suite runs:
+    the page reloads under it.
+  - **three draws opaque things by material before distance.** The
+    cavern's materials were made before the rock's, so its walls were
+    shaded across the whole screen and then drawn over: inside a tunnel,
+    8.1 ms a frame against 5.0 at #210. `renderOrder` on the world's group
+    draws it after the rock, and it is 5.8. Time a view after adding
+    anything large behind what is already drawn.
+- **The backyard's rules are scoops, one cube each, beside the drill
+  (#214).** `PLOT` is 13 by 7 by 13 and sunk: its surface is the top layer
+  alone, so every rule that asks `onSurface` is right for it unchanged, and
+  a cube keys and deals exactly as before (`generate_test.ts` pins the
+  deals). 40 scoops clear 91% of raw deals by reading and 0% by blind
+  shafts. Four things from the work:
+  - **The solver scoops only what the digger can reach.** The spade
+    reaches 1.5 from the body's middle, and `walk_test.ts` walks to within
+    reach of every scoop over 60 rounds. A cube under the lawn is reached
+    from the hole over it, not from the lawn beside it.
+  - **A digger must be able to climb out of anything it can dig.** The
+    first walk failed 154 of 1,644 scoops. Digging out a crawlway's floor
+    left a hole whose only way on was a gap one cube high, and a gap in a
+    shaft's side was climbed past. A climber now ducks when its head meets
+    a ceiling, and into a gap whose floor is just under its feet. A jump
+    still catches a wall, because under an overhang there is no floor that
+    near.
+  - **A blind digger fails harder than the drill's did,** because a shaft
+    shows only the columns beside it. So the control is the same shafts
+    with six times the scoops, which clear 76%.
+  - **A distance check must have a clear line.** The reach's far side was
+    first measured from the lawn into a hole, through the cube the digger
+    stood on, and a reach of 2.5 passed it. And a rule the solver never
+    leans on in 60 rounds needs a staged case: ignoring the reach went
+    unnoticed until a granite lawn made a wall out of reach the cheapest
+    way in.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains
@@ -1055,6 +1271,11 @@ or with one rule removed.
 the pre-init sizing script in any `index.html` changes its hash; the browser
 then declines to run it, nothing throws, and every functional check goes on
 passing. `npm run qa:csp` recomputes it. If you touch that script, run it.
+The hash covers the script's line endings too. With `core.autocrlf` on,
+Windows checked all five pages out with CRLF, and `qa:csp` failed on every
+one of them with nothing changed. A page built there was refused its own
+script, because Vite keeps the CR. `.gitattributes` keeps HTML at LF; on an
+older checkout, delete the HTML files and check them out again.
 
 **A check must not assume 60 frames a second.** A container with no GPU
 renders WebGL on the CPU (SwiftShader): Tube Runner and Tilt Maze measured

@@ -31,13 +31,26 @@
   font-weight: 600;
   cursor: pointer;
 }
-.ar-sound, .ar-look {
+.ar-sound {
   position: absolute;
   top: 12px;
+  right: 12px;
   padding: 7px 14px;
   font-size: 0.82rem;
 }
-.ar-sound { right: 12px; }
+.ar-left-controls {
+  position: absolute;
+  left: 12px;
+  top: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.ar-look, .ar-view {
+  padding: 7px 14px;
+  font-size: 0.82rem;
+}
 .ar-show { position: absolute; right: 12px; top: 56px; padding: 7px 14px; font-size: 0.82rem; }
 /* The name of the thing under the finger, under the status pill. */
 .ar-target {
@@ -55,11 +68,48 @@
   white-space: nowrap;
   pointer-events: none;
 }
-.ar-look { left: 12px; top: 56px; }
+.ar-target.is-door {
+  color: #8ac8ea;
+}
 .ar-btn-primary { background: #6fb2d8; border-color: #6fb2d8; color: #05161f; }
 .ar-btn-primary:hover, .ar-btn-primary:focus-visible { background: #8ac8ea; }
 
-/* A steadying mark, not a reticle — flagging goes through the tap point. */
+/* Bottom-left virtual thumbstick on touch screens, clear of the hint and study bar. */
+.ar-stick {
+  position: absolute;
+  left: 18px;
+  bottom: calc(96px + env(safe-area-inset-bottom));
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: rgba(6, 9, 12, 0.44);
+  border: 1px solid rgba(210, 224, 236, 0.24);
+  backdrop-filter: blur(4px);
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 2;
+}
+.ar-stick.ar-stick-study {
+  bottom: calc(256px + env(safe-area-inset-bottom));
+}
+.ar-stick.is-active {
+  border-color: rgba(111, 178, 216, 0.65);
+  background: rgba(6, 9, 12, 0.58);
+}
+.ar-stick-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(210, 224, 236, 0.38);
+  border: 1px solid rgba(231, 238, 245, 0.5);
+  pointer-events: none;
+}
+
+/* Centre aim mark — subtle dot normally, crisp FPS reticle under mouse view. */
 .ar-centre {
   position: absolute;
   top: 50%;
@@ -69,6 +119,37 @@
   margin: -2.5px 0 0 -2.5px;
   border-radius: 50%;
   background: rgba(231, 238, 245, 0.34);
+}
+.ar-centre.is-locked {
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  background: rgba(231, 238, 245, 0.88);
+  box-shadow: 0 0 0 2px rgba(6, 9, 12, 0.55);
+}
+
+.ar-mouse-ready {
+  cursor: crosshair;
+}
+
+.ar-lock-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(6, 9, 12, 0.62);
+  border: 1px solid rgba(210, 224, 236, 0.2);
+  color: #cfe0ee;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ar-lock-prompt.is-study {
+  bottom: auto;
+  top: 96px;
 }
 
 .ar-hint {
@@ -117,47 +198,6 @@
 .ar-panel-title { margin: 0; font-size: clamp(1.6rem, 6vw, 2.4rem); font-weight: 700; }
 .ar-panel-body { margin: 0 0 6px; color: #9fb4c6; white-space: pre-line; }
 
-/* The phone's look joystick, bottom-left. The knob is moved by anomaly-room/main.ts;
-   only the base takes pointers, so a thumb that slides off it stays captured. */
-.ar-stick {
-  position: absolute;
-  left: max(18px, env(safe-area-inset-left));
-  bottom: calc(20px + env(safe-area-inset-bottom));
-  width: 112px;
-  height: 112px;
-  border-radius: 50%;
-  background: rgba(6, 9, 12, 0.38);
-  border: 1px solid rgba(210, 224, 236, 0.24);
-  box-shadow: inset 0 0 0 1px rgba(210, 224, 236, 0.08);
-  pointer-events: auto;
-  touch-action: none;
-}
-.ar-stick-knob {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 46px;
-  height: 46px;
-  margin: -23px 0 0 -23px;
-  border-radius: 50%;
-  background: rgba(210, 224, 236, 0.46);
-  border: 1px solid rgba(231, 238, 245, 0.72);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-  pointer-events: none;
-}
-
-@media (pointer: coarse) {
-  /* Leave the joystick's corner to it: the study bar's words and button are
-     centred in the space beside it instead of under the thumb. */
-  .ar-panel.ar-panel-study {
-    padding-left: calc(148px + env(safe-area-inset-left));
-    padding-right: calc(16px + env(safe-area-inset-right));
-  }
-  .ar-hint {
-    bottom: calc(154px + env(safe-area-inset-bottom));
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .ar-status, .ar-panel { backdrop-filter: none; }
+  .ar-status, .ar-panel, .ar-stick { backdrop-filter: none; }
 }

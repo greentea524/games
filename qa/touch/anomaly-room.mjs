@@ -12,7 +12,7 @@
 // case that actually breaks — a slightly shaky tap that turns the room instead
 // of flagging, or a short drag that flags something on the way past and spends
 // a guess the player never meant to.
-import { launchTouch, canvasPoint, gameUrl, checker, PAD, checkSound } from './driver.mjs'
+import { launchTouch, canvasPoint, gameUrl, checker, PAD, ACT, checkSound } from './driver.mjs'
 import { chromium } from 'playwright-core'
 import { browserLaunchOptions } from '../harness.mjs'
 
@@ -24,6 +24,10 @@ const state = (page) =>
     misses: window.__game.misses(),
     phase: window.__game.phase(),
     look: window.__game.look(),
+    view: window.__game.view(),
+    pos: window.__game.position(),
+    camPos: window.__game.cameraPosition(),
+    playerVisible: window.__game.playerVisible(),
     armed: window.__game.armed(),
     anomaly: window.__game.anomaly(),
     seen: window.__game.seen(),
@@ -41,13 +45,20 @@ const canvasMetrics = (page) =>
     }
   })
 
-/** Waits until the round has actually armed, which needs a frame or two. */
+/**
+ * Waits until the round has armed, and returns the state either way: the
+ * caller checks `armed`.
+ *
+ * The game arms in its frame loop, and only on an object that has been seen
+ * and is out of view now (#148), so this polls on `requestAnimationFrame`.
+ * It cannot make a round arm. A player who has seen nothing, or is still
+ * looking at all of what they saw, waits for ever; this gives up at
+ * `limitMs`.
+ */
 async function waitArmed(page, limitMs = 8000) {
-  const deadline = Date.now() + limitMs
-  while (Date.now() < deadline) {
-    const s = await state(page)
-    if (s.armed) return s
-  }
+  await page
+    .waitForFunction(() => window.__game.armed(), null, { polling: 'raf', timeout: limitMs })
+    .catch(() => {})
   return state(page)
 }
 
@@ -117,20 +128,99 @@ async function run() {
 
   const opening = await state(page)
   check('with every guess intact, studying the room', opening.misses === 0 && opening.phase === 'study', opening.phase)
+  check(
+    'opens in first-person at the centre of the room with the character mesh hidden',
+    opening.view === 'first' &&
+      !opening.playerVisible &&
+      Math.hypot(opening.pos.x, opening.pos.z) < 1e-6,
+    `view ${opening.view}, playerVisible ${opening.playerVisible}`,
+  )
   // #148. The panel is the one thing on screen while the player is meant to
   // be looking at the room, so it must leave the room to look at.
   const panel = await page.evaluate(() => {
     const el = document.querySelector('.ar-panel')
     const r = el.getBoundingClientRect()
-    return { shown: !el.hidden, top: r.top, height: window.innerHeight, title: el.querySelector('.ar-panel-title')?.textContent }
+    const stick = document.querySelector('.ar-stick')
+    const sr = stick?.getBoundingClientRect()
+    return {
+      shown: !el.hidden,
+      top: r.top,
+      height: window.innerHeight,
+      title: el.querySelector('.ar-panel-title')?.textContent,
+      stickShown: stick ? !stick.hidden : false,
+      stickBottom: sr?.bottom ?? 0,
+      stickCenter: sr ? { x: sr.left + sr.width / 2, y: sr.top + sr.height / 2 } : null,
+    }
   })
   check(
     'the study panel says so, and leaves the room in view above it',
     panel.shown && panel.title === 'Study the room' && panel.top > panel.height * 0.5,
     `"${panel.title}", top at ${Math.round((panel.top / panel.height) * 100)}% of the screen`,
   )
+  check(
+    'the virtual movement stick is shown on touch and sits clear above the study panel',
+    panel.stickShown && panel.stickBottom <= panel.top + 4,
+    `stick bottom ${Math.round(panel.stickBottom)} vs panel top ${Math.round(panel.top)}`,
+  )
   await page.waitForTimeout(1500)
   check('nothing changes while the room is being studied', !(await state(page)).armed)
+
+  // -------------------------------------- touch stick walk & view switching
+
+  if (panel.stickCenter) {
+    const beforeWalk = await state(page)
+    await hand.down(ACT, panel.stickCenter.x, panel.stickCenter.y)
+    // Pull stick downward (walk south across the open rug) while also turning
+    // the head with a second finger to verify real multi-touch.
+    await hand.move(ACT, panel.stickCenter.x, panel.stickCenter.y + 30)
+    const mid = await canvasPoint(page, 0.55, 0.4, '#stage canvas')
+    await hand.down(PAD, mid.x, mid.y)
+    await hand.move(PAD, mid.x - 80, mid.y)
+    await page.waitForTimeout(550)
+    await hand.up(PAD)
+    await hand.up(ACT)
+    await hand.settle()
+    const afterWalk = await state(page)
+    const walked = Math.hypot(afterWalk.pos.x - beforeWalk.pos.x, afterWalk.pos.z - beforeWalk.pos.z)
+    check(
+      'multi-touch: virtual stick walks while the other hand drags to look',
+      walked > 0.3 && Math.abs(afterWalk.look.yaw - beforeWalk.look.yaw) > 0.2 && afterWalk.misses === 0,
+      `walked ${walked.toFixed(2)} m, yaw ${beforeWalk.look.yaw.toFixed(2)} -> ${afterWalk.look.yaw.toFixed(2)}`,
+    )
+  } else {
+    check('virtual movement stick has coordinates to drag', false)
+  }
+
+  // Toggle to 3rd-person via the HUD button and verify camera + player visibility.
+  const viewAt = await page.evaluate(() => {
+    const r = document.querySelector('.ar-view').getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+  await hand.tap(PAD, viewAt.x, viewAt.y)
+  await page.waitForTimeout(200)
+  const third = await state(page)
+  const thirdBtn = await page.evaluate(() => document.querySelector('.ar-view')?.textContent)
+  check(
+    'tapping the view button switches to third-person and shows the player character',
+    third.view === 'third' &&
+      thirdBtn === 'View: 3rd' &&
+      third.playerVisible &&
+      Math.abs(third.camPos.x) < 5 &&
+      Math.abs(third.camPos.z) < 5 &&
+      Math.hypot(third.camPos.x - third.pos.x, third.camPos.z - third.pos.z) > 0.5,
+    `${thirdBtn}, playerVisible ${third.playerVisible}, cam (${third.camPos.x.toFixed(2)}, ${third.camPos.y.toFixed(2)}, ${third.camPos.z.toFixed(2)})`,
+  )
+  await hand.tap(PAD, viewAt.x, viewAt.y)
+  await page.waitForTimeout(200)
+  const backFirst = await state(page)
+  check(
+    'and tapping it again returns to first-person',
+    backFirst.view === 'first' && !backFirst.playerVisible,
+    `view ${backFirst.view}, playerVisible ${backFirst.playerVisible}`,
+  )
+  // Return to the centre for the look/outline checks below.
+  await page.evaluate(() => window.__game.restart())
+  await page.waitForTimeout(200)
 
   // ------------------------------------------------------ drag to look
 
@@ -172,7 +262,7 @@ async function run() {
   }
   const pinned = await state(page)
   check(
-    'pitch stops short of straight up or down however far you drag',
+    'pitch stops short of straight up however far you drag',
     Math.abs(pinned.look.pitch) <= (80 * Math.PI) / 180 + 1e-6,
     `${((pinned.look.pitch * 180) / Math.PI).toFixed(1)} degrees`,
   )
@@ -182,74 +272,13 @@ async function run() {
     'yaw before pitch, so looking around cannot tip the room',
   )
 
-  // ------------------------------------------------ the look joystick
-
-  const stickBox = await page.evaluate(() => {
-    const el = document.querySelector('.ar-stick')
-    const r = el?.getBoundingClientRect()
-    const button = document.querySelector('.ar-panel .ar-btn-primary')?.getBoundingClientRect()
-    const overlaps = (a, b) =>
-      Boolean(a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)
-    return {
-      shown: Boolean(el && !el.hidden && r && r.width > 0),
-      inViewport: Boolean(
-        r && r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight,
-      ),
-      overlapsButton: overlaps(r, button),
-      cx: r ? r.left + r.width / 2 : 0,
-      cy: r ? r.top + r.height / 2 : 0,
-      rect: r ? `${Math.round(r.width)}x${Math.round(r.height)} at ${Math.round(r.left)},${Math.round(r.top)}` : 'none',
-    }
-  })
-  check(
-    'a look joystick is on screen, inside the viewport, on a touch device',
-    stickBox.shown && stickBox.inViewport,
-    stickBox.rect,
-  )
-  check(
-    'and the study panel keeps its button clear of the joystick',
-    stickBox.shown && !stickBox.overlapsButton,
-    stickBox.overlapsButton ? 'button lies under the stick' : 'clear',
-  )
-
-  await lookAt(page, 0, 0)
-  await hand.down(PAD, stickBox.cx, stickBox.cy)
-  await hand.move(PAD, stickBox.cx + 44, stickBox.cy)
-  await page.waitForTimeout(600)
-  const stickRight = await state(page)
-  await hand.move(PAD, stickBox.cx, stickBox.cy)
-  await hand.move(PAD, stickBox.cx, stickBox.cy - 44)
-  await page.waitForTimeout(600)
-  const stickUp = await state(page)
-  await hand.up(PAD)
-  await page.waitForTimeout(200)
-  const stickStopped = await state(page)
-  await page.waitForTimeout(400)
-  const stickSettled = await state(page)
-  check(
-    'pushing the joystick right turns the head right',
-    stickRight.look.yaw < -0.15,
-    `yaw 0.00 -> ${stickRight.look.yaw.toFixed(2)}`,
-  )
-  check(
-    'and pushing it up looks up',
-    stickUp.look.pitch > stickRight.look.pitch + 0.15,
-    `pitch ${stickRight.look.pitch.toFixed(2)} -> ${stickUp.look.pitch.toFixed(2)}`,
-  )
-  check(
-    'letting go of the joystick stops the turn',
-    Math.abs(stickSettled.look.yaw - stickStopped.look.yaw) < 0.02 &&
-      Math.abs(stickSettled.look.pitch - stickStopped.look.pitch) < 0.02,
-    `yaw ${stickStopped.look.yaw.toFixed(3)} -> ${stickSettled.look.yaw.toFixed(3)}, pitch ${stickStopped.look.pitch.toFixed(3)} -> ${stickSettled.look.pitch.toFixed(3)}`,
-  )
-
   // --------------------------------------------- a drag is not a tap
 
   const steady = await state(page)
   check(
     'turning the room around costs no guesses',
     steady.misses === 0 && steady.round === 0,
-    `${steady.misses} miss(es) after six full drags and joystick turns`,
+    `${steady.misses} miss(es) after six full drags`,
   )
 
   // ------------------------------------- what can be chosen is shown (#176)
@@ -305,7 +334,7 @@ async function run() {
   await hand.tap(PAD, showAt.x, showAt.y)
   await page.waitForTimeout(300)
   const shown = await page.evaluate(() => window.__game.outlined())
-  check('"Show objects" outlines everything that can be chosen', shown === 12, `${shown} of 12`)
+  check('"Show objects" outlines all 12 objects and the exit door', shown === 13, `${shown} of 13`)
   await page.waitForTimeout(3200)
   const faded = await page.evaluate(() => window.__game.outlined())
   check('and they fade again', faded === 0, `${faded} left`)
@@ -332,9 +361,9 @@ async function run() {
   const armed = await waitArmed(page)
   check('and something changes without being asked', armed.armed, armed.anomaly?.label ?? 'nothing')
   check(
-    'to something the player has seen',
-    armed.anomaly !== null && armed.seen.includes(armed.anomaly.id),
-    `${armed.anomaly?.id} among ${armed.seen.length} seen`,
+    'to something the player has seen, starting at tier 1',
+    armed.anomaly !== null && armed.seen.includes(armed.anomaly.id) && armed.anomaly.tier === 1,
+    `${armed.anomaly?.id} (tier ${armed.anomaly?.tier}) among ${armed.seen.length} seen`,
   )
 
   // ------------------------------------------------ tapping a wall is free
@@ -393,7 +422,14 @@ async function run() {
   const at = await findAnomaly(page)
   check('the changed object can be found by looking around', at !== null)
   if (at) {
-    const spot = await canvasPoint(page, at.nx, at.ny, '#stage canvas')
+    // Also verify switching into third-person mid-round still finds and flags
+    // the anomaly cleanly without hitting the player mesh.
+    await page.evaluate(() => window.__game.setView('third'))
+    await page.waitForTimeout(150)
+    const thirdAt = await findAnomaly(page)
+    check('the changed object can also be located and flagged in third-person view', thirdAt !== null)
+    const targetSpot = thirdAt ?? at
+    const spot = await canvasPoint(page, targetSpot.nx, targetSpot.ny, '#stage canvas')
     const beforeHit = await state(page)
     await hand.tap(PAD, spot.x, spot.y)
     await page.waitForTimeout(250)
@@ -401,12 +437,17 @@ async function run() {
     check(
       'tapping it scores the round',
       afterHit.round === beforeHit.round + 1 && afterHit.phase === 'right',
-      `round ${beforeHit.round + 1} -> ${afterHit.round + 1}`,
+      `round ${beforeHit.round + 1} -> ${afterHit.round + 1} (${beforeHit.view})`,
     )
     const found = await page.evaluate(() => document.querySelector('.ar-panel-body')?.textContent ?? '')
-    // #150. The room keeps its changes by design, and a player who was not
-    // told so took it for a reset that never happened.
-    check('and says the change stays', /stays that way/.test(found), `"${found.split('\n').pop()}"`)
+    // #150. The room keeps its changes by design, and specific anomaly
+    // summaries tell the player exactly what changed.
+    check(
+      'and explains the exact detail that changed and that it stays',
+      /stays that way/.test(found) && Boolean(beforeHit.anomaly?.summary && found.includes(beforeHit.anomaly.summary)),
+      `"${found.replace(/\n/g, ' / ')}"`,
+    )
+    await page.evaluate(() => window.__game.setView('first'))
   }
 
   // ---------------------------------------------------------- the sound
@@ -499,48 +540,161 @@ async function desktop(log) {
     await page.keyboard.press(code)
     await page.waitForTimeout(150)
   }
-  /** Turns until the centre of the screen is on `want(id)`; true if it got there. */
+  /**
+   * Turns until the centre of the screen is on the changed object, or on any
+   * other; the id aimed at, or null.
+   *
+   * It turns inside one `evaluate`, so no frame runs while it sweeps. That is
+   * only sound with a round already armed: unarmed, there is no change to aim
+   * at or away from, and a frame after the sweep can arm one on whatever it
+   * just aimed at.
+   *
+   * The grid is 2 degrees each way, from 60 degrees down to 24 up. The old
+   * one, 7.5 by 8.6 from 26 down, could not put the change ahead in 35 of
+   * 128 dealt rounds. The rug lies at the feet, 30 to 60 degrees down. A
+   * moved clock is 5 degrees tall on the far wall, and a moved lamp's shade
+   * is 3.5 wide. That cost 341 ms at worst.
+   */
   const aimCentre = (wantAnomaly) =>
     page.evaluate((wantAnomaly) => {
       const g = window.__game
-      const wanted = g.anomaly()?.id
-      for (let i = 0; i < 48 * 7; i++) {
+      if (!g.armed()) throw new Error('aimCentre: no round is armed, so nothing is the change and nothing is wrong')
+      const wanted = g.anomaly().id
+      const ahead = () => {
         const id = g.probe(0.5, 0.5)
-        if (id && (wantAnomaly ? id === wanted : id !== wanted)) return id
-        const c = g.look()
-        const yaw = ((i % 48) / 48) * Math.PI * 2
-        const pitch = -0.45 + Math.floor(i / 48) * 0.15
-        g.turn(-(yaw - c.yaw), -(pitch - c.pitch))
+        return id && (wantAnomaly ? id === wanted : id !== wanted) ? id : null
       }
-      return null
+      let id = ahead()
+      for (let row = 0; !id && row < 43; row++) {
+        for (let col = 0; !id && col < 180; col++) {
+          const c = g.look()
+          g.turn(-((col / 180) * Math.PI * 2 - c.yaw), -(-1.05 + row * 0.035 - c.pitch))
+          id = ahead()
+        }
+      }
+      return id
     }, wantAnomaly)
 
-  check(
-    'a desktop has no look joystick',
-    await page.evaluate(() => document.querySelector('.ar-stick')?.hidden === true),
-    'the mouse and arrow keys are the controls there',
-  )
+  /**
+   * Waits for the round to arm, and checks that it did. False means stop:
+   * every check after it needs a change to find.
+   */
+  const armedFor = async (name) => {
+    const s = await waitArmed(page)
+    check(name, s.armed, s.armed ? s.anomaly.label : `nothing changed, ${s.seen.length} of 12 seen`)
+    return s.armed
+  }
 
-  // Study, by keyboard.
+  // Desktop: virtual touch stick is hidden; WASD walks and V toggles camera view.
+  check(
+    'the virtual movement stick is hidden on a desktop pointer',
+    await page.evaluate(() => document.querySelector('.ar-stick')?.hidden === true),
+  )
+  const beforeMove = await state(page)
+  await page.keyboard.down('KeyS')
+  await page.waitForTimeout(450)
+  await page.keyboard.up('KeyS')
+  const afterMove = await state(page)
+  check(
+    'WASD walks the player around the room on desktop',
+    afterMove.pos.z > beforeMove.pos.z + 0.35,
+    `z ${beforeMove.pos.z.toFixed(2)} -> ${afterMove.pos.z.toFixed(2)}`,
+  )
+  await key('KeyV')
+  const afterV = await state(page)
+  check(
+    'V switches to third-person view and shows the player',
+    afterV.view === 'third' && afterV.playerVisible,
+    `view ${afterV.view}, playerVisible ${afterV.playerVisible}`,
+  )
+  await key('KeyV')
+  const backV = await state(page)
+  check(
+    'pressing V again returns to first-person view',
+    backV.view === 'first' && !backV.playerVisible,
+    `view ${backV.view}`,
+  )
+  // Reset back to centre before the study sweep below.
+  await page.evaluate(() => window.__game.restart())
+  await page.waitForTimeout(150)
+
+  // Study, by keyboard: hold a turn key until the game has counted every
+  // object as seen. The round changes only something seen and out of view
+  // (#148), so Space pressed at once starts a round that cannot arm until the
+  // player turns; this check used to aim in that gap and lose the race. The
+  // wait is on the game's count with frames running, not a time, so it holds
+  // at any frame rate.
+  await page.keyboard.down('ArrowLeft')
+  const studied = await page
+    .waitForFunction(() => window.__game.seen().length === 12, null, { polling: 'raf', timeout: 30_000 })
+    .then(() => true, () => false)
+  await page.keyboard.up('ArrowLeft')
+  check('holding an arrow through the study sees the whole room', studied, `${(await state(page)).seen.length} of 12 seen`)
   await key('Space')
   check('Space ends the study and starts the search', (await state(page)).phase === 'looking')
-  await waitArmed(page)
+  if (!(await armedFor('and a round arms behind the player\'s back'))) {
+    await browser.close()
+    return
+  }
 
   // A wrong flag, and on to the same room.
   const wrongId = await aimCentre(false)
   await key('Space')
   const wrong = await state(page)
   check('Space flags what is ahead: a wrong object opens the miss panel', wrongId !== null && wrong.phase === 'wrong', `${wrongId}`)
-  // Holding a turn key behind the panel turns nothing (#185).
-  const lookBefore = (await state(page)).look
+  // Holding a turn or walk key behind the panel moves nothing, and V does not toggle (#185).
+  const beforePanel = await state(page)
   await page.keyboard.down('ArrowLeft')
+  await page.keyboard.down('KeyS')
+  await page.keyboard.press('KeyV')
   await page.waitForTimeout(400)
   await page.keyboard.up('ArrowLeft')
-  const lookAfter = (await state(page)).look
-  check('and a held arrow does not turn the room behind the panel', Math.abs(lookAfter.yaw - lookBefore.yaw) < 1e-6,
-    `yaw ${lookBefore.yaw.toFixed(3)} -> ${lookAfter.yaw.toFixed(3)}`)
+  await page.keyboard.up('KeyS')
+  const afterPanel = await state(page)
+  check(
+    'and held arrows, WASD, or V do not move or switch view behind the panel',
+    Math.abs(afterPanel.look.yaw - beforePanel.look.yaw) < 1e-6 &&
+      Math.hypot(afterPanel.pos.x - beforePanel.pos.x, afterPanel.pos.z - beforePanel.pos.z) < 1e-6 &&
+      afterPanel.view === beforePanel.view,
+    `yaw ${beforePanel.look.yaw.toFixed(3)} -> ${afterPanel.look.yaw.toFixed(3)}, pos z ${beforePanel.pos.z.toFixed(3)} -> ${afterPanel.pos.z.toFixed(3)}, view ${afterPanel.view}`,
+  )
   await key('Enter')
   check('Enter closes the miss panel and the search goes on', (await state(page)).phase === 'looking')
+
+  // Clicking the room on desktop enters FPS mouse view directly instead of
+  // grab-and-drag, without spending a guess even when aimed at an object.
+  await aimCentre(false)
+  const beforeCanvasLock = await state(page)
+  const promptShownBefore = await page.evaluate(() => document.querySelector('.ar-lock-prompt')?.hidden === false)
+  await page.mouse.click(640, 400)
+  await page.waitForTimeout(200)
+  const afterCanvasLock = await state(page)
+  const canvasLockEl = await page.evaluate(() => ({
+    locked: document.pointerLockElement?.tagName ?? null,
+    promptHidden: document.querySelector('.ar-lock-prompt')?.hidden === true,
+  }))
+  check(
+    'clicking the room on desktop enters mouse view directly without spending a guess',
+    promptShownBefore &&
+      canvasLockEl.locked === 'CANVAS' &&
+      canvasLockEl.promptHidden &&
+      afterCanvasLock.phase === 'looking' &&
+      afterCanvasLock.misses === beforeCanvasLock.misses,
+    `locked ${canvasLockEl.locked}, misses ${beforeCanvasLock.misses} -> ${afterCanvasLock.misses}`,
+  )
+  // Moving the mouse with no button held turns the camera directly.
+  const beforeMouseMove = await state(page)
+  await page.mouse.move(720, 430, { steps: 4 })
+  await page.waitForTimeout(150)
+  const afterMouseMove = await state(page)
+  check(
+    'moving the mouse in mouse view turns the camera directly without dragging',
+    afterMouseMove.look.yaw < beforeMouseMove.look.yaw - 0.08 &&
+      afterMouseMove.look.pitch < beforeMouseMove.look.pitch - 0.02,
+    `yaw ${beforeMouseMove.look.yaw.toFixed(2)} -> ${afterMouseMove.look.yaw.toFixed(2)}, pitch ${beforeMouseMove.look.pitch.toFixed(2)} -> ${afterMouseMove.look.pitch.toFixed(2)}`,
+  )
+  await page.evaluate(() => document.exitPointerLock?.())
+  await page.waitForTimeout(150)
 
   // The right one, with Mouse look on: the lock lets go at the panel.
   await page.click('.ar-look')
@@ -557,13 +711,120 @@ async function desktop(log) {
   const lockedAfter = await page.evaluate(() => document.pointerLockElement?.tagName ?? null)
   check('a click under Mouse look scores the round, and lets the pointer go for the panel',
     lockedBefore === 'CANVAS' && rightId !== null && hit.phase === 'right' && lockedAfter === null,
-    `locked ${lockedBefore} -> ${lockedAfter}, phase ${hit.phase}`)
+    `aimed at ${rightId}, locked ${lockedBefore} -> ${lockedAfter}, phase ${hit.phase}`)
   await key('Space')
   const next = await state(page)
   check('Space goes on to the next round', next.phase === 'looking' && next.round === beforeHit.round + 1, `round ${next.round + 1}`)
 
+  if (!(await armedFor('and that round arms too'))) {
+    await browser.close()
+    return
+  }
+
+  // A locked click flags what is ahead, and nothing else. Under the lock the
+  // pointer's position stays where the lock began. The press used to be
+  // taken as a tap there too, before the click flagged the centre, so a
+  // guess went on whatever the cursor had been over. Above, that is the
+  // Mouse look button's corner, which holds an object only in some deals.
+  // Here the mouse is left on another object and the lock is asked for from
+  // the keyboard, so it freezes there in every deal.
+  const decoyRun = await page.evaluate(() => {
+    const g = window.__game
+    const wanted = g.anomaly().id
+    const findDecoy = () => {
+      for (let ny = 0.06; ny <= 0.94; ny += 0.04) {
+        for (let nx = 0.04; nx <= 0.96; nx += 0.04) {
+          const id = g.probe(nx, ny)
+          if (id && id !== wanted) return { nx, ny, id }
+        }
+      }
+      return null
+    }
+    // Sweep pitches from level downward/upward so a floor-level target like
+    // the rug is framed alongside room furniture rather than staring straight
+    // down at bare floor.
+    const pitches = []
+    for (let p = -0.35; p <= 0.45; p += 0.07) pitches.push(p)
+    for (let p = -0.42; p >= -1.05; p -= 0.07) pitches.push(p)
+    for (const pitch of pitches) {
+      for (let col = 0; col < 120; col++) {
+        const c = g.look()
+        g.turn(-((col / 120) * Math.PI * 2 - c.yaw), -(pitch - c.pitch))
+        if (g.probe(0.5, 0.5) !== wanted) continue
+        const d = findDecoy()
+        if (d) return { ahead: wanted, decoy: d }
+      }
+    }
+    return { ahead: wanted, decoy: null }
+  })
+  const lockAim = decoyRun.ahead
+  const decoy = decoyRun.decoy
+  if (decoy) {
+    const at = await canvasPoint(page, decoy.nx, decoy.ny, '#stage canvas')
+    // Unlocked, a mouse moving with no button held does not drag or flag.
+    await page.mouse.move(at.x, at.y)
+    await page.focus('.ar-look')
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(200)
+    const aimed = await page.evaluate(([nx, ny]) => ({
+      ahead: window.__game.probe(0.5, 0.5),
+      under: window.__game.probe(nx, ny),
+      locked: document.pointerLockElement?.tagName ?? null,
+      misses: window.__game.misses(),
+    }), [decoy.nx, decoy.ny])
+    await page.mouse.down()
+    await page.mouse.up()
+    await page.waitForTimeout(200)
+    const scored = await state(page)
+    check('and a locked click spends nothing on what the cursor was over when the lock began',
+      aimed.locked === 'CANVAS' && aimed.ahead === lockAim && aimed.under === decoy.id &&
+        scored.phase === 'right' && scored.misses === aimed.misses,
+      `${aimed.ahead} ahead, ${aimed.under} under the cursor, locked ${aimed.locked}: phase ${scored.phase}, ${scored.misses - aimed.misses} guess(es) spent`)
+  } else {
+    check('another object is in view beside the change, to leave the cursor on', false, `${lockAim} ahead`)
+  }
+  // Schedule round 3 (index 2) as a "room is normal" round to test the exit
+  // door flow deterministically before playing out the end-of-guesses check.
+  await page.evaluate(() => window.__game.scheduleNormalForQA(2))
+  // Clicking Next round with a mouse re-enters mouse view automatically.
+  await page.click('.ar-panel .ar-btn-primary')
+  await page.waitForTimeout(200)
+  const relocked = await page.evaluate(() => document.pointerLockElement?.tagName ?? null)
+  check('clicking Next round with a mouse re-enters mouse view automatically', relocked === 'CANVAS', `locked ${relocked}`)
+  await page.evaluate(() => document.exitPointerLock?.())
+  await page.waitForTimeout(150)
+  if (!(await armedFor('and the normal round after it arms'))) {
+    await browser.close()
+    return
+  }
+  const normalState = await state(page)
+  check(
+    'a normal round targets the exit door with nothing changed',
+    normalState.anomaly?.id === 'door' && normalState.anomaly?.kind === 'none',
+    `${normalState.anomaly?.id} (${normalState.anomaly?.kind})`,
+  )
+  // Aim straight at the south-wall exit door and confirm "room is normal".
+  const doorAim = await aimCentre(true)
+  await page.evaluate(() => window.__game.point(0.5, 0.5))
+  const doorLabel = await page.evaluate(() => window.__game.pointedLabel())
+  await key('Space')
+  const normalCleared = await state(page)
+  const normalTitle = await page.evaluate(() => document.querySelector('.ar-panel-title')?.textContent ?? '')
+  check(
+    'flagging the exit door on a normal round clears it cleanly',
+    doorAim === 'door' &&
+      /exit door/i.test(doorLabel ?? '') &&
+      normalCleared.phase === 'right' &&
+      normalTitle === 'Room was normal',
+    `aimed ${doorAim} ("${doorLabel}"), panel "${normalTitle}"`,
+  )
+  await key('Space')
+  if (!(await armedFor('and the round after the normal round arms'))) {
+    await browser.close()
+    return
+  }
+
   // Out of guesses, and Space starts again.
-  await waitArmed(page)
   for (let i = 0; i < 6 && (await state(page)).phase !== 'over'; i++) {
     await aimCentre(false)
     await key('Space')
@@ -572,8 +833,14 @@ async function desktop(log) {
   const over = await state(page)
   await key('Space')
   const again = await state(page)
-  check('and when the guesses run out, Space starts a new run', over.phase === 'over' && again.phase === 'study' && again.round === 0,
-    `${over.phase} -> ${again.phase}`)
+  check(
+    'and when the guesses run out, Space starts a new run back at the centre',
+    over.phase === 'over' &&
+      again.phase === 'study' &&
+      again.round === 0 &&
+      Math.hypot(again.pos.x, again.pos.z) < 1e-6,
+    `${over.phase} -> ${again.phase}, pos (${again.pos.x.toFixed(2)}, ${again.pos.z.toFixed(2)})`,
+  )
 
   await browser.close()
 }

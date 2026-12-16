@@ -9,7 +9,7 @@
 import { golfBadge, reviveGolfSave } from '../minigolf/save'
 import { LEVELS } from '../potion-sort/levels'
 import { reviveProgress } from '../potion-sort/progress'
-import { SCORE_UNIT } from '../voxel-digger/dig'
+import { diggerBadge, KEY as DIGGER_KEY, reviveDiggerSave } from '../voxel-digger/save'
 import { loadTubeSave } from '../tube-runner/save'
 import { LEVELS as TILT_LEVELS } from '../tilt-maze/levels'
 import { KEY as TILT_KEY, reviveTiltSave } from '../tilt-maze/save'
@@ -203,18 +203,18 @@ function anomalyRoomStatus(): GameStatus {
 }
 
 /**
- * Fewest digs a find has been named in. Lower is better, like Minigolf's
- * round, so an unset best is 0 rather than a large number that would read as
- * a good score.
+ * Deep Signal, in `voxel-digger/`: the most treasure a round has brought up
+ * (#204), with a tick once a round has found all three caches.
+ *
+ * Read through the game's own reviver, so the two agree. Before #204 the best
+ * was the fewest digs a shape was named in; that is another unit going the
+ * other way, and a save holding one shows nothing here, as in the game.
  */
 function voxelDiggerStatus(): GameStatus {
-  const d = readPayload('voxel_digger_save')
-  if (!d) return NONE
-  // A best counted in another unit of digging is not a best in this one (#151, #152).
-  const best = typeof d.best === 'number' && d.unit === SCORE_UNIT ? d.best : 0
-  const finds = typeof d.finds === 'number' ? d.finds : 0
-  if (finds === 0 || best === 0) return NONE
-  return { completed: true, progress: `Best ${best}` }
+  const save = reviveDiggerSave(readPayload(DIGGER_KEY))
+  const badge = save ? diggerBadge(save) : null
+  if (!save || !badge) return NONE
+  return { completed: save.cleared > 0, progress: badge }
 }
 
 /**

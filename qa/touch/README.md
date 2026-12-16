@@ -394,9 +394,15 @@ phone player nothing, and "tap" alone costs a desktop player the controls.
 
 Three controls, all red where planted and green elsewhere: Tower Stacker's hint
 put back to "Tap anywhere to drop the block." (*no key the vocabulary
-recognises*); Voxel Digger's hint made to say "press Space", which it ignores
-(*not consumed: Space*); and `ArrowLeft` dropped from Tube Runner's handler
-with its hint untouched (*not consumed: ArrowLeft*).
+recognises*); `ArrowLeft` dropped from Tube Runner's handler with its hint
+untouched (*not consumed: ArrowLeft*); and, since #205, Space dropped from Deep
+Signal's drill keys and its H unbound, hint untouched (*not consumed: Space*,
+*not consumed: KeyH*). Until #205 that game's control was its hint made to say
+"press Space", which it then ignored; Space drills there now.
+
+"H for how to play" is in the vocabulary since #205, for Minigolf and Deep
+Signal. It is checked last, because H opens a panel that the keys after it
+would be pressed behind.
 
 ## Notes for anyone extending this
 

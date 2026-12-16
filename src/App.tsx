@@ -132,12 +132,12 @@ const GAME_SECTIONS: GameSection[] = [
           "Three low-poly courses: parkland, Alpine ice and snow, and desert sand. Drag back from the ball to aim and set power, and keep the card under par.",
       },
       {
-        title: "Voxel Digger",
+        title: "Deep Signal",
         id: 'voxel-digger',
         image: thumbVoxelDigger,
         href: `${import.meta.env.BASE_URL}voxel-digger/`,
         description:
-          "Something is buried in the block. Chip cubes away, turn it over, and name what you found in as few digs as you can.",
+          "Three caches are buried in a block of rock, and you have twelve drill charges. Every drill reads how far the nearest one is: turn the block, line the readings up and dig the treasure out.",
       },
       {
         title: "Anomaly Room",
@@ -145,7 +145,7 @@ const GAME_SECTIONS: GameSection[] = [
         image: thumbAnomalyRoom,
         href: `${import.meta.env.BASE_URL}anomaly-room/`,
         description:
-          "You are alone in a room. Each round something changes behind your back \u2014 a thing moves, grows, doubles or disappears. Look around, find it, tap it.",
+          "You are alone in a room. Walk around in 1st- or 3rd-person view and spot subtle changes in the furniture — or leave through the exit door when nothing changed.",
       },
       {
         title: "Tilt Maze",

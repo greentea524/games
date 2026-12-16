@@ -1,0 +1,9 @@
+# HTML is checked out with LF line endings on every machine.
+#
+# Five pages carry an inline script whose sha256 is written into their
+# Content-Security-Policy, and a hash is taken over the script's bytes,
+# line endings included. With core.autocrlf on, Windows checked those
+# scripts out with CRLF: `npm run qa:csp` failed on all five, and a page
+# built there would have had its own script refused by its policy. GitHub
+# Pages builds from LF, which is what the hashes are of.
+*.html text eol=lf

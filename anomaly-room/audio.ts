@@ -20,6 +20,8 @@ export interface RoomAudio {
   wake(): void
   /** The two-note answer to a flag. */
   sting(correct: boolean): void
+  /** A soft, muted footstep on the wooden floor as the player walks. */
+  step(foot: 0 | 1): void
   muted(): boolean
   setMuted(muted: boolean): void
   dispose(): void
@@ -31,6 +33,7 @@ const DRONE = [55, 82.9, 83.6]
 export function createRoomAudio(): RoomAudio {
   let ctx: AudioContext | null = null
   let master: GainNode | null = null
+  let noiseBuf: AudioBuffer | null = null
   let muted = false
   let started = false
 
@@ -45,6 +48,21 @@ export function createRoomAudio(): RoomAudio {
     master.gain.value = muted ? 0 : 1
     master.connect(ctx.destination)
     return ctx
+  }
+
+  function stepNoise(context: AudioContext): AudioBuffer {
+    if (noiseBuf && noiseBuf.sampleRate === context.sampleRate) return noiseBuf
+    const len = Math.max(1, Math.floor(context.sampleRate * 0.08))
+    const buf = context.createBuffer(1, len, context.sampleRate)
+    const data = buf.getChannelData(0)
+    // Deterministic seeded noise so footsteps never depend on external assets.
+    let s = 0x51a7f319
+    for (let i = 0; i < len; i++) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+      data[i] = (s / 4294967296) * 2 - 1
+    }
+    noiseBuf = buf
+    return buf
   }
 
   function startDrone(context: AudioContext, out: GainNode) {
@@ -104,6 +122,41 @@ export function createRoomAudio(): RoomAudio {
         osc.stop(at + 0.45)
       })
     },
+    step(foot) {
+      const context = ensure()
+      const out = master
+      if (!context || !out || muted) return
+      void context.resume()
+      const now = context.currentTime
+
+      // Soft sole scuff: low-pass filtered noise burst.
+      const src = context.createBufferSource()
+      src.buffer = stepNoise(context)
+      const filter = context.createBiquadFilter()
+      filter.type = 'lowpass'
+      filter.frequency.value = foot === 0 ? 270 : 315
+      filter.Q.value = 1.1
+      const scuff = context.createGain()
+      scuff.gain.setValueAtTime(0.0001, now)
+      scuff.gain.linearRampToValueAtTime(0.065, now + 0.006)
+      scuff.gain.exponentialRampToValueAtTime(0.0001, now + 0.072)
+      src.connect(filter).connect(scuff).connect(out)
+      src.start(now)
+      src.stop(now + 0.078)
+
+      // Subtle floorboard thump underneath.
+      const thump = context.createOscillator()
+      thump.type = 'triangle'
+      thump.frequency.setValueAtTime(foot === 0 ? 92 : 102, now)
+      thump.frequency.exponentialRampToValueAtTime(44, now + 0.055)
+      const body = context.createGain()
+      body.gain.setValueAtTime(0.0001, now)
+      body.gain.linearRampToValueAtTime(0.085, now + 0.005)
+      body.gain.exponentialRampToValueAtTime(0.0001, now + 0.065)
+      thump.connect(body).connect(out)
+      thump.start(now)
+      thump.stop(now + 0.07)
+    },
     muted: () => muted,
     setMuted(next) {
       muted = next
@@ -115,6 +168,7 @@ export function createRoomAudio(): RoomAudio {
       void ctx?.close()
       ctx = null
       master = null
+      noiseBuf = null
       started = false
     },
   }
