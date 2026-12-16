@@ -9,7 +9,7 @@
 // holds nothing.
 import { contrast, distance, mix } from '../shared/colour'
 import { BEDROCK, GRANITE, SOIL, type Rock } from './hunt'
-import { CACHE, GLOW, MINER, READING, ROCK, WORLD, bandOf, readingLabel, type Band } from './palette'
+import { CACHE, DIGGER, GLOW, HOLE, READING, ROCK, YARD_COLOURS, bandOf, readingLabel, type Band } from './palette'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -159,35 +159,110 @@ const nearestRock = (colour: number, palette: Record<Rock, number> = ROCK) => {
   )
 }
 
-// --- the world round the block and the miner (#212) ------------------------------
+// --- the yard and the digger (#215) -----------------------------------------------
 
 {
-  const drilled: [string, Rock][] = rocks.filter(([, r]) => r !== BEDROCK)
-  const groundFrom = (ground: number) => Math.min(...drilled.map(([, r]) => distance(ground, ROCK[r])))
+  const scooped: [string, Rock][] = rocks.filter(([, r]) => r !== BEDROCK)
+  const lawnFrom = (lawn: number) => Math.min(...scooped.map(([, r]) => distance(lawn, ROCK[r])))
   check(
-    'the ground is told from the rock a drill goes through, as the rocks are from each other',
-    groundFrom(WORLD.ground) >= ROCKS_APART,
-    `nearest ${groundFrom(WORLD.ground).toFixed(1)}`,
+    'the lawn is told from the rock a spade goes through, as the rocks are from each other',
+    lawnFrom(YARD_COLOURS.lawn) >= ROCKS_APART,
+    `nearest ${lawnFrom(YARD_COLOURS.lawn).toFixed(1)}`,
   )
-  check('and a ground in the soil’s brown fails', groundFrom(0x5e4630) < ROCKS_APART, `${groundFrom(0x5e4630).toFixed(1)}`)
-
-  const stiltFrom = (stilt: number) => Math.min(nearestRock(stilt).d, distance(stilt, WORLD.ground))
-  check(
-    'a stilt is told from every rock and from the ground, so it is not taken for a column of rock',
-    stiltFrom(WORLD.stilt) >= ROCKS_APART,
-    `nearest ${stiltFrom(WORLD.stilt).toFixed(1)}`,
-  )
-  check('and a stilt in granite’s grey fails', stiltFrom(0x8a8c90) < ROCKS_APART, `${stiltFrom(0x8a8c90).toFixed(1)}`)
+  check('and a lawn in the soil’s brown fails', lawnFrom(0x5e4630) < ROCKS_APART, `${lawnFrom(0x5e4630).toFixed(1)}`)
 
   const caches = Object.values(CACHE).flatMap((c) => [c.body, c.trim])
-  const suitFrom = (suit: number) =>
-    Math.min(nearestRock(suit).d, distance(suit, WORLD.ground), distance(suit, WORLD.stilt), ...caches.map((c) => distance(suit, c)))
+  const marks = [...Object.values(READING).map((r) => r.fill), GLOW.found, GLOW.missed]
+  const overallsFrom = (colour: number) => ({
+    ground: Math.min(nearestRock(colour).d, distance(colour, YARD_COLOURS.lawn), ...caches.map((c) => distance(colour, c))),
+    marks: Math.min(...marks.map((m) => distance(colour, m))),
+  })
+  const worn = overallsFrom(DIGGER.overalls)
   check(
-    'the miner’s suit stands clear of every rock, the ground, the stilts and every cache',
-    suitFrom(MINER.suit) >= CLEAR_OF_ROCK,
-    `nearest ${suitFrom(MINER.suit).toFixed(1)} of ${CLEAR_OF_ROCK.toFixed(1)}`,
+    'the digger’s overalls stand clear of every rock, the lawn and every cache',
+    worn.ground >= CLEAR_OF_ROCK,
+    `nearest ${worn.ground.toFixed(1)} of ${CLEAR_OF_ROCK.toFixed(1)}`,
   )
-  check('and a suit in the chest’s blue fails', suitFrom(0x3466d8) < CLEAR_OF_ROCK, `${suitFrom(0x3466d8).toFixed(1)}`)
+  check(
+    'and of every reading and both glows, as the rocks are from each other',
+    worn.marks >= ROCKS_APART,
+    `nearest ${worn.marks.toFixed(1)} of ${ROCKS_APART}`,
+  )
+  const green = overallsFrom(0x34ac30)
+  check('control: #212’s green suit is lost on the lawn', green.ground < CLEAR_OF_ROCK, `${green.ground.toFixed(1)}`)
+  const orange = overallsFrom(0xe36b2b)
+  check('control: orange overalls sit on the warm reading', orange.marks < ROCKS_APART, `${orange.marks.toFixed(1)}`)
+}
+
+// --- a hole in its reading's colour (#215) -----------------------------------------
+//
+// A dug hole's soil and granite are tinted toward its band, and that is all
+// that is left of a reading on the yard once its number goes. So on every rock
+// a spade goes through, the tint must show on the rock, the three bands must
+// be told apart as the rocks are, and none may be taken for a cache or a
+// cache's glow. Bedrock is left plain (palette.ts), so it is not held here.
+
+{
+  type Tints = typeof HOLE.tint
+  const dug: [string, Rock][] = rocks.filter(([, r]) => r !== BEDROCK)
+  const bandsOf = (tints: Tints) => Object.entries(tints) as [string, number][]
+  const marks: [string, number][] = [
+    ...Object.entries(CACHE).flatMap(([kind, c]) => [[`${kind} body`, c.body], [`${kind} trim`, c.trim]] as [string, number][]),
+    ...rocks.flatMap(([name, rock]) => [
+      [`found glow on ${name}`, mix(ROCK[rock], GLOW.found, GLOW.opacity)] as [string, number],
+      [`missed glow on ${name}`, mix(ROCK[rock], GLOW.missed, GLOW.opacity)] as [string, number],
+    ]),
+  ]
+  const measure = (tints: Tints, share: number) => {
+    let shows = { d: Infinity, at: '' }
+    let apart = { d: Infinity, at: '' }
+    let clear = { d: Infinity, at: '' }
+    for (const [rockName, rock] of dug) {
+      const holes = bandsOf(tints).map(([band, colour]) => [band, mix(ROCK[rock], colour, share)] as const)
+      for (const [band, hole] of holes) {
+        const d = distance(hole, ROCK[rock])
+        if (d < shows.d) shows = { d, at: `${band} on ${rockName}` }
+        for (const [mark, colour] of marks) {
+          const m = distance(hole, colour)
+          if (m < clear.d) clear = { d: m, at: `${band} on ${rockName} to the ${mark}` }
+        }
+      }
+      for (let i = 0; i < holes.length; i++) {
+        for (let j = i + 1; j < holes.length; j++) {
+          const d = distance(holes[i][1], holes[j][1])
+          if (d < apart.d) apart = { d, at: `${holes[i][0]}/${holes[j][0]} on ${rockName}` }
+        }
+      }
+    }
+    return { shows, apart, clear }
+  }
+  const held = measure(HOLE.tint, HOLE.share)
+  check(
+    'a hole’s colour shows on every rock a spade goes through, as a glow does',
+    held.shows.d >= GLOW_SHOWS,
+    `faintest ${held.shows.at}, ${held.shows.d.toFixed(1)} of ${GLOW_SHOWS.toFixed(1)}`,
+  )
+  const faint = measure(HOLE.tint, 0.3)
+  check('control: the same colours mixed in at 0.3 do not show', faint.shows.d < GLOW_SHOWS, `${faint.shows.at}, ${faint.shows.d.toFixed(1)}`)
+  check(
+    'and the three bands’ holes are told apart on every rock, as the rocks are',
+    held.apart.d >= ROCKS_APART,
+    `nearest ${held.apart.at}, ${held.apart.d.toFixed(1)} of ${ROCKS_APART}`,
+  )
+  check(
+    'and no hole is taken for a cache or a cache’s glow',
+    held.clear.d >= GLOW_SHOWS,
+    `nearest ${held.clear.at}, ${held.clear.d.toFixed(1)} of ${GLOW_SHOWS.toFixed(1)}`,
+  )
+  const markers = { hot: READING.hot.fill, warm: READING.warm.fill, cool: READING.cool.fill }
+  const plain = measure(markers, HOLE.share)
+  check(
+    'control: the markers’ own colours, mixed in as strongly, are taken for one',
+    plain.clear.d < GLOW_SHOWS,
+    `${plain.clear.at}, ${plain.clear.d.toFixed(1)}`,
+  )
+  const near = measure({ ...HOLE.tint, warm: 0xff6f20 }, HOLE.share)
+  check('control: an orange as near the red as the amber is to it fails the bands', near.apart.d < ROCKS_APART, `${near.apart.at}, ${near.apart.d.toFixed(1)}`)
 }
 
 console.log(

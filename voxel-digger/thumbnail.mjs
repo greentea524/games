@@ -1,50 +1,56 @@
-// How Deep Signal wants to be photographed (#124, #205).
+// How Deep Signal wants to be photographed (#124, #205, #215).
 //
-// A round part played, because an untouched block is a brown cube and says
-// nothing about the game. Four readings, one in each band (a red 2, an amber
-// 4 and 3, a blue 5), and the chest found by the drill after them, glowing in
-// its hole: that is the game in one picture. The fifth drill's reading, a
-// dash, stands in the chest's hole, since the reading is about the caches
-// still buried.
+// The yard, part played: the digger on the lawn beside its holes, each in its
+// reading's colour. A blue hole read 6. Beside it, an orange 4 runs into the
+// gem's shaft, whose top is the orange 3 and whose lower wall the red 2. The
+// gem was found at the bottom, and glows gold through the granite in front
+// of it. No number is up: in the yard a reading's number stands only for a
+// moment, so the pose waits for the last one to go.
 //
-// The drills are driven through `dig` at the points where the game draws
-// each face, after `probe` says nothing is in front of it, so the shot is a
-// state a player can reach. Then the block is turned a little toward the side
-// the chest was found from, so the dash does not cover it.
+// Each dig is made through `dig` with the digger standing over its column,
+// after `aim` says the spade reaches that cube, so the shot is a state a
+// player can reach. A dig that cannot be made, or that reads otherwise,
+// throws: a card posed on a round that has changed would show something else,
+// silently.
 export const viewport = { width: 900, height: 690 }
 
 /** One deal, always: a card that changes every time it is retaken cannot be reviewed (#153). */
 const SEED = 7
 
 export async function pose(page) {
-  await page.evaluate(async (seed) => {
+  await page.evaluate((seed) => {
     const g = window.__game
     g.restart(seed)
-    const look = (yaw, pitch) => {
-      const v = g.view()
-      g.orbit(yaw - v.yaw, pitch - v.pitch)
+    const { size: N, height: H } = g.world()
+    const key = (x, y, z) => (x * H + y) * N + z
+    const topOf = (x, z) => {
+      const dug = new Set(g.dugCells())
+      for (let y = H - 1; y >= 0; y--) if (!dug.has(key(x, y, z))) return y
+      return -1
     }
-    const SIZE = 13
-    const key = (x, y, z) => (x * SIZE + y) * SIZE + z
-    // Drills into a cube's face where the game draws it, if nothing is in
-    // front of it. A drill that cannot be made throws: a card posed on a
-    // round that has changed would show something else, silently.
-    const drill = (cell, axis) => {
-      const p = g.pointOf(cell, axis, -1)
-      const hit = g.probe(p.nx, p.ny)
-      if (hit?.cell !== cell || hit.axis !== axis || !g.dig(p.nx, p.ny)) {
-        throw new Error(`the pose cannot drill cell ${cell} on axis ${axis}: seed ${seed} has changed`)
+    const down = (x, z) => {
+      const y = topOf(x, z)
+      g.setDigger({ x, y: y + 0.5, z, yaw: 0, pitch: -1.4 })
+      const a = g.aim()
+      if (!a || a.cell !== key(x, y, z) || !a.inReach || !g.dig()) {
+        throw new Error(`the pose cannot dig ${x},${y},${z}: seed ${seed} has changed`)
       }
+      g.finishDig()
+      const value = g.readings().at(-1).value
+      return value === null ? '-' : String(value)
     }
-    look(0.7, 0.62)
-    drill(key(SIZE - 1, 6, 5), 0) // the right face, toward the gem: 2
-    drill(key(4, SIZE - 1, 6), 1) // the top, between the chest and the gem: 5
-    drill(key(7, SIZE - 1, 5), 1) // the top, over the gem: 3
-    drill(key(3, 8, SIZE - 1), 2) // the front, toward the chest: 4
-    drill(key(4, 5, SIZE - 1), 2) // the front, onto the chest
-    if (!g.found()[1]) throw new Error(`the pose did not find the chest: seed ${seed} has changed`)
-    look(0.45, 0.55)
-    g.zoom(0.8)
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    // The blue, the orange beside the shaft, and the shaft to the gem.
+    const read = [down(9, 4), down(8, 5), down(7, 5), down(7, 5), down(7, 5)].join(' ')
+    if (read !== '6 4 3 2 -' || !g.found()[2]) {
+      throw new Error(`the pose read ${read} and did not find the gem: seed ${seed} has changed`)
+    }
+    g.setDigger({ x: 6, y: H - 0.5, z: 7.4, yaw: 0.35, pitch: -1.12 })
   }, SEED)
+  // The last number goes after its moment; then the camera has settled.
+  await page.waitForFunction(
+    () => [...document.querySelectorAll('.vd-marker')].every((el) => getComputedStyle(el).visibility === 'hidden'),
+    null,
+    { timeout: 30_000 },
+  )
+  await page.waitForTimeout(800)
 }

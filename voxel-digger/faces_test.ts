@@ -10,7 +10,7 @@
 // from scratch, and the slots it says changed must be enough to redraw it.
 // The control forgets the faces a drill uncovers, and must fail.
 
-import { BLOCK } from './block'
+import { BLOCK, PLOT, cellCount, key, unkey } from './block'
 import {
   SIDES,
   across,
@@ -23,8 +23,8 @@ import {
   type Rock,
 } from './faces'
 import { generateLayout } from './generate'
-import { createHunt, isOver, tap, viewOf, type Hunt } from './hunt'
-import { planTap } from './solve'
+import { createHunt, isOver, scoop, tap, viewOf, type Hunt } from './hunt'
+import { planScoop, planTap } from './solve'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -161,6 +161,72 @@ const ROUNDS = 60
     caught === 12,
     `${caught} of 12`,
   )
+}
+
+// --------------------------------------------------------- the plot (#215)
+
+// The backyard's plot is 13 across and 7 deep, and the game draws it with the
+// same faces. A cell's neighbour along y is the next row of its column, so a
+// walk that took the plot for a cube would step from the top layer into the
+// next column's bottom, and the plot's sides would be drawn as if open.
+{
+  const n = PLOT.size
+  const h = PLOT.height!
+  const whole: Rock = { size: n, height: h, isRock: () => true }
+  const faces = visibleFaces(whole)
+  const sides = new Array(SIDES).fill(0)
+  faces.forEach((f) => sides[sideOfFace(f)]++)
+  check(
+    'an untouched plot draws its outside: a 13 by 7 face on each of four sides, and 13 by 13 top and bottom',
+    sides.join() === [n * h, n * h, n * n, n * n, n * h, n * h].join(),
+    `${sides.join(' / ')} by side`,
+  )
+  const top = key(PLOT, 4, h - 1, 9)
+  const below = key(PLOT, 4, h - 2, 9)
+  check(
+    'across the top layer is outside the plot, and under it is the next cube down its column',
+    across(n, top, 2, h) === -1 && across(n, top, 3, h) === below && across(n, below, 2, h) === top,
+    `${across(n, top, 2, h)}, ${across(n, top, 3, h)} of ${below}`,
+  )
+  check(
+    'control: walked as a 13-cube block, the top layer has a cube over it',
+    across(n, top, 2) !== -1,
+    `${across(n, top, 2)}`,
+  )
+
+  // Rounds scooped by the solver, the faces checked after every scoop.
+  const wrong: string[] = []
+  let scoops = 0
+  for (let seed = 0; seed < 12; seed++) {
+    const { layout } = generateLayout(seed, PLOT)
+    const hunt = createHunt(layout)
+    const rock: Rock = { size: n, height: h, isRock: (c) => !hunt.removed.has(c) && !hunt.cacheOf.has(c) }
+    const kept = createRockFaces(rock)
+    const drawn = kept.index.live()
+    let first = agrees(rock, kept, drawn)
+    while (!first && !isOver(hunt)) {
+      const plan = planScoop(viewOf(hunt))
+      if (plan === null) break
+      const result = scoop(hunt, plan)
+      if (!result) break
+      scoops++
+      if (!result.cracked) drillInto(kept, drawn, [result.cell])
+      first = agrees(rock, kept, drawn)
+    }
+    if (first) wrong.push(`seed ${seed}: ${first}`)
+  }
+  check(
+    'in 12 plots scooped by the solver, after every scoop the faces kept are the faces in view',
+    wrong.length === 0 && scoops > 12 * 10,
+    `${scoops} scoops${wrong.length ? '; ' + wrong.slice(0, 3).join('; ') : ''}`,
+  )
+  // Every cell of the plot has a key, and the keys run without a gap.
+  const keys = new Set<number>()
+  for (let c = 0; c < cellCount(PLOT); c++) {
+    const { x, y, z } = unkey(PLOT, c)
+    keys.add(key(PLOT, x, y, z))
+  }
+  check('the plot’s cells key and unkey as `block.ts` packs them', keys.size === cellCount(PLOT) && cellCount(PLOT) === n * n * h)
 }
 
 // --------------------------------------------------------- any cells, any order

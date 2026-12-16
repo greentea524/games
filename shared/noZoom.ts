@@ -47,10 +47,15 @@ export function preventZoomGestures(): void {
   // Pinch. A second finger is never meaningful to any of these games: the
   // d-pad claims only the first pointer to land on it, and the action buttons
   // are separate elements with their own.
+  //
+  // Only a touchstart that can be cancelled is. Chromium makes a second
+  // finger's uncancelable once the first is moving on a `touch-action: none`
+  // surface, as Deep Signal's stick thumb is when the other lands on Jump
+  // (#215), and logs an error for the attempt; it cannot zoom there anyway.
   document.addEventListener(
     'touchstart',
     (event) => {
-      if (event.touches.length > 1) event.preventDefault()
+      if (event.touches.length > 1 && event.cancelable) event.preventDefault()
     },
     { passive: false },
   )

@@ -32,9 +32,14 @@ export const axisOfSide = (side: number): 0 | 1 | 2 => (side >> 1) as 0 | 1 | 2
 /** +1 when the side's outward normal points the positive way along its axis. */
 export const signOfSide = (side: number): 1 | -1 => (side & 1 ? -1 : 1)
 
-/** The rock as the faces need it: the block's size, and whether a cell is drawn as rock now. */
+/**
+ * The rock as the faces need it: the block's size, and whether a cell is
+ * drawn as rock now. A plot (#214) is `size` across and `height` deep, and
+ * its cells are keyed as `block.ts` keys them; a cube leaves `height` out.
+ */
 export interface Rock {
   size: number
+  height?: number
   isRock(cell: number): boolean
 }
 
@@ -66,28 +71,33 @@ export interface RockFaces {
   drill(cells: readonly number[]): number[]
 }
 
-/** The cell across a side, or -1 when that is outside the block. */
-export function across(size: number, cell: number, side: number): number {
-  const x = Math.floor(cell / (size * size))
-  const y = Math.floor(cell / size) % size
+/**
+ * The cell across a side, or -1 when that is outside the block: a cube of
+ * `size`, or a plot `height` deep.
+ */
+export function across(size: number, cell: number, side: number, height = size): number {
+  const x = Math.floor(cell / (height * size))
+  const y = Math.floor(cell / size) % height
   const z = cell % size
   const at = [x, y, z]
   const axis = axisOfSide(side)
   at[axis] += signOfSide(side)
-  if (at[axis] < 0 || at[axis] >= size) return -1
-  return (at[0] * size + at[1]) * size + at[2]
+  if (at[axis] < 0 || at[axis] >= (axis === 1 ? height : size)) return -1
+  return (at[0] * height + at[1]) * size + at[2]
 }
+
+const heightOf = (rock: Rock): number => rock.height ?? rock.size
 
 /** Whether a rock cell's side can be seen: nothing across it is rock. */
 export function exposed(rock: Rock, cell: number, side: number): boolean {
-  const next = across(rock.size, cell, side)
+  const next = across(rock.size, cell, side, heightOf(rock))
   return next < 0 || !rock.isRock(next)
 }
 
 /** Every face that should be drawn now, in cell then side order. */
 export function visibleFaces(rock: Rock, options: FaceOptions = {}): number[] {
   const faces: number[] = []
-  const cells = rock.size ** 3
+  const cells = rock.size * rock.size * heightOf(rock)
   for (let cell = 0; cell < cells; cell++) {
     if (!rock.isRock(cell)) continue
     for (let side = 0; side < SIDES; side++) {
@@ -113,7 +123,7 @@ export function createRockFaces(rock: Rock, options: FaceOptions = {}): RockFace
       if (expose) {
         for (const cell of cells) {
           for (let side = 0; side < SIDES; side++) {
-            const next = across(rock.size, cell, side)
+            const next = across(rock.size, cell, side, heightOf(rock))
             if (next < 0 || !rock.isRock(next)) continue
             // The neighbour's side that faces the drilled cell.
             const face = faceOf(next, side ^ 1)

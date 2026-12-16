@@ -33,8 +33,9 @@
 // #138 asked whether Minigolf, Tilt Maze, Anomaly Room and Voxel Digger were
 // omissions. (Since then Tilt Maze's chapters, #198, Minigolf's Alpine course,
 // #197, Minigolf's turf grass clippings, and Anomaly Room's first-person
-// walking head-bob added decorative motion; all have pairs below.) Voxel Digger
-// still has no decorative motion to suppress.
+// walking head-bob added decorative motion; all have pairs below.) Voxel
+// Digger, Deep Signal now, had none until #215 gave its digger a spade that
+// tosses clods; that has a pair below too.
 //
 // So the four below are the whole population, and a fifth game joining them is
 // a question for whoever writes it rather than a gap here.
@@ -707,6 +708,100 @@ const GAMES = [
           `${moving.changed} frame(s) changed`,
         ],
         ['potion-sort: and hold still under the preference', still.changed === 0, `${still.changed} frame(s) changed`],
+      ]
+    },
+  },
+  {
+    // Deep Signal's digger tosses clods of soil as it digs, and its swing is
+    // the spade going in, levering and throwing (#215). Under the preference
+    // there are no clods and the swing is a short dip. The digs made are the
+    // denominator: the same three in both halves, from the same places.
+    //
+    // The game's count is one half. The pixels are the other: the same frame,
+    // two frames after the first scoop lands, drawn with the clods and
+    // without them, which must differ by default and not at all under it.
+    // The moment is the scoop's and not a time: the clods fly at 0.28 s of
+    // the game's clock, which a slow renderer reaches well after 250 ms.
+    game: 'voxel-digger',
+    what: 'a dig tosses clods of soil',
+    async measure({ page }) {
+      await page.waitForSelector('#stage canvas')
+      await page.waitForTimeout(1200)
+      const out = await page.evaluate(async () => {
+        const g = window.__game
+        const frame = () => new Promise((r) => requestAnimationFrame(r))
+        g.restart(7)
+        let scene = null
+        const render = g.stage.render
+        g.stage.render = (s, c) => {
+          scene = s
+          render(s, c)
+        }
+        await frame()
+        await frame()
+        g.stage.render = render
+        const clods = scene.getObjectByName('clods')
+        const drawn = () => {
+          const shown = clods.visible
+          const a = g.stage.readPixels().data.slice()
+          clods.visible = false
+          const b = g.stage.readPixels().data
+          clods.visible = shown
+          let n = 0
+          for (let i = 0; i < a.length; i += 4) {
+            if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++
+          }
+          return n
+        }
+        const lawn = g.world().height - 0.5
+        let frames = 0
+        let most = 0
+        let swing = 0
+        let pixels = -1
+        for (const [x, z] of [
+          [9, 9],
+          [3, 9],
+          [9, 3],
+        ]) {
+          g.setDigger({ x, y: lawn, z, yaw: 0.35, pitch: -0.95 })
+          await frame()
+          await frame()
+          const before = g.motionSample().digs
+          if (!g.dig()) continue
+          let landed = -1
+          const t0 = performance.now()
+          while (performance.now() - t0 < 1500) {
+            await frame()
+            const s = g.motionSample()
+            if (s.clods > 0) frames++
+            most = Math.max(most, s.clods)
+            swing = Math.max(swing, s.swing)
+            if (landed < 0 && s.digs > before) landed = 0
+            else if (landed >= 0) landed++
+            if (pixels < 0 && landed === 2) pixels = drawn()
+          }
+        }
+        return { frames, most, swing, pixels, digs: g.motionSample().digs }
+      })
+      return {
+        value: out.frames,
+        note: `${out.frames} frame(s) with clods, ${out.most} at once, the spade ${out.swing.toFixed(2)} from rest at most, over ${out.digs} dig(s)`,
+        busy: out.digs,
+        swing: out.swing,
+        pixels: out.pixels,
+        digs: out.digs,
+      }
+    },
+    also(moving, still) {
+      return [
+        ['voxel-digger: the clods are on the screen', moving.pixels > 0, `${moving.pixels} pixel(s) differ with them hidden`],
+        ['voxel-digger: and none is drawn under the preference', still.pixels === 0, `${still.pixels} pixel(s)`],
+        ['voxel-digger: the same digs are made both ways', moving.digs === 3 && still.digs === 3, `${moving.digs} and ${still.digs}`],
+        [
+          'voxel-digger: and under the preference the swing is a short dip, not the full one',
+          still.swing > 0 && still.swing < moving.swing / 2,
+          `${still.swing.toFixed(2)} against ${moving.swing.toFixed(2)}`,
+        ],
       ]
     },
   },

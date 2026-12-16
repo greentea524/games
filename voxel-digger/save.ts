@@ -7,6 +7,10 @@
 // save's `unit` says what a best was counted in, as it did when #151 changed
 // a dig to a 3×3 patch; a best in any other unit is dropped.
 //
+// The backyard (#215) changed the terms again: forty one-cube digs worth 3
+// each left over, where the drill had twelve charges worth 10. A best from
+// the drill is in another unit and is set aside the same way.
+//
 // The old round count is reset on purpose. It was `finds`, the rounds a shape
 // was named from four pictures. The hunt has no naming, and carrying it over
 // as `rounds` would count hunts that were never played. Nothing showed it.
@@ -14,21 +18,22 @@
 // The game and the hub badge both read through `reviveDiggerSave`, so they
 // cannot disagree about what the best is.
 import { loadSave, saveSave } from '../shared/storage'
-import { CACHE_SPECS, CHARGES, CLEAR_BONUS, type CacheSpec } from './hunt'
+import { CACHE_SPECS, SCOOPS, SCOOP_BONUS, type CacheSpec } from './hunt'
 
 export const KEY = 'voxel_digger_save'
 const VERSION = 1
 
 /**
  * The terms a score is counted in: what each cache is worth, the bonus a
- * charge left is worth, and the charges a round starts with. A best set under
- * other terms is not a best under these, whichever way they moved.
+ * dig left is worth, and the digs a round starts with. A best set under
+ * other terms is not a best under these, whichever way they moved. The words
+ * are the drill's, "a charge", so the drill's unit reads as it was stored.
  */
 export function scoreUnit(specs: readonly CacheSpec[], bonus: number, charges: number): string {
   return `treasure: ${specs.map((s) => `${s.kind} ${s.value}`).join(', ')}; ${bonus} a charge left of ${charges}`
 }
 
-export const SCORE_UNIT = scoreUnit(CACHE_SPECS, CLEAR_BONUS, CHARGES)
+export const SCORE_UNIT = scoreUnit(CACHE_SPECS, SCOOP_BONUS, SCOOPS)
 
 export interface DiggerSave {
   /** The highest score a round has ended on, or 0 for none yet. */

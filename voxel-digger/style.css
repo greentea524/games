@@ -20,6 +20,17 @@
 .vd-charges { color: #9db2c8; }
 .vd-charges b { color: #e8eff6; font-size: 1rem; }
 .vd-score { font-weight: 700; color: #ffe066; }
+/* The latest reading, in its band's colours (#215). */
+.vd-last { display: inline-flex; align-items: center; gap: 6px; color: #9db2c8; }
+.vd-last[hidden] { display: none; }
+.vd-last b {
+  min-width: 20px;
+  padding: 1px 5px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  text-align: center;
+  font-weight: 800;
+}
 
 /* A chip for each cache: hollow and dim while it is buried, filled and lit
    once it is found. The order is the round's, the same as the end card's. */
@@ -125,73 +136,6 @@
 .vd-help-line { margin: 0 0 4px; color: #c3d0dd; }
 .vd-help-close { display: block; margin: 12px auto 0; }
 
-/* Bottom-left virtual thumbstick for walking the miner in descend on touch
-   screens, clear of the hint below it (Anomaly Room's stick, Deep Signal's
-   colours). */
-.vd-stick {
-  position: absolute;
-  left: 18px;
-  bottom: calc(96px + env(safe-area-inset-bottom));
-  width: 96px;
-  height: 96px;
-  border-radius: 50%;
-  background: rgba(10, 14, 20, 0.44);
-  border: 1px solid rgba(214, 226, 240, 0.24);
-  backdrop-filter: blur(4px);
-  pointer-events: auto;
-  touch-action: none;
-  z-index: 2;
-}
-.vd-stick.is-active {
-  border-color: rgba(224, 161, 60, 0.65);
-  background: rgba(10, 14, 20, 0.58);
-}
-.vd-stick-knob {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  background: rgba(214, 226, 240, 0.38);
-  border: 1px solid rgba(232, 239, 246, 0.5);
-  pointer-events: none;
-}
-
-/* The keyboard's sight (#205), over the point Space drills: four ticks
-   round an open middle, so a reading pinned beside it stays legible, and
-   drawn under the rest of the HUD. White edged in near-black, so it reads on
-   soil, granite, bedrock and the background alike. Dimmed where there is
-   nothing under it to drill. */
-.vd-sight {
-  position: absolute;
-  width: 34px;
-  height: 34px;
-  margin: -17px 0 0 -17px;
-}
-.vd-sight svg { display: block; overflow: visible; }
-.vd-sight-edge { stroke: rgba(8, 11, 16, 0.9); stroke-width: 4.5; fill: rgba(8, 11, 16, 0.9); }
-.vd-sight-edge circle { stroke-width: 3; }
-.vd-sight-ink { stroke: #ffffff; stroke-width: 2; fill: #ffffff; }
-.vd-sight-ink circle { stroke-width: 0; }
-.vd-sight polyline, .vd-crosshair polyline { stroke-linecap: round; fill: none; }
-.vd-sight[hidden] { display: none; }
-.vd-sight.is-idle { opacity: 0.45; }
-/* Descend's crosshair (#208): the sight's drawing, fixed at the middle of
-   the screen, under the readings' pins as the sight is. */
-.vd-crosshair {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 34px;
-  height: 34px;
-  margin: -17px 0 0 -17px;
-}
-.vd-crosshair svg { display: block; overflow: visible; }
-.vd-crosshair[hidden] { display: none; }
-.vd-crosshair.is-idle { opacity: 0.45; }
-
 .vd-foot {
   position: absolute;
   left: 0;
@@ -204,14 +148,14 @@
   padding: 0 12px;
 }
 
-/* The readings (#203): one marker per drill, placed by game.ts over the
+/* The readings (#203): one marker per dig, placed by game.ts over the
    bottom of its hole. The colours are set from palette.ts, where they are
    held to rules; the dark ring keeps any of them off any rock. */
 .vd-markers {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  /* From inside the block the nearest pin is stacked on top (#206). Its own
+  /* From the yard the nearest pin is stacked on top (#206). Its own
      stacking context keeps that order among the pins, under the rest of the
      HUD: How to play and the end card included. */
   isolation: isolate;
@@ -248,15 +192,26 @@
   border-top-color: rgba(8, 11, 16, 0.9);
   border-bottom-width: 0;
 }
-/* Seen through rock: from the survey, its hole was drilled from a side
-   turned away; from inside the block, there is rock between it and the head. */
+/* Seen through rock: from the survey, its cube was dug from a side
+   turned away; from the yard, there is rock between it and the camera. */
 .vd-marker-far { opacity: 0.5; }
 /* Behind the head (#206). Projected, it would be drawn at the mirror of where
    it is, in front. */
 .vd-marker.vd-marker-behind { display: none; }
+/* In the yard a reading's number stands for a moment over its hole, then
+   goes: the hole's colour and the status bar keep it (#215). It fades going
+   and comes back at once, in the survey. */
+.vd-marker.vd-marker-gone {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.4s ease, visibility 0s linear 0.4s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vd-marker.vd-marker-gone { transition: none; }
+}
 
 /* On a phone the pill would run over the way back. It keeps right of it and
-   takes two rows: the charges and score, then the chips. */
+   takes rows: the charges and score, then the chips, then the reading. */
 @media (max-width: 480px) {
   .vd-status {
     left: auto;
@@ -271,6 +226,8 @@
     border-radius: 16px;
   }
   .vd-chips { order: 1; width: 100%; justify-content: space-between; }
+  /* The first row is full, so the reading has a row of its own, last. */
+  .vd-last { order: 2; width: 100%; }
 }
 
 .vd-hint {
@@ -283,9 +240,9 @@
 }
 
 /* The end of a round. A card, not a curtain, because what it points at is
-   the block: the caches missed glow where they were. It stands at the foot of
+   the plot: the caches missed glow where they were. It stands at the foot of
    an upright screen and at the right of a wide one, and `--vd-panel-edge`
-   tells hud.ts which, so the game can frame the block in the space left. */
+   tells hud.ts which, so the game can frame the plot in the space left. */
 .vd-panel {
   --vd-panel-edge: bottom;
   position: absolute;
@@ -375,5 +332,75 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vd-status, .vd-panel, .vd-help, .vd-help-btn, .vd-stick { backdrop-filter: none; }
+  .vd-status, .vd-panel, .vd-help, .vd-help-btn { backdrop-filter: none; }
 }
+
+/* The digger's hands on a touch screen (#213, #215). The stick is drawn
+   where the left thumb lands, under it, and takes no touches itself: the
+   canvas has them. Jump and Dig sit at the right thumb, in the foot's column
+   above the hint: placed on their own at the foot, they covered its last
+   two lines on a phone. */
+.vd-stick {
+  position: absolute;
+  width: 96px;
+  height: 96px;
+  margin: -48px 0 0 -48px;
+  border-radius: 50%;
+  border: 2px solid rgba(214, 226, 240, 0.35);
+  background: rgba(10, 14, 20, 0.28);
+  pointer-events: none;
+}
+.vd-stick[hidden] { display: none; }
+.vd-stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  border-radius: 50%;
+  background: rgba(214, 226, 240, 0.55);
+  border: 2px solid rgba(8, 11, 16, 0.6);
+}
+.vd-hands {
+  align-self: flex-end;
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+.vd-hands[hidden] { display: none; }
+.vd-hand {
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 2px solid rgba(214, 226, 240, 0.4);
+  background: rgba(10, 14, 20, 0.55);
+  color: #e8eff6;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.vd-hand:active { background: rgba(214, 226, 240, 0.25); }
+/* Dig is the one that spends a dig, in the amber of the headings. */
+.vd-hand-dig {
+  width: 84px;
+  height: 84px;
+  margin-bottom: 18px;
+  border-color: #e0a13c;
+  color: #f2c46a;
+}
+.vd-look-hint {
+  margin: 0;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(10, 14, 20, 0.55);
+  font-size: 0.8rem;
+  color: #c3d0dd;
+}
+.vd-look-hint[hidden], .vd-hint[hidden] { display: none; }
+.vd-hint.is-spent { visibility: hidden; }

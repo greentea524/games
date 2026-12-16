@@ -1,47 +1,45 @@
 // Deep Signal (#115), on the standalone stage (#118), as a detector hunt
-// (#202 to #205). It shipped as Voxel Digger, a block with one shape to dig
-// out and name; the folder and its URL keep that name, so links and saves
-// still work.
+// (#202 to #205), dug in a backyard (#214, #215). It shipped as Voxel Digger,
+// a block with one shape to dig out and name; the folder and its URL keep
+// that name, so links and saves still work.
 //
-// A block of ground with three caches buried in it. Tap a face to drill a 3×3
-// core four cubes into it; each drill spends a charge and reads the distance
-// to the nearest cache not yet found, and the reading stays in its hole as a
-// marker. A cache a drill uncovers is drawn whole and glows through the rock
-// from every side. When the charges run out, the ones missed are shown where
-// they were, glowing a different colour.
+// A plot of ground sunk in a lawn, with three caches buried in it. A gardener
+// digs it a cube at a time with a spade; each scoop spends a dig and reads the
+// distance to the nearest cache not yet found, and the reading stays where
+// the cube was as a marker. A cache a scoop uncovers is drawn whole and
+// glows through the soil from every side. When the digs run out, the ones
+// missed are shown where they were, glowing a different colour.
 //
-// The whole block is one `InstancedMesh` — #115's reason for existing, along
-// with instance-aware raycasting — so the rock costs one draw call and a tap
-// resolves to a face of a cube through `intersection.instanceId`. Since #210
-// an instance is a face, and only the faces with no rock across them are
-// drawn (`faces.ts`). That id is a *slot*, not a face, and the map between
-// them lives in `instances.ts` where it can be checked without a renderer.
-// The three kinds of rock are drawn in that one mesh: a colour per instance,
-// and an attribute that picks each face's tile of one texture (#203).
+// The plot is one `InstancedMesh` of faces (#115, #210): only the faces with
+// no rock across them are drawn (`faces.ts`), one instance each, and the map
+// between an instance's slot and its face lives in `instances.ts` where it
+// can be checked without a renderer. The three kinds of rock are drawn in
+// that one mesh: a colour per instance, and an attribute that picks each
+// face's tile of one texture (#203).
 //
 // The rules are in `hunt.ts`, and every round is dealt by `generate.ts`,
 // which keeps only rounds its solver can clear. Nothing here decides anything
-// about a round; it draws one and passes taps to `tap`.
+// about a round; it draws one and passes scoops to `scoop`.
 //
-// There are two views of a round. The survey orbits the block from outside.
-// The descend view (#206 to #212) is the eye of a miner who walks, jumps and
-// climbs through the holes, lit by the lamp on its helmet; `head.ts` has the
-// arithmetic of the view and `walk.ts` the walking. The block stands on four
-// stilts over the ground of a cavern, and the miner walks on all of it. Both
-// views play the one round (#208): a drill from either is `dig`, and the
-// round ends in the survey, where the miner is seen standing.
+// There are two views of a round. The yard (#215) is where it is played: the
+// digger seen from behind and above, walking by `walk.ts`, the camera placed
+// by `camera.ts`, the spade swung by `pose.ts`. The survey orbits the plot
+// from outside, to read it, and digs nothing. The round ends in the survey,
+// where the digger is seen standing.
 import * as THREE from 'three'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
-import { BLOCK, key, unkey } from './block'
+import { prefersReducedMotion } from '../shared/motion'
+import { PLOT, cellCount, heightOf as depthOf, key, unkey } from './block'
 import {
-  CHARGES,
+  SCOOPS,
   createHunt,
+  BEDROCK,
   groundOf,
   isDiggable,
   isOver,
+  scoop,
   specOf,
   tally,
-  tap,
   type Axis,
   type CacheKind,
   type Dir,
@@ -51,45 +49,51 @@ import {
   type Tally,
 } from './hunt'
 import { generateLayout, mulberry32 } from './generate'
-import { BACKGROUND, GLOW, READING, ROCK, WORLD, bandOf, css, readingLabel } from './palette'
-import { buildCache, buildMiner } from './models'
+import { mix } from '../shared/colour'
+import { BACKGROUND, GLOW, HOLE as HOLE_COLOURS, READING, ROCK, YARD_COLOURS, bandOf, css, readingLabel, type Band } from './palette'
+import { buildCache, buildDigger } from './models'
 import { SIDES, axisOfSide, cellOfFace, createRockFaces, sideOfFace, signOfSide, type RockFaces } from './faces'
+import { forwardOf, lineOfSight, type Vec3 } from './head'
 import {
-  FOG,
-  HEAD_FAR,
-  HEAD_FOV,
-  HEAD_NEAR,
-  LAMP,
-  MAX_PITCH as HEAD_PITCH,
-  lineOfSight,
-  outsideShare,
-  type HeadPose,
-  type Vec3,
-} from './head'
-import {
-  CLING_REACH,
   DUCK_HEIGHT,
   HALF_WIDTH,
-  SHELL,
+  REACH,
   STAND_HEIGHT,
   STEP,
-  STILT_HALF,
-  UNDER,
+  YARD,
+  aim as aimFrom,
+  canReach,
   createMiner,
-  entryFor,
   eyeOf,
   lookMiner,
+  middleOf,
+  sightLine,
   walk,
+  type Face,
   type Miner,
   type Placing,
   type Space,
   type WalkInput,
 } from './walk'
+import {
+  BOOM,
+  MARGIN,
+  PITCH_HIGH,
+  PITCH_LOW,
+  backOf,
+  clearAt,
+  clearLength,
+  followPoint,
+  pitchFor,
+  springTo,
+  type Spring,
+} from './camera'
+import { DIG_LIFT, DIG_TIME, DIP_LIFT, DIP_TIME, REST, applyStance, digPose, swingOf, type SpadePose } from './pose'
 
 export type Phase = 'hunting' | 'over'
 
-/** The view a round is shown from: the block from outside, or the miner's eye inside it (#208, #212). */
-export type Mode = 'survey' | 'descend'
+/** The view a round is shown from: the digger in the yard, or the plot from outside (#215). */
+export type Mode = 'yard' | 'survey'
 
 /** Space covered along the right and bottom of the screen, in CSS pixels. */
 export interface Clearance {
@@ -97,188 +101,155 @@ export interface Clearance {
   bottom: number
 }
 
+/** A face of the plot under a point or along the digger's aim, and whether the spade reaches it. */
+export interface Target {
+  cell: number
+  kind: 'rock' | 'cache'
+  axis: Axis
+  dir: Dir
+  /** In the yard, whether the spade reaches it from where the digger stands. Never in the survey. */
+  inReach: boolean
+}
+
+/** The digger, as checks read it: its feet, its look, and how it stands. */
+export interface DiggerState {
+  x: number
+  y: number
+  z: number
+  yaw: number
+  pitch: number
+  ducked: boolean
+  grounded: boolean
+  climbing: boolean
+}
+
+/** The yard's camera, in the plot's cells. */
+export interface CameraState {
+  x: number
+  y: number
+  z: number
+  yaw: number
+  pitch: number
+  /** How far back from the point it follows it stands. */
+  boom: number
+  /** Whether the camera or any corner of its near plane is in a solid cell. */
+  inSoil: boolean
+  /** How opaque the digger is drawn: it fades as the camera comes in on it. */
+  opacity: number
+}
+
+/** What moves for its own sake, for `qa:motion` (#215). */
+export interface MotionSample {
+  /** Clods in the air or fading where they landed. */
+  clods: number
+  /** How far the spade's tip is from rest, in cubes. */
+  swing: number
+  /** Scoops that have taken a cube or cracked one this round. */
+  digs: number
+}
+
 /**
  * World size of one cube. The cubes are flush — no gap — and that is a
- * correctness decision, not a look.
- *
- * With even a four-hundredth of a unit between them, a ray aimed near a seam
- * slips *between* two cubes and strikes something buried three layers down.
- * The rules correctly call that cube out of sight, so the tap did nothing, or
- * — worse, with an earlier version that walked the hits looking for a legal
- * one — dug a cube on the far side of the block. Flush cubes make the ray and
- * the rules agree exactly: the first thing a ray can reach is by definition
- * beside the empty space the ray came through, which is the rules' own
- * definition of in sight.
- *
- * The grid still reads, because each cube is tinted very slightly differently
- * — see `shadeOf`. That is what the gap was for.
+ * correctness decision, not a look: with a gap a ray aimed near a seam slips
+ * between two cubes and strikes something buried beyond them. Each cube is
+ * tinted very slightly differently instead (`shadeOf`).
  */
 const CUBE = 1
 
 export interface VoxelGame {
   stage: Stage3D
   phase(): Phase
-  /** Charges left. */
+  /** Digs left this round. */
   charges(): number
-  /** Taps spent. A tap drills a core (#152), so this is not cubes. */
+  /** Digs spent this round, a granite crack included. */
   digs(): number
-  /** Cubes dug out, across every tap. */
+  /** Cubes taken out this round. */
   dug(): number
-  /** Which caches have been found, in the round's order. */
   found(): boolean[]
-  /** Each cache's kind, name and value, in the round's order. Not where they are. */
   caches(): { kind: CacheKind; name: string; value: number }[]
-  /** The score so far, in its parts: the treasure found, and the bonus once all three are. */
   tally(): Tally
-  /** The readings taken, in order. */
   readings(): readonly Reading[]
-  /**
-   * The round's truth — where every cache and vein is. For checks only: the
-   * HUD never reads it, and a player cannot see it.
-   */
   layout(): Layout
-  /** The seed the round was dealt from. */
   seed(): number
-  /** Orbit angles, radians, and the camera's distance from the block. */
+  /** The survey's orbit. */
   view(): { yaw: number; pitch: number; distance: number }
-  /**
-   * Turns the glow of caches through the rock on or off. It is always on in
-   * play; this exists so the checks that guard it can turn it off and see
-   * what changes.
-   */
+  /** Draws the caches' glow, or not: the touch suite renders a frame both ways and compares. */
   setGlow(on: boolean): void
   /**
-   * Space along the right and bottom edges, in CSS pixels, that something on
-   * the page is covering: the end card (#204). The block is framed in what is
-   * left, so nothing it covers is part of the block. Both 0 means only the
-   * usual band along the bottom is kept clear.
+   * Tints each hole in its reading's colour, or draws it plain (#215). Plain
+   * is the control the touch suite compares a frame against; nothing in play
+   * passes false.
    */
+  setHoleTint(on: boolean): void
+  /** Space the HUD covers, which the survey frames the plot clear of. */
   setClearance(clear: Clearance): void
+  mode(): Mode
+  /** To the yard, where the digger is, or to the survey. Not to the yard once a round is over. */
+  setMode(next: Mode): void
+  digger(): DiggerState
+  /** Puts the digger, for checks: its feet, its look and how it stands. In the yard. */
+  setDigger(at: Placing): void
+  /** Turns the yard's camera and the digger's look with it. */
+  look(dYaw: number, dPitch: number): void
+  steer(input: WalkInput): void
+  /** The face the digger's look meets, in reach or not; null where it meets none. Marked when diggable and in reach. */
+  aim(): Target | null
+  /** The face under a point on the screen, in the view being shown. */
+  probe(nx: number, ny: number): Target | null
   /**
-   * The descend view's eye (#206): where it is in cube coordinates, where a
-   * cell's centre is its own x, y and z, and which way it looks. The miner's
-   * eye, or a pose `setHead` staged. Null while the survey is shown.
+   * Starts a scoop, in the yard: of the face under a point if one is given,
+   * else of the face the digger's look marks. Null, and nothing spent, if
+   * that face is not soil in the spade's reach, or a scoop is already under
+   * way. The cube goes as the spade comes out, a few frames later.
    */
-  head(): HeadPose | null
-  /**
-   * Holds the eye exactly here, in descend, with nothing walking, or returns
-   * to the survey with null. For checks of the view alone, which stage a
-   * pose a miner might reach; a player enters through `setMode`.
-   */
-  setHead(pose: HeadPose | null): void
-  /**
-   * The miner (#212): the middle of its feet in cube coordinates, which way
-   * it looks, and how it stands. Null until it has gone in this round; in
-   * the survey, where it was when the view changed.
-   */
-  miner(): {
-    x: number
-    y: number
-    z: number
-    yaw: number
-    pitch: number
-    ducked: boolean
-    grounded: boolean
-    climbing: boolean
-    clinging: boolean
-  } | null
-  /**
-   * Puts the miner exactly here, in descend, and lets it walk from there,
-   * wherever that is. For checks: a miner put inside rock is the control for
-   * the check that going in never puts one there.
-   */
-  setMiner(at: Placing): void
-  /**
-   * The world round the block and the miner's size, in cubes, from
-   * `walk.ts` (#212). For checks, which judge where the miner is for
-   * themselves and should not write these numbers in.
-   */
+  dig(nx?: number, ny?: number): { cell: number } | null
+  /** A scoop is under way. */
+  digging(): boolean
+  /** Ends a scoop under way at once, as if its frames had run: for checks that play whole rounds. */
+  finishDig(): void
+  camera(): CameraState
+  /** Holds the yard's camera at its full distance, through soil: the control for its coming in. */
+  setFullBoom(on: boolean): void
+  motionSample(): MotionSample
   world(): {
     size: number
-    under: number
-    shell: number
-    stiltHalf: number
+    height: number
+    yard: number
     halfWidth: number
     standHeight: number
     duckHeight: number
-    clingReach: number
+    reach: number
+    boom: number
+    margin: number
   }
-  /**
-   * Frames the survey round the block, the ground and the stilts, as in
-   * play, or round the block alone, as before #212. For the check that the
-   * end card covers none of the ground, whose control is the block alone.
-   */
-  setFraming(withWorld: boolean): void
-  /** Which view the round is shown from. */
-  mode(): Mode
-  /**
-   * Switches view (#208). Into descend, the miner is put standing or
-   * clinging in front of the face under `at`, the middle of the screen
-   * unless given, looking at it (`entryFor`, #212); with nothing there, on
-   * the middle of the top, looking down. Back to the survey, the orbit turns to look at the block
-   * from where the eye was. Descend is only for a round being played: the
-   * end card frames the block in the survey.
-   */
-  setMode(mode: Mode, at?: { nx: number; ny: number }): void
-  /** Turns the eye in descend, in radians: yaw about the vertical, pitch up and down. */
-  look(dYaw: number, dPitch: number): void
-  /** What the miner is asked to do, walking, until asked otherwise (`walk.ts`). */
-  steer(input: WalkInput): void
-  /** The cubes dug out, in order. For checks. */
+  /** Frames the survey round the plot and the lawn, or round the plot alone: the control. */
+  setFraming(withYard: boolean): void
   dugCells(): readonly number[]
-  /** How many faces of rock are drawn (#210). For checks. */
+  /** How many faces of rock are drawn now. */
   rockFaces(): number
-  /**
-   * Draws the rock as whole cubes, six faces each, as it was before #210, or
-   * as the faces in view again. For the checks that hold the picture to whole
-   * cubes' and time the difference; nothing in play calls it.
-   */
+  /** Draws the rock as whole cubes again, as before #210: the control for the faces. */
   setWholeCubes(on: boolean): void
-  /**
-   * The head's camera. For the check that stages its near plane too far out,
-   * and must then see through a wall.
-   */
-  headCamera: THREE.PerspectiveCamera
   orbit(dYaw: number, dPitch: number): void
   zoom(factor: number): void
-  /**
-   * What is under a normalised viewport point: a cube a tap can start on, a
-   * cache that has been found, or nothing.
-   */
-  probe(nx: number, ny: number): { cell: number; kind: 'rock' | 'cache'; axis: Axis; dir: Dir } | null
-  /**
-   * Where the middle of a cube's face is drawn, as a normalised viewport
-   * point: the face a drill along `axis` in `dir` goes in through. For checks
-   * and the hub capture, which tap there like a player; whether anything is
-   * in front of it is for `probe` to say.
-   */
+  /** Where a face's middle is drawn, in the view being shown, as a share of the canvas. */
   pointOf(cell: number, axis: Axis, dir: Dir): { nx: number; ny: number }
-  /**
-   * How big one cube is drawn at the middle of the block, as a share of the
-   * viewport's width and of its height. The keyboard's sight moves this far a
-   * press (#205), so a press is a cube at any zoom and on any screen.
-   */
-  cubeOnScreen(): { nx: number; ny: number }
-  /**
-   * Drills into whatever is under a point: the 3×3 around the cube, straight
-   * in from the face that was tapped, four deep. Returns the cubes dug, or
-   * null when nothing was and no charge was spent.
-   */
-  dig(nx: number, ny: number): number[] | null
-  /** A new round: from `seed` if one is given, else a random one. */
   restart(seed?: number): void
   onChange(fn: () => void): void
   dispose(): void
 }
 
-// Near enough to vertical to look straight down a shaft. Not *at* vertical,
-// where the camera's up vector and its view direction are parallel and the
-// block spins on the spot.
 const MIN_PITCH = -1.5
 const MAX_PITCH = 1.5
-// Zoom, as a multiple of the distance at which the block fits the screen.
+
 const MIN_ZOOM = 0.38
 const MAX_ZOOM = 1.45
+
+/** Where the digger looks as a round opens: the cube in front of it is in reach and marked. */
+const START_YAW = 0.35
+const START_PITCH = -0.95
+/** How far the digger may look up and down. */
+const LOOK_LOW = -1.4
+const LOOK_HIGH = 0.6
 
 const randomSeed = () => Math.floor(Math.random() * 0x100000000)
 
@@ -365,27 +336,23 @@ function rockAtlas(): THREE.Texture {
   return texture
 }
 
-/**
- * The ground's texture (#212): one square to a cube, with a soft seam round
- * it and a scatter of grit, so the floor can be paced out by eye from the
- * descend view. Pale, and multiplied by the ground's colour.
- */
-function groundTexture(): THREE.Texture {
+/** A tile of soil, alone: the pit's sides, where a scoop reaches the plot's edge and the lawn's soil shows. */
+function soilTile(): THREE.Texture {
   const canvas = document.createElement('canvas')
   canvas.width = TILE
   canvas.height = TILE
   const ctx = canvas.getContext('2d')
   if (ctx) {
-    const rand = mulberry32(212)
+    const rand = mulberry32(215)
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(0, 0, TILE, TILE)
-    for (let i = 0; i < 60; i++) {
-      const v = 170 + Math.floor(rand() * 70)
-      ctx.fillStyle = `rgba(${v}, ${v}, ${v}, 0.8)`
-      const size = 1 + Math.floor(rand() * 3)
-      ctx.fillRect(rand() * TILE, rand() * TILE, size, size)
+    for (let i = 0; i < 70; i++) {
+      const v = 150 + Math.floor(rand() * 80)
+      ctx.fillStyle = `rgba(${v}, ${v}, ${v}, 0.85)`
+      const s = 1 + Math.floor(rand() * 3)
+      ctx.fillRect(rand() * TILE, rand() * TILE, s, s)
     }
-    ctx.strokeStyle = 'rgba(70, 80, 84, 0.6)'
+    ctx.strokeStyle = 'rgba(40, 26, 8, 0.45)'
     ctx.lineWidth = 3
     ctx.strokeRect(0, 0, TILE, TILE)
   }
@@ -397,162 +364,277 @@ function groundTexture(): THREE.Texture {
   return texture
 }
 
+/** The lawn's grass: blades and specks, pale, multiplied by the lawn's green. A tile to a cube. */
+function turfTile(): THREE.Texture {
+  const canvas = document.createElement('canvas')
+  canvas.width = TILE
+  canvas.height = TILE
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    const rand = mulberry32(2150)
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, TILE, TILE)
+    for (let i = 0; i < 120; i++) {
+      const v = 165 + Math.floor(rand() * 90)
+      ctx.strokeStyle = `rgba(${v}, ${v}, ${v}, 0.9)`
+      ctx.lineWidth = 1 + rand()
+      const x = rand() * TILE
+      const y = rand() * TILE
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+      ctx.lineTo(x + (rand() - 0.5) * 4, y - 3 - rand() * 5)
+      ctx.stroke()
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.wrapS = THREE.RepeatWrapping
+  texture.wrapT = THREE.RepeatWrapping
+  texture.anisotropy = 4
+  return texture
+}
+
+/** A soft dark spot, darkest in the middle and gone at the edge: the face a dig is aimed at. */
+function patchTexture(): THREE.Texture {
+  const size = 64
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    const g = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2)
+    g.addColorStop(0, 'rgba(255, 255, 255, 1)')
+    g.addColorStop(0.6, 'rgba(255, 255, 255, 0.8)')
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, size, size)
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
+/** A square of `outer` half-width with a square hole of `inner` half-width, flat, facing up, a texture tile to a unit. */
+function ringGeometry(outer: number, inner: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape()
+  shape.moveTo(-outer, -outer)
+  shape.lineTo(outer, -outer)
+  shape.lineTo(outer, outer)
+  shape.lineTo(-outer, outer)
+  shape.closePath()
+  const hole = new THREE.Path()
+  hole.moveTo(-inner, -inner)
+  hole.lineTo(-inner, inner)
+  hole.lineTo(inner, inner)
+  hole.lineTo(inner, -inner)
+  hole.closePath()
+  shape.holes.push(hole)
+  return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2)
+}
+
+/** A clod of soil thrown off the spade (#215), in the plot's cells. */
+interface Clod {
+  x: number
+  y: number
+  z: number
+  vx: number
+  vy: number
+  vz: number
+  age: number
+  landed: boolean
+  size: number
+  colour: number
+}
+
+/** How long a clod lasts, and the last part of that over which it shrinks away. */
+const CLOD_LIFE = 1.2
+const CLOD_FADE = 0.4
+/** Clods thrown by one scoop. */
+const CLODS = 5
+const CLOD_GRAVITY = 12
+
 export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame {
   const stage = createStage3D({ parent, background: BACKGROUND })
   const scene = new THREE.Scene()
   scene.background = new THREE.Color(BACKGROUND)
 
+  // The survey's camera, which orbits the plot.
   const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 200)
   stage.track(camera)
+  // The yard's, behind the digger (#215). Its near plane is close, and kept
+  // out of soil by `camera.ts`'s margin.
+  const yardCamera = new THREE.PerspectiveCamera(55, 1, 0.05, 200)
+  yardCamera.rotation.order = 'YXZ'
+  stage.track(yardCamera)
 
-  // The eye's camera (#206), wider than the survey's. Its near plane is
-  // inside the miner's body, so a wall it is pressed against is never cut
-  // open (`HEAD_NEAR`). It has no view offset: the HUD's band is the
-  // survey's framing, and from inside the block there is nothing to frame.
-  const headCamera = new THREE.PerspectiveCamera(HEAD_FOV, 1, HEAD_NEAR, HEAD_FAR)
-  headCamera.rotation.order = 'YXZ'
-  stage.track(headCamera)
-  /** The eye, in descend; null in the survey. Worked out by `placeHead`. */
-  let head: HeadPose | null = null
-  /** In descend. */
-  let descending = false
-  /** The miner, once it has gone in this round. It stays where it was in the survey. */
-  let miner: Miner | null = null
-  /** A pose a check holds the eye at, with nothing walking. */
-  let staged: HeadPose | null = null
-  /** What the miner has been asked to do. */
-  const STILL: WalkInput = { forward: 0, strafe: 0, jump: false }
-  let steering: WalkInput = STILL
-  const viewing = (): THREE.PerspectiveCamera => (head ? headCamera : camera)
+  let mode: Mode = 'yard'
+  const viewing = (): THREE.PerspectiveCamera => (mode === 'yard' ? yardCamera : camera)
 
-  /** The outside rig's brightnesses, as fractions of full. */
+  /** The rig's brightnesses, as fractions of full. */
   const OUTSIDE = { ambient: 0.52, key: 0.82, rim: 0.3, under: 0.42 }
-  const ambient = new THREE.AmbientLight(0xa8bccf, lambertIntensity(OUTSIDE.ambient))
-  scene.add(ambient)
+  scene.add(new THREE.AmbientLight(0xa8bccf, lambertIntensity(OUTSIDE.ambient)))
   const keyLight = new THREE.DirectionalLight(0xfff0d8, lambertIntensity(OUTSIDE.key))
   keyLight.position.set(9, 16, 11)
   scene.add(keyLight)
   const rim = new THREE.DirectionalLight(0x6f96c0, lambertIntensity(OUTSIDE.rim))
   rim.position.set(-12, 4, -9)
   scene.add(rim)
-  // From underneath, because the block is meant to be turned over: with the
-  // key and rim both above, the underside had the ambient alone and read as
-  // one dark slab (#152).
+  // From underneath, because the survey turns the plot over: with the key and
+  // rim both above, the underside had the ambient alone and read as one dark
+  // slab (#152).
   const under = new THREE.DirectionalLight(0xc9b79a, lambertIntensity(OUTSIDE.under))
   under.position.set(5, -14, 7)
   scene.add(under)
-  // The head's lamp, and the fog that closes a tunnel's far end. Both are in
-  // the scene in the survey too, the lamp at nothing and the fog beyond
-  // anything drawn: a light or fog added and taken away changes the shader,
-  // and the first switch of view would stall while it compiled.
-  const lamp = new THREE.PointLight(LAMP.colour, lambertIntensity(0), LAMP.reach, LAMP.decay)
-  scene.add(lamp)
-  const fog = new THREE.Fog(BACKGROUND, 1000, 2000)
-  scene.fog = fog
 
-  /** Lights and fog for the view being shown. */
-  function light() {
-    const share = head ? outsideShare(head, BLOCK.size) : 1
-    ambient.intensity = lambertIntensity(OUTSIDE.ambient * share)
-    keyLight.intensity = lambertIntensity(OUTSIDE.key * share)
-    rim.intensity = lambertIntensity(OUTSIDE.rim * share)
-    under.intensity = lambertIntensity(OUTSIDE.under * share)
-    lamp.intensity = lambertIntensity(head ? LAMP.brightness : 0)
-    fog.near = head ? FOG.near * CUBE : 1000
-    fog.far = head ? FOG.far * CUBE : 2000
-  }
+  const N = PLOT.size
+  const H = depthOf(PLOT)
+  /** The plot's middle, in cells: the world's origin. */
+  const OFF = { x: (N - 1) / 2, y: (H - 1) / 2, z: (N - 1) / 2 }
+  /** A point in the plot's cells, in the world. */
+  const toWorld = (p: Vec3, into: THREE.Vector3): THREE.Vector3 =>
+    into.set((p.x - OFF.x) * CUBE, (p.y - OFF.y) * CUBE, (p.z - OFF.z) * CUBE)
+  /** A point in the world, in the plot's cells. */
+  const toCells = (v: THREE.Vector3): Vec3 => ({ x: v.x / CUBE + OFF.x, y: v.y / CUBE + OFF.y, z: v.z / CUBE + OFF.z })
 
   const block = new THREE.Group()
-  // Centred on the origin so orbiting turns around the block rather than
-  // around its corner.
-  const half = ((BLOCK.size - 1) * CUBE) / 2
   scene.add(block)
 
-  // --- the world round the block (#212) --------------------------------------
+  // --- the yard round the plot (#215) ------------------------------------------
   //
-  // The ground the block stands over, the four stilts it stands on, and the
-  // cavern's walls and ceiling, all where `walk.ts` says they are. Nothing
-  // here is a raycast target: a drill goes into the block and nowhere else.
+  // The lawn, a ring of turf round the plot's top running `YARD` cubes out,
+  // and the pit's sides: the lawn's soil, seen where a scoop has reached the
+  // plot's edge. None of it is a target for a tap; a tap is walked through
+  // the grid (`walkRay`), where the lawn stops it.
   const world = new THREE.Group()
   // Named for the check that counts the rock's draw calls apart from it.
   world.name = 'world'
   // Drawn after the rock. three orders opaque draws by material before
-  // distance, and these materials are made first, so the cavern's walls
-  // were shaded across the whole screen and then drawn over: from inside a
-  // tunnel that cost 3 ms of an 8 ms frame. After the rock, the depth test
-  // passes over every pixel of wall the rock covers.
+  // distance, and these materials are made first, so the yard would be shaded
+  // across the screen and then drawn over (#212).
   world.renderOrder = 1
   scene.add(world)
-  /** The cavern's inside, in world units from the middle: the floor's half-width, and the ceiling's height. */
-  const REACH = (BLOCK.size / 2 + SHELL) * CUBE
-  /** The ground's top, in world units. */
-  const FLOOR = (-UNDER - 0.5) * CUBE - half
-  {
-    // Three draws for the ground and one for the four stilts.
-    const texture = groundTexture()
-    texture.repeat.set(2 * REACH, 2 * REACH)
-    const top = new THREE.Mesh(
-      new THREE.PlaneGeometry(2 * REACH, 2 * REACH).rotateX(-Math.PI / 2),
-      new THREE.MeshLambertMaterial({ color: WORLD.ground, map: texture }),
-    )
-    top.position.y = FLOOR
-    // Its edge, a slab's depth: a square tube, as a four-sided cylinder.
-    const DEPTH = 0.35 * CUBE
-    const edge = new THREE.Mesh(
-      new THREE.CylinderGeometry(REACH * Math.SQRT2, REACH * Math.SQRT2, DEPTH, 4, 1, true).rotateY(Math.PI / 4),
-      new THREE.MeshLambertMaterial({ color: WORLD.ground }),
-    )
-    edge.position.y = FLOOR - DEPTH / 2
-    // The underside is faint: the survey looks up at the block from below,
-    // through the ground, as it always has (#152), and the ground is still
-    // there to stand on.
-    const under = new THREE.Mesh(
-      new THREE.PlaneGeometry(2 * REACH, 2 * REACH).rotateX(Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: WORLD.ground, transparent: true, opacity: 0.3, depthWrite: false }),
-    )
-    under.position.y = FLOOR - DEPTH
-    world.add(top, edge, under)
-    const tall = UNDER * CUBE
-    const stilts = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(2 * STILT_HALF * CUBE, tall, 2 * STILT_HALF * CUBE),
-      new THREE.MeshLambertMaterial({ color: WORLD.stilt }),
-      4,
-    )
-    const at = new THREE.Matrix4()
-    let i = 0
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        stilts.setMatrixAt(i++, at.makeTranslation(sx * (half + CUBE / 2), FLOOR + tall / 2, sz * (half + CUBE / 2)))
-      }
+  /** The lawn's top, in the world: the plot's top. */
+  const TOP = (H - 0.5 - OFF.y) * CUBE
+  /** Half the lawn's width, and half the hole the plot sits in. */
+  const RING = (N / 2 + YARD) * CUBE
+  const HOLE = (N / 2) * CUBE
+  /** How deep the turf ring is drawn, under the lawn's top. */
+  const TURF = 0.35 * CUBE
+  const lawnMaterial = new THREE.MeshLambertMaterial({ color: YARD_COLOURS.lawn, map: turfTile() })
+  const lawn = new THREE.Mesh(ringGeometry(RING, HOLE), lawnMaterial)
+  lawn.position.y = TOP
+  const edgeMaterial = new THREE.MeshLambertMaterial({ color: YARD_COLOURS.turfEdge })
+  const edge = new THREE.Mesh(
+    new THREE.CylinderGeometry(RING * Math.SQRT2, RING * Math.SQRT2, TURF, 4, 1, true).rotateY(Math.PI / 4),
+    edgeMaterial,
+  )
+  edge.position.y = TOP - TURF / 2
+  // The underside is faint: the survey looks up at the plot from below,
+  // through the lawn, as it looked up through the ground (#152).
+  const underside = new THREE.Mesh(
+    ringGeometry(RING, HOLE).rotateX(Math.PI),
+    new THREE.MeshBasicMaterial({ color: YARD_COLOURS.lawn, transparent: true, opacity: 0.25, depthWrite: false }),
+  )
+  underside.position.y = TOP - TURF
+  world.add(lawn, edge, underside)
+  // The pit's sides and floor, seen from inside, a hair outside the plot so
+  // they never fight its own faces. The yard only: from outside, the survey
+  // shows the plot as a block.
+  const pit = (() => {
+    const e = 0.004 * CUBE
+    const w = N * CUBE + 2 * e
+    const tall = H * CUBE + e
+    const geometry = new THREE.BoxGeometry(w, tall, w)
+    // A tile to a cube: each face's 0..1 is stretched over its size.
+    const uv = geometry.getAttribute('uv')
+    const normal = geometry.getAttribute('normal')
+    for (let i = 0; i < uv.count; i++) {
+      const sideways = Math.abs(normal.getY(i)) < 0.5
+      uv.setXY(i, uv.getX(i) * N, uv.getY(i) * (sideways ? H : N))
     }
-    world.add(stilts)
-  }
-  // The walls and ceiling, seen from inside, in descend only: from outside
-  // they would stand between the survey and the block.
-  const cavern = (() => {
-    const top = half + CUBE / 2 + SHELL * CUBE
-    // A box seen from inside, less its floor, which is the ground's.
-    const geometry = new THREE.BoxGeometry(2 * REACH, top - FLOOR, 2 * REACH)
     geometry.clearGroups()
     const index = geometry.getIndex()!
-    // Six faces of six indices each, in the order +x, −x, +y, −y, +z, −z.
-    geometry.setIndex([...index.array.slice(0, 18), ...index.array.slice(24)])
-    const box = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: WORLD.cavern, side: THREE.BackSide }))
-    box.position.y = (top + FLOOR) / 2
-    box.visible = false
+    // Six faces of six indices each, in the order +x, −x, +y, −y, +z, −z: the top is left out.
+    geometry.setIndex([...index.array.slice(0, 12), ...index.array.slice(18)])
+    const box = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: ROCK[0], map: soilTile(), side: THREE.BackSide }))
+    box.position.y = TOP - tall / 2
     world.add(box)
     return box
   })()
-  // The miner, seen in the survey where it was when the view changed.
-  const minerFigure = buildMiner()
-  minerFigure.visible = false
-  scene.add(minerFigure)
+
+  /** In the survey the lawn is a faint ring, so the plot's sides show through it; in the yard it is the ground. */
+  function showYard() {
+    const inYard = mode === 'yard'
+    pit.visible = inYard
+    for (const m of [lawnMaterial, edgeMaterial]) {
+      m.transparent = !inYard
+      m.opacity = inYard ? 1 : 0.3
+      m.depthWrite = inYard
+    }
+    underside.visible = !inYard
+  }
+
+  // The digger, and the clods its spade throws.
+  const figure = buildDigger()
+  scene.add(figure)
+  // The digger fades as the camera comes in on it, in a crawlway or against
+  // a wall, so the camera is never seen inside the hat. Its materials are
+  // drawn as transparent always, at full opacity until then: switching the
+  // flag would compile a second program the first time it fades.
+  const figureMaterials: THREE.Material[] = []
+  figure.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      const m = o.material as THREE.Material
+      m.transparent = true
+      figureMaterials.push(m)
+    }
+  })
+  /** The camera's distance at which the digger starts to fade, and the faintest it gets. */
+  const FADE_FROM = 1.4
+  const FADE_TO = 0.5
+  const FAINTEST = 0.18
+  let figureOpacity = 1
+  function fadeFigure(boom: number) {
+    const share = Math.max(0, Math.min(1, (boom - FADE_TO) / (FADE_FROM - FADE_TO)))
+    const opacity = mode === 'yard' ? FAINTEST + (1 - FAINTEST) * share : 1
+    if (opacity === figureOpacity) return
+    figureOpacity = opacity
+    for (const m of figureMaterials) m.opacity = opacity
+  }
+  const clodMesh = new THREE.InstancedMesh(
+    new THREE.IcosahedronGeometry(1, 0),
+    new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }),
+    CLODS * 4,
+  )
+  clodMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  clodMesh.count = 0
+  clodMesh.frustumCulled = false
+  clodMesh.renderOrder = 1
+  // Named, as the yard's group and the digger are, for the checks that draw a
+  // frame without them.
+  clodMesh.name = 'clods'
+  scene.add(clodMesh)
+  // The face a dig is aimed at: a soft dark patch on it.
+  const patch = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.92 * CUBE, 0.92 * CUBE),
+    new THREE.MeshBasicMaterial({
+      color: 0x120a04,
+      map: patchTexture(),
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
+  )
+  patch.renderOrder = 3
+  patch.name = 'aim-patch'
+  patch.visible = false
+  scene.add(patch)
 
   /** A cell's centre in world space. */
-  const centreOf = (cell: number, into: THREE.Vector3): THREE.Vector3 => {
-    const { x, y, z } = unkey(BLOCK, cell)
-    return into.set(x * CUBE - half, y * CUBE - half, z * CUBE - half)
-  }
+  const centreOf = (cell: number, into: THREE.Vector3): THREE.Vector3 => toWorld(unkey(PLOT, cell), into)
 
   let hunt: Hunt
   let rockFaces: RockFaces
@@ -565,15 +647,11 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
 
   // --- the rock --------------------------------------------------------------
 
-  // The rock is drawn as faces, only those with no rock across them (#210):
-  // whole cubes drew the buried ones too, and from inside a tunnel that was
-  // most of the block, one behind another. `faces.ts` keeps which are drawn.
-  // Each face is one instance of a square, turned to its side.
-  //
-  // Its own geometry, because it carries the attribute that picks each face's
-  // tile, and nothing else should.
+  // The rock is drawn as faces, only those with no rock across them (#210).
+  // Each face is one instance of a square, turned to its side. Its own
+  // geometry, because it carries the attribute that picks each face's tile.
   const rockGeometry = new THREE.PlaneGeometry(CUBE, CUBE)
-  const ROCK_SLOTS = SIDES * BLOCK.size ** 3
+  const ROCK_SLOTS = SIDES * cellCount(PLOT)
   const rockKind = new THREE.InstancedBufferAttribute(new Float32Array(ROCK_SLOTS), 1)
   rockKind.setUsage(THREE.DynamicDrawUsage)
   rockGeometry.setAttribute('rockKind', rockKind)
@@ -593,8 +671,6 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   /**
    * How a square is turned to each side of a cube, read off three's own
    * `BoxGeometry` so a face's texture lies exactly as the whole cube's did.
-   * A square's corner at uv (0, 0) goes to the box face's, its edge along u
-   * to the face's, and its front to the face's outward normal.
    */
   const SIDE_TURN: THREE.Matrix4[] = (() => {
     const box = new THREE.BoxGeometry(CUBE, CUBE, CUBE)
@@ -629,23 +705,33 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   const tint = new THREE.Color()
 
   /**
-   * A cube's own shade, from its coordinates.
-   *
-   * Flush cubes with one colour are an unreadable slab — you cannot see where
-   * one ends and the next begins, so you cannot tell what you are about to
-   * tap. A per-instance tint restores the grain the gap used to provide.
-   *
-   * Derived from the cell rather than random, so a cube keeps its shade when
-   * the swap moves it to a different slot.
+   * A cube's own shade, from its coordinates, so flush cubes read as cubes.
+   * Granite a scoop has cracked is darker: the next scoop takes it out.
    */
   function shadeOf(cell: number, base: number, into: THREE.Color): THREE.Color {
-    const { x, y, z } = unkey(BLOCK, cell)
-    // A cheap integer hash. Any smooth function of position would band into
-    // visible stripes along an axis.
+    const { x, y, z } = unkey(PLOT, cell)
     let h = (x * 73856093) ^ (y * 19349663) ^ (z * 83492791)
     h = (h ^ (h >>> 13)) >>> 0
     const jitter = 1 + ((h % 1000) / 1000 - 0.5) * 0.18
-    return into.setHex(base).multiplyScalar(jitter)
+    return into.setHex(base).multiplyScalar(jitter * (hunt.cracked.has(cell) ? 0.68 : 1))
+  }
+
+  /**
+   * The band of the reading each dug cube gave, by cell (#215): a face that
+   * looks into a dug cube is tinted by it, so the hole shows its reading.
+   */
+  let holeBands = new Map<number, Band>()
+  let holeTint = true
+
+  /** The cube a face looks into: the cell beside its own, out through its side. */
+  function lookedInto(face: number): number {
+    const side = sideOfFace(face)
+    const p = unkey(PLOT, cellOfFace(face))
+    const axis = axisOfSide(side)
+    const at = [p.x, p.y, p.z]
+    at[axis] += signOfSide(side)
+    const [x, y, z] = at
+    return x >= 0 && y >= 0 && z >= 0 && x < N && y < H && z < N ? key(PLOT, x, y, z) : -1
   }
 
   /** Writes one slot's matrix, tint and tile from the face it now draws. */
@@ -654,7 +740,11 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     const kind = hunt.layout.rock[cell]
     scratch.makeTranslation(centreOf(cell, where)).multiply(SIDE_TURN[sideOfFace(face)])
     rockMesh.setMatrixAt(slot, scratch)
-    rockMesh.setColorAt(slot, shadeOf(cell, ROCK[kind as keyof typeof ROCK], tint))
+    shadeOf(cell, ROCK[kind as keyof typeof ROCK], tint)
+    // Bedrock stays plain, and so does a hole with nothing in range (palette.ts).
+    const band = holeTint && kind !== BEDROCK ? holeBands.get(lookedInto(face)) : undefined
+    if (band && band !== 'none') tint.setHex(mix(tint.getHex(), HOLE_COLOURS.tint[band], HOLE_COLOURS.share))
+    rockMesh.setColorAt(slot, tint)
     rockKind.setX(slot, kind)
   }
 
@@ -666,10 +756,11 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   }
 
   function rebuildRock() {
+    holeBands = new Map(hunt.readings.map((r) => [r.at, bandOf(r.value)]))
     rockFaces = createRockFaces(
-      // Rock is what is not drilled out and not a cache: a cache's cells are
+      // Rock is what is not dug out and not a cache: a cache's cells are
       // never rock, so the faces round one are drawn, as whole cubes drew them.
-      { size: BLOCK.size, isRock: (cell) => !hunt.removed.has(cell) && !hunt.cacheOf.has(cell) },
+      { size: N, height: H, isRock: (cell) => !hunt.removed.has(cell) && !hunt.cacheOf.has(cell) },
       { all: wholeCubes },
     )
     rockFaces.index.live().forEach((face, slot) => writeSlot(slot, face))
@@ -677,18 +768,21 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     rockMesh.computeBoundingSphere()
   }
 
+  /** Rewrites the drawn faces of one cube, whose shade changed. */
+  function retint(cell: number) {
+    for (let side = 0; side < SIDES; side++) {
+      const slot = rockFaces.index.slotOf(cell * SIDES + side)
+      if (slot >= 0 && slot < rockFaces.index.count()) writeSlot(slot, cell * SIDES + side)
+    }
+    flagRock()
+  }
+
   // --- the caches --------------------------------------------------------------
 
   // The glow (#152): a cache drawn again, only where rock is in the way.
   // `GreaterDepth` is the whole trick — a fragment passes when something
-  // already drawn is *nearer* than it — so a cache shows through the block
-  // from every side, dimmed, instead of only down the hole it was found
-  // through.
-  //
-  // Order matters. Rock is opaque and goes first. The glow is next, tested
-  // against the rock alone; then the cache itself, which is flagged
-  // transparent only so that it sorts after the glow and paints over it
-  // wherever the cache is in plain view.
+  // already drawn is *nearer* than it — so a cache shows through the plot
+  // from every side, dimmed.
   const glowMaterial = (colour: number) =>
     new THREE.MeshBasicMaterial({
       color: colour,
@@ -703,13 +797,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   interface Drawn {
     model: THREE.Group
     glow: THREE.Group
-    /**
-     * The box of the cells it fills, never drawn, so a tap anywhere on a
-     * found cache's cells lands on the cache. The model is smaller than its
-     * cells, and a ray past its edge would otherwise reach rock beside it.
-     * three's raycaster does not skip hidden meshes, which is what this
-     * relies on — and why `probe` lists what it casts against by hand.
-     */
+    /** The box of the cells it fills, never drawn, so a ray anywhere on a found cache's cells lands on the cache. */
     proxy: THREE.Mesh
   }
   let drawn: Drawn[] = []
@@ -771,7 +859,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   /**
    * A cache is drawn once found, and every cache once the round is over. An
    * unfound cache is not drawn at all while the round is on — its glow would
-   * show through the rock and the detector would be pointless.
+   * show through the soil and the detector would be pointless.
    */
   function showCaches() {
     drawn.forEach((d, i) => {
@@ -788,17 +876,11 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
 
   // --- the readings ------------------------------------------------------------
   //
-  // Each reading is a marker in the hole it was taken in: the number, on its
-  // band's colour. They are page elements over the canvas, placed where the
-  // bottom of the hole is drawn, so they read at any angle and at any zoom —
-  // including from the side, where the hole itself is out of sight.
-  //
-  // Each is a pin whose point is on the spot, so the label stands clear of a
-  // cache found at the bottom of its hole.
-  //
-  // A marker whose hole was drilled from a face turned away from the camera is
-  // faded, so the ones on the near side stand out from those seen through the
-  // block.
+  // Each reading is a marker where the cube it was taken at was: the number,
+  // on its band's colour. They are page elements over the canvas, placed
+  // where that cube's middle is drawn, so they read at any angle and at any
+  // distance. Each is a pin whose point is on the spot, so the label stands
+  // clear of a cache found beside it.
 
   const markerLayer = document.createElement('div')
   markerLayer.className = 'vd-markers'
@@ -807,13 +889,24 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   interface Marker {
     el: HTMLDivElement
     at: THREE.Vector3
-    /** The cell it marks, the bottom of its hole. */
+    /** The cell it marks, the cube dug out. */
     cell: number
-    /** The tapped face's outward normal. */
+    /** The dug face's outward normal. */
     normal: THREE.Vector3
+    /** When it was read, on the game's clock. */
+    born: number
   }
   let markers: Marker[] = []
   let markersDirty = true
+  /** The game's clock, in seconds of frames played. */
+  let clock = 0
+  /**
+   * How long a reading's number stands over its hole in the yard (#215).
+   * After that the hole's colour says it, and the status bar holds the
+   * latest: a pin left over every hole was a field of little circles round
+   * the digger. The survey still shows them all.
+   */
+  const PIN_SHOWN = 2.5
 
   function addMarker(reading: Reading, axis: Axis, dir: Dir) {
     const band = bandOf(reading.value)
@@ -826,7 +919,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     markerLayer.append(el)
     const normal = new THREE.Vector3()
     normal.setComponent(axis, -dir)
-    markers.push({ el, at: centreOf(reading.at, new THREE.Vector3()), cell: reading.at, normal })
+    markers.push({ el, at: centreOf(reading.at, new THREE.Vector3()), cell: reading.at, normal, born: clock })
     markersDirty = true
   }
 
@@ -836,26 +929,20 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     markersDirty = true
   }
 
-  /**
-   * How far the pin's point reaches below the label, in CSS pixels: the
-   * 6-pixel arrow in `style.css`, which starts inside the 2-pixel border.
-   */
+  /** How far the pin's point reaches below the label, in CSS pixels. */
   const PIN = 4
   const projected = new THREE.Vector3()
   const toCamera = new THREE.Vector3()
 
   /**
-   * Can the head see through this cell? Outside the block, a cell dug out
-   * and a cache found are clear; rock and a cache still buried are not.
+   * What the yard's camera cannot be in or see through: the plot's rock and
+   * its caches, and the lawn and everything under it.
    */
-  const seeThrough = (x: number, y: number, z: number): boolean => {
-    const n = BLOCK.size
-    if (x < 0 || y < 0 || z < 0 || x >= n || y >= n || z >= n) return true
-    const cell = key(BLOCK, x, y, z)
-    if (hunt.removed.has(cell)) return true
-    const cache = hunt.cacheOf.get(cell)
-    return cache !== undefined && hunt.found[cache]
+  const cameraSolid = (x: number, y: number, z: number): boolean => {
+    if (x >= 0 && y >= 0 && z >= 0 && x < N && y < H && z < N) return !hunt.removed.has(key(PLOT, x, y, z))
+    return y < H
   }
+  const seeThrough = (x: number, y: number, z: number): boolean => !cameraSolid(x, y, z)
 
   function placeMarkers() {
     markersDirty = false
@@ -863,30 +950,30 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     const w = canvas.clientWidth
     const h = canvas.clientHeight
     const view = viewing()
+    const eye = mode === 'yard' ? toCells(yardCamera.position) : null
+    const newest = markers.at(-1)
     for (const m of markers) {
+      // In the yard, the newest reading's number, for a moment; the survey
+      // shows them all.
+      m.el.classList.toggle('vd-marker-gone', !!eye && (m !== newest || clock - m.born > PIN_SHOWN))
       // A point behind the camera projects to the mirror of where it is, so
-      // from inside the block a pin behind the head would be drawn in front
-      // of it. From outside nothing was ever behind the camera (#206).
+      // a pin behind the yard's camera would be drawn in front of it (#206).
       projected.copy(m.at).applyMatrix4(view.matrixWorldInverse)
       const behind = projected.z > -view.near
       m.el.classList.toggle('vd-marker-behind', behind)
       if (behind) continue
-      // Down a straight tunnel every reading is on one line of sight, and
-      // their pins are drawn at one point. The nearest is drawn on top: it is
-      // the one the head comes to next.
-      m.el.style.zIndex = head ? String(Math.max(1, Math.round(1000 + projected.z * 10))) : ''
+      // Nearest on top, in the yard, where the pins down one pit line up.
+      m.el.style.zIndex = eye ? String(Math.max(1, Math.round(1000 + projected.z * 10))) : ''
       projected.copy(m.at).project(view)
       const x = (projected.x + 1) * 0.5 * w
       const y = (1 - projected.y) * 0.5 * h
-      // The pin's point, under the label, is on the spot.
       m.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, calc(-100% - ${PIN}px))`
-      // Faded when seen through rock. From outside, that is a hole drilled
-      // from a face turned away. From inside, it is whatever lies between
-      // the head and the pin, so it is walked through the grid.
+      // Faded when seen through soil. From the survey, that is a cube dug
+      // from a face turned away. From the yard, whatever lies between the
+      // camera and the pin, walked through the grid.
       let faded: boolean
-      if (head) {
-        const c = unkey(BLOCK, m.cell)
-        faded = !lineOfSight(seeThrough, head, c)
+      if (eye) {
+        faded = !lineOfSight(seeThrough, eye, unkey(PLOT, m.cell))
       } else {
         toCamera.copy(camera.position).sub(m.at).normalize()
         faded = toCamera.dot(m.normal) < -0.25
@@ -895,49 +982,33 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     }
   }
 
-  function load() {
-    const { layout } = generateLayout(seed)
-    // A new round starts in the survey, with no miner gone in yet.
-    descending = false
-    miner = null
-    staged = null
-    steering = STILL
-    hunt = createHunt(layout)
-    rebuildRock()
-    phase = 'hunting'
-    buildCaches()
-    clearMarkers()
-    placeHead()
-    notify()
-  }
-
-  // --- the camera -----------------------------------------------------------
+  // --- the survey's camera -----------------------------------------------------
 
   /**
-   * What the survey frames (#212): the block, the ground under it and the
-   * stilts between, as the smallest sphere round them that is centred under
-   * the block's middle: 13.3 cubes, 3.1 under the middle. The block alone
-   * was 11.3 about its middle, so the block is drawn at 0.85 of the size it
-   * was. Framed round the block alone, an upright phone cut the ground off
-   * at a third of the angles the survey turns to (the touch suite's sweep).
+   * What the survey frames: the plot and the lawn round it, as the smallest
+   * sphere round them centred under the plot's middle. Framed round the plot
+   * alone (the control), the lawn's corners are cut off at the screen's edge.
    */
-  const FRAMED_WORLD = (() => {
+  const FRAMED_YARD = (() => {
     const corners: [number, number, number][] = []
-    for (const s of [-1, 1]) for (const t of [-1, 1]) {
-      corners.push([s * (half + CUBE / 2), half + CUBE / 2, t * (half + CUBE / 2)])
-      corners.push([s * REACH, FLOOR - 0.35 * CUBE, t * REACH])
+    for (const s of [-1, 1]) {
+      for (const t of [-1, 1]) {
+        corners.push([s * HOLE, TOP, t * HOLE])
+        corners.push([s * HOLE, TOP - H * CUBE, t * HOLE])
+        corners.push([s * RING, TOP, t * RING])
+        corners.push([s * RING, TOP - TURF, t * RING])
+      }
     }
     const radiusAt = (y: number) => Math.max(...corners.map(([x, cy, z]) => Math.hypot(x, cy - y, z)))
     let best = { y: 0, radius: radiusAt(0) }
-    for (let y = FLOOR; y <= half; y += 0.01) {
+    for (let y = TOP - H * CUBE; y <= TOP; y += 0.01) {
       const r = radiusAt(y)
       if (r < best.radius) best = { y, radius: r }
     }
     return best
   })()
-  /** The block alone, about its middle, as it was framed before #212: the control. */
-  const FRAMED_BLOCK = { y: 0, radius: (BLOCK.size / 2) * Math.sqrt(3) * CUBE }
-  let FRAMED = FRAMED_WORLD
+  const FRAMED_PLOT = { y: 0, radius: Math.hypot(HOLE, (H * CUBE) / 2, HOLE) }
+  let FRAMED = FRAMED_YARD
 
   let yaw = 0.7
   let pitch = 0.62
@@ -955,11 +1026,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     return { w: Math.max(1, canvas.clientWidth), h: Math.max(1, canvas.clientHeight) }
   }
 
-  /**
-   * How much of the screen's width and height the block may be framed in:
-   * all of it, less whatever `clearance` says is covered. A covered bottom
-   * counts only past the HUD's own band, which the framing already allows.
-   */
+  /** How much of the screen's width and height the plot may be framed in: all of it, less what `clearance` covers. */
   function openShare(): { across: number; down: number } {
     const { w, h } = screenSize()
     const right = Math.min(clearance.right, w * 0.6)
@@ -967,16 +1034,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     return { across: (w - right) / w, down: (h - bottom) / h }
   }
 
-  /**
-   * The distance at which the whole block is on screen, whatever the screen's
-   * shape.
-   *
-   * It was a fixed 42, chosen on a wide screen so the block clears the HUD.
-   * On a phone held upright the view is less than half as wide as it is tall,
-   * and at 42 the block's left and right corners were off the screen (#152) —
-   * so the distance is whichever of the two directions needs more. The share
-   * of the screen left open narrows each direction (#204).
-   */
+  /** The distance at which the whole of what is framed is on screen, whatever the screen's shape (#152, #204). */
   function fitDistance(): number {
     const { across, down } = openShare()
     const tanV = Math.tan((camera.fov * Math.PI) / 360)
@@ -986,21 +1044,16 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   }
 
   /**
-   * Lifts the picture so the block sits in the space above the HUD rather
-   * than in the middle of the screen, underneath it, and moves it left of
-   * anything covering the right (#204). A view offset moves the projection
-   * and not the camera, so a tap still lands where it looks like it lands —
-   * the raycaster reads the same matrix.
+   * Lifts the picture so the plot sits above the HUD, and left of anything
+   * covering the right (#204). A view offset moves the projection and not
+   * the camera, so a ray still goes where it looks like it goes.
    */
   function frameForScreen() {
     const aspect = camera.aspect
     const { h } = screenSize()
     const { across, down } = openShare()
-    // In units of the screen's height, which is what the offset is given in.
     const lift = Math.min(0.14, HUD_BAND / 2 / h) + (1 - down) / 2
     const shift = (aspect * (1 - across)) / 2
-    // `setViewOffset` also rewrites the aspect from its first two arguments,
-    // so they are given in units that leave it as it was.
     camera.setViewOffset(aspect, 1, shift, lift, aspect, 1)
     camera.updateProjectionMatrix()
   }
@@ -1020,142 +1073,475 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   }
   placeCamera()
 
-  // --- the miner (#206 to #212) -------------------------------------------------
-
-  /** The block's middle, in cube coordinates. */
-  const MID = (BLOCK.size - 1) / 2
+  // --- the digger (#215) -------------------------------------------------------
 
   /**
-   * The longest frame the miner walks through, in seconds. `walk` is right
-   * at any length, but after a tab comes back the miner should not walk on
-   * for the seconds it was away, out of sight.
+   * The longest frame the digger walks through, in seconds: after a tab comes
+   * back the digger should not walk on for the seconds it was away.
    */
   const LONGEST_FRAME = 0.1
 
-  /** What the miner walks among: the rock still standing. A found cache is solid too. */
+  /** What the digger walks among: the plot's rock and caches, and the lawn round it. */
   const space: Space = {
-    size: BLOCK.size,
-    solid: (x, y, z) => !hunt.removed.has(key(BLOCK, x, y, z)),
+    size: N,
+    height: H,
+    yard: true,
+    solid: (x, y, z) => !hunt.removed.has(key(PLOT, x, y, z)),
   }
 
-  /**
-   * The cube under a point and the face the ray went in by, whatever it is:
-   * rock of any kind, or a found cache, with the cube of it that was struck.
-   * `probe` says whether a tap there drills; this says only what is there.
-   */
-  function rayHit(nx: number, ny: number): { cell: number; axis: Axis; dir: Dir; cache: number } | null {
-    point.set(nx * 2 - 1, -(ny * 2 - 1))
-    raycaster.setFromCamera(point, viewing())
-    // The rock, and the cells of the caches found. An unfound cache is
-    // never in sight — a ray that could reach it would have found it — so
-    // it is left out rather than trusted to be behind something.
-    const targets: THREE.Object3D[] = [rockMesh]
-    drawn.forEach((d, i) => {
-      if (hunt.found[i]) targets.push(d.proxy)
-    })
-    // The nearest hit and only the nearest. With the cubes flush there is
-    // nothing to see past it.
-    const hit = raycaster.intersectObjects(targets, false)[0]
-    if (!hit) return null
-    if (hit.object === rockMesh) {
-      if (hit.instanceId === undefined) return null
-      // `instanceId` is a slot. Which face a slot draws changes every time
-      // one is removed, so it only means anything through the index. The
-      // face says its side, and a drill goes in against its outward normal.
-      const face = rockFaces.index.cellOf(hit.instanceId)
-      if (face < 0) return null
-      const side = sideOfFace(face)
-      return { cell: cellOfFace(face), axis: axisOfSide(side), dir: signOfSide(side) > 0 ? -1 : 1, cache: -1 }
-    }
-    const n = hit.face?.normal ?? new THREE.Vector3(0, 1, 0)
-    // Which face of a cache's box was hit, as an axis. The proxies are only
-    // ever translated, so the face normal is axis-aligned in the world.
-    const ax = [Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)]
-    const axis = ax.indexOf(Math.max(...ax)) as Axis
-    // A drill goes in through the face, which is against its normal.
-    const dir: Dir = [n.x, n.y, n.z][axis] > 0 ? -1 : 1
-    // A cache's box is several cubes. The one struck is the one a hair
-    // inside the face from where the ray met it.
-    const inside = hit.point.clone().addScaledVector(n, -0.01 * CUBE)
-    const c = inside.addScalar(half).divideScalar(CUBE).round()
+  const startPlace = (): Placing => ({ x: OFF.x, y: H - 0.5, z: OFF.z, yaw: START_YAW, pitch: START_PITCH })
+  let miner: Miner = createMiner(startPlace())
+  const STILL: WalkInput = { forward: 0, strafe: 0, jump: false }
+  let steering: WalkInput = STILL
+
+  /** The feet, drawn between the last two steps. */
+  const feetNow = (): Vec3 => {
+    const t = miner.acc / STEP
     return {
-      cell: key(BLOCK, c.x, c.y, c.z),
-      axis,
-      dir,
-      cache: drawn.findIndex((d) => d.proxy === hit.object),
+      x: miner.px + (miner.x - miner.px) * t,
+      y: miner.py + (miner.y - miner.py) * t,
+      z: miner.pz + (miner.z - miner.pz) * t,
     }
   }
+  const middleNow = (): Vec3 => middleOf({ x: miner.x, y: miner.y, z: miner.z }, miner.ducked)
+
+  /** A scoop under way: the face, the cube, how far in, and whether the cube has gone yet. */
+  interface DigState {
+    face: Face
+    cell: number
+    t: number
+    applied: boolean
+    reduced: boolean
+    /** The face's middle, in the plot's cells. */
+    at: Vec3
+  }
+  let digState: DigState | null = null
+  let clods: Clod[] = []
+  let spadeNow: SpadePose = REST
+  let figureYaw = START_YAW
+  let stride = 0
+  const clodRandom = mulberry32(2151)
+
+  /** The face's middle, in the plot's cells. */
+  const faceMiddle = (face: Face): Vec3 => {
+    const at = [face.x, face.y, face.z]
+    at[face.axis] -= face.dir * 0.5
+    return { x: at[0], y: at[1], z: at[2] }
+  }
+
+  function targetOf(face: Face | null): Target | null {
+    if (!face) return null
+    const cell = key(PLOT, face.x, face.y, face.z)
+    const cache = hunt.cacheOf.get(cell)
+    const isCache = cache !== undefined && hunt.found[cache]
+    return {
+      cell,
+      kind: isCache ? 'cache' : 'rock',
+      axis: face.axis,
+      dir: face.dir,
+      inReach: mode === 'yard' && canReach(space, middleNow(), face),
+    }
+  }
+
+  /** The face the digger's look meets: from its eye, along its look. */
+  const aimFace = (): Face | null => sightLine(space, eyeOf(miner), forwardOf(miner.yaw, miner.pitch))
+
+  const markable = (t: Target | null): t is Target =>
+    !!t && t.kind === 'rock' && t.inReach && isDiggable(groundOf(hunt), t.cell)
 
   /**
-   * Where descend puts the miner: standing in front of the face under a
-   * point, looking at it (`entryFor`). With no face there, or none a miner
-   * can stand in front of, on the middle of the top.
+   * The first cube of the plot a line from the yard's camera meets, and the
+   * face it goes in by: a walk through the grid, as `walk.ts`'s `sightLine`
+   * is, from wherever the camera is. The lawn stops it.
    */
-  function entryAt(nx: number, ny: number): Placing {
-    const hit = rayHit(nx, ny)
-    const top = entryFor(null, space, yaw)!
-    if (!hit) return top
-    const c = unkey(BLOCK, hit.cell)
-    return entryFor({ ...c, axis: hit.axis, dir: hit.dir }, space, yaw) ?? top
-  }
-
-  /** Turns the orbit to look at the block from where the head is. */
-  function surveyFrom(p: Vec3) {
-    const dx = p.x - MID
-    const dy = p.y - MID
-    const dz = p.z - MID
-    // At the very middle there is no "from"; the orbit stays as it was.
-    if (Math.hypot(dx, dy, dz) < 0.5) return
-    yaw = Math.atan2(dx, dz)
-    pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.atan2(dy, Math.hypot(dx, dz))))
-    placeCamera()
-  }
-
-  /** Back to the survey, turned to where the eye was. The miner stays where it is. */
-  function leaveHead() {
-    if (!descending) return
-    if (head) surveyFrom(head)
-    descending = false
-    staged = null
-    steering = STILL
-    placeHead()
-  }
-
-  const forward = new THREE.Vector3()
-  /** Puts the eye's camera, the lamp and the miner's figure where they are now. */
-  function placeHead() {
-    head = descending ? (staged ?? (miner ? eyeOf(miner, true) : null)) : null
-    cavern.visible = descending
-    minerFigure.visible = !descending && miner !== null
-    if (miner && minerFigure.visible) {
-      const t = miner.acc / STEP
-      minerFigure.position.set(
-        (miner.px + (miner.x - miner.px) * t) * CUBE - half,
-        (miner.py + (miner.y - miner.py) * t) * CUBE - half,
-        (miner.pz + (miner.z - miner.pz) * t) * CUBE - half,
-      )
-      minerFigure.rotation.set(0, miner.yaw, 0)
-      minerFigure.scale.set(CUBE, (CUBE * (miner.ducked ? DUCK_HEIGHT : STAND_HEIGHT)) / STAND_HEIGHT, CUBE)
+  function walkRay(from: Vec3, dir: Vec3): Face | null {
+    const cell = [Math.round(from.x), Math.round(from.y), Math.round(from.z)]
+    if (cameraSolid(cell[0], cell[1], cell[2])) return null
+    const d = [dir.x, dir.y, dir.z]
+    const p = [from.x + 0.5, from.y + 0.5, from.z + 0.5]
+    const step = d.map((v) => (v > 0 ? 1 : v < 0 ? -1 : 0))
+    const tDelta = d.map((v) => (v === 0 ? Infinity : 1 / Math.abs(v)))
+    const tMax = d.map((v, i) => (v === 0 ? Infinity : (v > 0 ? cell[i] + 1 - p[i] : p[i] - cell[i]) / Math.abs(v)))
+    for (let i = 0; i < 400; i++) {
+      const axis = (tMax[0] <= tMax[1] && tMax[0] <= tMax[2] ? 0 : tMax[1] <= tMax[2] ? 1 : 2) as 0 | 1 | 2
+      cell[axis] += step[axis]
+      tMax[axis] += tDelta[axis]
+      if (!cameraSolid(cell[0], cell[1], cell[2])) {
+        if (cell[1] > H + 60 || Math.abs(cell[0]) > 200 || Math.abs(cell[2]) > 200) return null
+        continue
+      }
+      const inPlot = cell[0] >= 0 && cell[0] < N && cell[1] >= 0 && cell[1] < H && cell[2] >= 0 && cell[2] < N
+      return inPlot ? { x: cell[0], y: cell[1], z: cell[2], axis, dir: step[axis] as 1 | -1 } : null
     }
-    if (head) {
-      headCamera.position.set(head.x * CUBE - half, head.y * CUBE - half, head.z * CUBE - half)
-      headCamera.rotation.set(head.pitch, head.yaw, 0, 'YXZ')
-      headCamera.updateMatrixWorld()
-      forward.set(0, 0, -1).applyQuaternion(headCamera.quaternion)
-      lamp.position.copy(headCamera.position).addScaledVector(forward, -LAMP.behind * CUBE)
-    }
-    light()
-    markersDirty = true
+    return null
   }
 
   const raycaster = new THREE.Raycaster()
   const point = new THREE.Vector2()
 
+  /** The face under a point of the yard's picture. */
+  function yardRay(nx: number, ny: number): Face | null {
+    point.set(nx * 2 - 1, -(ny * 2 - 1))
+    raycaster.setFromCamera(point, yardCamera)
+    const d = raycaster.ray.direction
+    return walkRay(toCells(yardCamera.position), { x: d.x, y: d.y, z: d.z })
+  }
+
+  /** The cube under a point of the survey's picture, through the renderer: the rock, and the found caches. */
+  function surveyRay(nx: number, ny: number): Target | null {
+    point.set(nx * 2 - 1, -(ny * 2 - 1))
+    raycaster.setFromCamera(point, camera)
+    const targets: THREE.Object3D[] = [rockMesh]
+    drawn.forEach((d, i) => {
+      if (hunt.found[i]) targets.push(d.proxy)
+    })
+    const hit = raycaster.intersectObjects(targets, false)[0]
+    if (!hit) return null
+    if (hit.object === rockMesh) {
+      if (hit.instanceId === undefined) return null
+      // `instanceId` is a slot, which only means a face through the index.
+      const face = rockFaces.index.cellOf(hit.instanceId)
+      if (face < 0) return null
+      const side = sideOfFace(face)
+      return { cell: cellOfFace(face), kind: 'rock', axis: axisOfSide(side), dir: signOfSide(side) > 0 ? -1 : 1, inReach: false }
+    }
+    const n = hit.face?.normal ?? new THREE.Vector3(0, 1, 0)
+    const ax = [Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)]
+    const axis = ax.indexOf(Math.max(...ax)) as Axis
+    const dir: Dir = [n.x, n.y, n.z][axis] > 0 ? -1 : 1
+    const cache = drawn.findIndex((d) => d.proxy === hit.object)
+    return { cell: hunt.layout.caches[cache].cells[0], kind: 'cache', axis, dir, inReach: false }
+  }
+
+  // --- the yard's camera ---------------------------------------------------------
+
+  const follow: [Spring, Spring, Spring] = [
+    { value: 0, speed: 0 },
+    { value: 0, speed: 0 },
+    { value: 0, speed: 0 },
+  ]
+  const tilt: Spring = { value: START_PITCH, speed: 0 }
+  let lastFollow: Vec3 = { x: 0, y: 0, z: 0 }
+  let lastTilt = START_PITCH
+  let boomNow = BOOM
+  let fullBoom = false
+  /** The camera has just been placed afresh, so nothing eases: a new round, the yard entered, the digger put. */
+  let fresh = true
+  /** How quickly the camera follows the digger, and turns down into a pit. */
+  const FOLLOW_RATE = 16
+  const TILT_RATE = 9
+  /** How quickly the camera goes back out once soil no longer holds it in. Coming in is at once. */
+  const OUT_RATE = 5
+  /** The camera's own pitch, which in a pit is steeper than the digger's look. */
+  let cameraPitch = START_PITCH
+
+  const settle = (want: Vec3) => {
+    follow[0].value = want.x
+    follow[1].value = want.y
+    follow[2].value = want.z
+    for (const s of follow) s.speed = 0
+  }
+
+  function placeYardCamera(dt: number) {
+    const feet = feetNow()
+    const tall = miner.ducked ? DUCK_HEIGHT : STAND_HEIGHT
+    const want = followPoint(cameraSolid, feet, tall, miner.yaw)
+    if (fresh) {
+      settle(want)
+    } else {
+      springTo(follow[0], lastFollow.x, want.x, FOLLOW_RATE, dt)
+      springTo(follow[1], lastFollow.y, want.y, FOLLOW_RATE, dt)
+      springTo(follow[2], lastFollow.z, want.z, FOLLOW_RATE, dt)
+    }
+    lastFollow = want
+    let from: Vec3 = { x: follow[0].value, y: follow[1].value, z: follow[2].value }
+    // The spring lags the digger, and a lagging point can be in a wall the
+    // digger has just walked past. Then it is the digger's own.
+    if (!clearAt(cameraSolid, from)) {
+      from = want
+      settle(want)
+    }
+    const own = Math.max(PITCH_LOW, Math.min(PITCH_HIGH, miner.pitch))
+    const inPit = feet.y < H - 0.5 - 0.3
+    const wanted = fullBoom ? own : pitchFor(cameraSolid, from, miner.yaw, miner.pitch, inPit)
+    if (fresh || fullBoom) {
+      tilt.value = wanted
+      tilt.speed = 0
+    } else {
+      springTo(tilt, lastTilt, wanted, TILT_RATE, dt)
+    }
+    lastTilt = wanted
+    cameraPitch = tilt.value
+    const back = backOf(miner.yaw, cameraPitch)
+    const room = fullBoom ? BOOM : clearLength(cameraSolid, from, back, BOOM)
+    if (fresh || room < boomNow) boomNow = room
+    else boomNow += (room - boomNow) * (1 - Math.exp(-dt * OUT_RATE))
+    boomNow = Math.min(boomNow, room)
+    fresh = false
+    toWorld({ x: from.x + back.x * boomNow, y: from.y + back.y * boomNow, z: from.z + back.z * boomNow }, yardCamera.position)
+    yardCamera.rotation.set(cameraPitch, miner.yaw, 0, 'YXZ')
+    yardCamera.updateMatrixWorld()
+    markersDirty = true
+  }
+
+  /** Whether the yard's camera or a corner of its near plane is in a solid cell. */
+  function cameraInSoil(): boolean {
+    const points = [new THREE.Vector3(0, 0, 0)]
+    const near = yardCamera.near
+    const halfH = near * Math.tan((yardCamera.fov * Math.PI) / 360)
+    const halfW = halfH * yardCamera.aspect
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) points.push(new THREE.Vector3(sx * halfW, sy * halfH, -near))
+    return points.some((p) => {
+      const c = toCells(p.applyMatrix4(yardCamera.matrixWorld))
+      return cameraSolid(Math.round(c.x), Math.round(c.y), Math.round(c.z))
+    })
+  }
+
+  // --- the dig (#215) ------------------------------------------------------------
+
+  function throwClods(at: Vec3, colour: number) {
+    const right = { x: Math.cos(figureYaw), z: -Math.sin(figureYaw) }
+    const ahead = { x: -Math.sin(figureYaw), z: -Math.cos(figureYaw) }
+    for (let i = 0; i < CLODS; i++) {
+      const side = 0.9 + clodRandom() * 0.8
+      const fwd = -0.2 + clodRandom() * 0.6
+      clods.push({
+        x: at.x + (clodRandom() - 0.5) * 0.3,
+        y: at.y + 0.1,
+        z: at.z + (clodRandom() - 0.5) * 0.3,
+        vx: right.x * side + ahead.x * fwd + (clodRandom() - 0.5) * 0.5,
+        vy: 2.6 + clodRandom() * 0.9,
+        vz: right.z * side + ahead.z * fwd + (clodRandom() - 0.5) * 0.5,
+        age: 0,
+        landed: false,
+        size: 0.07 + clodRandom() * 0.05,
+        colour,
+      })
+    }
+    const room = clodMesh.instanceMatrix.count
+    if (clods.length > room) clods = clods.slice(clods.length - room)
+  }
+
+  const clodAt = new THREE.Vector3()
+  const clodColour = new THREE.Color()
+  const clodScale = new THREE.Vector3()
+
+  function moveClods(dt: number) {
+    for (const c of clods) {
+      c.age += dt
+      if (c.landed) continue
+      c.vy -= CLOD_GRAVITY * dt
+      const nx = c.x + c.vx * dt
+      const ny = c.y + c.vy * dt
+      const nz = c.z + c.vz * dt
+      // Stopped by the first solid cell its middle comes to: on top of it,
+      // when it comes down onto one.
+      if (cameraSolid(Math.round(nx), Math.round(ny - c.size), Math.round(nz))) {
+        c.landed = true
+        if (c.vy < 0 && !cameraSolid(Math.round(nx), Math.round(c.y), Math.round(nz))) {
+          c.x = nx
+          c.z = nz
+          c.y = Math.round(ny - c.size) + 0.5 + c.size * 0.6
+        }
+        continue
+      }
+      c.x = nx
+      c.y = ny
+      c.z = nz
+    }
+    clods = clods.filter((c) => c.age < CLOD_LIFE)
+    clods.forEach((c, i) => {
+      const fade = Math.min(1, (CLOD_LIFE - c.age) / CLOD_FADE)
+      scratch.makeRotationY(c.size * 40).setPosition(toWorld(c, clodAt))
+      scratch.scale(clodScale.setScalar(c.size * fade * CUBE))
+      clodMesh.setMatrixAt(i, scratch)
+      clodMesh.setColorAt(i, clodColour.setHex(c.colour))
+    })
+    clodMesh.count = clods.length
+    clodMesh.instanceMatrix.needsUpdate = true
+    if (clodMesh.instanceColor) clodMesh.instanceColor.needsUpdate = true
+  }
+
+  /** The cube goes: the rules' scoop, and what it changes on screen. */
+  function applyScoop(d: DigState) {
+    d.applied = true
+    const kind = hunt.layout.rock[d.cell] as keyof typeof ROCK
+    const colour = shadeOf(d.cell, ROCK[kind], tint).getHex()
+    const result = scoop(hunt, d.cell)
+    if (!result) return
+    // Before the faces are drawn: the ones the scoop uncovers look into it.
+    if (result.reading) holeBands.set(result.reading.at, bandOf(result.reading.value))
+    if (result.cracked) {
+      retint(d.cell)
+    } else {
+      // A scoop touches a few slots however big the plot is: that is the point of the swap.
+      for (const slot of rockFaces.drill([d.cell])) writeSlot(slot, rockFaces.index.cellOf(slot))
+      flagRock()
+      if (!d.reduced) throwClods(unkey(PLOT, d.cell), colour)
+    }
+    if (result.reading) addMarker(result.reading, d.face.axis, d.face.dir)
+    if (isOver(hunt)) {
+      phase = 'over'
+      // The end card frames the plot from outside, with the caches missed
+      // glowing where they were (#204).
+      leaveYard()
+    }
+    showCaches()
+    notify()
+  }
+
+  function advanceDig(dt: number) {
+    if (!digState) return
+    digState.t += dt
+    if (!digState.applied && digState.t >= (digState.reduced ? DIP_LIFT : DIG_LIFT)) applyScoop(digState)
+    if (digState.t >= (digState.reduced ? DIP_TIME : DIG_TIME)) {
+      digState = null
+      notify()
+    }
+  }
+
+  /** How hard the digger is eased into a hole it stands over, as a share of a walk. */
+  const SETTLE_PUSH = 0.6
+
+  /**
+   * A body 0.6 across stands on the rim of a hole one cube wide until it is
+   * within 0.2 of the hole's middle, so stepping into one's own scoop asked
+   * for aim a stick does not have. A digger left standing with its middle
+   * over a hole is walked toward the hole's middle, through `walk.ts` like
+   * any step, and drops in. Not while the player steers, so a hole can be
+   * stepped across.
+   */
+  function settleInput(): WalkInput {
+    if (!miner.grounded || miner.climbing) return STILL
+    const cx = Math.round(miner.x)
+    const cz = Math.round(miner.z)
+    if (cameraSolid(cx, Math.round(miner.y - 0.5), cz)) return STILL
+    const dx = cx - miner.x
+    const dz = cz - miner.z
+    const off = Math.hypot(dx, dz)
+    if (off < 0.02) return STILL
+    const push = Math.min(SETTLE_PUSH, off * 4) / off
+    const s = Math.sin(miner.yaw)
+    const c = Math.cos(miner.yaw)
+    return { forward: (-dx * s - dz * c) * push, strafe: (dx * c - dz * s) * push, jump: false }
+  }
+
+  const steered = (input: WalkInput) => input.jump || Math.abs(input.forward) + Math.abs(input.strafe) > 0.05
+
+  /** The shortest turn from one angle to another. */
+  const turnBetween = (from: number, to: number) => {
+    let d = (to - from) % (2 * Math.PI)
+    if (d > Math.PI) d -= 2 * Math.PI
+    if (d < -Math.PI) d += 2 * Math.PI
+    return d
+  }
+
+  /** Puts the figure where the digger is, facing where it looks or what it digs, and poses it. */
+  function poseFigure(dt: number) {
+    const feet = feetNow()
+    toWorld(feet, figure.position)
+    let facing = miner.yaw
+    if (digState) {
+      const to = digState.at
+      facing = Math.hypot(to.x - feet.x, to.z - feet.z) > 0.3 ? aimFrom(feet, to, figureYaw).yaw : figureYaw
+    }
+    const turn = turnBetween(figureYaw, facing)
+    const most = 14 * dt
+    figureYaw += Math.abs(turn) <= most || dt === 0 ? turn : Math.sign(turn) * most
+    figure.rotation.set(0, figureYaw, 0)
+    figure.scale.set(CUBE, (CUBE * (miner.ducked ? DUCK_HEIGHT : STAND_HEIGHT)) / STAND_HEIGHT, CUBE)
+    const speed = Math.hypot(miner.vx, miner.vz)
+    stride += speed * dt * 3.4
+    if (digState) {
+      // The face's middle in the figure's own frame: feet at the origin, facing −z.
+      const dx = digState.at.x - feet.x
+      const dy = digState.at.y - feet.y
+      const dz = digState.at.z - feet.z
+      const c = Math.cos(figureYaw)
+      const s = Math.sin(figureYaw)
+      spadeNow = digPose({ x: dx * c - dz * s, y: dy, z: dx * s + dz * c }, digState.t, digState.reduced)
+    } else {
+      spadeNow = REST
+    }
+    applyStance(figure, {
+      stride,
+      step: Math.min(1, speed / 3),
+      aloft: !miner.grounded && !miner.climbing,
+      spade: spadeNow,
+      twoHands: digState !== null,
+    })
+  }
+
+  const outward = new THREE.Vector3()
+  const facing = new THREE.Vector3(0, 0, 1)
+
+  /** The soft patch on the face the digger's look marks: soil in reach. Nothing while a scoop is under way. */
+  function showPatch() {
+    const t = mode === 'yard' && phase === 'hunting' && !digState ? targetOf(aimFace()) : null
+    if (!markable(t)) {
+      patch.visible = false
+      return
+    }
+    const { x, y, z } = unkey(PLOT, t.cell)
+    const at = [x, y, z]
+    at[t.axis] -= t.dir * 0.5
+    toWorld({ x: at[0], y: at[1], z: at[2] }, patch.position)
+    outward.set(0, 0, 0).setComponent(t.axis, -t.dir)
+    patch.quaternion.setFromUnitVectors(facing, outward)
+    patch.visible = true
+  }
+
+  // --- views ---------------------------------------------------------------------
+
+  /** Turns the orbit to look at the plot from where the yard's camera was. */
+  function surveyFrom(p: THREE.Vector3) {
+    const dy = p.y - FRAMED.y
+    if (Math.hypot(p.x, dy, p.z) < 0.5) return
+    yaw = Math.atan2(p.x, p.z)
+    pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.atan2(dy, Math.hypot(p.x, p.z))))
+    placeCamera()
+  }
+
+  function leaveYard() {
+    if (mode !== 'yard') return
+    surveyFrom(yardCamera.position)
+    mode = 'survey'
+    steering = STILL
+    showYard()
+    markersDirty = true
+  }
+
+  function enterYard() {
+    if (mode === 'yard') return
+    mode = 'yard'
+    fresh = true
+    showYard()
+    markersDirty = true
+  }
+
+  function load() {
+    const { layout } = generateLayout(seed, PLOT)
+    hunt = createHunt(layout)
+    phase = 'hunting'
+    miner = createMiner(startPlace())
+    figureYaw = START_YAW
+    steering = STILL
+    digState = null
+    clods = []
+    mode = 'yard'
+    fresh = true
+    showYard()
+    rebuildRock()
+    buildCaches()
+    clearMarkers()
+    notify()
+  }
+
   const game: VoxelGame = {
     stage,
     phase: () => phase,
     charges: () => hunt.charges,
-    digs: () => CHARGES - hunt.charges,
+    digs: () => SCOOPS - hunt.charges,
     dug: () => hunt.dug.length,
     found: () => [...hunt.found],
     caches: () =>
@@ -1172,82 +1558,94 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       glowOn = on
       showCaches()
     },
-    head: () => (head ? { x: head.x, y: head.y, z: head.z, yaw: head.yaw, pitch: head.pitch } : null),
-    setHead(pose) {
-      if (!pose) {
-        leaveHead()
-        notify()
-        return
-      }
-      // Exactly as given, pitch and all: a check may stage straight up.
-      staged = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch }
-      descending = true
-      steering = STILL
-      placeHead()
-      notify()
+    setHoleTint(on) {
+      holeTint = on
+      rockFaces.index.live().forEach((face, slot) => writeSlot(slot, face))
+      flagRock()
     },
-    miner: () =>
-      miner
-        ? {
-            x: miner.x,
-            y: miner.y,
-            z: miner.z,
-            yaw: miner.yaw,
-            pitch: miner.pitch,
-            ducked: miner.ducked,
-            grounded: miner.grounded,
-            climbing: miner.climbing,
-            clinging: miner.clinging,
-          }
-        : null,
-    world: () => ({
-      size: BLOCK.size,
-      under: UNDER,
-      shell: SHELL,
-      stiltHalf: STILT_HALF,
-      halfWidth: HALF_WIDTH,
-      standHeight: STAND_HEIGHT,
-      duckHeight: DUCK_HEIGHT,
-      clingReach: CLING_REACH,
-    }),
-    setFraming(withWorld) {
-      FRAMED = withWorld ? FRAMED_WORLD : FRAMED_BLOCK
+    setClearance(clear) {
+      if (clear.right === clearance.right && clear.bottom === clearance.bottom) return
+      clearance = { right: clear.right, bottom: clear.bottom }
       framedFor = 0
       placeCamera()
     },
-    setMiner(at) {
-      miner = createMiner(at)
-      staged = null
-      descending = true
-      steering = STILL
-      placeHead()
+    mode: () => mode,
+    setMode(next) {
+      if (next === mode) return
+      if (next === 'survey') leaveYard()
+      else if (phase === 'hunting') enterYard()
+      else return
       notify()
     },
-    mode: () => (descending ? 'descend' : 'survey'),
-    setMode(next, at) {
-      if (next === 'survey') {
-        if (!descending) return
-        leaveHead()
-      } else {
-        if (descending || phase !== 'hunting') return
-        miner = createMiner(entryAt(at?.nx ?? 0.5, at?.ny ?? 0.5))
-        staged = null
-        descending = true
-        steering = STILL
-        placeHead()
-      }
+    digger: () => ({
+      x: miner.x,
+      y: miner.y,
+      z: miner.z,
+      yaw: miner.yaw,
+      pitch: miner.pitch,
+      ducked: miner.ducked,
+      grounded: miner.grounded,
+      climbing: miner.climbing,
+    }),
+    setDigger(at) {
+      miner = createMiner({ ...at, pitch: Math.max(LOOK_LOW, Math.min(LOOK_HIGH, at.pitch ?? miner.pitch)) })
+      figureYaw = miner.yaw
+      digState = null
+      steering = STILL
+      if (phase === 'hunting') enterYard()
+      fresh = true
       notify()
     },
     look(dYaw, dPitch) {
-      if (!descending || (!dYaw && !dPitch)) return
-      if (staged) {
-        staged.yaw += dYaw
-        staged.pitch = Math.max(-HEAD_PITCH, Math.min(HEAD_PITCH, staged.pitch + dPitch))
-      } else if (miner) lookMiner(miner, dYaw, dPitch)
-      placeHead()
+      if (mode !== 'yard' || (!dYaw && !dPitch)) return
+      lookMiner(miner, dYaw, 0)
+      miner.pitch = Math.max(LOOK_LOW, Math.min(LOOK_HIGH, miner.pitch + dPitch))
     },
     steer(input) {
       steering = { forward: input.forward, strafe: input.strafe, jump: input.jump }
+    },
+    aim: () => (mode === 'yard' ? targetOf(aimFace()) : null),
+    probe(nx, ny) {
+      return mode === 'survey' ? surveyRay(nx, ny) : targetOf(yardRay(nx, ny))
+    },
+    dig(nx, ny) {
+      if (phase !== 'hunting' || mode !== 'yard' || digState) return null
+      const face = nx === undefined || ny === undefined ? aimFace() : yardRay(nx, ny)
+      const target = targetOf(face)
+      if (!face || !markable(target)) return null
+      digState = { face, cell: target.cell, t: 0, applied: false, reduced: prefersReducedMotion(), at: faceMiddle(face) }
+      notify()
+      return { cell: target.cell }
+    },
+    digging: () => digState !== null,
+    finishDig() {
+      if (!digState) return
+      const d = digState
+      if (!d.applied) applyScoop(d)
+      digState = null
+      notify()
+    },
+    camera: () => ({ ...toCells(yardCamera.position), yaw: miner.yaw, pitch: cameraPitch, boom: boomNow, inSoil: cameraInSoil(), opacity: figureOpacity }),
+    setFullBoom(on) {
+      fullBoom = on
+      fresh = true
+    },
+    motionSample: () => ({ clods: clods.length, swing: swingOf(spadeNow), digs: hunt.dug.length + hunt.cracked.size }),
+    world: () => ({
+      size: N,
+      height: H,
+      yard: YARD,
+      halfWidth: HALF_WIDTH,
+      standHeight: STAND_HEIGHT,
+      duckHeight: DUCK_HEIGHT,
+      reach: REACH,
+      boom: BOOM,
+      margin: MARGIN,
+    }),
+    setFraming(withYard) {
+      FRAMED = withYard ? FRAMED_YARD : FRAMED_PLOT
+      framedFor = 0
+      placeCamera()
     },
     dugCells: () => hunt.dug,
     rockFaces: () => rockFaces.index.count(),
@@ -1255,18 +1653,9 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       wholeCubes = on
       rebuildRock()
     },
-    headCamera,
-    setClearance(clear) {
-      if (clear.right === clearance.right && clear.bottom === clearance.bottom) return
-      clearance = { right: clear.right, bottom: clear.bottom }
-      framedFor = 0
-      placeCamera()
-    },
     orbit(dYaw, dPitch) {
       yaw += dYaw
-      // Clamped short of the poles: at exactly vertical the camera's up vector
-      // and its view direction are parallel and `lookAt` has no way to choose
-      // a roll, so the block spins on the spot.
+      // Clamped short of the poles, where `lookAt` has no way to choose a roll.
       pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, pitch + dPitch))
       placeCamera()
     },
@@ -1274,50 +1663,11 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * factor))
       placeCamera()
     },
-    probe(nx, ny) {
-      const hit = rayHit(nx, ny)
-      if (!hit) return null
-      if (hit.cache >= 0) {
-        return { cell: hunt.layout.caches[hit.cache].cells[0], kind: 'cache', axis: hit.axis, dir: hit.dir }
-      }
-      if (!isDiggable(groundOf(hunt), hit.cell)) return null
-      return { cell: hit.cell, kind: 'rock', axis: hit.axis, dir: hit.dir }
-    },
     pointOf(cell, axis, dir) {
       centreOf(cell, where)
       where.setComponent(axis, where.getComponent(axis) - (dir * CUBE) / 2)
       where.project(viewing())
       return { nx: (where.x + 1) / 2, ny: (1 - where.y) / 2 }
-    },
-    cubeOnScreen() {
-      // The view offset moves the picture and does not scale it, so this is
-      // the plain perspective size at the block's middle, which is above
-      // the point the camera looks at (#212).
-      const ny = CUBE / (2 * camera.position.length() * Math.tan((camera.fov * Math.PI) / 360))
-      return { nx: ny / camera.aspect, ny }
-    },
-    dig(nx, ny) {
-      if (phase !== 'hunting') return null
-      const target = game.probe(nx, ny)
-      // Tapping a cache costs nothing: charging for touching the thing you
-      // found would be a tax on looking closely.
-      if (!target || target.kind !== 'rock') return null
-      const result = tap(hunt, target.cell, target.axis, target.dir)
-      if (!result) return null
-      // The whole array is not rewritten. That is the point of the swap: a
-      // dig touches a few slots a cube however big the block is.
-      for (const slot of rockFaces.drill(result.cells)) writeSlot(slot, rockFaces.index.cellOf(slot))
-      flagRock()
-      addMarker(result.reading, target.axis, target.dir)
-      if (isOver(hunt)) {
-        phase = 'over'
-        // The end card frames the block from outside, with the caches missed
-        // glowing where they were (#204).
-        leaveHead()
-      }
-      showCaches()
-      notify()
-      return result.cells
     },
     restart(next) {
       seed = next ?? randomSeed()
@@ -1339,18 +1689,28 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     if (stopped) return
     const dt = lastFrame ? Math.min(LONGEST_FRAME, (now - lastFrame) / 1000) : 0
     lastFrame = now
-    // The miner walks while it is looked through, and in the survey it
-    // stands, or lands, or falls if the rock under it is drilled away.
-    if (miner && !staged) {
-      const { x, y, z, ducked } = miner
-      walk(miner, descending && phase === 'hunting' ? steering : STILL, dt, space)
-      // Drawn between its last two steps, so it moves on until those agree.
-      const between = miner.px !== miner.x || miner.py !== miner.y || miner.pz !== miner.z
-      if (miner.x !== x || miner.y !== y || miner.z !== z || miner.ducked !== ducked || between) placeHead()
+    // The newest pin goes when its time is up, whether or not anything moved.
+    const newest = markers.at(-1)
+    if (newest && clock - newest.born <= PIN_SHOWN && clock + dt - newest.born > PIN_SHOWN) markersDirty = true
+    clock += dt
+    // The digger walks in the yard, and in the survey it stands, or lands, or
+    // falls if the soil under it was dug away. It stands still to dig.
+    const playing = mode === 'yard' && phase === 'hunting' && !digState
+    walk(miner, !playing ? STILL : steered(steering) ? steering : settleInput(), dt, space)
+    advanceDig(dt)
+    moveClods(dt)
+    poseFigure(dt)
+    if (mode === 'yard') {
+      placeYardCamera(dt)
+      showPatch()
+      fadeFigure(boomNow)
+    } else {
+      fadeFigure(BOOM)
+      patch.visible = false
+      // The stage sets the camera's aspect when the canvas is measured or
+      // resized; the framing depends on it, so it follows.
+      if (camera.aspect !== framedFor) placeCamera()
     }
-    // The stage sets the camera's aspect when the canvas is measured or
-    // resized; the framing depends on it, so it follows.
-    if (camera.aspect !== framedFor) placeCamera()
     stage.render(scene, viewing())
     if (markersDirty) placeMarkers()
     requestAnimationFrame(frame)

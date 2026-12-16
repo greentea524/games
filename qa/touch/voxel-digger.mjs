@@ -1,58 +1,68 @@
 // Touch coverage for Deep Signal (#115), on the standalone stage (#118), as
-// a detector hunt (#203 to #205). It was Voxel Digger, and the folder and URL
-// still are.
+// a detector hunt (#203 to #205), played since #215 by a digger in a
+// backyard plot. It was Voxel Digger, and the folder and URL still are.
 //
-// The rules, the solver, the deals, the colours, the cache models and the
-// instance bookkeeping are all checked headless under `npm run qa:units`, in
-// `voxel-digger/*_test.ts`.
+// The rules, the solver, the deals, the colours, the models, the camera's
+// arithmetic and the walk are all checked headless under `npm run qa:units`,
+// in `voxel-digger/*_test.ts`.
 //
-// This file covers what only the page can show. That a tap drills the cube
-// under the finger and spends a charge, a drag turns the block and two
-// fingers zoom it. That a reading's number is on screen at its hole, from the
-// angle the game opens at (#152) and from the side. That a cache nobody has
-// found never glows, one that has been found does, and the ones missed glow
-// once the round is over. That the three kinds of rock are still one draw
-// call. And the round around the hunt (#204): the chips that light as caches
-// are found, the end card's tally and best, the save it writes, Space and
-// Enter on the card, and a card that covers none of the block at three
-// shapes of screen. And #205's: How to play, by tap and by key, with nothing
-// played behind it, and a round played to its end on the keyboard alone,
-// through the sight WASD moves and Space drills under. And #206's camera
-// inside the block: a wall it is pressed against is not cut open, and pins
-// behind it are hidden and through rock faded. And #208's descend view: the
-// switch by touch and by V, a tap drilling at the crosshair, a drag looking,
-// the turn back to the survey, and a round that ends in descend ending in the
-// survey with its card clear. And #210's rock, drawn as the faces in view:
-// the same picture as whole cubes, and a tap on it picks the cube a walk
-// through the grid finds. And #212's miner, played from where a player
-// plays: where it goes in, standing or clinging, walking into a tunnel and
-// drilling with F, climbing out of a shaft, never inside rock, seen in the
-// survey and landing there from a jump; and the survey framing the ground
-// and stilts with the block at every angle.
+// This file covers what only the page can show, played from where a player
+// plays (#151): the yard, with the digger seen from behind. That the round
+// opens there, the digger on the lawn in the middle of the plot and the
+// camera behind and above it. That the face the spade reaches is marked, and
+// nothing is when nothing is in reach. That a tap on it digs and spends one
+// dig, a tap out of reach spends nothing, and the Dig button digs what is
+// marked. That the stick walks, the right thumb turns the way it moves, a
+// drag is not a tap, and the digger drops into its own pit, climbs out and
+// jumps. That the camera is never in soil, with the camera left at its full
+// distance as the control. That a reading's number is on screen at its
+// hole, and a cache nobody has found never glows, one found does, and the
+// ones missed glow once the round is over. That the three kinds of rock are
+// still one draw call. The survey, by V and by its button: it digs nothing,
+// it turns and zooms, and the digger is drawn in it. And the round round the
+// hunt (#204): the chips, the end card's tally and best, the save, Space and
+// Enter on the card, How to play, and the HUD clear of itself at three
+// shapes of screen. A second browser, with a mouse and no touch, holds
+// pointer lock and the keyboard (`desktop`).
+//
+// Between shafts, the rounds played to their end place the digger with
+// `setDigger` over the next column to dig, standing where a player could
+// stand. The walk there is the stick's and WASD's, which are checked here on
+// their own, and the walk to every dig the solver makes is proved headless in
+// `walk_test.ts` (#214).
 //
 // Rounds are dealt from fixed seeds through `restart(seed)`: which caches are
 // where is random, and a check that passes on most deals is a flake waiting
 // to happen (#153).
-import { launchTouch, canvasPoint, gameUrl, checker, PAD, ACT } from './driver.mjs'
+import { launchTouch, gameUrl, checker, PAD, ACT } from './driver.mjs'
+import { chromium } from 'playwright-core'
+import { browserLaunchOptions } from '../harness.mjs'
 
 const SAVE_KEY = 'voxel_digger_save'
 
 const { check, finish } = checker()
 
-/** A round whose caches are dealt where the checks below can reach them. */
+/**
+ * A round whose caches can each be reached by digging straight down, with no
+ * bedrock over any of them: 17 digs find all three.
+ */
 const SEED = 7
-/** The block's size, which the cell keys below are packed by. */
-const N = 13
 
 const state = (page) =>
-  page.evaluate(() => ({
-    charges: window.__game.charges(),
-    digs: window.__game.digs(),
-    dug: window.__game.dug(),
-    phase: window.__game.phase(),
-    found: window.__game.found(),
-    view: window.__game.view(),
-  }))
+  page.evaluate(() => {
+    const g = window.__game
+    return {
+      charges: g.charges(),
+      digs: g.digs(),
+      dug: g.dug(),
+      phase: g.phase(),
+      found: g.found(),
+      view: g.view(),
+      mode: g.mode(),
+      digger: g.digger(),
+      digging: g.digging(),
+    }
+  })
 
 const canvasMetrics = (page) =>
   page.evaluate(() => {
@@ -66,7 +76,8 @@ const canvasMetrics = (page) =>
     }
   })
 
-const look = (page, yaw, pitch) =>
+/** Turns the survey's orbit to an angle. */
+const orbitTo = (page, yaw, pitch) =>
   page.evaluate(
     ([y, p]) => {
       const g = window.__game
@@ -76,13 +87,15 @@ const look = (page, yaw, pitch) =>
     [yaw, pitch],
   )
 
-const OPENING = [0.7, 0.62]
 const ANGLES = [
-  ['the opening angle', 0.7, 0.62],
+  ['above', 0.7, 0.62],
   ['a low angle', 0.7, 0.2],
   ['the side', 2.2, 0],
   ['below', -1, -1.2],
 ]
+
+/** A frame or two. */
+const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
 
 /**
  * Pixels the glow changes: the frame drawn with it and without it, compared.
@@ -106,6 +119,37 @@ const glowPixels = (page) =>
     }
     return n
   })
+
+/**
+ * Pixels a named object of the scene changes: the last frame drawn again with
+ * it as the game left it and with it hidden, in the same task, so nothing the
+ * game does between frames comes in between.
+ */
+const objectPixels = (page, name) =>
+  page.evaluate(async (name) => {
+    const g = window.__game
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    let scene = null
+    const render = g.stage.render
+    g.stage.render = (s, c) => {
+      scene = s
+      render(s, c)
+    }
+    await frame()
+    g.stage.render = render
+    const obj = scene.getObjectByName(name)
+    const shown = obj.visible
+    const on = g.stage.readPixels().data.slice()
+    obj.visible = false
+    const off = g.stage.readPixels().data
+    obj.visible = shown
+    let n = 0
+    for (let i = 0; i < on.length; i += 4) {
+      const d = Math.abs(on[i] - off[i]) + Math.abs(on[i + 1] - off[i + 1]) + Math.abs(on[i + 2] - off[i + 2])
+      if (d > 20) n++
+    }
+    return { n, shown }
+  }, name)
 
 /** The markers on the page, as drawn. */
 const markers = (page) =>
@@ -133,28 +177,6 @@ const markers = (page) =>
     return found
   })
 
-/** The keyboard's sight as drawn: where its middle is, and what is under it. */
-const sightAt = (page) =>
-  page.evaluate(() => {
-    const el = document.querySelector('.vd-sight')
-    const c = document.querySelector('#stage > canvas').getBoundingClientRect()
-    const r = el.getBoundingClientRect()
-    const shown = !el.hidden && r.width > 0
-    const x = r.left + r.width / 2
-    const y = r.top + r.height / 2
-    const nx = (x - c.left) / c.width
-    const ny = (y - c.top) / c.height
-    return {
-      shown,
-      idle: el.classList.contains('is-idle'),
-      x,
-      y,
-      nx,
-      ny,
-      hit: shown ? window.__game.probe(nx, ny) : null,
-    }
-  })
-
 /** How to play as a player meets it. */
 const helpState = (page) =>
   page.evaluate(() => {
@@ -178,80 +200,181 @@ const centreOf = (page, sel) =>
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
   }, sel)
 
-/** A frame or two, for the sight's dimming, which is checked once a frame. */
-const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+/**
+ * The face the spade reaches, and where on the page its middle is drawn: the
+ * place a finger taps to dig it. `probed` is what the game finds under that
+ * point, which must be the same face.
+ */
+const aimPoint = (page) =>
+  page.evaluate(() => {
+    const g = window.__game
+    const a = g.aim()
+    if (!a) return null
+    const p = g.pointOf(a.cell, a.axis, a.dir)
+    const c = document.querySelector('#stage > canvas').getBoundingClientRect()
+    return { ...a, nx: p.nx, ny: p.ny, x: c.left + p.nx * c.width, y: c.top + p.ny * c.height, probed: g.probe(p.nx, p.ny) }
+  })
+
+/** Where a cell's top face is drawn, as a share of the canvas: for a turn's direction. */
+const screenOf = (page, cell) => page.evaluate((cell) => window.__game.pointOf(cell, 1, -1), cell)
 
 /**
- * Installs two ways to play a round in the page, for the checks that need
- * one played to its end and have already seen a finger drill. Both use the
- * game's own `pointOf` and `probe`, so each drill is one a tap could make.
+ * A cell of the plot drawn a little above the middle of the screen, some way
+ * ahead: the camera turns about the digger, and a cell beside it hardly
+ * moves on the screen however far it turns.
+ */
+const aheadCell = (page) => page.evaluate(() => window.__game.probe(0.5, 0.32)?.cell ?? null)
+
+/** Until the dig under way is over, and the count of digs has moved from `charges`. */
+const dug = (page, charges) =>
+  page
+    .waitForFunction((c) => !window.__game.digging() && window.__game.charges() !== c, charges, { timeout: 4000 })
+    .then(() => true)
+    .catch(() => false)
+
+/** Long enough for a dig that was going to happen to have started and finished. */
+const noDig = async (page) => {
+  await page.waitForTimeout(250)
+  await page.waitForFunction(() => !window.__game.digging(), null, { timeout: 4000 }).catch(() => {})
+}
+
+/**
+ * Installs the ways to play in the page, for the checks that need a round
+ * played on or to its end and have already seen a finger dig. Each places
+ * the digger where it could stand and digs what its spade then reaches,
+ * through the game's own `aim` and `dig`: a dig a player could make.
  *
- *   clear()  drills straight down over each cache until all three are found.
- *   spend()  spends what is left on rock too far from every cache to find one.
+ *   over(x, z)  stands on the floor of column x,z, looking down at it; the
+ *               cell the spade reaches, or null
+ *   down(x, z)  one dig there: the floor's cube out, or a crack in granite
+ *   next()      stands over the next column well clear of every cache, for
+ *               a dig a finger or a key then makes; false when none is left
+ *   shaft(n)    digs a clear column n deep and stands at its foot
+ *   toward(i)   stands over cache i's column, for a dig a finger or a key
+ *               then makes; false once it is found
+ *   find(i)     digs straight down over cache i until it shows
+ *   clear()     finds all three
+ *   spend(n)    digs clear columns until n digs are left
  */
 const installPlayer = (page) =>
-  page.evaluate((n) => {
+  page.evaluate(() => {
     const g = window.__game
-    const turn = (yaw, pitch) => {
-      const v = g.view()
-      g.orbit(yaw - v.yaw, pitch - v.pitch)
+    const { size: N, height: H } = g.world()
+    const K = (x, y, z) => (x * H + y) * N + z
+    const at = (k) => ({ x: Math.floor(k / (N * H)), y: Math.floor(k / N) % H, z: k % N })
+    const topOf = (x, z) => {
+      const dug = new Set(g.dugCells())
+      for (let y = H - 1; y >= 0; y--) if (!dug.has(K(x, y, z))) return y
+      return -1
     }
-    const at = (k) => [Math.floor(k / (n * n)), Math.floor(k / n) % n, k % n]
-    window.__qaPlay = {
+    const over = (x, z) => {
+      const y = topOf(x, z)
+      if (y < 0) return null
+      g.setDigger({ x, y: y + 0.5, z, yaw: g.digger().yaw, pitch: -1.4 })
+      const a = g.aim()
+      // Bedrock is aimed at like any rock, and refuses the spade.
+      const diggable = a && a.kind === 'rock' && g.layout().rock[a.cell] !== 2
+      return diggable && a.inReach && a.cell === K(x, y, z) ? a.cell : null
+    }
+    const down = (x, z) => {
+      if (over(x, z) === null || !g.dig()) return false
+      g.finishDig()
+      return true
+    }
+    // A shaft shows the columns beside it, so a clear column is two clear of
+    // every cache's cells, sideways.
+    const clear = []
+    const caches = g.layout().caches.flatMap((c) => c.cells.map(at))
+    for (let x = 0; x < N; x++) {
+      for (let z = 0; z < N; z++) {
+        if (caches.every((c) => Math.abs(c.x - x) + Math.abs(c.z - z) >= 2)) clear.push([x, z])
+      }
+    }
+    // Far from the middle first, where the gem is: the shafts the checks dig
+    // by finger near the start stay clear of these.
+    clear.sort((a, b) => Math.hypot(b[0] - 6, b[1] - 6) - Math.hypot(a[0] - 6, a[1] - 6))
+    const play = {
+      over,
+      down,
+      next() {
+        for (const [x, z] of clear) if (over(x, z) !== null) return true
+        return false
+      },
+      toward(i) {
+        const c = g.layout().caches[i]
+        const top = Math.max(...c.cells.map((k) => at(k).y))
+        const { x, z } = at(c.cells.find((k) => at(k).y === top))
+        return !g.found()[i] && over(x, z) !== null
+      },
+      shaft(n) {
+        for (const [x, z] of clear) {
+          while (topOf(x, z) > H - 1 - n && down(x, z));
+          if (topOf(x, z) <= H - 1 - n && over(x, z) !== null) return [x, z]
+        }
+        return null
+      },
+      find(i) {
+        const c = g.layout().caches[i]
+        const top = Math.max(...c.cells.map((k) => at(k).y))
+        const { x, z } = at(c.cells.find((k) => at(k).y === top))
+        for (let t = 0; t < 2 * H && !g.found()[i] && g.phase() === 'hunting'; t++) {
+          if (!down(x, z)) break
+        }
+        return g.found()[i]
+      },
       clear() {
-        turn(0, 1.45)
-        for (const [i, c] of g.layout().caches.entries()) {
-          const topY = Math.max(...c.cells.map((k) => at(k)[1]))
-          const cell = c.cells.find((k) => at(k)[1] === topY)
-          const [x, , z] = at(cell)
-          for (let t = 0; t < 8 && !g.found()[i] && g.phase() === 'hunting'; t++) {
-            for (let y = n - 1; y > topY; y--) {
-              const k = (x * n + y) * n + z
-              const p = g.pointOf(k, 1, -1)
-              if (g.probe(p.nx, p.ny)?.cell === k) {
-                g.dig(p.nx, p.ny)
-                break
-              }
-            }
-          }
-        }
-        turn(0.7, 0.62)
+        for (let i = 0; i < 3; i++) play.find(i)
       },
-      spend() {
-        turn(0.7, 0.62)
-        const caches = g.layout().caches.flatMap((c) => c.cells)
-        const far = (k) => {
-          const [x, y, z] = at(k)
-          return caches.every((c) => {
-            const [cx, cy, cz] = at(c)
-            return Math.abs(x - cx) + Math.abs(y - cy) + Math.abs(z - cz) >= 9
-          })
-        }
-        const next = () => {
-          for (let a = 0; a < n; a++) {
-            for (let b = 0; b < n; b++) {
-              for (const [k, axis] of [
-                [(a * n + (n - 1)) * n + b, 1],
-                [((n - 1) * n + a) * n + b, 0],
-                [(a * n + b) * n + (n - 1), 2],
-              ]) {
-                if (!far(k)) continue
-                const p = g.pointOf(k, axis, -1)
-                const hit = g.probe(p.nx, p.ny)
-                if (hit?.cell === k && hit.axis === axis) return p
-              }
-            }
-          }
-          return null
-        }
-        for (let i = 0; i < 20 && g.phase() === 'hunting'; i++) {
-          const p = next()
-          if (!p) break
-          g.dig(p.nx, p.ny)
+      spend(left = 0) {
+        for (const [x, z] of clear) {
+          while (g.phase() === 'hunting' && g.charges() > left && down(x, z));
+          if (g.phase() !== 'hunting' || g.charges() <= left) return
         }
       },
     }
-  }, N)
+    window.__qaPlay = play
+  })
+
+/** Counts, every frame the digger is in the yard, the frames its camera was in soil. */
+const watchCamera = (page) =>
+  page.evaluate(() => {
+    const w = { frames: 0, soil: 0, worst: null }
+    window.__camWatch = w
+    if (window.__camWatching) return
+    window.__camWatching = true
+    const tick = () => {
+      const g = window.__game
+      const w = window.__camWatch
+      if (g.mode() === 'yard' && g.phase() === 'hunting') {
+        w.frames++
+        const c = g.camera()
+        if (c.inSoil) {
+          w.soil++
+          if (!w.worst) w.worst = { ...c, digger: g.digger() }
+        }
+      }
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })
+const cameraWatch = (page) => page.evaluate(() => ({ ...window.__camWatch }))
+
+/** The highest the digger's feet reach over the next `ms`, sampled each frame. */
+const highest = (page, ms) =>
+  page.evaluate(
+    (ms) =>
+      new Promise((resolve) => {
+        const end = performance.now() + ms
+        let top = -Infinity
+        const tick = () => {
+          top = Math.max(top, window.__game.digger().y)
+          if (performance.now() < end) requestAnimationFrame(tick)
+          else resolve(top)
+        }
+        requestAnimationFrame(tick)
+      }),
+    ms,
+  )
 
 /**
  * Counts every new round dealt from here on, by Space, Enter or the button:
@@ -268,8 +391,49 @@ const countRestarts = (page) =>
     }
   })
 const restarts = (page) => page.evaluate(() => window.__restarts)
-/** A round dealt from `SEED` without counting it. */
-const deal = (page) => page.evaluate((seed) => window.__game.__realRestart.call(window.__game, seed), SEED)
+/**
+ * A round dealt from `SEED` without counting it, with the player and camera
+ * watch made afresh: a clear column depends on where the caches are.
+ */
+const deal = async (page, seed = SEED) => {
+  await page.evaluate((seed) => {
+    const g = window.__game
+    ;(g.__realRestart ?? g.restart).call(g, seed)
+  }, seed)
+  await installPlayer(page)
+  await frames(page)
+}
+
+/**
+ * What the holes' tint changes in the frame as it stands: the pixels a frame
+ * drawn with every hole plain differs in, and the mean colour of those pixels
+ * both ways (#215).
+ */
+const tintChange = (page) =>
+  page.evaluate(() => {
+    const g = window.__game
+    const a = g.stage.readPixels().data.slice()
+    g.setHoleTint(false)
+    const b = g.stage.readPixels().data.slice()
+    g.setHoleTint(true)
+    let n = 0
+    const tinted = [0, 0, 0]
+    const plain = [0, 0, 0]
+    for (let i = 0; i < a.length; i += 4) {
+      if (a[i] === b[i] && a[i + 1] === b[i + 1] && a[i + 2] === b[i + 2]) continue
+      n++
+      for (let k = 0; k < 3; k++) {
+        tinted[k] += a[i + k]
+        plain[k] += b[i + k]
+      }
+    }
+    const mean = (sum) => sum.map((v) => (n ? v / n : 0))
+    return { n, tinted: mean(tinted), plain: mean(plain) }
+  })
+
+/** A CSS `rgb(...)` as three numbers. */
+const rgbOf = (cssColour) => cssColour.match(/\d+(\.\d+)?/g).slice(0, 3).map(Number)
+const rgbApart = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])
 
 /** The end card as a player reads it. */
 const endCard = (page) =>
@@ -300,8 +464,11 @@ const storedSave = (page) =>
     }
   }, SAVE_KEY)
 
+/** What one dig left over adds to a cleared round's score, read off the save's unit. */
+const bonusPerDig = (unit) => Number(/; (\d+) a charge left of/.exec(unit ?? '')?.[1])
+
 /**
- * Canvas pixels under the end card that are not the background: the block
+ * Canvas pixels under the end card that are not the background: the plot
  * drawn where the card covers it. Read from the frame itself, so whatever
  * the camera did, this is what a player would not see.
  */
@@ -334,7 +501,7 @@ const hudBoxes = (page) =>
   page.evaluate(() => {
     const box = (sel) => {
       const el = document.querySelector(sel)
-      if (!el || el.hidden) return null
+      if (!el || el.hidden || el.closest('[hidden]')) return null
       const r = el.getBoundingClientRect()
       return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
     }
@@ -347,8 +514,9 @@ const hudBoxes = (page) =>
       back: box('.stage3d-back'),
       help: box('.vd-help-btn'),
       view: box('.vd-view-btn'),
-      cross: box('.vd-crosshair'),
       hint: box('.vd-hint'),
+      jump: box('.vd-hand-jump'),
+      dig: box('.vd-hand-dig'),
       status: box('.vd-status'),
       panel: box('.vd-panel'),
       chips,
@@ -362,19 +530,17 @@ const inside = (a, b) => a.left >= b.left - 0.5 && a.top >= b.top - 0.5 && a.rig
 const onScreen = (a, screen) => inside(a, { left: 0, top: 0, right: screen.width, bottom: screen.height })
 
 /**
- * The controls for the card's layout, each of which must put the block under
+ * The controls for the card's layout, each of which must put the plot under
  * the card, or the zero above means nothing.
  *
  *   foot      the card where #203 stood it, at the foot whatever the screen,
- *             and the block framed as if it were not there
- *   unframed  the card where it stands now, the block framed as if it were
+ *             and the plot framed as if it were not there
+ *   unframed  the card where it stands now, the plot framed as if it were
  *             not there
  *
- * The ground and stilts are framed with the block since #212, so the block is
- * drawn smaller, and on a phone on its side only an edge of it reaches under
- * the card once its clearance is taken away. So the bar is 50 pixels, not
- * the 500 it was: nothing drawn under the card is exactly 0, as the check
- * shows.
+ * On a phone on its side only an edge of the lawn reaches under the card once
+ * its clearance is taken away, so the bar is 50 pixels: nothing drawn under
+ * the card is exactly 0, as the check shows.
  */
 const CONTROLS = {
   foot: {
@@ -383,23 +549,28 @@ const CONTROLS = {
       width: min(92vw, 380px) !important; height: auto !important; max-height: none !important;
       margin: 0 !important; }`,
   },
-  unframed: { name: 'the block framed as if the card were not there', css: '' },
+  unframed: { name: 'the plot framed as if the card were not there', css: '' },
 }
 
-/** The end card at a screen shape: on it, clear of the rest of the HUD, and over none of the block. */
+/** The end card at a screen shape: on it, clear of the rest of the HUD, and over none of the plot. */
 async function checkEndLayout(page, shape, controls = []) {
   const boxes = await hudBoxes(page)
   check(
     `${shape}: the end card is on the screen, clear of the status and the way back`,
-    onScreen(boxes.panel, boxes.screen) &&
+    !!boxes.panel &&
+      onScreen(boxes.panel, boxes.screen) &&
       !boxes.panelScrolls &&
       !overlaps(boxes.panel, boxes.status) &&
       !overlaps(boxes.panel, boxes.back) &&
       !overlaps(boxes.panel, boxes.help),
     JSON.stringify(boxes.panel),
   )
+  check(
+    `${shape}: and the Jump and Dig buttons are gone with the yard`,
+    !boxes.jump && !boxes.dig,
+  )
   const covered = await pixelsUnderCard(page)
-  check(`${shape}: and it covers none of the block, the ground or the stilts`, covered === 0, `${covered} pixels under it`)
+  check(`${shape}: and it covers none of the plot or the lawn`, covered === 0, `${covered} pixels under it`)
   for (const control of controls) {
     const { name, css } = CONTROLS[control]
     await page.evaluate((css) => {
@@ -415,11 +586,11 @@ async function checkEndLayout(page, shape, controls = []) {
       document.getElementById('qa-control').remove()
       window.dispatchEvent(new Event('resize'))
     })
-    check(`${shape}: control: ${name}, the block is under it`, without > 50, `${without} block pixels under it`)
+    check(`${shape}: control: ${name}, the plot is under it`, without > 50, `${without} pixels of it under the card`)
   }
 }
 
-/** The HUD's top: the status pill, its chips, the way back and How to play. */
+/** The HUD's top: the status pill, its chips, the way back, How to play and the view switch. */
 async function checkStatusLayout(page, shape) {
   const boxes = await hudBoxes(page)
   check(
@@ -449,33 +620,46 @@ async function checkStatusLayout(page, shape) {
   )
 }
 
+/** The way the Jump and Dig buttons were placed before they joined the foot: over its hint. */
+const HANDS_AT_FOOT = `.vd-hands { position: absolute !important; right: 16px; bottom: 24px; }`
+
 /**
- * In descend, the crosshair at the middle of the screen, with nothing of the
- * HUD over it: the status, the buttons, and the hint a round opens with.
+ * Jump and Dig on a touch screen in the yard: on the screen, and clear of the
+ * hint, each other and everything at the top. The control puts them back
+ * where they first stood, at the foot over the hint's last lines.
  */
-async function checkCrossClear(page, shape) {
-  await page.evaluate(() => window.__game.setMode('descend'))
-  await frames(page)
+async function checkHandsLayout(page, shape, control = false) {
+  const clearOf = (b) =>
+    ['hint', 'status', 'back', 'help', 'view'].filter((k) => overlaps(b.jump, b[k]) || overlaps(b.dig, b[k]))
   const boxes = await hudBoxes(page)
-  await page.evaluate(() => window.__game.setMode('survey'))
-  const over = ['back', 'help', 'view', 'status', 'hint'].filter((k) => overlaps(boxes.cross, boxes[k]))
-  const c = boxes.cross
+  const over = clearOf(boxes)
   check(
-    `${shape}: in descend the crosshair is at the middle of the screen, and nothing of the HUD is over it`,
-    !!c &&
-      Math.abs((c.left + c.right) / 2 - boxes.screen.width / 2) < 1 &&
-      Math.abs((c.top + c.bottom) / 2 - boxes.screen.height / 2) < 1 &&
-      over.length === 0 &&
-      !!boxes.hint,
-    c ? (over.length ? `under ${over.join(', ')}` : 'clear, with the hint shown') : 'no crosshair',
+    `${shape}: Jump and Dig are on the screen, apart, and clear of the hint and the top of the HUD`,
+    !!boxes.jump &&
+      !!boxes.dig &&
+      onScreen(boxes.jump, boxes.screen) &&
+      onScreen(boxes.dig, boxes.screen) &&
+      !overlaps(boxes.jump, boxes.dig) &&
+      over.length === 0,
+    boxes.dig ? (over.length ? `over ${over.join(', ')}` : `Dig at ${Math.round(boxes.dig.left)},${Math.round(boxes.dig.top)}`) : 'not shown',
   )
+  if (!control) return
+  await page.evaluate((css) => {
+    const style = document.createElement('style')
+    style.id = 'qa-control'
+    style.textContent = css
+    document.head.append(style)
+  }, HANDS_AT_FOOT)
+  const old = clearOf(await hudBoxes(page))
+  await page.evaluate(() => document.getElementById('qa-control').remove())
+  check(`${shape}: control: placed at the foot as they were, they are over the hint`, old.includes('hint'), `over ${old.join(', ') || 'nothing'}`)
 }
 
 /**
- * How many angles of an orbit round the block leave something drawn on the
- * screen's outermost rows and columns: the block, the ground or a stilt cut
- * off by the screen's edge (#212). Twelve turns round it at four heights,
- * from under the ground to over the top.
+ * How many angles of an orbit round the plot leave something drawn on the
+ * screen's outermost rows and columns: the plot or the lawn cut off by the
+ * screen's edge (#212). Twelve turns round it at four heights, from under
+ * the lawn to over the top.
  */
 const cutAtEdges = (page) =>
   page.evaluate(async () => {
@@ -509,27 +693,29 @@ const cutAtEdges = (page) =>
   })
 
 /**
- * The survey frames the block, the ground and the stilts (#212): turned to
- * any of the sweep's angles, nothing drawn reaches the screen's edge. The
- * control frames the block alone, as before #212, and on an upright phone
- * the ground's corners are cut off at a third of the angles.
+ * The survey frames the plot and the lawn round it: turned to any of the
+ * sweep's angles, nothing drawn reaches the screen's edge. The control frames
+ * the plot alone, and the lawn's corners are cut off.
  */
 async function checkFraming(page, shape, control = false) {
+  await page.evaluate(() => window.__game.setMode('survey'))
   const framed = await cutAtEdges(page)
   check(
-    `${shape}: turned any way round, the block, the ground and the stilts are all on the screen`,
+    `${shape}: turned any way round in the survey, the plot and its lawn are all on the screen`,
     framed.cut === 0,
     `cut at ${framed.cut} of ${framed.of} angles${framed.worst ? `, ${framed.worst.n} pixels at ${framed.worst.yaw},${framed.worst.pitch}` : ''}`,
   )
-  if (!control) return
-  await page.evaluate(() => window.__game.setFraming(false))
-  const alone = await cutAtEdges(page)
-  await page.evaluate(() => window.__game.setFraming(true))
-  check(
-    `${shape}: control: framed round the block alone, the ground is cut off at the edges`,
-    alone.cut > 0,
-    `cut at ${alone.cut} of ${alone.of} angles`,
-  )
+  if (control) {
+    await page.evaluate(() => window.__game.setFraming(false))
+    const alone = await cutAtEdges(page)
+    await page.evaluate(() => window.__game.setFraming(true))
+    check(
+      `${shape}: control: framed round the plot alone, the lawn is cut off at the edges`,
+      alone.cut > 0,
+      `cut at ${alone.cut} of ${alone.of} angles`,
+    )
+  }
+  await page.evaluate(() => window.__game.setMode('yard'))
 }
 
 /** A round played to its end at another shape of screen, for its layout. */
@@ -538,14 +724,11 @@ async function layoutAt(viewport, shape, controls) {
   const { page } = t
   await page.waitForSelector('#stage > canvas')
   await page.waitForTimeout(800)
-  await page.evaluate((seed) => window.__game.restart(seed), SEED)
-  await installPlayer(page)
+  await deal(page)
   await checkStatusLayout(page, shape)
-  await checkCrossClear(page, shape)
+  await checkHandsLayout(page, shape)
   await checkFraming(page, shape)
-  await page.evaluate(() => {
-    window.__qaPlay.clear()
-  })
+  await page.evaluate(() => window.__qaPlay.clear())
   await checkEndLayout(page, shape, controls)
   await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
   const passed = finish(t.log)
@@ -553,1049 +736,7 @@ async function layoutAt(viewport, shape, controls) {
   return passed
 }
 
-// ------------------------------------------------- from inside (#206)
-//
-// The descend view's camera, placed by `setHead` as #206 has no controls for
-// it yet. Seed 7, with a shaft drilled down from the top at (3, 12, 5) and a
-// tunnel three drills long into the +z face at (7, 10, 12). The tunnel's
-// middle row is open to z = 1, its full 3×3 to z = 8, and the top layer over
-// it is one cube thick with the sky above. Positions are cube coordinates: a
-// cell's middle is its own x, y and z.
-
-/** Drills the shaft and the tunnel through `pointOf` and `dig`, as taps would. */
-const digTunnel = (page) =>
-  page.evaluate(() => {
-    const g = window.__game
-    const K = (x, y, z) => (x * 13 + y) * 13 + z
-    const look = (yaw, pitch) => {
-      const v = g.view()
-      g.orbit(yaw - v.yaw, pitch - v.pitch)
-    }
-    const drill = (cell, axis, dir) => {
-      const p = g.pointOf(cell, axis, dir)
-      const hit = g.probe(p.nx, p.ny)
-      if (!hit || hit.cell !== cell) throw new Error(`cannot drill ${cell}: ${JSON.stringify(hit)}`)
-      g.dig(p.nx, p.ny)
-    }
-    look(0.7, 0.62)
-    drill(K(3, 12, 5), 1, -1)
-    // Straight at the +z face, so the bottom of the hole is in sight.
-    look(0, 0)
-    let next = K(7, 10, 12)
-    for (let i = 0; i < 3; i++) {
-      drill(next, 2, -1)
-      next = g.readings().at(-1).at - 1
-    }
-    look(0.7, 0.62)
-    return g.readings().map((r) => r.at)
-  })
-
-/** Pixels within a hair of the background's colour: the sky, seen through a wall. */
-const skyPixels = (page) =>
-  page.evaluate(async () => {
-    const g = window.__game
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-    const { data } = g.stage.readPixels()
-    let n = 0
-    for (let i = 0; i < data.length; i += 4) {
-      if (Math.abs(data[i] - 13) + Math.abs(data[i + 1] - 16) + Math.abs(data[i + 2] - 22) < 14) n++
-    }
-    return { n, of: data.length / 4 }
-  })
-
-/** Each pin's state, in the order the readings were taken. */
-const pins = (page) =>
-  page.evaluate(() =>
-    [...document.querySelectorAll('.vd-marker')].map((el) => {
-      const r = el.getBoundingClientRect()
-      return {
-        text: el.textContent,
-        hidden: getComputedStyle(el).display === 'none',
-        faded: el.classList.contains('vd-marker-far'),
-        inView: r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
-      }
-    }),
-  )
-
-/** What is drawn on top at a pin's middle, as `markers` reads it. */
-const onTopAt = (page, index) =>
-  page.evaluate((index) => {
-    const probe = document.createElement('style')
-    probe.textContent = '.stage3d-overlay, .stage3d-overlay * { pointer-events: auto !important; }'
-    document.head.append(probe)
-    const el = document.querySelectorAll('.vd-marker')[index]
-    const r = el.getBoundingClientRect()
-    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-    probe.remove()
-    const all = [...document.querySelectorAll('.vd-marker')]
-    return {
-      pin: all.findIndex((m) => m.contains(top)),
-      help: !!top?.closest('.vd-help'),
-    }
-  }, index)
-
-const setHead = async (page, pose) => {
-  await page.evaluate((pose) => window.__game.setHead(pose), pose)
-  await frames(page)
-}
-
-async function checkInside(page) {
-  await deal(page)
-  const cells = await digTunnel(page)
-  // The shaft's reading first, then the tunnel's from the mouth inwards.
-  const [shaft, ...tunnel] = cells.map((_, i) => i)
-
-  // A wall the head is pressed against is never cut open. The ceiling over
-  // the tunnel is one cube thick, so a near plane that reached into it would
-  // show the sky through it; the control stages exactly that.
-  await setHead(page, { x: 7, y: 11.2, z: 11, yaw: 0, pitch: Math.PI / 2 })
-  const pressed = await skyPixels(page)
-  const near = await page.evaluate(() => {
-    const c = window.__game.headCamera
-    const was = c.near
-    c.near = 0.5
-    c.updateProjectionMatrix()
-    return was
-  })
-  const cut = await skyPixels(page)
-  await page.evaluate((was) => {
-    const c = window.__game.headCamera
-    c.near = was
-    c.updateProjectionMatrix()
-  }, near)
-  check(
-    'pressed 0.3 under a ceiling one cube thick, the head sees rock and no sky through it',
-    pressed.n === 0,
-    `${pressed.n} sky pixels of ${pressed.of}, near plane ${near}`,
-  )
-  check(
-    'and with the near plane at 0.5, the control, the sky shows through the ceiling',
-    cut.n > cut.of * 0.05,
-    `${cut.n} of ${cut.of}`,
-  )
-
-  // Down the tunnel every pin is ahead; turned round, every one is behind.
-  await setHead(page, { x: 7, y: 10, z: 11.5, yaw: 0, pitch: 0 })
-  const ahead = await pins(page)
-  await setHead(page, { x: 7, y: 10, z: 11.5, yaw: Math.PI, pitch: 0 })
-  const turned = await pins(page)
-  check(
-    "looking into the tunnel, its pins are shown",
-    tunnel.every((i) => !ahead[i].hidden && ahead[i].inView),
-    tunnel.map((i) => `${ahead[i].text}${ahead[i].hidden ? ' hidden' : ''}`).join(', '),
-  )
-  check(
-    'and turned round, every pin behind the head is hidden, not drawn at its mirror in front',
-    tunnel.every((i) => turned[i].hidden),
-    tunnel.map((i) => `${turned[i].text}${turned[i].hidden ? ' hidden' : ' shown'}`).join(', '),
-  )
-
-  // Down the tunnel its pins are in plain sight and the shaft's is through
-  // rock; from above the shaft it is the other way round. The same two pins
-  // change places, so neither answer can be a constant.
-  check(
-    "from inside the tunnel its pins are clear, and the shaft's is faded through rock",
-    tunnel.every((i) => !ahead[i].faded) && ahead[shaft].faded,
-    `tunnel ${tunnel.map((i) => (ahead[i].faded ? 'faded' : 'clear')).join(', ')}; shaft ${ahead[shaft].faded ? 'faded' : 'clear'}`,
-  )
-  await setHead(page, { x: 5, y: 18, z: 5, yaw: Math.PI / 2, pitch: -Math.PI / 2 })
-  const above = await pins(page)
-  const middle = tunnel[1]
-  check(
-    "and from above the shaft, the shaft's pin is clear and the tunnel's is faded, both on screen",
-    !above[shaft].faded && above[middle].faded && above[shaft].inView && above[middle].inView,
-    `shaft ${above[shaft].text} ${above[shaft].faded ? 'faded' : 'clear'}, tunnel ${above[middle].text} ${above[middle].faded ? 'faded' : 'clear'}`,
-  )
-
-  // Down a straight tunnel the pins are drawn at one point, and the nearest
-  // is the one on top. In the order they were added, the furthest would be.
-  await setHead(page, { x: 7, y: 10, z: 11.5, yaw: 0, pitch: 0 })
-  const top = await onTopAt(page, tunnel[0])
-  check(
-    'pins on one line of sight are stacked nearest on top',
-    top.pin === tunnel[0],
-    `on top: pin ${top.pin} (${ahead[top.pin]?.text}), nearest is ${tunnel[0]}`,
-  )
-  // And stacking them does not lift them over the rest of the HUD.
-  await page.keyboard.press('KeyH')
-  await page.waitForTimeout(100)
-  const underHelp = await onTopAt(page, tunnel[0])
-  await page.keyboard.press('Escape')
-  await page.waitForTimeout(100)
-  check('and How to play is still drawn over them', underHelp.help, JSON.stringify(underHelp))
-
-  await setHead(page, null)
-  const back = await page.evaluate(() => ({
-    head: window.__game.head(),
-    hidden: [...document.querySelectorAll('.vd-marker')].filter((el) => getComputedStyle(el).display === 'none').length,
-    stacked: [...document.querySelectorAll('.vd-marker')].filter((el) => el.style.zIndex !== '').length,
-  }))
-  check(
-    'back in the survey, no pin is hidden or stacked',
-    back.head === null && back.hidden === 0 && back.stacked === 0,
-    JSON.stringify(back),
-  )
-}
-
-// ------------------------------------------------- the descend view (#208)
-//
-// Switched to by the HUD's button and by V, played from inside, and left by
-// either, or by the end of the round. Seed 7 again, from the opening angle.
-
-/** What a round holds, which no change of view may change. */
-const roundState = (page) =>
-  page.evaluate(() => {
-    const g = window.__game
-    return JSON.stringify({
-      charges: g.charges(),
-      found: g.found(),
-      readings: g.readings(),
-      dug: g.dugCells().length,
-      phase: g.phase(),
-    })
-  })
-
-const cellOf = (k) => [Math.floor(k / (N * N)), Math.floor(k / N) % N, k % N]
-
-/**
- * Where the miner is, judged from the round and the world's plan rather than
- * by `walk.ts` (#212): whether its body is in rock or a stilt, whether it
- * stands on something, and whether there is rock straight out from one of
- * its sides within reach, which is what it clings to. Rock is every cube not
- * dug out, a cache included, the ground under the stilts, and the cavern's
- * walls and ceiling. The sizes are the game's, from `world()`.
- */
-const minerRoom = (page) =>
-  page.evaluate(() => {
-    const g = window.__game
-    const m = g.miner()
-    if (!m) return null
-    const w = g.world()
-    const n = w.size
-    const dug = new Set(g.dugCells())
-    const lo = [-w.shell, -w.under, -w.shell]
-    const hi = [n - 1 + w.shell, n - 1 + w.shell, n - 1 + w.shell]
-    const solid = (c) => {
-      if (c.some((v, i) => v < lo[i] || v > hi[i])) return true
-      return c.every((v) => v >= 0 && v < n) && !dug.has((c[0] * n + c[1]) * n + c[2])
-    }
-    const stilts = []
-    for (const sx of [-0.5, n - 0.5]) {
-      for (const sz of [-0.5, n - 0.5]) {
-        stilts.push({ min: [sx - w.stiltHalf, -w.under - 0.5, sz - w.stiltHalf], max: [sx + w.stiltHalf, -0.5, sz + w.stiltHalf] })
-      }
-    }
-    const EPS = 1e-6
-    const inRock = (box) => {
-      const r = [0, 1, 2].map((i) => [Math.round(box.min[i] + EPS), Math.round(box.max[i] - EPS)])
-      for (let x = r[0][0]; x <= r[0][1]; x++) {
-        for (let y = r[1][0]; y <= r[1][1]; y++) {
-          for (let z = r[2][0]; z <= r[2][1]; z++) if (solid([x, y, z])) return true
-        }
-      }
-      return stilts.some((s) => [0, 1, 2].every((i) => s.min[i] < box.max[i] - EPS && s.max[i] > box.min[i] + EPS))
-    }
-    const hw = w.halfWidth
-    const tall = m.ducked ? w.duckHeight : w.standHeight
-    const body = { min: [m.x - hw, m.y, m.z - hw], max: [m.x + hw, m.y + tall, m.z + hw] }
-    const below = { min: [m.x - hw, m.y - 0.01, m.z - hw], max: [m.x + hw, m.y, m.z + hw] }
-    const reach = w.clingReach
-    const beside = [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ].some(([dx, dz]) =>
-      inRock({
-        min: [body.min[0] + Math.min(0, dx * reach), body.min[1], body.min[2] + Math.min(0, dz * reach)],
-        max: [body.max[0] + Math.max(0, dx * reach), body.max[1], body.max[2] + Math.max(0, dz * reach)],
-      }),
-    )
-    return { m, inRock: inRock(body), standing: inRock(below), beside }
-  })
-
-/**
- * Whether the miner is where descend puts it in front of a face: clear of
- * rock, standing on something or clinging beside rock, with that face first
- * under the crosshair.
- */
-async function placedBefore(page, face) {
-  const room = await minerRoom(page)
-  const ahead = await page.evaluate(() => window.__game.probe(0.5, 0.5))
-  if (!room || !face) return { ok: false, why: 'no miner or no face' }
-  const held = room.standing || (room.m.clinging && room.beside)
-  const ok = !room.inRock && held && sameFace(ahead, face)
-  const how = room.standing ? 'standing' : room.m.clinging ? (room.beside ? 'clinging' : 'clinging to nothing') : 'on nothing'
-  return {
-    ok,
-    why: `feet ${['x', 'y', 'z'].map((a) => room.m[a].toFixed(2)).join(',')}, ${room.inRock ? 'in rock' : 'clear'}, ${how}, crosshair ${sameFace(ahead, face) ? 'on the face' : `on ${JSON.stringify(ahead)}`}`,
-  }
-}
-
-const sameFace = (a, b) => !!a && !!b && a.cell === b.cell && a.axis === b.axis && a.dir === b.dir
-
-/** Waits on frames until the game is in a mode, or a couple of seconds pass: a tap's click comes late. */
-const waitMode = (page, mode) =>
-  page.evaluate(async (mode) => {
-    for (let i = 0; i < 120 && window.__game.mode() !== mode; i++) {
-      await new Promise((r) => requestAnimationFrame(r))
-    }
-    return window.__game.mode()
-  }, mode)
-
-/**
- * Holds a key until the miner stops moving, or twenty seconds: no frame rate
- * assumed. Says how many of its looks found the miner in rock.
- */
-async function holdUntilStill(page, code, stop = () => false) {
-  await page.keyboard.down(code)
-  let last = null
-  let still = 0
-  let inRock = 0
-  let polls = 0
-  let lowest = Infinity
-  const path = []
-  for (let i = 0; i < 200 && still < 3; i++) {
-    await page.waitForTimeout(100)
-    const room = await minerRoom(page)
-    path.push(room.m)
-    polls++
-    if (room.inRock) inRock++
-    lowest = Math.min(lowest, room.m.y)
-    if (stop(room)) break
-    const m = room.m
-    still = last && Math.hypot(m.x - last.x, m.y - last.y, m.z - last.z) < 1e-4 ? still + 1 : 0
-    last = m
-  }
-  await page.keyboard.up(code)
-  return { inRock, polls, lowest, path }
-}
-
-async function checkDescend(page, hand) {
-  await deal(page)
-  await look(page, ...OPENING)
-  // A drill by a finger in the middle, which also hides the keyboard's sight
-  // that the rounds before left showing: with it shown, descend would go in
-  // under it, as checked below.
-  const canvas = await page.evaluate(() => {
-    const r = document.querySelector('#stage > canvas').getBoundingClientRect()
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-  })
-  await hand.tap(PAD, canvas.x, canvas.y)
-  await page.waitForTimeout(150)
-
-  // ------------------------------------------------ the switch, by touch
-
-  const before = await roundState(page)
-  const face = await page.evaluate(() => window.__game.probe(0.5, 0.5))
-  const surveyStick = await page.evaluate(() => {
-    const s = document.querySelector('.vd-stick')
-    return s ? !s.hidden : false
-  })
-  check('the walking stick is hidden in the survey', !surveyStick)
-  const btn = await centreOf(page, '.vd-view-btn')
-  await hand.tap(PAD, btn.x, btn.y)
-  const mode = await waitMode(page, 'descend')
-  await frames(page)
-  const inside = await roundState(page)
-  const ui = await page.evaluate(() => ({
-    label: document.querySelector('.vd-view-btn').textContent,
-    cross: !document.querySelector('.vd-crosshair').hidden,
-    stick: !document.querySelector('.vd-stick').hidden,
-    focused: document.activeElement?.className ?? '',
-  }))
-  check(
-    'tapping Descend shows the round from inside, with the crosshair, the walking stick and a way back to the survey',
-    mode === 'descend' && ui.cross && ui.stick && ui.label === 'Survey',
-    `${mode}, button "${ui.label}", crosshair ${ui.cross ? 'shown' : 'hidden'}, stick ${ui.stick ? 'shown' : 'hidden'}`,
-  )
-  check('and the same charges, readings and caches', inside === before, inside === before ? '' : `${before} -> ${inside}`)
-  check("and the button lets go of focus, so Space jumps rather than pressing it", !ui.focused.includes('vd-view-btn'), ui.focused)
-
-  // Where it went in: standing or clinging in front of the face that was
-  // under the middle of the screen, with that face under the crosshair.
-  const placed = await placedBefore(page, face)
-  check(
-    'the miner goes in standing or clinging, clear of rock, with the face that was under the middle of the screen under its crosshair',
-    placed.ok,
-    placed.why,
-  )
-  // The control: the same test, of a miner put inside the face's own cube.
-  const entered = (await minerRoom(page)).m
-  const [fx, fy, fz] = cellOf(face.cell)
-  await page.evaluate(([x, y, z, m]) => window.__game.setMiner({ ...m, x, y, z }), [fx, fy - 0.5, fz, entered])
-  await frames(page)
-  const buried = await placedBefore(page, face)
-  await page.evaluate((m) => window.__game.setMiner(m), entered)
-  await frames(page)
-  check('control: a miner put inside the rock fails that test', !buried.ok, buried.why)
-
-  // ------------------------------------------------ drilling at the crosshair
-
-  // A tap well away from the middle drills at the crosshair, not under the
-  // finger: the head is aimed, not the finger. Somewhere a tap there would
-  // have drilled other rock, so the two cannot be confused.
-  const aim = await page.evaluate(() => {
-    const g = window.__game
-    const cross = g.probe(0.5, 0.5)
-    for (const [nx, ny] of [
-      [0.5, 0.85],
-      [0.5, 0.15],
-      [0.2, 0.5],
-      [0.8, 0.5],
-      [0.2, 0.8],
-      [0.8, 0.2],
-    ]) {
-      const there = g.probe(nx, ny)
-      if (there && there.kind === 'rock' && there.cell !== cross?.cell) return { cross, nx, ny, there }
-    }
-    return { cross, nx: 0.5, ny: 0.85, there: null }
-  })
-  const box = await page.evaluate(() => {
-    const r = document.querySelector('#stage > canvas').getBoundingClientRect()
-    return { left: r.left, top: r.top, width: r.width, height: r.height }
-  })
-  const was = await page.evaluate(() => ({ dug: window.__game.dugCells().length, charges: window.__game.charges(), readings: window.__game.readings().length }))
-  await hand.tap(PAD, box.left + aim.nx * box.width, box.top + aim.ny * box.height)
-  await page.waitForTimeout(150)
-  const drilled = await page.evaluate((from) => {
-    const g = window.__game
-    return { first: g.dugCells()[from] ?? null, charges: g.charges(), readings: g.readings().length }
-  }, was.dug)
-  check(
-    'a tap off the middle drills the cube under the crosshair, and spends one charge for one reading',
-    aim.cross?.kind === 'rock' &&
-      !!aim.there &&
-      drilled.first === aim.cross.cell &&
-      drilled.charges === was.charges - 1 &&
-      drilled.readings === was.readings + 1,
-    `first cube dug ${drilled.first}, crosshair ${aim.cross?.cell}, under the finger ${aim.there?.cell}; ${was.charges} -> ${drilled.charges} charges`,
-  )
-
-  // ------------------------------------------------ looking and walking
-
-  // A drag turns the miner's head, and neither turns the block behind it nor drills.
-  const h0 = await page.evaluate(() => ({ head: window.__game.head(), view: window.__game.view(), charges: window.__game.charges() }))
-  const mid = { x: box.left + box.width / 2, y: box.top + box.height / 2 }
-  await hand.down(PAD, mid.x, mid.y)
-  await hand.move(PAD, mid.x + 40, mid.y)
-  await hand.move(PAD, mid.x + 100, mid.y)
-  await hand.settle()
-  await hand.up(PAD)
-  await page.waitForTimeout(150)
-  const h1 = await page.evaluate(() => ({ head: window.__game.head(), view: window.__game.view(), charges: window.__game.charges() }))
-  check(
-    'a drag to the right turns the miner right, and neither turns the block nor drills',
-    h1.head.yaw < h0.head.yaw - 0.3 && h1.view.yaw === h0.view.yaw && h1.charges === h0.charges,
-    `yaw ${h0.head.yaw.toFixed(2)} -> ${h1.head.yaw.toFixed(2)}, orbit ${h0.view.yaw.toFixed(2)} -> ${h1.view.yaw.toFixed(2)}`,
-  )
-
-  // W walks the way the miner looks, level, until something stops it, and
-  // what stops it is never entered. Where it went in it may be clinging: W
-  // lets go, and it falls to whatever is under it first.
-  // The first half cube of the walk is along the sight: past that it may
-  // meet rock at an angle and slide along it.
-  const start = (await minerRoom(page)).m
-  const level = { x: -Math.sin(start.yaw), z: -Math.cos(start.yaw) }
-  const walked = await holdUntilStill(page, 'KeyW')
-  // Stopped by a wall it was walked at squarely, it climbs it until the
-  // ceiling stops it, and let go of, it falls: the turn back to the survey
-  // below must read it standing.
-  await settle(page)
-  const end = await minerRoom(page)
-  const first = walked.path.find((m) => Math.hypot(m.x - start.x, m.z - start.z) >= 0.5)
-  const along = first ? (first.x - start.x) * level.x + (first.z - start.z) * level.z : 0
-  const aside = first ? Math.abs((first.x - start.x) * level.z - (first.z - start.z) * level.x) : Infinity
-  const moved = Math.hypot(end.m.x - start.x, end.m.z - start.z)
-  check(
-    'W walks the miner the way it looks, level, until something stops it, and it is never in rock or a stilt',
-    !!first && aside < 0.05 * along && moved > 1 && walked.inRock === 0 && !end.inRock,
-    `first ${along.toFixed(2)} ahead and ${Number.isFinite(aside) ? aside.toFixed(3) : '-'} aside; ${moved.toFixed(2)} in all; in rock at ${walked.inRock} of ${walked.polls} looks`,
-  )
-  const turned = await page.evaluate(() => window.__game.head().yaw)
-  // The arrow is pressed with the miner standing still: a key held through
-  // the walk would have turned it as it went.
-  await page.keyboard.down('ArrowLeft')
-  await page.waitForTimeout(300)
-  await page.keyboard.up('ArrowLeft')
-  const left = await page.evaluate(() => ({ yaw: window.__game.head().yaw, view: window.__game.view().yaw }))
-  check(
-    'the left arrow turns the head left, not the block',
-    left.yaw > turned + 0.05 && left.view === h1.view.yaw,
-    `yaw ${turned.toFixed(2)} -> ${left.yaw.toFixed(2)}`,
-  )
-
-  // ------------------------------------------------ the touch stick walks
-
-  // The bottom-left stick walks the miner with the left thumb while the right
-  // thumb drags on the block to look, as in the Anomaly Room.
-  const stick = await page.evaluate(() => {
-    const s = document.querySelector('.vd-stick')
-    if (!s || s.hidden) return null
-    const r = s.getBoundingClientRect()
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2, inScreen: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight }
-  })
-  check('the walking stick is on the screen while inside', !!stick && stick.inScreen, stick ? `centre ${Math.round(stick.x)},${Math.round(stick.y)}` : 'no stick')
-  if (stick) {
-    const s0 = await page.evaluate(() => ({ head: window.__game.head(), m: window.__game.miner() }))
-    await hand.down(ACT, stick.x, stick.y)
-    await hand.move(ACT, stick.x, stick.y - 30)
-    await hand.down(PAD, mid.x, mid.y)
-    await hand.move(PAD, mid.x - 70, mid.y)
-    await page.waitForTimeout(550)
-    await hand.up(PAD)
-    await hand.up(ACT)
-    await settle(page)
-    const s1 = await page.evaluate(() => ({ head: window.__game.head(), m: window.__game.miner() }))
-    const stepped = Math.hypot(s1.m.x - s0.m.x, s1.m.y - s0.m.y, s1.m.z - s0.m.z)
-    check(
-      'multi-touch: the stick walks the miner while the other hand drags to look',
-      stepped > 0.15 && Math.abs(s1.head.yaw - s0.head.yaw) > 0.2,
-      `moved ${stepped.toFixed(2)} cubes, yaw ${s0.head.yaw.toFixed(2)} -> ${s1.head.yaw.toFixed(2)}`,
-    )
-  }
-
-  // ------------------------------------------------ back to the survey, by V
-
-  const last = await page.evaluate(() => window.__game.head())
-  const kept = await roundState(page)
-  await page.keyboard.press('KeyV')
-  await frames(page)
-  const out = await page.evaluate(() => ({
-    mode: window.__game.mode(),
-    view: window.__game.view(),
-    label: document.querySelector('.vd-view-btn').textContent,
-    cross: !document.querySelector('.vd-crosshair').hidden,
-    stickHidden: document.querySelector('.vd-stick').hidden,
-  }))
-  const d = [last.x - 6, last.y - 6, last.z - 6]
-  const wantYaw = Math.atan2(d[0], d[2])
-  const wantPitch = Math.max(-1.5, Math.min(1.5, Math.atan2(d[1], Math.hypot(d[0], d[2]))))
-  check(
-    'V goes back to the survey, turned to look at the block from where the head was',
-    out.mode === 'survey' &&
-      !out.cross &&
-      out.stickHidden &&
-      out.label === 'Descend' &&
-      Math.abs(out.view.yaw - wantYaw) < 1e-6 &&
-      Math.abs(out.view.pitch - wantPitch) < 1e-6,
-    `yaw ${out.view.yaw.toFixed(3)} for ${wantYaw.toFixed(3)}, pitch ${out.view.pitch.toFixed(3)} for ${wantPitch.toFixed(3)}`,
-  )
-  check('and the round is as it was inside', (await roundState(page)) === kept)
-
-  // ------------------------------------------------ into descend under the sight
-
-  // With the keyboard's sight shown, V goes in at the face under the sight
-  // rather than the middle of the screen.
-  await look(page, ...OPENING)
-  await page.keyboard.press('KeyD')
-  for (const code of ['KeyD', 'KeyD', 'KeyD', 'KeyS', 'KeyS']) await page.keyboard.press(code)
-  await frames(page)
-  const s = await sightAt(page)
-  const middle = await page.evaluate(() => window.__game.probe(0.5, 0.5))
-  await page.keyboard.press('KeyV')
-  await frames(page)
-  const sightRoom = await placedBefore(page, s.hit)
-  check(
-    'with the sight shown, V goes in at the face under the sight, not the middle of the screen',
-    !!s.hit && !sameFace(s.hit, middle) && sightRoom.ok,
-    `${sightRoom.why}; sight on ${s.hit?.cell}, middle on ${middle?.cell}`,
-  )
-  check('and the sight is not shown in descend', !(await sightAt(page)).shown)
-  await page.keyboard.press('KeyV')
-
-  // With nothing under the point, standing on the middle of the top,
-  // looking down at it.
-  const empty = await page.evaluate(() => {
-    const g = window.__game
-    const nothing = g.probe(0.03, 0.97) === null
-    g.setMode('descend', { nx: 0.03, ny: 0.97 })
-    const m = g.miner()
-    const top = g.probe(0.5, 0.5)
-    g.setMode('survey')
-    return { nothing, m, top }
-  })
-  check(
-    'with nothing under it, the miner goes in standing on the middle of the top, looking down',
-    empty.nothing &&
-      empty.m.x === 6 &&
-      empty.m.z === 6 &&
-      empty.m.y === N - 0.5 &&
-      !empty.m.clinging &&
-      empty.m.pitch < -1.5 &&
-      empty.top?.axis === 1 &&
-      empty.top.dir === -1,
-    JSON.stringify(empty.m),
-  )
-
-  // ------------------------------------------------ a round that ends inside
-
-  // Played to its end in descend on the keys: F drills at the crosshair, and
-  // where it has nothing to drill the player goes out, turns the block a
-  // little and comes back in.
-  await page.keyboard.press('KeyV')
-  let ends = null
-  for (let i = 0; i < 60; i++) {
-    const s0 = await page.evaluate(() => ({ phase: window.__game.phase(), charges: window.__game.charges(), mode: window.__game.mode() }))
-    if (s0.phase !== 'hunting') break
-    if (s0.mode !== 'descend') await page.keyboard.press('KeyV')
-    const head = await page.evaluate(() => window.__game.head())
-    await page.keyboard.press('KeyF')
-    await page.waitForTimeout(60)
-    const s1 = await page.evaluate(() => ({ phase: window.__game.phase(), charges: window.__game.charges() }))
-    if (s1.phase === 'over') {
-      ends = { from: s0.mode, head }
-      break
-    }
-    if (s1.charges === s0.charges) {
-      await page.keyboard.press('KeyV')
-      await page.evaluate(() => window.__game.orbit(0.9, 0))
-      await page.keyboard.press('KeyV')
-    }
-  }
-  const after = await page.evaluate(() => ({ phase: window.__game.phase(), mode: window.__game.mode(), view: document.querySelector('.vd-view-btn').hidden }))
-  check(
-    'a round whose last drill is made in descend ends in the survey, with no way into descend',
-    !!ends && ends.from === 'descend' && after.phase === 'over' && after.mode === 'survey' && after.view,
-    JSON.stringify({ ends: ends?.from, ...after }),
-  )
-  await checkEndLayout(page, 'phone, ended in descend')
-  // The control: the same card over the head's view, had the round stayed
-  // inside. From in the block there is rock behind the card.
-  await setHead(page, ends.head)
-  const covered = await pixelsUnderCard(page)
-  await setHead(page, null)
-  check('control: had it stayed in descend, rock would be under the card', covered > 500, `${covered} pixels`)
-  await page.keyboard.press('KeyV')
-  await frames(page)
-  check('and V on the end card does nothing', (await page.evaluate(() => window.__game.mode())) === 'survey')
-  await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
-}
-
-// ------------------------------------------------- walking (#212)
-//
-// Played from where a player plays (#152): in through the view switch, then
-// on the keys. Seed 7 with #206's shaft and tunnel drilled. Into the tunnel
-// from the cavern, up the block's side and in at its mouth, to drill at its
-// end; and out of the shaft, from the middle of the top.
-
-/** Turns the miner to a yaw and pitch, as a drag would. */
-const face = (page, yaw, pitch) =>
-  page.evaluate(([yaw, pitch]) => {
-    const g = window.__game
-    const m = g.miner()
-    g.look(yaw - m.yaw, pitch - m.pitch)
-  }, [yaw, pitch])
-
-/** Waits on frames until the miner stands or clings, still. */
-const settle = (page) =>
-  page.evaluate(async () => {
-    let last = null
-    for (let i = 0; i < 240; i++) {
-      await new Promise((r) => requestAnimationFrame(r))
-      const m = window.__game.miner()
-      if (last && (m.grounded || m.clinging) && m.x === last.x && m.y === last.y && m.z === last.z) return m
-      last = m
-    }
-    return window.__game.miner()
-  })
-
-/**
- * The miner's figure in the survey, as a pair: the frame drawn with it and
- * without it. How many pixels change, and where their middle is against
- * where the camera puts the middle of the miner's body (#212).
- */
-const minerFigure = (page) =>
-  page.evaluate(async () => {
-    const g = window.__game
-    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-    let scene = null
-    let camera = null
-    const render = g.stage.render
-    g.stage.render = (s, c) => {
-      scene = s
-      camera = c
-      render(s, c)
-    }
-    await frame()
-    const figure = scene.getObjectByName('miner')
-    const shown = g.stage.readPixels()
-    const was = figure.visible
-    figure.visible = false
-    await frame()
-    const hidden = g.stage.readPixels()
-    figure.visible = was
-    await frame()
-    g.stage.render = render
-    const { width, height } = shown
-    let n = 0
-    let sx = 0
-    let sy = 0
-    for (let i = 0; i < shown.data.length; i += 4) {
-      const d =
-        Math.abs(shown.data[i] - hidden.data[i]) +
-        Math.abs(shown.data[i + 1] - hidden.data[i + 1]) +
-        Math.abs(shown.data[i + 2] - hidden.data[i + 2])
-      if (d <= 24) continue
-      n++
-      sx += (i / 4) % width
-      sy += height - 1 - Math.floor(i / 4 / width)
-    }
-    // The middle of the body, in the world: cubes less half the block.
-    const m = g.miner()
-    const half = (g.world().size - 1) / 2
-    const p = [m.x - half, m.y + (m.ducked ? g.world().duckHeight : g.world().standHeight) / 2 - half, m.z - half, 1]
-    camera.updateMatrixWorld()
-    const mul = (e, v) => [0, 1, 2, 3].map((r) => e[r] * v[0] + e[4 + r] * v[1] + e[8 + r] * v[2] + e[12 + r] * v[3])
-    const clip = mul(camera.projectionMatrix.elements, mul(camera.matrixWorldInverse.elements, p))
-    const at = { x: ((clip[0] / clip[3] + 1) / 2) * width, y: ((1 - clip[1] / clip[3]) / 2) * height }
-    return {
-      n,
-      off: n ? Math.hypot(sx / n - at.x, sy / n - at.y) : null,
-      cube: g.cubeOnScreen().ny * height,
-    }
-  })
-
-async function checkWalk(page) {
-  await deal(page)
-  await digTunnel(page)
-  const size = (await page.evaluate(() => window.__game.world())).size
-
-  // In at the lowest cube of the +z side under the tunnel's mouth: clinging
-  // to the cavern's wall across from it, a cube over the ground.
-  await page.evaluate(() => {
-    const g = window.__game
-    const v = g.view()
-    g.orbit(0 - v.yaw, 0 - v.pitch)
-  })
-  const low = await page.evaluate(() => {
-    const g = window.__game
-    const cell = (7 * 13 + 0) * 13 + 12
-    return g.pointOf(cell, 2, -1)
-  })
-  await page.evaluate((at) => window.__game.setMode('descend', at), low)
-  await frames(page)
-  const went = await minerRoom(page)
-  // A tap to the side lets go, and it drops to the ground.
-  await page.keyboard.down('KeyA')
-  await page.waitForTimeout(60)
-  await page.keyboard.up('KeyA')
-  await settle(page)
-  await face(page, 0, 0)
-
-  // Up the side and into the mouth: walk at it, jump as it nears the side,
-  // and hold on into the climb; up to three goes, walking back to try again
-  // if it ran in under the block.
-  let climbed = false
-  let inRock = 0
-  let polls = 0
-  for (let go = 0; go < 3 && !climbed; go++) {
-    await page.keyboard.down('KeyW')
-    await page.waitForTimeout(40)
-    await page.keyboard.down('Space')
-    for (let i = 0; i < 60; i++) {
-      await page.waitForTimeout(50)
-      const room = await minerRoom(page)
-      polls++
-      if (room.inRock) inRock++
-      if (room.m.climbing || room.m.y > 0) {
-        climbed = true
-        break
-      }
-      if (room.m.z < size - 2) break
-    }
-    await page.keyboard.up('Space')
-    if (!climbed) {
-      await page.keyboard.up('KeyW')
-      await holdUntilStill(page, 'KeyS', (room) => room.m.z > size + 1.1)
-    }
-  }
-  const inTunnel = await holdUntilStill(page, 'KeyW')
-  const there = await settle(page)
-  const tunnelRoom = await minerRoom(page)
-  check(
-    'the miner goes in clinging to the cavern across from the block, lets go, and walks, jumps and climbs up its side into the tunnel',
-    went.m.clinging &&
-      climbed &&
-      there.z < size - 1 &&
-      there.y >= 8.5 - 1e-9 &&
-      there.x > 5.5 &&
-      there.x < 8.5 &&
-      !tunnelRoom.inRock &&
-      inRock + inTunnel.inRock === 0,
-    `went in ${went.m.clinging ? 'clinging' : 'not clinging'}; stopped at ${['x', 'y', 'z'].map((a) => there[a].toFixed(2)).join(',')}; in rock at ${inRock + inTunnel.inRock} of ${polls + inTunnel.polls} looks`,
-  )
-
-  // At the tunnel's end, F drills at the crosshair, and the pin is read in
-  // the hole down the tunnel.
-  const aim = await page.evaluate(() => window.__game.probe(0.5, 0.5))
-  const was = await page.evaluate(() => window.__game.readings().length)
-  await page.keyboard.press('KeyF')
-  await frames(page)
-  const read = await page.evaluate(() => {
-    const g = window.__game
-    const r = g.readings()
-    return { count: r.length, last: r.at(-1) }
-  })
-  const all = await pins(page)
-  const pin = all.at(-1)
-  const want = read.last && (read.last.value === null ? '—' : String(read.last.value))
-  check(
-    'and F drills at the crosshair there, and the pin is read down the tunnel, clear',
-    aim?.kind === 'rock' && read.count === was + 1 && !!pin && pin.text === want && !pin.hidden && !pin.faded && pin.inView,
-    `crosshair on ${aim?.cell}; ${was} -> ${read.count} readings; pin "${pin?.text}" for ${want}, ${pin?.hidden ? 'hidden' : pin?.faded ? 'faded' : 'clear'}, ${pin?.inView ? 'in view' : 'out of view'}`,
-  )
-  await page.keyboard.press('KeyV')
-  await frames(page)
-
-  // Out of the shaft: in on the middle of the top, then walking at the
-  // shaft, into it and up its far side, out over the rim.
-  await page.evaluate(() => window.__game.setMode('descend', { nx: 0.02, ny: 0.98 }))
-  await frames(page)
-  const top = (await minerRoom(page)).m
-  await face(page, Math.PI / 2, 0)
-  const out = await holdUntilStill(page, 'KeyW', (room) => room.m.x < 1.4 && room.m.grounded && room.m.y >= size - 0.5 - 1e-9)
-  const after = await settle(page)
-  const outRoom = await minerRoom(page)
-  check(
-    'it walks into the shaft from the top, falls in, and climbs out over the far rim',
-    top.y === size - 0.5 &&
-      out.lowest < size - 1.5 &&
-      after.y === size - 0.5 &&
-      after.x < 1.5 &&
-      !outRoom.inRock &&
-      out.inRock === 0,
-    `from ${top.x},${top.y}; lowest ${out.lowest.toFixed(2)}; ended at ${['x', 'y', 'z'].map((a) => after[a].toFixed(2)).join(',')}; in rock at ${out.inRock} of ${out.polls} looks`,
-  )
-
-  // Back in the survey, the miner is seen standing where it was: the frame
-  // differs with its figure shown and hidden, about where the camera puts
-  // the middle of its body. In descend there is no figure to see.
-  const inside = await minerFigure(page)
-  await page.keyboard.press('KeyV')
-  await frames(page)
-  const seen = await minerFigure(page)
-  check(
-    'back in the survey, the miner is seen where it stood, and in descend its figure is not drawn',
-    seen.n > 50 && seen.off < seen.cube && inside.n === 0,
-    `${seen.n} pixels, their middle ${seen.off?.toFixed(1)} from the body's, a cube being ${seen.cube.toFixed(1)}; ${inside.n} in descend`,
-  )
-
-  // Left in mid-air, the miner comes down in the survey: it is stepped
-  // there with nothing asked, so it lands, or falls if a drill takes its
-  // floor. Going in puts it at the face in the middle of the screen, and a
-  // jump there, held until it rises, lets go of any rock it clings to. On
-  // the top it has 0.3 under the cavern's ceiling, so a rise is 0.15.
-  await page.keyboard.press('KeyV')
-  await frames(page)
-  const before = (await minerRoom(page)).m
-  await page.keyboard.down('Space')
-  const rose = await page
-    .waitForFunction((y) => window.__game.miner().y > y + 0.15, before.y, { timeout: 5000, polling: 'raf' })
-    .then(
-      () => true,
-      () => false,
-    )
-  await page.keyboard.up('Space')
-  await page.keyboard.press('KeyV')
-  const aloft = await minerRoom(page)
-  await page.waitForTimeout(2500)
-  const landed = await minerRoom(page)
-  check(
-    'switched to the survey in mid-jump, the miner comes down and stands there',
-    rose && !aloft.standing && landed.standing && landed.m.grounded && !landed.inRock && !landed.m.clinging,
-    `rose ${rose}; at the switch y ${aloft.m.y.toFixed(2)}, standing ${aloft.standing}; after, y ${landed.m.y.toFixed(2)}, standing ${landed.standing}, in rock ${landed.inRock}`,
-  )
-}
-
-// ------------------------------------------------- the faces in view (#210)
-//
-// The rock is drawn as the faces with no rock across them, where it was whole
-// cubes. Seed 7 with the shaft and tunnel, from the four views frames.mjs
-// times: the survey, into the tunnel, out of it and down the shaft.
-
-const FACE_VIEWS = [
-  ['the survey', null],
-  ['into the tunnel', { x: 7, y: 10, z: 11.5, yaw: 0, pitch: 0 }],
-  ['out of the tunnel', { x: 7, y: 10, z: 10, yaw: Math.PI, pitch: 0 }],
-  ['down the shaft', { x: 5, y: 18, z: 5, yaw: Math.PI / 2, pitch: -Math.PI / 2 }],
-]
-
-/**
- * The frame drawn as faces against the same frame as whole cubes: pixels
- * that differ at all, and by more than a shade. The faces are drawn as play
- * left them, before anything rebuilds them, so what is held is the set each
- * drill kept up to date. With `holes`, the faces that drilling uncovered are
- * left undrawn, as a face set that forgot them would leave them, for the
- * control.
- */
-const facesAgainstCubes = (page, holes = false) =>
-  page.evaluate(async ({ holes, n }) => {
-    const g = window.__game
-    const frame = () => new Promise((r) => requestAnimationFrame(r))
-    const shot = async (whole) => {
-      if (whole) g.setWholeCubes(true)
-      await frame()
-      await frame()
-      let mesh = null
-      let kept = null
-      if (!whole && holes) {
-        const render = g.stage.render
-        let scene = null
-        g.stage.render = (s, c) => {
-          scene = s
-          render(s, c)
-        }
-        await frame()
-        g.stage.render = render
-        scene.traverse((o) => {
-          if (o.isInstancedMesh && o.geometry.getAttribute('rockKind')) mesh = o
-        })
-        // A face's middle has one coordinate on a cube's boundary; the cubes
-        // either side of it are a half step each way. Where one was drilled,
-        // the face was uncovered by drilling, and is put out of sight.
-        const half = (n - 1) / 2
-        const dug = new Set(g.dugCells())
-        const m = mesh.instanceMatrix.array
-        kept = m.slice()
-        for (let slot = 0; slot < mesh.count; slot++) {
-          const c = [12, 13, 14].map((k) => m[slot * 16 + k] + half)
-          const axis = c.findIndex((v) => Math.abs(v - Math.round(v)) > 0.25)
-          const either = [-0.5, 0.5].map((h) => {
-            const p = c.map((v, k) => Math.round(k === axis ? v + h : v))
-            return (p[0] * n + p[1]) * n + p[2]
-          })
-          if (either.some((cell) => dug.has(cell))) for (let k = 0; k < 16; k++) m[slot * 16 + k] = 0
-        }
-        mesh.instanceMatrix.needsUpdate = true
-      }
-      const data = g.stage.readPixels().data.slice()
-      if (kept) {
-        mesh.instanceMatrix.array.set(kept)
-        mesh.instanceMatrix.needsUpdate = true
-      }
-      return { data, faces: g.rockFaces() }
-    }
-    const faces = await shot(false)
-    const cubes = await shot(true)
-    g.setWholeCubes(false)
-    await frame()
-    let differ = 0
-    let much = 0
-    const a = faces.data
-    const b = cubes.data
-    for (let i = 0; i < a.length; i += 4) {
-      const d = Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2])
-      if (d > 0) differ++
-      if (d > 24) much++
-    }
-    return { differ, much, of: a.length / 4, faces: faces.faces, cubes: cubes.faces }
-  }, { holes, n: N })
-
-/**
- * `probe` at a grid of points, against a walk through the grid from the
- * camera that the game's drawing has no part in. Points whose line meets a
- * cache, or crosses within a hair of a cube's edge, are left out.
- */
-const probeAgainstWalk = (page) =>
-  page.evaluate(async (n) => {
-    const g = window.__game
-    const frame = () => new Promise((r) => requestAnimationFrame(r))
-    const render = g.stage.render
-    let cam = null
-    g.stage.render = (s, c) => {
-      cam = c
-      render(s, c)
-    }
-    await frame()
-    await frame()
-    g.stage.render = render
-    const half = (n - 1) / 2
-    const layout = g.layout()
-    const cache = new Set(layout.caches.flatMap((c) => c.cells))
-    const dug = new Set(g.dugCells())
-    const K = (p) => (p[0] * n + p[1]) * n + p[2]
-    const inside = (p) => p.every((v) => v >= 0 && v < n)
-    const mul = (m, v) => [0, 1, 2, 3].map((r) => m[r] * v[0] + m[4 + r] * v[1] + m[8 + r] * v[2] + m[12 + r] * v[3])
-    const e = cam.matrixWorld.elements
-    const pi = cam.projectionMatrixInverse.elements
-    let points = 0
-    let compared = 0
-    const wrong = []
-    for (let i = 0; i < 31; i++) {
-      for (let j = 0; j < 31; j++) {
-        const nx = (i + 0.5) / 31
-        const ny = (j + 0.5) / 31
-        points++
-        const far = mul(e, mul(pi, [nx * 2 - 1, -(ny * 2 - 1), 0.5, 1]))
-        const o = [e[12] + half, e[13] + half, e[14] + half]
-        const p = far.slice(0, 3).map((v) => v / far[3] + half)
-        let d = p.map((v, k) => v - o[k])
-        const len = Math.hypot(...d)
-        d = d.map((v) => v / len)
-        const at = o.map((v) => Math.round(v))
-        const step = d.map((v) => (v > 0 ? 1 : -1))
-        const next = o.map((v, k) => (d[k] === 0 ? Infinity : (at[k] + step[k] * 0.5 - v) / d[k]))
-        const delta = d.map((v) => (v === 0 ? Infinity : Math.abs(1 / v)))
-        let want = null
-        let skip = false
-        // From the survey the camera is some forty cubes out.
-        for (let s = 0; s < 60 * n; s++) {
-          const axis = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : next[1] < next[2] ? 1 : 2
-          const t = next[axis]
-          at[axis] += step[axis]
-          next[axis] += delta[axis]
-          if (!inside(at) || dug.has(K(at))) continue
-          const cell = K(at)
-          const hit = o.map((v, k) => v + d[k] * t)
-          if ([0, 1, 2].some((k) => k !== axis && 0.5 - Math.abs(hit[k] - at[k]) < 0.01)) skip = true
-          if (cache.has(cell)) skip = true
-          want = layout.rock[cell] === 2 ? null : { cell, kind: 'rock', axis, dir: step[axis] }
-          break
-        }
-        if (skip) continue
-        compared++
-        const got = g.probe(nx, ny)
-        const same = want === null ? got === null : !!got && got.cell === want.cell && got.kind === 'rock' && got.axis === want.axis && got.dir === want.dir
-        if (!same) wrong.push(`${nx.toFixed(2)},${ny.toFixed(2)}: ${JSON.stringify(got)} for ${JSON.stringify(want)}`)
-      }
-    }
-    return { points, compared, wrong }
-  }, N)
-
-async function checkFaces(page) {
-  for (const [name, pose] of FACE_VIEWS) {
-    // Dealt and drilled afresh for each view: putting whole cubes back
-    // rebuilds the faces from scratch.
-    await deal(page)
-    await digTunnel(page)
-    await setHead(page, pose)
-    const f = await facesAgainstCubes(page)
-    check(
-      `from ${name}, the rock drawn as the faces in view is the picture whole cubes drew`,
-      f.much <= f.of * 0.0005 && f.faces * 5 < f.cubes,
-      `${f.much} pixels differ by more than a shade, ${f.differ} at all, of ${f.of}; ${f.faces} faces where whole cubes are ${f.cubes}`,
-    )
-    const w = await probeAgainstWalk(page)
-    check(
-      `and from ${name}, a tap picks the cube and face a walk through the grid meets first`,
-      w.compared > w.points / 3 && w.wrong.length === 0,
-      `${w.compared} of ${w.points} points compared${w.wrong.length ? '; ' + w.wrong.slice(0, 2).join('; ') : ''}`,
-    )
-  }
-  // The control: the picture without the faces drilling uncovered, as a
-  // face set that forgot them would draw it, is not whole cubes' picture.
-  await deal(page)
-  await digTunnel(page)
-  await setHead(page, FACE_VIEWS[1][1])
-  const holed = await facesAgainstCubes(page, true)
-  await setHead(page, null)
-  check(
-    'control: from into the tunnel, without the faces drilling uncovered, the picture differs',
-    holed.much > 1000,
-    `${holed.much} pixels differ by more than a shade`,
-  )
-}
+// ------------------------------------------------------------- the phone
 
 async function run() {
   console.log('\n### voxel-digger ###\n')
@@ -1605,7 +746,16 @@ async function run() {
   await page.waitForTimeout(1200)
   // A first round with no best before it, so the one it sets is new.
   await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
-  await page.evaluate((seed) => window.__game.restart(seed), SEED)
+  await countRestarts(page)
+  await deal(page)
+  await watchCamera(page)
+  const world = await page.evaluate(() => window.__game.world())
+  const LAWN = world.height - 0.5
+  const box = await page.evaluate(() => {
+    const r = document.querySelector('#stage > canvas').getBoundingClientRect()
+    return { left: r.left, top: r.top, width: r.width, height: r.height }
+  })
+  const at = (nx, ny) => ({ x: box.left + nx * box.width, y: box.top + ny * box.height })
 
   // ------------------------------------------------- the stage's contract
 
@@ -1622,61 +772,127 @@ async function run() {
   )
 
   const title = await page.title()
-  check('the page carries the game\'s new name', title.startsWith('Deep Signal'), `"${title}"`)
+  check("the page carries the game's name", title.startsWith('Deep Signal'), `"${title}"`)
 
   // Soil, granite and bedrock are one mesh with a tint and a tile each
-  // (#203), not a mesh per kind: before anything is found, the block is the
-  // only thing drawn but the world round it (#212), which is taken out of
-  // the scene for a frame to count the rock alone.
+  // (#203), not a mesh per kind: the frame is drawn with the yard, the
+  // digger, the aim's patch and the clods taken out, inside the render call,
+  // since the game shows the patch again each frame.
   const calls = await page.evaluate(async () => {
     const g = window.__game
     const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-    let scene = null
     const render = g.stage.render
-    g.stage.render = (s, c) => {
-      scene = s
-      render(s, c)
-    }
     await frame()
     const all = g.stage.renderer.info.render.calls
-    const world = scene.getObjectByName('world')
-    world.visible = false
+    g.stage.render = (s, c) => {
+      const hide = ['world', 'digger', 'aim-patch', 'clods'].map((n) => s.getObjectByName(n)).filter(Boolean)
+      const was = hide.map((o) => o.visible)
+      hide.forEach((o) => (o.visible = false))
+      render(s, c)
+      hide.forEach((o, i) => (o.visible = was[i]))
+    }
     await frame()
     const rock = g.stage.renderer.info.render.calls
-    world.visible = true
     g.stage.render = render
     return { all, rock }
   })
   check('three kinds of rock are drawn in one draw call', calls.rock === 1, `${calls.rock} for the rock, ${calls.all} in all`)
 
-  // ------------------------------------------------- nothing found, nothing glows
+  // ------------------------------------------------- the round opens in the yard
 
-  for (const [name, yaw, pitch] of ANGLES) {
-    await look(page, yaw, pitch)
-    const n = await glowPixels(page)
-    check(`a buried cache does not glow, seen from ${name}`, n === 0, `${n} pixels change with the glow`)
-  }
-  await look(page, ...OPENING)
-
-  // ------------------------------------------------- a tap drills (#152)
-
-  const opening = await state(page)
-  const centre = await canvasPoint(page, 0.5, 0.5, '#stage > canvas')
-  const aimed = await page.evaluate(() => window.__game.probe(0.5, 0.5))
-  await hand.tap(PAD, centre.x, centre.y)
-  await page.waitForTimeout(250)
-  const afterTap = await state(page)
-  // More than the nine cubes of one layer: the drill carries on in.
+  const opening = await page.evaluate(() => {
+    const g = window.__game
+    const a = g.aim()
+    const { size: N, height: H } = g.world()
+    const cell = a && { x: Math.floor(a.cell / (N * H)), y: Math.floor(a.cell / N) % H, z: a.cell % N }
+    return { mode: g.mode(), d: g.digger(), c: g.camera(), a, cell, button: document.querySelector('.vd-view-btn').textContent }
+  })
+  const middle = (world.size - 1) / 2
   check(
-    'a tap spends one charge and drills a core into the block',
-    afterTap.charges === opening.charges - 1 && afterTap.dug > 9,
-    `${opening.charges} -> ${afterTap.charges} charges, ${afterTap.dug} cubes`,
+    'the round opens in the yard, the digger standing on the lawn in the middle of the plot',
+    opening.mode === 'yard' &&
+      opening.button === 'Survey' &&
+      Math.abs(opening.d.x - middle) < 0.01 &&
+      Math.abs(opening.d.z - middle) < 0.01 &&
+      Math.abs(opening.d.y - LAWN) < 0.01 &&
+      opening.d.grounded,
+    `${opening.mode}, at ${opening.d.x.toFixed(2)},${opening.d.y.toFixed(2)},${opening.d.z.toFixed(2)}`,
   )
+  // Behind: the way from the camera to the digger is the way the digger
+  // faces, which is toward the face its spade reaches.
+  const toDigger = [opening.d.x - opening.c.x, opening.d.z - opening.c.z]
+  const ahead = opening.cell ? [opening.cell.x - opening.d.x, opening.cell.z - opening.d.z] : [0, 0]
   check(
-    'and it digs the cube that was under the finger',
-    aimed?.kind === 'rock' &&
-      (await page.evaluate((cell) => window.__game.probe(0.5, 0.5)?.cell !== cell, aimed.cell)) === true,
-    'the cube that was there is gone',
+    'with the camera behind it and above, at its full distance',
+    toDigger[0] * ahead[0] + toDigger[1] * ahead[1] > 0 &&
+      opening.c.y > opening.d.y + 1 &&
+      Math.abs(opening.c.boom - world.boom) < 0.01 &&
+      !opening.c.inSoil,
+    `camera ${opening.c.y.toFixed(2)} high, boom ${opening.c.boom.toFixed(2)}`,
+  )
+
+  // ------------------------------------------------- what the spade reaches is marked
+
+  const patch = await objectPixels(page, 'aim-patch')
+  check(
+    'the face the spade reaches is marked with a dark patch',
+    opening.a?.kind === 'rock' && opening.a.inReach && patch.shown && patch.n > 50,
+    `${opening.a ? (opening.a.inReach ? 'in reach' : 'out of reach') : 'nothing aimed at'}, ${patch.n} pixels of patch`,
+  )
+
+  // Nothing is glowing: a buried cache is not drawn, from the yard or the survey.
+  let glowing = await glowPixels(page)
+  check('a buried cache does not glow, seen from the yard', glowing === 0, `${glowing} pixels change with the glow`)
+  await page.evaluate(() => window.__game.setMode('survey'))
+  for (const [name, yaw, pitch] of ANGLES) {
+    await orbitTo(page, yaw, pitch)
+    glowing = await glowPixels(page)
+    check(`nor seen in the survey from ${name}`, glowing === 0, `${glowing} pixels change with the glow`)
+  }
+  await page.evaluate(() => window.__game.setMode('yard'))
+  await frames(page)
+
+  // ------------------------------------------------- a tap digs it (#152)
+
+  const before = await state(page)
+  const digAtStart = (await hudBoxes(page)).dig
+  const aimed = await aimPoint(page)
+  check(
+    'a tap at the patch lands on the face it marks',
+    !!aimed && aimed.probed?.cell === aimed.cell && aimed.probed.axis === aimed.axis && aimed.probed.inReach,
+    aimed ? `${aimed.cell} marked, ${aimed.probed?.cell} under the finger` : 'nothing marked',
+  )
+  await hand.tap(PAD, aimed.x, aimed.y)
+  await dug(page, before.charges)
+  let after = await state(page)
+  const gone = await page.evaluate((cell) => window.__game.dugCells().includes(cell), aimed.cell)
+  check(
+    'and the tap spends one dig and takes out that one cube',
+    after.charges === before.charges - 1 && after.dug === before.dug + 1 && gone,
+    `${before.charges} -> ${after.charges} digs, ${after.dug} cubes out`,
+  )
+  // The hint goes once a dig is made, and Jump and Dig stand on it: a thumb
+  // resting on Dig must find it where it was. The control takes the spent
+  // hint's room away, as it first was.
+  const digAfterFirst = (await hudBoxes(page)).dig
+  const spent = await page.evaluate(() => getComputedStyle(document.querySelector('.vd-hint')).visibility === 'hidden')
+  check(
+    'the hint goes after the first dig, and the Dig button stays where it was',
+    spent && !!digAtStart && !!digAfterFirst && Math.abs(digAfterFirst.top - digAtStart.top) < 0.5,
+    digAfterFirst ? `moved ${(digAfterFirst.top - digAtStart.top).toFixed(1)} px` : 'not shown',
+  )
+  await page.evaluate(() => {
+    const style = document.createElement('style')
+    style.id = 'qa-control'
+    style.textContent = '.vd-hint.is-spent { display: none !important; }'
+    document.head.append(style)
+  })
+  const digDropped = (await hudBoxes(page)).dig
+  await page.evaluate(() => document.getElementById('qa-control').remove())
+  check(
+    'control: with the spent hint taking no room, Dig drops down the screen',
+    digDropped.top - digAtStart.top > 20,
+    `moved ${(digDropped.top - digAtStart.top).toFixed(1)} px`,
   )
 
   // ------------------------------------------------- its reading, on screen
@@ -1685,14 +901,14 @@ async function run() {
   const expected = reading.value === null ? '—' : String(reading.value)
   let [marker] = await markers(page)
   check(
-    'the reading is on screen, as its number, from the opening angle',
+    'the reading is on screen, as its number, from where the digger stands',
     !!marker && marker.text === expected && marker.inView && marker.onTop,
-    marker ? `"${marker.text}" (read ${expected}), ${marker.inView ? 'in view' : 'off screen'}` : 'no marker',
+    marker ? `"${marker.text}" (read ${expected}), ${marker.inView ? 'in view' : 'off screen'}${marker.onTop ? '' : ', under something'}` : 'no marker',
   )
-  // Where it points: the pin's point must be on the bottom of its own hole,
-  // which is where the reading was taken. The game is asked where that
-  // cube's two opposite faces are drawn, and the middle of them is the
-  // middle of the cube to well under a pixel at this distance.
+  // Where it points: the pin's point must be on the middle of the cube dug,
+  // which is where the reading was taken. The game is asked where that cube's
+  // two opposite faces are drawn, and the middle of them is the middle of the
+  // cube to well under a pixel at this distance.
   const off = await page.evaluate(() => {
     const g = window.__game
     const c = document.querySelector('#stage > canvas').getBoundingClientRect()
@@ -1705,22 +921,342 @@ async function run() {
     // The pin's point is 4 pixels below the label's box (style.css).
     return Math.hypot(r.left + r.width / 2 - x, r.bottom + 4 - y)
   })
-  check('and its pin points at the bottom of its own hole', off < 3, `${off.toFixed(1)} px away`)
+  check('and its pin points at the cube it was read from', off < 3, `${off.toFixed(1)} px away`)
 
-  for (const [name, yaw, pitch] of ANGLES.slice(2)) {
-    await look(page, yaw, pitch)
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
-    ;[marker] = await markers(page)
-    check(
-      `and it is still on screen, as its number, from ${name}`,
-      !!marker && marker.text === expected && marker.inView,
-      marker ? `"${marker.text}"${marker.far ? ', faded: seen through the block' : ''}` : 'no marker',
+  // ------------------------------------------------- the hole keeps it (#215)
+
+  // In the yard a reading's number stands for a moment. Then the hole's
+  // colour and the status bar keep it: a pin left over every hole was a
+  // field of little circles round the digger. The check above is the other
+  // half of this pair: the number was there first.
+  const pinWent = await page
+    .waitForFunction(() => document.querySelector('.vd-marker').classList.contains('vd-marker-gone'), null, { timeout: 20_000 })
+    .then(
+      () => true,
+      () => false,
     )
+  await page.waitForTimeout(600)
+  ;[marker] = await markers(page)
+  const pinVisibility = await page.evaluate(() => getComputedStyle(document.querySelector('.vd-marker')).visibility)
+  check(
+    'after a moment the number goes from the yard',
+    pinWent && pinVisibility === 'hidden' && !marker.onTop,
+    pinWent ? pinVisibility : 'still up after 20 s',
+  )
+  const lastReading = await page.evaluate(() => {
+    const label = document.querySelector('.vd-last')
+    const b = label.querySelector('b')
+    return {
+      hidden: label.hidden || getComputedStyle(label).display === 'none',
+      text: b.textContent,
+      colour: getComputedStyle(b).backgroundColor,
+      marker: getComputedStyle(document.querySelector('.vd-marker')).backgroundColor,
+    }
+  })
+  check(
+    'and the status bar keeps it, in its marker’s colour',
+    !lastReading.hidden && lastReading.text === expected && lastReading.colour === lastReading.marker,
+    `"${lastReading.text}" on ${lastReading.colour}${lastReading.hidden ? ', hidden' : ''}`,
+  )
+  // The hole: the frame drawn with every hole plain is the control, and the
+  // pixels the tint changes must have moved toward the band's colour.
+  const holeTint = await tintChange(page)
+  const bandColour = rgbOf(lastReading.marker)
+  check(
+    'and the hole is drawn in its band’s colour',
+    reading.value !== null &&
+      holeTint.n > 500 &&
+      rgbApart(holeTint.tinted, bandColour) < rgbApart(holeTint.plain, bandColour) - 40,
+    `${holeTint.n} pixels, ${rgbApart(holeTint.plain, bandColour).toFixed(0)} from the band plain and ` +
+      `${rgbApart(holeTint.tinted, bandColour).toFixed(0)} tinted (read ${expected})`,
+  )
+
+  // ------------------------------------------------- out of reach, nothing is spent
+
+  // A point on soil the spade does not reach, away from the HUD: the far side
+  // of the plot, up the screen.
+  const far = await page.evaluate(() => {
+    const g = window.__game
+    for (let ny = 0.2; ny <= 0.55; ny += 0.025) {
+      for (let nx = 0.25; nx <= 0.75; nx += 0.025) {
+        const t = g.probe(nx, ny)
+        if (t?.kind === 'rock' && !t.inReach) return { nx, ny, cell: t.cell }
+      }
+    }
+    return null
+  })
+  const beforeFar = await state(page)
+  if (far) {
+    const p = at(far.nx, far.ny)
+    await hand.tap(PAD, p.x, p.y)
+    await noDig(page)
   }
-  await look(page, ...OPENING)
+  const afterFar = await state(page)
+  check(
+    'a tap on soil the spade does not reach spends nothing, and digs nothing',
+    !!far && afterFar.charges === beforeFar.charges && afterFar.dug === beforeFar.dug,
+    far ? `${beforeFar.charges} -> ${afterFar.charges} digs` : 'no soil out of reach on screen',
+  )
 
-  // ------------------------------------------------------- a drag is not a tap
+  // Looking out over the plot, the spade reaches nothing: nothing is marked,
+  // and the Dig button spends nothing.
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 6, y: LAWN, z: 6, yaw: 0.35, pitch: -0.25 }), LAWN)
+  await frames(page)
+  const level = await page.evaluate(() => window.__game.aim())
+  const noPatch = await objectPixels(page, 'aim-patch')
+  const digBtn = await centreOf(page, '.vd-hand-dig')
+  const beforeNothing = await state(page)
+  await hand.tap(PAD, digBtn.x, digBtn.y)
+  await noDig(page)
+  const afterNothing = await state(page)
+  check(
+    'with nothing in reach nothing is marked, and Dig spends nothing',
+    (!level || !level.inReach) && !noPatch.shown && noPatch.n === 0 && afterNothing.charges === beforeNothing.charges,
+    `${level ? `${level.kind} out of reach` : 'nothing aimed at'}, patch ${noPatch.shown ? 'shown' : 'hidden'}, ${afterNothing.charges} digs`,
+  )
 
+  // ------------------------------------------------- the Dig button
+
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 9, y: LAWN, z: 9, yaw: 0.35, pitch: -0.95 }), LAWN)
+  await frames(page)
+  const buttonAim = await page.evaluate(() => window.__game.aim())
+  const beforeButton = await state(page)
+  await hand.tap(PAD, digBtn.x, digBtn.y)
+  await dug(page, beforeButton.charges)
+  const afterButton = await state(page)
+  const buttonGone = await page.evaluate((cell) => window.__game.dugCells().includes(cell), buttonAim?.cell)
+  check(
+    'Dig digs the face that is marked, and spends one dig',
+    !!buttonAim?.inReach && afterButton.charges === beforeButton.charges - 1 && buttonGone,
+    `${beforeButton.charges} -> ${afterButton.charges} digs, ${buttonAim?.cell} ${buttonGone ? 'gone' : 'still there'}`,
+  )
+
+  // ------------------------------------------------- walking and turning (#213)
+
+  // The left thumb walks on a stick drawn where it lands. Pushed up, the
+  // digger walks the way it faces: away from the camera behind it.
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 6, y: LAWN, z: 9, yaw: 0, pitch: -0.95 }), LAWN)
+  await page.waitForTimeout(300)
+  const w0 = await page.evaluate(() => ({ d: window.__game.digger(), c: window.__game.camera() }))
+  const thumb = at(0.25, 0.7)
+  await hand.down(PAD, thumb.x, thumb.y)
+  await hand.move(PAD, thumb.x, thumb.y - 20)
+  await hand.move(PAD, thumb.x, thumb.y - 40)
+  await hand.settle()
+  const stickShown = await page.evaluate(() => !document.querySelector('.vd-stick').hidden)
+  await page.waitForTimeout(600)
+  await hand.up(PAD)
+  await hand.settle()
+  const w1 = await page.evaluate(() => window.__game.digger())
+  const away = [w0.d.x - w0.c.x, w0.d.z - w0.c.z]
+  const len = Math.hypot(...away)
+  const fwd = [away[0] / len, away[1] / len]
+  const step = [w1.x - w0.d.x, w1.z - w0.d.z]
+  const along = step[0] * fwd[0] + step[1] * fwd[1]
+  const across = step[0] * -fwd[1] + step[1] * fwd[0]
+  check(
+    'the stick is drawn where the left thumb lands, and pushed up it walks the digger the way it faces',
+    stickShown && along > 0.5 && Math.abs(across) < along * 0.35,
+    `${along.toFixed(2)} ahead, ${across.toFixed(2)} aside`,
+  )
+  check('and the stick goes when the thumb lifts', await page.evaluate(() => document.querySelector('.vd-stick').hidden))
+  // Pushed right, it steps to the right as the camera sees it.
+  const s0 = await page.evaluate(() => window.__game.digger())
+  await hand.down(PAD, thumb.x, thumb.y)
+  await hand.move(PAD, thumb.x + 20, thumb.y)
+  await hand.move(PAD, thumb.x + 40, thumb.y)
+  await hand.settle()
+  await page.waitForTimeout(500)
+  await hand.up(PAD)
+  await hand.settle()
+  const s1 = await page.evaluate(() => window.__game.digger())
+  const side = [s1.x - s0.x, s1.z - s0.z]
+  // The camera's right, with y up, is the way it faces turned a quarter clockwise from above.
+  const right = side[0] * -fwd[1] + side[1] * fwd[0]
+  check('pushed right, it steps to the right', right > 0.4, `${right.toFixed(2)} to the right`)
+
+  // The right thumb turns. Dragged right, the digger turns right, and what
+  // was ahead goes left on the screen.
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 6, y: LAWN, z: 9, yaw: 0, pitch: -0.95 }), LAWN)
+  await page.waitForTimeout(400)
+  const turnCell = await aheadCell(page)
+  const t0 = await screenOf(page, turnCell)
+  const beforeTurn = await state(page)
+  const look = at(0.72, 0.45)
+  await hand.down(ACT, look.x, look.y)
+  await hand.move(ACT, look.x + 30, look.y)
+  await hand.move(ACT, look.x + 60, look.y)
+  await hand.settle()
+  await hand.up(ACT)
+  await page.waitForTimeout(500)
+  const t1 = await screenOf(page, turnCell)
+  const afterTurn = await state(page)
+  check(
+    'the right thumb dragged right turns the digger, and what was ahead goes left on the screen',
+    Math.abs(afterTurn.digger.yaw - beforeTurn.digger.yaw) > 0.2 && t1.nx < t0.nx - 0.05,
+    `yaw ${beforeTurn.digger.yaw.toFixed(2)} -> ${afterTurn.digger.yaw.toFixed(2)}, x ${t0.nx.toFixed(2)} -> ${t1.nx.toFixed(2)}`,
+  )
+  check('and a drag digs nothing', afterTurn.charges === beforeTurn.charges, `${afterTurn.charges} digs`)
+
+  // ------------------------------------------------- its own pit
+
+  // Dragged down, the digger looks at its feet, and Dig takes out the floor
+  // under it: it drops into the hole, and again. On a fresh round, so the
+  // pit has no hole dug beside it to climb out by.
+  const early = await cameraWatch(page)
+
+  // A hole with nothing in range first, on a deal of its own: it stays plain,
+  // and the tint changes nothing on screen. The hole above is the pair.
+  await deal(page)
+  const nothing = await page.evaluate(async () => {
+    const g = window.__game
+    const dug = window.__qaPlay.down(10, 10)
+    const frame = () => new Promise((r) => requestAnimationFrame(r))
+    // Looking into it from beside it, as a player would.
+    g.setDigger({ x: 10, y: g.world().height - 0.5, z: 8.6, yaw: 0, pitch: -1 })
+    for (let i = 0; i < 4; i++) await frame()
+    return { dug, value: g.readings().at(-1)?.value }
+  })
+  const plainTint = await tintChange(page)
+  check(
+    'a hole with nothing in range stays plain',
+    nothing.dug && nothing.value === null && plainTint.n === 0,
+    `read ${nothing.value === null ? 'nothing' : nothing.value}, ${plainTint.n} pixels change with the tint`,
+  )
+
+  await deal(page)
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 6, y: LAWN, z: 6, yaw: 0.35, pitch: -0.95 }), LAWN)
+  await page.waitForTimeout(300)
+  await hand.down(ACT, look.x, look.y - 100)
+  await hand.move(ACT, look.x, look.y)
+  await hand.move(ACT, look.x, look.y + 100)
+  await hand.settle()
+  await hand.up(ACT)
+  await page.waitForTimeout(200)
+  const drops = []
+  for (let i = 0; i < 2; i++) {
+    const from = (await state(page)).digger.y
+    // Granite cracks on the first dig and comes out on the next.
+    for (let tries = 0; tries < 2; tries++) {
+      const c = (await state(page)).charges
+      await hand.tap(PAD, digBtn.x, digBtn.y)
+      await dug(page, c)
+      await page.waitForFunction((y) => window.__game.digger().y < y - 0.5 && window.__game.digger().grounded, from, { timeout: 1500 }).catch(() => {})
+      if ((await state(page)).digger.y < from - 0.5) break
+    }
+    drops.push(+(await state(page)).digger.y.toFixed(2))
+  }
+  check(
+    'looking down, Dig takes out the floor under the digger, and it drops into its own pit, twice',
+    Math.abs(drops[0] - (LAWN - 1)) < 0.02 && Math.abs(drops[1] - (LAWN - 2)) < 0.02,
+    `feet at ${drops.join(' then ')}, the lawn at ${LAWN}, looking ${(await state(page)).digger.pitch.toFixed(2)}`,
+  )
+
+  // Out again, on the stick and Jump: push toward a wall, jump and climb.
+  await hand.down(PAD, thumb.x, thumb.y)
+  await hand.move(PAD, thumb.x, thumb.y - 20)
+  await hand.move(PAD, thumb.x, thumb.y - 40)
+  const jumpBtn = await centreOf(page, '.vd-hand-jump')
+  await hand.down(ACT, jumpBtn.x, jumpBtn.y)
+  await hand.settle()
+  const climbed = await page
+    .waitForFunction(
+      (LAWN) => {
+        const d = window.__game.digger()
+        return d.y > LAWN - 0.05 && (Math.abs(d.x - 6) > 0.6 || Math.abs(d.z - 6) > 0.6)
+      },
+      LAWN,
+      { timeout: 6000 },
+    )
+    .then(() => true)
+    .catch(() => false)
+  await hand.up(ACT)
+  await hand.up(PAD)
+  await hand.settle()
+  await page.waitForFunction(() => window.__game.digger().grounded, null, { timeout: 3000 }).catch(() => {})
+  const outside = await state(page)
+  check(
+    'with the stick pushed and Jump held, it climbs out of a pit two deep onto the lawn',
+    Math.abs(drops[1] - (LAWN - 2)) < 0.02 && climbed && outside.digger.grounded,
+    `feet at ${outside.digger.y.toFixed(2)}, ${outside.digger.x.toFixed(2)},${outside.digger.z.toFixed(2)}`,
+  )
+
+  // And Jump on the lawn jumps, and lands.
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 10, y: LAWN, z: 10, yaw: 0.35, pitch: -0.95 }), LAWN)
+  await page.waitForTimeout(300)
+  const rising = highest(page, 1000)
+  await hand.tap(ACT, jumpBtn.x, jumpBtn.y, 150)
+  const top = await rising
+  await page.waitForFunction(() => window.__game.digger().grounded, null, { timeout: 3000 }).catch(() => {})
+  const landed = await state(page)
+  check(
+    'Jump on the lawn jumps the digger, and it lands again',
+    top > LAWN + 0.4 && landed.digger.grounded && Math.abs(landed.digger.y - LAWN) < 0.01,
+    `up to ${top.toFixed(2)}, back at ${landed.digger.y.toFixed(2)}`,
+  )
+
+  // ------------------------------------------------- the camera and the soil
+
+  const climbWatch = await cameraWatch(page)
+  check(
+    'walking, digging, dropping into the pit and climbing out, the camera was never in the soil',
+    early.frames + climbWatch.frames > 50 && early.soil + climbWatch.soil === 0,
+    `${early.soil + climbWatch.soil} of ${early.frames + climbWatch.frames} frames${(early.worst ?? climbWatch.worst) ? `, first at ${JSON.stringify(early.worst ?? climbWatch.worst)}` : ''}`,
+  )
+
+  // Down a shaft five deep, turning a full circle. The camera at its full
+  // distance, the control, is in the soil; as it is, it never is.
+  await deal(page)
+  const shaft = await page.evaluate(() => {
+    const at = window.__qaPlay.shaft(5)
+    window.__game.look(0, 1.2)
+    return at
+  })
+  await page.waitForFunction(() => window.__game.digger().grounded, null, { timeout: 3000 }).catch(() => {})
+  const pit = await state(page)
+  const turnRound = async (full) => {
+    await page.evaluate((full) => window.__game.setFullBoom(full), full)
+    await watchCamera(page)
+    await page.keyboard.down('ArrowLeft')
+    await page.waitForTimeout(3600)
+    await page.keyboard.up('ArrowLeft')
+    const w = await cameraWatch(page)
+    await page.evaluate(() => window.__game.setFullBoom(false))
+    return w
+  }
+  const kept = await turnRound(false)
+  const fullBoom = await turnRound(true)
+  check(
+    `at the foot of a shaft ${(LAWN - pit.digger.y).toFixed(0)} deep, turning round, the camera is never in the soil`,
+    !!shaft && LAWN - pit.digger.y >= 4 && kept.frames > 10 && kept.soil === 0,
+    `${kept.soil} of ${kept.frames} frames, in column ${shaft}`,
+  )
+  check(
+    'control: left at its full distance, it is',
+    fullBoom.frames > 10 && fullBoom.soil > 0,
+    `${fullBoom.soil} of ${fullBoom.frames} frames`,
+  )
+  await watchCamera(page)
+
+  // ------------------------------------------------- the survey (#215)
+
+  await deal(page)
+  const fresh = (await state(page)).charges
+  await hand.tap(PAD, aimed.x, aimed.y)
+  await dug(page, fresh)
+  const yardSpot = await state(page)
+  await page.keyboard.press('KeyV')
+  await page.waitForTimeout(150)
+  const survey = await page.evaluate(() => ({ mode: window.__game.mode(), button: document.querySelector('.vd-view-btn').textContent }))
+  check('V goes to the survey, and the switch offers the yard', survey.mode === 'survey' && survey.button === 'Yard', `${survey.mode}, "${survey.button}"`)
+  const seen = await objectPixels(page, 'digger')
+  check('the digger is drawn in the survey, where it stands', seen.shown && seen.n > 20, `${seen.n} pixels of digger`)
+  ;[marker] = await markers(page)
+  check('and the reading is on screen there', !!marker && marker.inView, marker ? `"${marker.text}"` : 'no marker')
+  const jumpHidden = await page.evaluate(() => !!document.querySelector('.vd-hand-dig').closest('[hidden]'))
+  check('and the Jump and Dig buttons are put away', jumpHidden)
+
+  const centre = at(0.5, 0.5)
   const beforeDrag = await state(page)
   await hand.down(PAD, centre.x, centre.y)
   await hand.move(PAD, centre.x - 50, centre.y)
@@ -1731,17 +1267,32 @@ async function run() {
   await page.waitForTimeout(200)
   const afterDrag = await state(page)
   check(
-    'dragging turns the block',
+    'a drag in the survey turns the plot',
     Math.abs(dragging.view.yaw - beforeDrag.view.yaw) > 0.5,
     `yaw ${beforeDrag.view.yaw.toFixed(2)} -> ${dragging.view.yaw.toFixed(2)}`,
   )
-  check('and turning it spends nothing', afterDrag.charges === beforeDrag.charges, `${afterDrag.charges} charges after a full drag`)
+  check('and turning it spends nothing', afterDrag.charges === beforeDrag.charges, `${afterDrag.charges} digs after a full drag`)
 
-  // -------------------------------------------------------- two fingers zoom
+  const beforeSurveyTap = await state(page)
+  for (const [nx, ny] of [
+    [0.5, 0.5],
+    [0.4, 0.55],
+    [0.6, 0.45],
+  ]) {
+    const p = at(nx, ny)
+    await hand.tap(PAD, p.x, p.y)
+  }
+  await noDig(page)
+  const afterSurveyTap = await state(page)
+  check(
+    'and a tap on the plot in the survey digs nothing',
+    afterSurveyTap.charges === beforeSurveyTap.charges && afterSurveyTap.dug === beforeSurveyTap.dug,
+    `${afterSurveyTap.charges} digs, ${afterSurveyTap.dug} cubes out`,
+  )
 
-  const before = await state(page)
-  const a = await canvasPoint(page, 0.38, 0.5, '#stage > canvas')
-  const b = await canvasPoint(page, 0.62, 0.5, '#stage > canvas')
+  const beforePinch = await state(page)
+  const a = at(0.38, 0.5)
+  const b = at(0.62, 0.5)
   await hand.down(PAD, a.x, a.y)
   await hand.down(ACT, b.x, b.y)
   await hand.move(PAD, a.x - 70, a.y)
@@ -1753,76 +1304,43 @@ async function run() {
   await page.waitForTimeout(200)
   check(
     'spreading two fingers zooms in',
-    pinched.view.distance < before.view.distance - 1,
-    `${before.view.distance.toFixed(1)} -> ${pinched.view.distance.toFixed(1)}`,
+    pinched.view.distance < beforePinch.view.distance - 1,
+    `${beforePinch.view.distance.toFixed(1)} -> ${pinched.view.distance.toFixed(1)}`,
   )
   check(
-    'and a pinch does not spin the block while it zooms',
-    Math.abs(pinched.view.yaw - before.view.yaw) < 0.25,
-    `yaw moved ${Math.abs(pinched.view.yaw - before.view.yaw).toFixed(3)}`,
+    'and a pinch does not spin the plot while it zooms',
+    Math.abs(pinched.view.yaw - beforePinch.view.yaw) < 0.25,
+    `yaw moved ${Math.abs(pinched.view.yaw - beforePinch.view.yaw).toFixed(3)}`,
   )
-  check('nor does it drill', (await state(page)).charges === before.charges, 'two fingers are a camera, not a tool')
-  // Back to where it was, so the checks below frame the block as it opens.
-  await page.evaluate((d) => window.__game.zoom(d / window.__game.view().distance), before.view.distance)
+  await page.evaluate((d) => window.__game.zoom(d / window.__game.view().distance), beforePinch.view.distance)
+
+  const viewBtn = await centreOf(page, '.vd-view-btn')
+  await hand.tap(PAD, viewBtn.x, viewBtn.y)
+  await page.waitForFunction(() => window.__game.mode() === 'yard', null, { timeout: 2000 }).catch(() => {})
+  const back = await state(page)
+  check(
+    'the switch goes back to the yard, with the digger where it was left',
+    back.mode === 'yard' && Math.hypot(back.digger.x - yardSpot.digger.x, back.digger.z - yardSpot.digger.z) < 0.05,
+    `${back.mode}, moved ${Math.hypot(back.digger.x - yardSpot.digger.x, back.digger.z - yardSpot.digger.z).toFixed(2)}`,
+  )
+  await page.evaluate(() => document.activeElement?.blur())
 
   // ------------------------------------------------- finding a cache
 
-  // Straight down the column over each cache in turn, through the finger,
-  // until one is found. A player drilling straight down looks straight down.
-  await page.evaluate((seed) => window.__game.restart(seed), SEED)
-  await look(page, 0, 1.45)
-  const box = await page.evaluate(() => {
-    const r = document.querySelector('#stage > canvas').getBoundingClientRect()
-    return { left: r.left, top: r.top, width: r.width, height: r.height }
-  })
+  await deal(page)
+  const caches = await page.evaluate(() => window.__game.layout().caches.length)
   let foundIndex = -1
-  /** Where the found cache's top is drawn, down its hole. */
-  let onCache = null
-  const caches = await page.evaluate(() => window.__game.layout().caches.map((c) => c.cells))
-  for (const [i, cells] of caches.entries()) {
-    const topY = Math.max(...cells.map((k) => Math.floor(k / N) % N))
-    const cell = cells.find((k) => Math.floor(k / N) % N === topY)
-    // Drill the column over it until its top shows. A patch passes through
-    // the open cubes of the one before, so the columns beside the middle go
-    // deeper than it, and a cache can be found by its side first.
-    for (let tries = 0; tries < 6 && !onCache; tries++) {
-      const next = await page.evaluate(
-        ([cell, topY, n]) => {
-          const g = window.__game
-          const top = g.pointOf(cell, 1, -1)
-          if (g.probe(top.nx, top.ny)?.kind === 'cache') return { top }
-          const x = Math.floor(cell / (n * n))
-          const z = cell % n
-          for (let y = n - 1; y > topY; y--) {
-            const k = (x * n + y) * n + z
-            const p = g.pointOf(k, 1, -1)
-            if (g.probe(p.nx, p.ny)?.cell === k) return { tap: p }
-          }
-          return {}
-        },
-        [cell, topY, N],
-      )
-      if (next.top) onCache = next.top
-      else if (next.tap) {
-        await hand.tap(PAD, box.left + next.tap.nx * box.width, box.top + next.tap.ny * box.height)
-        await page.waitForTimeout(150)
-      } else break
-    }
-    if (onCache && (await state(page)).found[i]) {
-      foundIndex = i
-      break
-    }
-    onCache = null
+  for (let i = 0; i < caches && foundIndex < 0; i++) {
+    if (await page.evaluate((i) => window.__qaPlay.find(i), i)) foundIndex = i
   }
   const afterFind = await state(page)
   check(
-    'drilling straight down over a cache finds it, and shows it',
-    foundIndex >= 0 && onCache !== null,
-    `found ${afterFind.found.filter(Boolean).length} after ${afterFind.digs} charge(s)`,
+    'digging straight down over a cache finds it',
+    foundIndex >= 0 && afterFind.phase === 'hunting',
+    `found ${afterFind.found.filter(Boolean).length} after ${afterFind.digs} dig(s)`,
   )
 
-  // Every marker against its own reading. Drilling toward a cache reads
-  // numbers, where the first tap above read nothing in range.
+  // Every marker against its own reading. Digging toward a cache reads numbers.
   const record = await page.evaluate(() => {
     const band = (v) => (v === null ? 'none' : v <= 2 ? 'hot' : v <= 4 ? 'warm' : 'cool')
     const els = [...document.querySelectorAll('.vd-marker')]
@@ -1838,9 +1356,22 @@ async function run() {
     record.some((r) => r.want !== '—') && record.every((r) => r.text === r.want && r.band === r.wantBand),
     record.map((r) => `${r.text}/${r.band}`).join(', '),
   )
+  // The digs above were made outside a frame; in play a pin is made and
+  // placed in the same one, before anything is painted.
+  await frames(page)
+  const upInYard = await page.evaluate(() => ({
+    mode: window.__game.mode(),
+    up: [...document.querySelectorAll('.vd-marker')].filter((el) => !el.classList.contains('vd-marker-gone')).length,
+    of: document.querySelectorAll('.vd-marker').length,
+  }))
+  check(
+    'and in the yard no more than the newest number is up (#215)',
+    upInYard.mode === 'yard' && upInYard.up <= 1 && upInYard.of > 1,
+    `${upInYard.up} of ${upInYard.of} up, in the ${upInYard.mode}`,
+  )
 
-  // The status: the charges left, a chip lit for the cache found and the
-  // others not, and the score its value.
+  // The status: the digs left, a chip lit for the cache found and the others
+  // not, and the score its value.
   const status = await page.evaluate(() => ({
     charges: document.querySelector('.vd-charges b')?.textContent,
     lit: [...document.querySelectorAll('.vd-chip')].map((c) => c.classList.contains('is-found')),
@@ -1848,78 +1379,72 @@ async function run() {
     treasure: window.__game.tally().treasure,
   }))
   check(
-    'the status counts the charges left, and lights the chip of the cache found',
+    'the status counts the digs left, and lights the chip of the cache found',
     status.charges === String(afterFind.charges) &&
       status.lit.length === 3 &&
       status.lit.every((lit, i) => lit === afterFind.found[i]) &&
       status.score === `Score ${status.treasure}` &&
       status.treasure > 0,
-    `${status.charges} charges, lit ${status.lit.map(Number).join('')}, "${status.score}"`,
+    `${status.charges} digs, lit ${status.lit.map(Number).join('')}, "${status.score}"`,
   )
   await checkStatusLayout(page, 'phone')
 
   if (foundIndex >= 0) {
-    const charges = afterFind.charges
-    await hand.tap(PAD, box.left + onCache.nx * box.width, box.top + onCache.ny * box.height)
-    await page.waitForTimeout(200)
-    check('and tapping a found cache spends nothing', (await state(page)).charges === charges, 'the thing you found is not a tax')
-
-    // From a low angle the hole's own walls are in the way, and the cache has
-    // to show through the rock (#152).
-    await look(page, 0.7, 0.2)
-    const glowing = await glowPixels(page)
-    check('and a found cache glows through the rock', glowing > 100, `${glowing} pixels change with the glow`)
+    // Standing on it, looking down at it: the spade does not take a cache.
+    await page.waitForFunction(() => window.__game.digger().grounded, null, { timeout: 3000 }).catch(() => {})
+    const onIt = await page.evaluate(() => {
+      const g = window.__game
+      const d = g.digger()
+      g.setDigger({ ...d, pitch: -1.4 })
+      return g.aim()
+    })
+    const beforeOn = await state(page)
+    await hand.tap(PAD, digBtn.x, digBtn.y)
+    await noDig(page)
+    check(
+      'and Dig on a found cache spends nothing',
+      onIt?.kind === 'cache' && (await state(page)).charges === beforeOn.charges,
+      `${onIt?.kind ?? 'nothing'} under the spade`,
+    )
+    // Seen down its hole or not, the cache shows through the rock (#152).
+    // At the most of the four angles: from low down the lawn's edge stands in
+    // front of the plot, and hides what is in it.
+    await page.evaluate(() => window.__game.setMode('survey'))
+    glowing = 0
+    for (const [, yaw, pitch] of ANGLES) {
+      await orbitTo(page, yaw, pitch)
+      glowing = Math.max(glowing, await glowPixels(page))
+    }
+    check('and a found cache glows through the rock in the survey', glowing > 100, `${glowing} pixels at the most`)
+    await page.evaluate(() => window.__game.setMode('yard'))
   }
 
-  // ------------------------------------------------- the round's end
+  // ------------------------------------------------- a round to its end, by touch
 
-  // The rest of the charges, from the opening angle, on fresh rock too far
-  // from every cache for a drill to reach one: a round that runs out with a
-  // cache missed, whatever this seed's luck would have been.
-  await look(page, ...OPENING)
-  for (let i = 0; i < 20 && (await state(page)).phase === 'hunting'; i++) {
-    const spot = await page.evaluate((n) => {
-      const g = window.__game
-      const caches = g.layout().caches.flatMap((c) => c.cells)
-      const at = (k) => [Math.floor(k / (n * n)), Math.floor(k / n) % n, k % n]
-      const far = (k) => {
-        const [x, y, z] = at(k)
-        return caches.every((c) => {
-          const [cx, cy, cz] = at(c)
-          return Math.abs(x - cx) + Math.abs(y - cy) + Math.abs(z - cz) >= 9
-        })
-      }
-      // The three faces turned toward the opening angle: top, +x and +z.
-      for (let a = 0; a < n; a++) {
-        for (let b = 0; b < n; b++) {
-          for (const [k, axis] of [
-            [(a * n + (n - 1)) * n + b, 1],
-            [((n - 1) * n + a) * n + b, 0],
-            [(a * n + b) * n + (n - 1), 2],
-          ]) {
-            if (!far(k)) continue
-            const p = g.pointOf(k, axis, -1)
-            const hit = g.probe(p.nx, p.ny)
-            if (hit?.cell === k && hit.axis === axis) return p
-          }
-        }
-      }
-      return null
-    }, N)
-    if (!spot) break
-    await hand.tap(PAD, box.left + spot.nx * box.width, box.top + spot.ny * box.height)
-    await page.waitForTimeout(120)
+  // Each dig is a tap on Dig: down over the first cache until it is found,
+  // so the round scores, then over columns too far from every cache for a
+  // shaft down them to find one: a round that runs out with caches missed.
+  await deal(page)
+  let touchDigs = 0
+  for (let i = 0; i < 80; i++) {
+    const was = await state(page)
+    if (was.phase !== 'hunting') break
+    if (!(await page.evaluate(() => window.__qaPlay.toward(0) || window.__qaPlay.next()))) break
+    await hand.tap(PAD, digBtn.x, digBtn.y)
+    await page.waitForFunction(() => window.__game.digging(), null, { timeout: 2000 }).catch(() => {})
+    await page.evaluate(() => window.__game.finishDig())
+    if ((await state(page)).charges < was.charges) touchDigs++
   }
   const end = await state(page)
   check(
-    'the round ends when the charges run out',
-    end.phase === 'over' && end.charges === 0,
-    `${end.phase}, ${end.charges} charges, ${end.found.filter(Boolean).length} of 3 found`,
+    'a round played by touch ends when the digs run out, and ends in the survey',
+    end.phase === 'over' && end.charges === 0 && end.mode === 'survey' && touchDigs === end.digs,
+    `${end.phase} in the ${end.mode}, ${touchDigs} taps on Dig, ${end.found.filter(Boolean).length} of 3 found`,
   )
   check('with a cache still missed, for the check below', end.found.some((f) => !f))
   let missedGlow = 0
   for (const [, yaw, pitch] of ANGLES) {
-    await look(page, yaw, pitch)
+    await orbitTo(page, yaw, pitch)
     missedGlow = Math.max(missedGlow, await glowPixels(page))
   }
   // The same glow the buried caches were checked for above, which is what
@@ -1928,11 +1453,15 @@ async function run() {
   const card = await endCard(page)
   check(
     'and the end of the round says which were missed',
-    card.shown && card.missed === end.found.filter((f) => !f).length && card.title === 'Out of charges',
+    card.shown && card.missed === end.found.filter((f) => !f).length && card.title === 'Out of digs',
     `"${card.title}", ${card.missed} listed as missed`,
   )
-  const tapsAfter = await page.evaluate(() => window.__game.dig(0.5, 0.5))
-  check('and no more can be drilled', tapsAfter === null)
+  const afterEnd = await page.evaluate(() => {
+    const g = window.__game
+    g.setMode('yard')
+    return { dig: g.dig(), mode: g.mode() }
+  })
+  check('and no more can be dug, nor the yard gone back to', afterEnd.dig === null && afterEnd.mode === 'survey')
 
   // ------------------------------------------------- the score and the save
 
@@ -1957,19 +1486,17 @@ async function run() {
       saved.d.unit?.startsWith('treasure:'),
     JSON.stringify(saved),
   )
-  // No control here: on an upright phone the card at the foot only ever
-  // reached the block's lowest corner, so a control could not fail reliably.
+  const perDig = bonusPerDig(saved?.d.unit)
   await checkEndLayout(page, 'phone')
 
   // ----------------------------------------------- Space and Enter (#204)
 
-  await installPlayer(page)
   await countRestarts(page)
   await page.keyboard.press('Space')
   await page.waitForTimeout(150)
   check(
-    'Space on the end card deals another round',
-    (await restarts(page)) === 1 && (await state(page)).phase === 'hunting',
+    'Space on the end card deals another round, in the yard',
+    (await restarts(page)) === 1 && (await state(page)).phase === 'hunting' && (await state(page)).mode === 'yard',
     `${await restarts(page)} round(s) dealt`,
   )
 
@@ -1980,8 +1507,6 @@ async function run() {
     (key) => localStorage.setItem(key, JSON.stringify({ v: 1, d: { best: 999, finds: 3, unit: 'drills of 3x3' } })),
     SAVE_KEY,
   )
-  // A round cleared, with that save stored. (A held Space through the last
-  // drill is played on the keyboard below, where Space drills.)
   await deal(page)
   await page.evaluate(() => window.__qaPlay.clear())
   const held = await state(page)
@@ -1989,14 +1514,15 @@ async function run() {
   const cleared = await endCard(page)
   const clearedTally = await page.evaluate(() => window.__game.tally())
   check(
-    'finding all three scores their value and a bonus for each charge left',
+    'finding all three scores their value and a bonus for each dig left',
     cleared.title === 'All three found' &&
       cleared.found === 3 &&
-      clearedTally.bonus === 10 * held.charges &&
+      perDig > 0 &&
+      clearedTally.bonus === perDig * held.charges &&
       held.charges > 0 &&
       cleared.bonus === `+${clearedTally.bonus}` &&
       cleared.score?.value === String(clearedTally.total),
-    `"${cleared.title}", ${held.charges} left, bonus ${cleared.bonus}, score ${cleared.score?.value}`,
+    `"${cleared.title}", ${held.charges} left at ${perDig} each, bonus ${cleared.bonus}, score ${cleared.score?.value}`,
   )
   check(
     "a best from before the hunt is not shown: this round's score is the best, and new",
@@ -2056,7 +1582,6 @@ async function run() {
   // ------------------------------------------------- How to play (#205)
 
   await deal(page)
-  await look(page, ...OPENING)
   const helpBtn = await centreOf(page, '.vd-help-btn')
   await hand.tap(PAD, helpBtn.x, helpBtn.y)
   // A tap's click comes after the touch is settled (Potion Sort, #200).
@@ -2071,52 +1596,63 @@ async function run() {
   const facts = await page.evaluate(() => ({ caches: window.__game.caches(), charges: window.__game.charges() }))
   const wanted = [
     ...facts.caches.map((c) => `${c.name.toLowerCase()} worth ${c.value}`),
-    `${facts.charges} drill charges`,
+    `${facts.charges} digs`,
+    'its hole takes the colour',
     'red 1–2',
-    'amber 3–4',
+    'orange 3–4',
     'blue 5–6',
     'nothing within 6',
+    'stays at the top',
     'soil',
     'granite',
     'bedrock',
-    'every charge left adds 10',
+    `every dig left adds ${perDig}`,
+    'left thumb walks',
+    'Dig digs',
+    'click to look',
+    'Esc lets go',
     'WASD',
-    'Space',
+    'Space jumps',
+    'F digs',
+    'V shows the plot',
   ]
   const missing = wanted.filter((w) => !help.text.toLowerCase().includes(w.toLowerCase()))
   check(
-    'and it explains the caches, the charges, the readings, the rock, the score and the keys',
+    'and it explains the caches, the digs, the readings, the rock, the score and every control',
     missing.length === 0,
     missing.length ? `missing: ${missing.join('; ')}` : `${wanted.length} things named`,
   )
   check('and it fits a phone without scrolling', !help.scrolls)
 
   // Nothing is played behind it. Its own button has the focus, and takes
-  // Space for itself; the arrows and WASD reach the game's handler, which
+  // Space for itself; the arrows, WASD and F reach the game's handler, which
   // must leave them alone.
   const shut = await state(page)
   await page.keyboard.down('ArrowLeft')
-  await page.waitForTimeout(300)
+  await page.keyboard.down('KeyW')
+  await page.waitForTimeout(400)
+  await page.keyboard.up('KeyW')
   await page.keyboard.up('ArrowLeft')
-  await page.keyboard.press('KeyD')
-  await page.keyboard.press('KeyD')
+  await page.keyboard.press('KeyF')
+  await noDig(page)
   const behind = await state(page)
-  const hiddenSight = await sightAt(page)
   check(
-    'and nothing is turned or aimed behind it',
+    'and nothing is walked, turned or dug behind it',
     (await helpState(page)).open &&
-      Math.abs(behind.view.yaw - shut.view.yaw) < 1e-9 &&
-      !hiddenSight.shown,
-    `yaw ${shut.view.yaw.toFixed(3)} -> ${behind.view.yaw.toFixed(3)}, sight ${hiddenSight.shown ? 'shown' : 'hidden'}`,
+      Math.abs(behind.digger.yaw - shut.digger.yaw) < 1e-9 &&
+      Math.hypot(behind.digger.x - shut.digger.x, behind.digger.z - shut.digger.z) < 1e-6 &&
+      behind.charges === shut.charges,
+    `yaw ${shut.digger.yaw.toFixed(3)} -> ${behind.digger.yaw.toFixed(3)}, ${behind.charges} digs`,
   )
+  const jumpRise = highest(page, 600)
   await page.keyboard.press('Space')
-  await page.waitForTimeout(150)
+  const risen = await jumpRise
   help = await helpState(page)
   const afterSpace = await state(page)
   check(
-    'Space on its Got it closes it, drills nothing, and lets go of the focus',
-    !help.open && afterSpace.charges === shut.charges && help.focus === null,
-    `${help.open ? 'open' : 'closed'}, ${shut.charges} -> ${afterSpace.charges} charges, focus on ${help.focus}`,
+    'Space on its Got it closes it, jumps and digs nothing, and lets go of the focus',
+    !help.open && afterSpace.charges === shut.charges && help.focus === null && risen < shut.digger.y + 0.05,
+    `${help.open ? 'open' : 'closed'}, ${shut.charges} -> ${afterSpace.charges} digs, feet up to ${risen.toFixed(2)}, focus on ${help.focus}`,
   )
 
   // By key: H opens it, Escape closes it.
@@ -2137,144 +1673,27 @@ async function run() {
   const beforeOut = await state(page)
   await hand.tap(PAD, margin.x, margin.y)
   await page.waitForFunction(() => document.querySelector('.vd-help').hidden, null, { timeout: 2000 }).catch(() => {})
-  await page.waitForTimeout(150)
+  await noDig(page)
   check(
-    'a tap beside the card closes it, and drills nothing',
+    'a tap beside the card closes it, and digs nothing',
     !(await helpState(page)).open && (await state(page)).charges === beforeOut.charges,
-    `${beforeOut.charges} -> ${(await state(page)).charges} charges`,
+    `${beforeOut.charges} -> ${(await state(page)).charges} digs`,
   )
 
-  // ------------------------------------------------- the keyboard (#205)
+  // ------------------------------------------------- the layout
 
-  // The arrows turn the block; WASD moves a sight over it, and Space drills
-  // under the sight, as a tap there would.
   await deal(page)
-  await look(page, ...OPENING)
-  const k0 = await state(page)
-  await page.keyboard.press('Space')
-  await frames(page)
-  let sight = await sightAt(page)
-  check(
-    'the first Space shows the sight, and spends nothing',
-    sight.shown && (await state(page)).charges === k0.charges,
-    `${sight.shown ? 'shown' : 'hidden'}, ${(await state(page)).charges} charges`,
-  )
-  check(
-    'and it starts on rock a drill can take',
-    sight.hit?.kind === 'rock' && !sight.idle,
-    sight.hit ? `${sight.hit.kind}${sight.idle ? ', dimmed' : ''}` : 'nothing under it',
-  )
-  const canvasBox = await page.evaluate(() => {
-    const r = document.querySelector('#stage > canvas').getBoundingClientRect()
-    return { width: r.width, height: r.height }
-  })
-  const cube = await page.evaluate(() => window.__game.cubeOnScreen())
-  await page.keyboard.press('KeyD')
-  const right = await sightAt(page)
-  await page.keyboard.press('KeyW')
-  const up = await sightAt(page)
-  check(
-    'D moves it a cube to the right and W a cube up',
-    Math.abs(right.x - sight.x - cube.nx * canvasBox.width) < 1 &&
-      Math.abs(right.y - sight.y) < 0.5 &&
-      Math.abs(sight.y - cube.ny * canvasBox.height - up.y) < 1,
-    `${(right.x - sight.x).toFixed(1)} px right, ${(right.y - up.y).toFixed(1)} px up, a cube is ${(cube.nx * canvasBox.width).toFixed(1)}`,
-  )
-  const aimedKey = up.hit
-  await page.keyboard.press('Space')
-  await page.waitForTimeout(100)
-  const k1 = await state(page)
-  const after = await sightAt(page)
-  check(
-    'Space drills the cube under the sight, and spends a charge',
-    aimedKey?.kind === 'rock' && k1.charges === k0.charges - 1 && after.hit?.cell !== aimedKey.cell,
-    `${k0.charges} -> ${k1.charges} charges, the cube that was there ${after.hit?.cell === aimedKey?.cell ? 'is still there' : 'is gone'}`,
-  )
-  // Somewhere fresh, then Space held: the repeats must not each drill.
-  for (let i = 0; i < 4; i++) await page.keyboard.press('KeyA')
-  await frames(page)
-  const k2 = await state(page)
-  await page.keyboard.down('Space')
-  await page.keyboard.down('Space')
-  await page.keyboard.down('Space')
-  await page.waitForTimeout(100)
-  await page.keyboard.up('Space')
-  const k3 = await state(page)
-  check('a held Space drills once, not once a repeat', k3.charges === k2.charges - 1, `${k2.charges} -> ${k3.charges} charges`)
-  // A pointer on the block is aiming for itself.
-  await hand.down(PAD, centre.x, centre.y)
-  await hand.move(PAD, centre.x + 30, centre.y)
-  await hand.settle()
-  await hand.up(PAD)
-  await page.waitForTimeout(100)
-  check('a finger on the block hides the sight', !(await sightAt(page)).shown)
-
-  // A whole round on the keyboard alone, to its end card. The sight moves a
-  // couple of cubes between drills, and on anything Space cannot drill it
-  // moves on; the last charge is spent with Space held, and its repeats
-  // reach the card.
-  await deal(page)
-  await look(page, ...OPENING)
-  await countRestarts(page)
-  await page.keyboard.press('Space')
-  const MOVES = ['KeyD', 'KeyD', 'KeyS', 'KeyS', 'KeyA', 'KeyA', 'KeyA', 'KeyA', 'KeyW', 'KeyW', 'KeyD', 'KeyD']
-  let move = 0
-  let keyDrills = 0
-  let heldDealt = null
-  for (let i = 0; i < 120; i++) {
-    const was = await state(page)
-    if (was.phase !== 'hunting') break
-    if (was.charges === 1) {
-      await page.keyboard.down('Space')
-      await page.waitForTimeout(60)
-      if ((await state(page)).phase === 'over') {
-        await page.keyboard.down('Space')
-        await page.keyboard.down('Space')
-        await page.waitForTimeout(150)
-        heldDealt = await restarts(page)
-      }
-      await page.keyboard.up('Space')
-    } else {
-      await page.keyboard.press('Space')
-    }
-    const now = await state(page)
-    if (now.charges < was.charges) keyDrills++
-    if (now.phase !== 'hunting') break
-    await page.keyboard.press(MOVES[move++ % MOVES.length])
-    await page.keyboard.press(MOVES[move++ % MOVES.length])
-  }
-  const kEnd = await state(page)
-  const kCard = await endCard(page)
-  check(
-    'a round played on the keyboard alone reaches the end card',
-    kEnd.phase === 'over' && kCard.shown && keyDrills === k0.charges && kEnd.charges === 0,
-    `${kEnd.phase}, ${keyDrills} drills by Space, "${kCard.title}"`,
-  )
-  check(
-    'and Space held through its last drill does not deal past the card',
-    heldDealt === 0 && (await state(page)).phase === 'over',
-    `${heldDealt} round(s) dealt while it was held`,
-  )
-  check('the sight is not shown over the end card', !(await sightAt(page)).shown)
-  await page.keyboard.press('Space')
-  await page.waitForTimeout(150)
-  await frames(page)
-  check(
-    'Space then deals the next round, with the sight back where it was',
-    (await restarts(page)) === 1 && (await state(page)).phase === 'hunting' && (await sightAt(page)).shown,
-    `${await restarts(page)} round(s) dealt`,
-  )
-  await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
-
-  await checkInside(page)
-  await checkFaces(page)
-  await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
-  // A fresh round, so the hint it opens with is on screen.
-  await deal(page)
-  await checkCrossClear(page, 'phone')
+  await checkHandsLayout(page, 'phone', true)
   await checkFraming(page, 'phone', true)
-  await checkDescend(page, hand)
-  await checkWalk(page)
+
+  // Every frame this run spent in the yard, from the first, the deep shaft's
+  // control aside: the shafts dug for the caches and the round played out.
+  const watched = await cameraWatch(page)
+  check(
+    'and in every frame played in the yard since the control, the camera was out of the soil',
+    watched.frames > 100 && watched.soil === 0,
+    `${watched.soil} of ${watched.frames} frames${watched.worst ? `, first at ${JSON.stringify(watched.worst)}` : ''}`,
+  )
 
   check(
     'there is a way back to the hub',
@@ -2286,11 +1705,328 @@ async function run() {
 
   const passed = finish(t.log)
   await t.browser.close()
-  // The end card stands at the right of a wide screen, and the block moves
+  // The end card stands at the right of a wide screen, and the plot moves
   // over for it.
   const wide = await layoutAt({ width: 1280, height: 800 }, 'desktop', ['foot'])
   const flat = await layoutAt({ width: 844, height: 390 }, 'phone on its side', ['foot', 'unframed'])
-  return passed && wide && flat
+  const mouse = await desktop()
+  return passed && wide && flat && mouse
+}
+
+// ------------------------------------------------------------- a mouse and keys
+
+/**
+ * A desktop with a mouse and no touch: pointer lock (#213, #215) after
+ * Anomaly Room's (#185), and the keyboard. This headless browser grants the
+ * lock, so the checks click under a real one.
+ */
+async function desktop() {
+  console.log('\n### voxel-digger, mouse look and the keyboard ###\n')
+  const log = []
+  const browser = await chromium.launch(browserLaunchOptions())
+  const open = async (init) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    if (init) await context.addInitScript(init)
+    const page = await context.newPage()
+    page.on('pageerror', (e) => log.push({ kind: 'pageerror', text: e.message }))
+    page.on('console', (m) => {
+      if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) log.push({ kind: 'console.error', text: m.text() })
+    })
+    // The game publishes window.__game only when asked (#98), as launchTouch does.
+    const u = new URL(gameUrl('voxel-digger'))
+    u.searchParams.set('qa', '1')
+    await page.goto(u.toString())
+    await page.waitForSelector('#stage > canvas')
+    await page.waitForTimeout(1000)
+    await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
+    await countRestarts(page)
+    await deal(page)
+    return page
+  }
+  const locked = (page) => page.evaluate(() => document.pointerLockElement?.tagName ?? null)
+  const page = await open()
+  const world = await page.evaluate(() => window.__game.world())
+  const LAWN = world.height - 0.5
+
+  const hints = await page.evaluate(() => ({
+    look: !document.querySelector('.vd-look-hint').hidden,
+    hands: !document.querySelector('.vd-hands').closest('[hidden]') && !document.querySelector('.vd-hands').hidden,
+  }))
+  check('with a mouse, the yard says a click looks round, and shows no Jump or Dig', hints.look && !hints.hands)
+
+  // The click that takes the lock digs nothing, even with a face marked
+  // under the cursor.
+  const c0 = await state(page)
+  await page.mouse.click(640, 400)
+  await page.waitForTimeout(250)
+  const c1 = await state(page)
+  check(
+    'a click on the yard takes the pointer, and digs nothing',
+    (await locked(page)) === 'CANVAS' && c1.charges === c0.charges && !c1.digging,
+    `locked ${await locked(page)}, ${c0.charges} -> ${c1.charges} digs`,
+  )
+  check('and the look hint goes', await page.evaluate(() => document.querySelector('.vd-look-hint').hidden))
+
+  // The mouse turns the camera the way it moves: right turns right, so what
+  // was ahead goes left; forward looks up.
+  const turnCell = await aheadCell(page)
+  const p0 = await screenOf(page, turnCell)
+  const y0 = await state(page)
+  await page.mouse.move(720, 400, { steps: 4 })
+  await page.waitForTimeout(400)
+  const p1 = await screenOf(page, turnCell)
+  const y1 = await state(page)
+  check(
+    'moving the mouse right turns the digger right, and what was ahead goes left on the screen',
+    Math.abs(y1.digger.yaw - y0.digger.yaw) > 0.1 && p1.nx < p0.nx - 0.03,
+    `yaw ${y0.digger.yaw.toFixed(2)} -> ${y1.digger.yaw.toFixed(2)}, x ${p0.nx.toFixed(2)} -> ${p1.nx.toFixed(2)}`,
+  )
+  await page.mouse.move(720, 340, { steps: 4 })
+  await page.waitForTimeout(150)
+  const y2 = await state(page)
+  check('and moving it forward looks up', y2.digger.pitch > y1.digger.pitch + 0.05, `pitch ${y1.digger.pitch.toFixed(2)} -> ${y2.digger.pitch.toFixed(2)}`)
+  check('and turning spends nothing', y2.charges === c0.charges)
+
+  // One click digs the face marked, and only it. A click where the mouse
+  // already is: moving it first is a movement under the lock.
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 9, y: LAWN, z: 9, yaw: 0.35, pitch: -0.95 }), LAWN)
+  await frames(page)
+  const marked = await page.evaluate(() => window.__game.aim())
+  const k0 = await state(page)
+  await page.mouse.down()
+  await page.mouse.up()
+  await dug(page, k0.charges)
+  const k1 = await state(page)
+  const lastDug = await page.evaluate(() => window.__game.dugCells().at(-1))
+  check(
+    'one click under the lock digs exactly the face marked',
+    !!marked?.inReach && k1.charges === k0.charges - 1 && k1.dug === k0.dug + 1 && lastDug === marked.cell,
+    `${marked?.cell} marked, ${lastDug} dug, ${k0.charges} -> ${k1.charges} digs`,
+  )
+
+  // H, V and the round's end each let the pointer go.
+  await page.keyboard.press('KeyH')
+  await page.waitForTimeout(200)
+  const helpLet = await locked(page)
+  const helpOpen = (await helpState(page)).open
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  check('H opens How to play and lets the pointer go', helpOpen && helpLet === null, `locked ${helpLet}`)
+  const h0 = await state(page)
+  await page.mouse.click(640, 400)
+  await page.waitForTimeout(250)
+  check(
+    'a click takes it again, and digs nothing',
+    (await locked(page)) === 'CANVAS' && (await state(page)).charges === h0.charges,
+    `locked ${await locked(page)}`,
+  )
+  await page.keyboard.press('KeyV')
+  await page.waitForTimeout(200)
+  check('V goes to the survey and lets the pointer go', (await state(page)).mode === 'survey' && (await locked(page)) === null, `locked ${await locked(page)}`)
+  const s0 = await state(page)
+  await page.mouse.move(640, 400)
+  await page.mouse.down()
+  await page.mouse.move(700, 400, { steps: 4 })
+  await page.mouse.up()
+  await page.waitForTimeout(150)
+  const s1 = await state(page)
+  check(
+    'in the survey a press takes no lock, and a drag turns the plot',
+    (await locked(page)) === null && Math.abs(s1.view.yaw - s0.view.yaw) > 0.2 && s1.charges === s0.charges,
+    `yaw ${s0.view.yaw.toFixed(2)} -> ${s1.view.yaw.toFixed(2)}`,
+  )
+  const z0 = (await state(page)).view.distance
+  await page.mouse.wheel(0, -300)
+  await page.waitForTimeout(150)
+  check('and the wheel zooms it', (await state(page)).view.distance < z0 - 0.5, `${z0.toFixed(1)} -> ${(await state(page)).view.distance.toFixed(1)}`)
+  await page.keyboard.press('KeyV')
+  await page.waitForTimeout(150)
+  await page.mouse.click(640, 400)
+  await page.waitForTimeout(250)
+  // The last dig, by a click under the lock: the round ends, in the survey,
+  // and the pointer is let go for the card.
+  await page.evaluate(() => window.__qaPlay.spend(1))
+  await page.evaluate(() => window.__qaPlay.next())
+  const e0 = await state(page)
+  const lockedForLast = await locked(page)
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.waitForFunction(() => window.__game.phase() === 'over', null, { timeout: 4000 }).catch(() => {})
+  await page.waitForTimeout(200)
+  const e1 = await state(page)
+  check(
+    "a click on the round's last dig ends it, in the survey, and lets the pointer go",
+    lockedForLast === 'CANVAS' && e0.charges === 1 && e1.phase === 'over' && e1.mode === 'survey' && (await locked(page)) === null,
+    `locked ${lockedForLast} -> ${await locked(page)}, ${e1.phase} in the ${e1.mode}`,
+  )
+  const e2 = await state(page)
+  await page.mouse.click(640, 400)
+  await page.waitForTimeout(250)
+  check('and a click on the card\'s plot takes no lock and deals nothing', (await locked(page)) === null && (await restarts(page)) === 0 && (await state(page)).phase === e2.phase)
+
+  // ------------------------------------------------- the keyboard
+
+  await deal(page)
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 6, y: LAWN, z: 9, yaw: 0, pitch: -0.95 }), LAWN)
+  await page.waitForTimeout(300)
+  const w0 = await page.evaluate(() => ({ d: window.__game.digger(), c: window.__game.camera() }))
+  await page.keyboard.down('KeyW')
+  await page.waitForTimeout(500)
+  await page.keyboard.up('KeyW')
+  await page.waitForTimeout(150)
+  const w1 = await page.evaluate(() => window.__game.digger())
+  const away = [w0.d.x - w0.c.x, w0.d.z - w0.c.z]
+  const len = Math.hypot(...away)
+  const along = ((w1.x - w0.d.x) * away[0] + (w1.z - w0.d.z) * away[1]) / len
+  check('W walks the digger the way it faces', along > 0.5, `${along.toFixed(2)} ahead`)
+  const d0 = await page.evaluate(() => window.__game.digger())
+  await page.keyboard.down('KeyD')
+  await page.waitForTimeout(400)
+  await page.keyboard.up('KeyD')
+  await page.waitForTimeout(150)
+  const d1 = await page.evaluate(() => window.__game.digger())
+  const toRight = ((d1.x - d0.x) * -away[1] + (d1.z - d0.z) * away[0]) / len
+  check('and D steps it to the right', toRight > 0.3, `${toRight.toFixed(2)} to the right`)
+
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 6, y: LAWN, z: 9, yaw: 0, pitch: -0.95 }), LAWN)
+  await page.waitForTimeout(400)
+  const keyCell = await aheadCell(page)
+  const q0 = await screenOf(page, keyCell)
+  const r0 = await state(page)
+  await page.keyboard.down('ArrowRight')
+  await page.waitForTimeout(300)
+  await page.keyboard.up('ArrowRight')
+  await page.waitForTimeout(400)
+  const q1 = await screenOf(page, keyCell)
+  const r1 = await state(page)
+  check(
+    'the right arrow turns the digger right, and what was ahead goes left on the screen',
+    Math.abs(r1.digger.yaw - r0.digger.yaw) > 0.2 && q1.nx < q0.nx - 0.05,
+    `yaw ${r0.digger.yaw.toFixed(2)} -> ${r1.digger.yaw.toFixed(2)}, x ${q0.nx.toFixed(2)} -> ${q1.nx.toFixed(2)}`,
+  )
+  await page.keyboard.down('ArrowUp')
+  await page.waitForTimeout(200)
+  await page.keyboard.up('ArrowUp')
+  const r2 = await state(page)
+  check('and the up arrow looks up', r2.digger.pitch > r1.digger.pitch + 0.1, `pitch ${r1.digger.pitch.toFixed(2)} -> ${r2.digger.pitch.toFixed(2)}`)
+
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 10, y: LAWN, z: 10, yaw: 0.35, pitch: -0.95 }), LAWN)
+  await page.waitForTimeout(300)
+  const rising = highest(page, 1000)
+  await page.keyboard.down('Space')
+  await page.waitForTimeout(120)
+  await page.keyboard.up('Space')
+  const top = await rising
+  check('Space jumps', top > LAWN + 0.4, `feet up to ${top.toFixed(2)}`)
+  await page.waitForFunction(() => window.__game.digger().grounded, null, { timeout: 3000 }).catch(() => {})
+
+  // F digs the face marked; held, it digs once, not once a repeat.
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 9, y: LAWN, z: 9, yaw: 0.35, pitch: -0.95 }), LAWN)
+  await frames(page)
+  const fAim = await page.evaluate(() => window.__game.aim())
+  const f0 = await state(page)
+  await page.keyboard.down('KeyF')
+  await page.keyboard.down('KeyF')
+  await page.keyboard.down('KeyF')
+  await dug(page, f0.charges)
+  await page.waitForTimeout(700)
+  await page.keyboard.up('KeyF')
+  const f1 = await state(page)
+  const fDug = await page.evaluate(() => window.__game.dugCells().at(-1))
+  check(
+    'F digs the face marked, and held it digs once',
+    f1.charges === f0.charges - 1 && fDug === fAim?.cell,
+    `${f0.charges} -> ${f1.charges} digs, ${fDug} dug where ${fAim?.cell} was marked`,
+  )
+
+  // A whole round on the keys to its end card: F digs, and the last dig is
+  // Enter, held through to the card, whose repeats must not deal past it.
+  await deal(page)
+  await countRestarts(page)
+  let keyDigs = 0
+  let heldDealt = null
+  for (let i = 0; i < 80; i++) {
+    const was = await state(page)
+    if (was.phase !== 'hunting') break
+    if (!(await page.evaluate(() => window.__qaPlay.next()))) break
+    if (was.charges === 1) {
+      await page.keyboard.down('Enter')
+      await page.waitForFunction(() => window.__game.phase() === 'over', null, { timeout: 4000 }).catch(() => {})
+      await page.keyboard.down('Enter')
+      await page.keyboard.down('Enter')
+      await page.waitForTimeout(150)
+      heldDealt = await restarts(page)
+      await page.keyboard.up('Enter')
+    } else {
+      await page.keyboard.press('KeyF')
+      await page.waitForFunction(() => window.__game.digging(), null, { timeout: 2000 }).catch(() => {})
+      await page.evaluate(() => window.__game.finishDig())
+    }
+    if ((await state(page)).charges < was.charges) keyDigs++
+  }
+  const kEnd = await state(page)
+  const kCard = await endCard(page)
+  check(
+    'a round played on the keys alone reaches the end card',
+    kEnd.phase === 'over' && kCard.shown && keyDigs === kEnd.digs && kEnd.charges === 0,
+    `${kEnd.phase}, ${keyDigs} digs by key, "${kCard.title}"`,
+  )
+  check(
+    'and Enter held through its last dig does not deal past the card',
+    heldDealt === 0 && (await state(page)).phase === 'over',
+    `${heldDealt} round(s) dealt while it was held`,
+  )
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(150)
+  check(
+    'Enter then deals the next round, in the yard',
+    (await restarts(page)) === 1 && (await state(page)).phase === 'hunting' && (await state(page)).mode === 'yard',
+    `${await restarts(page)} round(s) dealt`,
+  )
+  await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
+  await page.context().close()
+
+  // ------------------------------------------------- a refused lock
+
+  // A browser that says no: the press that asked turns the camera as a drag,
+  // and from then a click digs the face under the cursor.
+  const refused = await open(() => {
+    Element.prototype.requestPointerLock = function () {
+      setTimeout(() => document.dispatchEvent(new Event('pointerlockerror')))
+      return Promise.reject(new DOMException('The lock was refused.', 'NotAllowedError'))
+    }
+  })
+  await refused.evaluate((LAWN) => window.__game.setDigger({ x: 6, y: LAWN, z: 9, yaw: 0, pitch: -0.95 }), LAWN)
+  await refused.waitForTimeout(400)
+  const g0 = await state(refused)
+  await refused.mouse.move(640, 400)
+  await refused.mouse.down()
+  await refused.mouse.move(700, 400, { steps: 4 })
+  await refused.mouse.up()
+  await refused.waitForTimeout(300)
+  const g1 = await state(refused)
+  check(
+    'with the lock refused, a drag turns the digger and digs nothing',
+    (await locked(refused)) === null && Math.abs(g1.digger.yaw - g0.digger.yaw) > 0.1 && g1.charges === g0.charges,
+    `yaw ${g0.digger.yaw.toFixed(2)} -> ${g1.digger.yaw.toFixed(2)}, ${g1.charges} digs`,
+  )
+  await refused.evaluate((LAWN) => window.__game.setDigger({ x: 9, y: LAWN, z: 9, yaw: 0.35, pitch: -0.95 }), LAWN)
+  await refused.waitForTimeout(400)
+  const under = await aimPoint(refused)
+  const g2 = await state(refused)
+  await refused.mouse.click(under.x, under.y)
+  await dug(refused, g2.charges)
+  const g3 = await state(refused)
+  const refusedDug = await refused.evaluate(() => window.__game.dugCells().at(-1))
+  check(
+    'and a click digs the face under the cursor',
+    g3.charges === g2.charges - 1 && refusedDug === under.cell,
+    `${under.cell} under the cursor, ${refusedDug} dug`,
+  )
+  await refused.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
+
+  await browser.close()
+  return finish(log)
 }
 
 process.exit((await run()) ? 0 : 1)

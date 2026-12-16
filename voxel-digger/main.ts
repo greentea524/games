@@ -1,31 +1,33 @@
-// Deep Signal's controls (#115, #118, #205).
+// Deep Signal's controls (#115, #118, #205, #215).
 //
-// #115 calls the cursor "the hard part" and spends a paragraph choosing
-// between two ways to move a 3D cursor with a d-pad. None of that survived the
-// change of shell: with a canvas and a pointer a tap raycasts straight to a
-// cube. The keyboard's sight (#205) is a cursor again, but over the screen
-// rather than the block, so it moves like a pointer and needs neither of
-// #115's schemes.
+// The round is played in the yard (#215), as a gardener seen from behind:
 //
-//   Touch     one finger drags to orbit, two fingers pinch to zoom, a tap digs.
-//             In descend, the bottom-left stick walks, a drag looks, and a
-//             tap drills at the crosshair.
-//   Desktop   drag to orbit, wheel to zoom, click to dig.
-//   Keyboard  arrows orbit, + and - zoom, WASD moves a sight, Space drills.
+//   Touch     the left thumb walks, on a stick drawn where it lands; the right
+//             thumb turns the camera. A tap on soil in the spade's reach digs
+//             it, and so does Dig, at the face the digger's look marks. Jump
+//             is a button.
+//   Mouse     a click locks the pointer; the mouse turns the camera and a
+//             click digs the marked face. Esc lets go, and so do leaving the
+//             yard, the round ending and How to play opening, so a panel's
+//             buttons can be clicked (Anomaly Room, #185). Where the browser
+//             refuses the lock, a drag turns and a click digs what is under
+//             the cursor.
+//   Keyboard  WASD walks, the arrows turn, Space jumps, F or Enter digs.
 //
-// In descend (#208, #212), through the miner's eyes, a drag looks and a tap
-// or click drills at the crosshair; WASD walks, Space jumps, F or Enter
-// drills and the arrows look. On touch a thumb stick walks (Anomaly Room's
-// stick). V or the HUD's button switches view. A jump button and the mouse's
-// pointer lock are still to come.
+// The survey shows the plot from outside, to read it, and digs nothing:
+//
+//   Touch     one finger drags to orbit, two fingers pinch to zoom.
+//   Mouse     drag to orbit, wheel to zoom.
+//   Keyboard  arrows orbit, + and - zoom.
+//
+// V or the HUD's button switches view; H opens How to play.
 //
 // A tap and a drag arrive through the same events and are told apart by how
 // far the pointer moved — no time limit, for the reason written up in
 // `qa/touch/README.md`: a deliberate tap from someone who does not hurry takes
 // longer than any threshold worth setting.
-import { createGame } from './game'
+import { createGame, type VoxelGame } from './game'
 import { createHud } from './hud'
-import { BLOCK, key } from './block'
 import { exposeForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/stage3d.css'
@@ -37,24 +39,36 @@ if (!parent) throw new Error('#stage is missing from the page')
 const game = createGame(parent)
 exposeForQA(game)
 preventZoomGestures()
-const hud = createHud(game, { toggleView, stickMove })
-
+// Before the HUD, which asks at once whether the pointer is locked to it.
 const canvas = game.stage.renderer.domElement
+const hud = createHud(game, {
+  toggleView,
+  jump: (down) => {
+    jumpHeld = down
+  },
+  dig: () => {
+    if (inYard()) game.dig()
+  },
+  locked: () => locked(),
+})
 
-// Walking stick deflection in descend, from the HUD's touch stick; combined
-// with WASD each frame in pollKeys.
-let stickForward = 0
-let stickStrafe = 0
-function stickMove(forward: number, strafe: number) {
-  stickForward = forward
-  stickStrafe = strafe
-}
-
-/** Radians of orbit per CSS pixel of drag. */
+/** Radians of orbit per CSS pixel of drag, in the survey. */
 const ORBIT_PER_PIXEL = 0.008
-/** Radians the head turns per CSS pixel of drag, in descend. */
+/** Radians the camera turns per CSS pixel of drag, in the yard. */
 const LOOK_PER_PIXEL = 0.006
-/** Radians a second the head turns while an arrow is held, in descend. */
+/**
+ * Radians the camera turns per pixel the mouse moves under pointer lock
+ * (#213): about 520 pixels for a quarter turn, steadier than a thumb's drag
+ * for aiming at one cube.
+ */
+const MOUSE_LOOK_PER_PIXEL = 0.003
+/** One report this large is a browser's spike under the lock, not a hand (Anomaly Room). */
+const MAX_MOUSE_DELTA = 180
+/** The stick's reach from where the thumb landed, in CSS pixels (#213). */
+const STICK_REACH = 48
+/** How far the stick must be pushed, as a share of its reach, to walk at all. */
+const STICK_DEAD = 0.15
+/** Radians a second the camera turns while an arrow is held, in the yard. */
 const LOOK_RATE = 1.8
 /** A press that stays within this many pixels is a tap, not a drag. */
 const TAP_SLOP = 10
@@ -62,31 +76,110 @@ const TAP_SLOP = 10
 interface Contact {
   x: number
   y: number
+  /** Where it went down, and how far it has travelled since. */
+  downX: number
+  downY: number
+  travelled: number
+  /**
+   * What the pointer does (#213). In the yard the thumb that lands on the
+   * left half walks and any other turns; in the survey every pointer turns
+   * the plot, and two pinch.
+   */
+  role: 'orbit' | 'look' | 'stick'
+  /** A mouse press that asked for the lock: it only takes it, and digs nothing. */
+  locking: boolean
 }
 
 const contacts = new Map<number, Contact>()
-let downX = 0
-let downY = 0
-let travelled = 0
 /** Distance between the two fingers when a pinch started. */
 let pinchFrom = 0
 
 const spread = (): number => {
-  const [a, b] = [...contacts.values()]
+  const [a, b] = [...contacts.values()].filter((c) => c.role === 'orbit')
   return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0
 }
 
-canvas.addEventListener('pointerdown', (e) => {
-  // A pointer on the block is aiming for itself.
-  hideSight()
-  contacts.set(e.pointerId, { x: e.clientX, y: e.clientY })
-  if (contacts.size === 1) {
-    downX = e.clientX
-    downY = e.clientY
-    travelled = 0
-  } else if (contacts.size === 2) {
-    pinchFrom = spread()
+function inYard() {
+  return game.mode() === 'yard' && game.phase() === 'hunting'
+}
+
+/** A point on the page as a share of the canvas. */
+function onCanvas(x: number, y: number) {
+  const rect = canvas.getBoundingClientRect()
+  return { nx: (x - rect.left) / rect.width, ny: (y - rect.top) / rect.height }
+}
+
+// ------------------------------------------------------------- pointer lock
+//
+// Under the lock a pointer event's clientX and clientY stay where the lock
+// began, so a press is the click handler's alone, at the marked face. A press
+// taken as a tap at its frozen place as well dug there too, in Anomaly Room
+// (#185).
+
+function locked() {
+  return document.pointerLockElement === canvas
+}
+/** The browser said no to the lock since the yard was last entered. */
+let lockRefused = false
+/** The press now down began under the lock, so its click digs. */
+let lockedOnDown = false
+
+/**
+ * Asks for the lock, either shape of the API: older Chromium returns nothing
+ * and newer a promise that rejects, and an unhandled rejection is a page
+ * error to the touch suite (Anomaly Room).
+ */
+function requestLook() {
+  try {
+    void Promise.resolve(canvas.requestPointerLock()).catch(() => {
+      lockRefused = true
+    })
+  } catch {
+    lockRefused = true
   }
+}
+
+function releaseLook() {
+  if (!locked()) return
+  try {
+    document.exitPointerLock()
+  } catch {
+    // Nothing to let go of.
+  }
+}
+
+document.addEventListener('pointerlockerror', () => {
+  lockRefused = true
+})
+document.addEventListener('pointerlockchange', () => {
+  // The press that asked for the lock goes on under it, as the lock's.
+  if (locked()) {
+    if (stick.on) endStick()
+    contacts.clear()
+  } else lockedOnDown = false
+})
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (locked()) {
+    lockedOnDown = true
+    e.preventDefault()
+    return
+  }
+  let role: Contact['role'] = 'orbit'
+  let locking = false
+  if (inYard()) {
+    const rect = canvas.getBoundingClientRect()
+    const thumb = e.pointerType !== 'mouse'
+    role = thumb && !stick.on && e.clientX < rect.left + rect.width / 2 ? 'stick' : 'look'
+    // A mouse asks for the lock, and goes on as a drag if it is refused.
+    if (!thumb && !lockRefused && !hud.helpOpen()) {
+      locking = true
+      requestLook()
+    }
+  }
+  contacts.set(e.pointerId, { x: e.clientX, y: e.clientY, downX: e.clientX, downY: e.clientY, travelled: 0, role, locking })
+  if (role === 'stick') startStick(e.pointerId, e.clientX, e.clientY)
+  else if (role === 'orbit' && spread() > 0) pinchFrom = spread()
   try {
     canvas.setPointerCapture(e.pointerId)
   } catch {
@@ -96,62 +189,164 @@ canvas.addEventListener('pointerdown', (e) => {
 })
 
 canvas.addEventListener('pointermove', (e) => {
+  if (locked()) {
+    // The mouse is the camera: right turns right, forward looks up.
+    if (!inYard() || hud.helpOpen()) return
+    if (Math.abs(e.movementX) > MAX_MOUSE_DELTA || Math.abs(e.movementY) > MAX_MOUSE_DELTA) return
+    game.look(-e.movementX * MOUSE_LOOK_PER_PIXEL, -e.movementY * MOUSE_LOOK_PER_PIXEL)
+    return
+  }
   const contact = contacts.get(e.pointerId)
   if (!contact) return
   const dx = e.clientX - contact.x
   const dy = e.clientY - contact.y
   contact.x = e.clientX
   contact.y = e.clientY
+  contact.travelled += Math.hypot(dx, dy)
+  e.preventDefault()
 
-  if (game.mode() === 'descend') {
-    // The head looks where the finger goes: right turns right, up looks up.
-    // A finger on the HUD's walking stick is not on the canvas, so it never
-    // arrives here; a second finger on the block does nothing.
-    travelled += Math.hypot(dx, dy)
-    if (contacts.size === 1) game.look(-dx * LOOK_PER_PIXEL, -dy * LOOK_PER_PIXEL)
-    e.preventDefault()
+  if (contact.role === 'stick') {
+    moveStick(e.clientX, e.clientY)
     return
   }
-
-  if (contacts.size >= 2) {
+  if (contact.role === 'look') {
+    // The camera turns the way the finger goes: right turns right, up looks up.
+    if (inYard() && !hud.helpOpen()) game.look(-dx * LOOK_PER_PIXEL, -dy * LOOK_PER_PIXEL)
+    return
+  }
+  // A press begun in the yard turns nothing once V has gone to the survey.
+  if (game.mode() !== 'survey') return
+  if (spread() > 0) {
     // Pinching, not orbiting. Two fingers moving together would otherwise spin
-    // the block while they zoom, which makes the zoom feel broken.
+    // the plot while they zoom, which makes the zoom feel broken.
     const now = spread()
     if (pinchFrom > 0 && now > 0) {
       game.zoom(pinchFrom / now)
       pinchFrom = now
     }
-    travelled += Math.hypot(dx, dy)
-    e.preventDefault()
     return
   }
-
-  travelled += Math.hypot(dx, dy)
-  // Negated, because a drag turns the *block*: pull left and its right side
+  // Negated, because a drag turns the *plot*: pull left and its right side
   // comes round to face you.
   game.orbit(-dx * ORBIT_PER_PIXEL, dy * ORBIT_PER_PIXEL)
-  e.preventDefault()
 })
 
 const endContact = (e: PointerEvent) => {
-  if (!contacts.has(e.pointerId)) return
-  const wasAlone = contacts.size === 1
+  const contact = contacts.get(e.pointerId)
+  if (!contact) return
   contacts.delete(e.pointerId)
-  if (contacts.size < 2) pinchFrom = 0
-  if (!wasAlone) return
-  const moved = Math.hypot(e.clientX - downX, e.clientY - downY)
-  if (moved > TAP_SLOP || travelled > TAP_SLOP * 2) return
-  // In descend a tap drills at the crosshair, wherever the finger is: the
-  // head is aimed, not the finger.
-  if (game.mode() === 'descend') {
-    game.dig(0.5, 0.5)
+  if (contact.role === 'stick') endStick()
+  if (contact.role === 'orbit') {
+    if (spread() === 0) pinchFrom = 0
     return
   }
-  const rect = canvas.getBoundingClientRect()
-  game.dig((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height)
+  // A tap in the yard digs the face under the finger, if the spade reaches
+  // it: on either half of the screen, since a stick that never moved walked
+  // nowhere. Not the press that asked for the lock, which only takes it.
+  const moved = Math.hypot(e.clientX - contact.downX, e.clientY - contact.downY)
+  if (e.type !== 'pointerup' || contact.locking || moved > TAP_SLOP || contact.travelled > TAP_SLOP * 2) return
+  if (!inYard() || hud.helpOpen()) return
+  const at = onCanvas(e.clientX, e.clientY)
+  game.dig(at.nx, at.ny)
 }
 canvas.addEventListener('pointerup', endContact)
 canvas.addEventListener('pointercancel', endContact)
+
+canvas.addEventListener('click', (e) => {
+  if (!locked()) return
+  // The click that took the lock began before it, and digs nothing.
+  if (!lockedOnDown) return
+  lockedOnDown = false
+  e.preventDefault()
+  if (inYard() && !hud.helpOpen()) game.dig()
+})
+
+// ------------------------------------------------------------- the stick
+//
+// A stick is drawn where the left thumb lands (#213), and walks the way it is
+// pushed: up walks forward, right steps right. A thumb that lands anywhere on
+// the left half has its stick under it, so there is no small target to find
+// by feel.
+
+const stick = { on: false, id: -1, ox: 0, oy: 0, forward: 0, strafe: 0 }
+const stickEl = document.createElement('div')
+stickEl.className = 'vd-stick'
+stickEl.hidden = true
+stickEl.setAttribute('aria-hidden', 'true')
+const knobEl = document.createElement('div')
+knobEl.className = 'vd-stick-knob'
+stickEl.append(knobEl)
+game.stage.overlay.append(stickEl)
+
+/** Where a point on the page is within the overlay, which the stick is drawn in. */
+function inOverlay(x: number, y: number) {
+  const box = game.stage.overlay.getBoundingClientRect()
+  return { x: x - box.left, y: y - box.top }
+}
+
+function startStick(id: number, x: number, y: number) {
+  stick.on = true
+  stick.id = id
+  stick.ox = x
+  stick.oy = y
+  stick.forward = stick.strafe = 0
+  const at = inOverlay(x, y)
+  stickEl.style.left = `${at.x}px`
+  stickEl.style.top = `${at.y}px`
+  knobEl.style.transform = ''
+  stickEl.hidden = false
+}
+
+function moveStick(x: number, y: number) {
+  let dx = x - stick.ox
+  let dy = y - stick.oy
+  const far = Math.hypot(dx, dy)
+  if (far > STICK_REACH) {
+    dx *= STICK_REACH / far
+    dy *= STICK_REACH / far
+  }
+  knobEl.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`
+  const push = Math.min(far, STICK_REACH) / STICK_REACH
+  // Pushed less than the dead zone it rests; past it, it ramps from nothing,
+  // so a walk can start slowly.
+  const k = push < STICK_DEAD ? 0 : (push - STICK_DEAD) / (1 - STICK_DEAD) / (push * STICK_REACH)
+  stick.forward = -dy * k
+  stick.strafe = dx * k
+}
+
+function endStick() {
+  stick.on = false
+  stick.id = -1
+  stick.forward = stick.strafe = 0
+  stickEl.hidden = true
+}
+
+/** The Jump button held down (#213), as Space is. */
+let jumpHeld = false
+
+/**
+ * Out of the yard, or with the round over, the lock, the stick and the jump
+ * all let go: the round's end card is a panel to click, and a thumb that was
+ * walking when the view changed must not walk on.
+ */
+function letGo(g: VoxelGame) {
+  if (g.mode() === 'yard' && g.phase() === 'hunting') return
+  releaseLook()
+  if (stick.on) {
+    contacts.delete(stick.id)
+    endStick()
+  }
+  jumpHeld = false
+}
+
+let wasInYard = inYard()
+game.onChange(() => {
+  letGo(game)
+  // A refusal was for that visit: the next one asks again.
+  const now = inYard()
+  if (now && !wasInYard) lockRefused = false
+  wasInYard = now
+})
 
 canvas.addEventListener(
   'wheel',
@@ -162,219 +357,65 @@ canvas.addEventListener(
   { passive: false },
 )
 
-// ------------------------------------------------------------- the sight
-//
-// A keyboard player aims with a sight (#205). WASD moves it a cube at a time
-// over the screen, and Space or Enter drills whatever is under it, exactly as
-// a tap there would: `dig` is given the sight's point. It stays where it is on
-// the screen while the arrow keys turn the block under it, as a finger held
-// still would.
-//
-// The first key that aims or drills only shows it. Space pressed before the
-// sight is on screen would spend a charge somewhere the player never chose.
-// A pointer on the block hides it again, and it is never shown on the end
-// card, where Space deals another round.
-
-const sight = { nx: 0.5, ny: 0.5, shown: false, placed: false }
-const sightEl = document.createElement('div')
-sightEl.className = 'vd-sight'
-sightEl.hidden = true
-sightEl.setAttribute('aria-hidden', 'true')
-// Four ticks round an open middle, under every other part of the HUD. A
-// drill's reading is pinned to the bottom of its hole, right beside where the
-// sight drilled it, and a ring over the middle hid the number.
-const ticks = ['0,-15 0,-7', '0,7 0,15', '-15,0 -7,0', '7,0 15,0']
-  .map((line) => `<polyline points="${line}"/>`)
-  .join('')
-sightEl.innerHTML =
-  `<svg viewBox="-17 -17 34 34" width="34" height="34">` +
-  `<g class="vd-sight-edge">${ticks}<circle r="1.6"/></g>` +
-  `<g class="vd-sight-ink">${ticks}<circle r="1.6"/></g></svg>`
-game.stage.overlay.prepend(sightEl)
-
-/** What the sight was last checked against, so it is probed only after a change. */
-let sightLooked = ''
-
-function drawSight() {
-  // The sight is the survey's; in descend the crosshair takes its place.
-  sightEl.hidden = !sight.shown || game.phase() !== 'hunting' || game.mode() !== 'survey'
-  sightEl.style.left = `${sight.nx * 100}%`
-  sightEl.style.top = `${sight.ny * 100}%`
-  sightLooked = ''
-}
-
-function showSight() {
-  if (!sight.placed) {
-    // It starts on the middle of the top face, which is on screen and on
-    // rock from the angle the game opens at.
-    const mid = Math.floor(BLOCK.size / 2)
-    const p = game.pointOf(key(BLOCK, mid, BLOCK.size - 1, mid), 1, -1)
-    sight.nx = p.nx
-    sight.ny = p.ny
-    sight.placed = true
-  }
-  sight.shown = true
-  drawSight()
-}
-
-function hideSight() {
-  if (!sight.shown) return
-  sight.shown = false
-  drawSight()
-}
-
-/**
- * Dims the sight while there is nothing under it to drill: the background, a
- * found cache, or bedrock. Space would do nothing there, and the player
- * should not have to press it to find out.
- */
-function checkSight() {
-  if (sightEl.hidden) return
-  const v = game.view()
-  const looked = `${v.yaw} ${v.pitch} ${v.distance} ${game.dug()} ${sight.nx} ${sight.ny} ${innerWidth} ${innerHeight}`
-  if (looked === sightLooked) return
-  sightLooked = looked
-  const hit = game.probe(sight.nx, sight.ny)
-  sightEl.classList.toggle('is-idle', hit?.kind !== 'rock')
-}
-
-// ------------------------------------------------------------- the crosshair
-//
-// In descend (#208), the middle of the screen, where a drill goes in: the
-// sight's drawing, fixed there, and dimmed where there is nothing to drill,
-// as the sight is. Under the readings' pins, as the sight is too: looking
-// down a tunnel, the next reading is pinned just above the middle, and its
-// number matters more than the crosshair's top tick. The rest of the HUD
-// keeps clear of it.
-
-const crossEl = sightEl.cloneNode(true) as HTMLDivElement
-crossEl.className = 'vd-crosshair'
-crossEl.hidden = true
-game.stage.overlay.prepend(crossEl)
-
-let crossLooked = ''
-
-function drawCross() {
-  crossEl.hidden = game.mode() !== 'descend' || game.phase() !== 'hunting'
-  crossLooked = ''
-}
-
-function checkCross() {
-  if (crossEl.hidden) return
-  const h = game.head()
-  const looked = h ? `${h.x} ${h.y} ${h.z} ${h.yaw} ${h.pitch} ${game.dug()} ${innerWidth} ${innerHeight}` : ''
-  if (looked === crossLooked) return
-  crossLooked = looked
-  crossEl.classList.toggle('is-idle', game.probe(0.5, 0.5)?.kind !== 'rock')
-}
-
-game.onChange(() => {
-  drawSight()
-  drawCross()
-})
-
 // ------------------------------------------------------------- switching view
 
-/**
- * Into descend at the face under the sight if it is shown, else the middle of
- * the screen; back to the survey from descend. Not on the end card, which is
- * the survey's.
- */
+/** To the survey and back. Not on the end card, which is the survey's. */
 function toggleView() {
   if (game.phase() !== 'hunting') return
-  if (game.mode() === 'descend') {
-    game.setMode('survey')
-  } else {
-    game.setMode('descend', sight.shown ? { nx: sight.nx, ny: sight.ny } : undefined)
-  }
+  game.setMode(game.mode() === 'yard' ? 'survey' : 'yard')
 }
 
 // ------------------------------------------------------------- keyboard
 //
-// Arrows orbit and +/- zoom; WASD aims the sight and Space or Enter drills.
-// There is no undo to bind (#202): it would let a player take back a drill
+// There is no undo to bind (#202): it would let a player take back a dig
 // after seeing what it read. Space or Enter on the end card deals another
 // round (#204), as its button does.
 
+/** Radians the survey turns for each frame an arrow is held. */
 const KEY_STEP = 0.08
 const held = new Set<string>()
 
-const ORBIT_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'])
+const ARROWS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']
+/** Keys that dig in the yard. A held one repeats, and only its first press digs. */
+const DIG_KEYS = new Set(['Enter', 'NumpadEnter', 'KeyF'])
+/** Keys read each frame while held in the yard: walking, jumping and turning. */
+const YARD_HELD = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', ...ARROWS])
+/** Keys that deal another round on the end card. */
+const DEAL_KEYS = new Set(['Space', 'Enter', 'NumpadEnter'])
 
-/** Which way each aiming key moves the sight across the screen. */
-const AIM_KEYS: Record<string, [number, number]> = {
-  KeyW: [0, -1],
-  KeyS: [0, 1],
-  KeyA: [-1, 0],
-  KeyD: [1, 0],
+/** A focused button or link keeps Space and Enter for itself (Anomaly Room, #185). */
+function onControl(e: KeyboardEvent) {
+  const target = e.target instanceof Element ? e.target : null
+  return !!target?.closest('button, a, input, select, textarea')
 }
 
-/**
- * Keys that drill under the sight, and on the end card deal another round.
- * In descend Space jumps instead, and F drills as Enter does (#212).
- */
-const ACT_KEYS = new Set(['Space', 'Enter', 'NumpadEnter'])
-const DESCEND_DRILL_KEYS = new Set(['Enter', 'NumpadEnter', 'KeyF'])
-/** Keys read each frame while held in descend: walking, jumping and looking. */
-const DESCEND_HELD = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', ...['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']])
-
-/** How near the screen's edge the sight may go, as a share of it. */
-const SIGHT_MARGIN = 0.02
-
 window.addEventListener('keydown', (e) => {
-  // Nothing is drilled, turned or dealt behind How to play.
+  // Nothing is dug, walked, turned or dealt behind How to play.
   if (hud.helpOpen()) return
-  if (game.mode() === 'descend' && game.phase() === 'hunting' && (DESCEND_DRILL_KEYS.has(e.code) || e.code === 'Space')) {
-    const target = e.target instanceof Element ? e.target : null
-    if (target?.closest('button, a, input, select, textarea')) return
-    e.preventDefault()
-    if (e.code === 'Space') held.add(e.code)
-    // A held drill key repeats, and each repeat would spend a charge.
-    else if (!e.repeat) game.dig(0.5, 0.5)
-    return
-  }
-  if (ACT_KEYS.has(e.code)) {
-    // A focused button or link keeps these keys for itself (Anomaly Room,
-    // #185). Acting here cancels the key, so Enter on a focused way back
-    // would act on the block and never follow the link.
-    const target = e.target instanceof Element ? e.target : null
-    if (target?.closest('button, a, input, select, textarea')) return
-    e.preventDefault()
-    // A held key repeats. Through the drill that ends a round it would deal
-    // past the card, and in play each repeat would spend a charge.
-    if (e.repeat) return
-    if (game.phase() === 'over') game.restart()
-    else if (!sight.shown) showSight()
-    else game.dig(sight.nx, sight.ny)
-    return
-  }
   if (e.code === 'KeyV') {
     e.preventDefault()
     if (!e.repeat) toggleView()
     return
   }
-  if (game.mode() === 'descend') {
-    // WASD walks and the arrows look; both are read each frame while held.
-    if (DESCEND_HELD.has(e.code)) {
+  if (game.phase() === 'over') {
+    if (!DEAL_KEYS.has(e.code) || onControl(e)) return
+    e.preventDefault()
+    // A held key repeats, and through the dig that ends a round it would
+    // deal past the card.
+    if (!e.repeat) game.restart()
+    return
+  }
+  if (game.mode() === 'yard') {
+    if ((DIG_KEYS.has(e.code) || e.code === 'Space') && onControl(e)) return
+    if (DIG_KEYS.has(e.code)) {
+      e.preventDefault()
+      if (!e.repeat) game.dig()
+      return
+    }
+    if (YARD_HELD.has(e.code)) {
       held.add(e.code)
       e.preventDefault()
     }
-    return
-  }
-  const aim = AIM_KEYS[e.code]
-  if (aim) {
-    e.preventDefault()
-    if (game.phase() !== 'hunting') return
-    if (!sight.shown) {
-      showSight()
-      return
-    }
-    // Held, it goes on moving at the key's repeat rate, a cube a repeat.
-    const step = game.cubeOnScreen()
-    const clamp = (v: number) => Math.max(SIGHT_MARGIN, Math.min(1 - SIGHT_MARGIN, v))
-    sight.nx = clamp(sight.nx + aim[0] * step.nx)
-    sight.ny = clamp(sight.ny + aim[1] * step.ny)
-    drawSight()
     return
   }
   if (e.code === 'Equal' || e.code === 'NumpadAdd') {
@@ -387,7 +428,7 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault()
     return
   }
-  if (ORBIT_KEYS.has(e.code)) {
+  if (ARROWS.includes(e.code)) {
     held.add(e.code)
     e.preventDefault()
   }
@@ -398,41 +439,31 @@ window.addEventListener('blur', () => held.clear())
 let lastPoll = 0
 
 function pollKeys(now: number) {
-  // Seconds since the last frame, for the head's turning, which goes by time
-  // and not by frames (Minigolf, #184).
+  // Seconds since the last frame: the camera turns by time, not by frames
+  // (Minigolf, #184).
   const dt = lastPoll ? Math.min(0.1, (now - lastPoll) / 1000) : 0
   lastPoll = now
   const open = !hud.helpOpen()
-  if (game.mode() === 'descend') {
-    const on = (code: string) => open && held.has(code)
-    const walking = open && game.phase() === 'hunting'
-    const keyForward = (on('KeyW') ? 1 : 0) - (on('KeyS') ? 1 : 0)
-    const keyStrafe = (on('KeyD') ? 1 : 0) - (on('KeyA') ? 1 : 0)
+  const on = (code: string) => open && held.has(code)
+  if (game.mode() === 'yard') {
+    const clamp = (v: number) => Math.max(-1, Math.min(1, v))
+    const thumb = open && stick.on
     game.steer({
-      forward: Math.max(-1, Math.min(1, keyForward + (walking ? stickForward : 0))),
-      strafe: Math.max(-1, Math.min(1, keyStrafe + (walking ? stickStrafe : 0))),
-      jump: on('Space'),
+      forward: clamp((on('KeyW') ? 1 : 0) - (on('KeyS') ? 1 : 0) + (thumb ? stick.forward : 0)),
+      strafe: clamp((on('KeyD') ? 1 : 0) - (on('KeyA') ? 1 : 0) + (thumb ? stick.strafe : 0)),
+      jump: on('Space') || (open && jumpHeld),
     })
     const turn = LOOK_RATE * dt
     game.look(
       ((on('ArrowLeft') ? 1 : 0) - (on('ArrowRight') ? 1 : 0)) * turn,
       ((on('ArrowUp') ? 1 : 0) - (on('ArrowDown') ? 1 : 0)) * turn,
     )
-    checkCross()
-    requestAnimationFrame(pollKeys)
-    return
+  } else {
+    // Held arrows stop turning when How to play opens over the plot.
+    const yaw = (on('ArrowRight') ? KEY_STEP : 0) - (on('ArrowLeft') ? KEY_STEP : 0)
+    const pitch = (on('ArrowUp') ? KEY_STEP : 0) - (on('ArrowDown') ? KEY_STEP : 0)
+    if (yaw || pitch) game.orbit(yaw, pitch)
   }
-  let yaw = 0
-  let pitch = 0
-  // Held arrows stop turning when How to play opens over the block.
-  if (open) {
-    if (held.has('ArrowLeft')) yaw -= KEY_STEP
-    if (held.has('ArrowRight')) yaw += KEY_STEP
-    if (held.has('ArrowUp')) pitch += KEY_STEP
-    if (held.has('ArrowDown')) pitch -= KEY_STEP
-  }
-  if (yaw || pitch) game.orbit(yaw, pitch)
-  checkSight()
   requestAnimationFrame(pollKeys)
 }
 requestAnimationFrame(pollKeys)

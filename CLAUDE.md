@@ -727,6 +727,34 @@ to play, a keyboard sight and the hub card.
     leans on in 60 rounds needs a staged case: ignoring the reach went
     unnoticed until a granite lawn made a wall out of reach the cheapest
     way in.
+- **The digger is seen from behind, and a reading is its hole's colour
+  (#215).** The game is on #214's rules, in the yard: the camera follows
+  over the right shoulder (`camera.ts`), the spade's swing is `pose.ts`,
+  and the face to dig is the one the digger's own sight meets, marked when
+  the spade reaches it. Five things from the work:
+  - **Pins over every hole were a field of little circles.** In the yard a
+    reading's number stands for 2.5 s, then the hole's soil and granite
+    keep its band's colour and the status bar keeps the number. A hole
+    with nothing in range and bedrock stay plain. The tints are the
+    markers' hues mixed in at 0.8, set further apart: the markers' own
+    colours, mixed in, put a blue hole 5 from the chest and an amber one 9
+    from a found cache's glow. `setHoleTint(false)` is the touch suite's
+    control frame.
+  - **A spent hint keeps its room.** Jump and Dig stand on the hint in the
+    foot's column, and a hint taken out of the layout after the first dig
+    dropped Dig 59 pixels under the thumb. The suite's control hides it
+    with `display: none`.
+  - **The zoom guard cancels only a cancelable `touchstart`.** A second
+    finger's is not, once the first is moving on a `touch-action: none`
+    surface, and Chromium logs an error for the attempt: the stick and Jump
+    held together. That guard is in `shared/noZoom.ts`, so every game's
+    touch suite ran again.
+  - **A turn is checked on the cell ahead, not beside.** A cell beside the
+    digger is near the camera's pivot and barely moves on screen when the
+    camera turns, so the mouse-turn check read the cell `probe` finds ahead.
+  - **A found cache's glow can be all behind the lawn's edge.** From a low
+    angle the gem's glow was one pixel. The check takes the most over its
+    four angles, about 200 elsewhere.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains

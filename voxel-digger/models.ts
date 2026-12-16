@@ -1,4 +1,4 @@
-// The three caches, as models (#203), and the miner (#212).
+// The three caches, as models (#203), and the digger with its spade (#215).
 //
 // Each is built from three.js primitives inside the box of the cells it
 // fills, centred on the origin: one cube for the coin pouch and the gem, two
@@ -9,7 +9,7 @@
 // No DOM here, so the test can build them under tsx.
 import * as THREE from 'three'
 import type { CacheKind } from './hunt'
-import { CACHE, MINER } from './palette'
+import { CACHE, DIGGER } from './palette'
 import { HALF_WIDTH, STAND_HEIGHT } from './walk'
 
 /** A cache's extent in cubes along x, y and z. */
@@ -102,46 +102,110 @@ export function buildCache(kind: CacheKind): THREE.Group {
   return group
 }
 
+/** The spade's length, from the middle of its grip to the tip of its blade, in cubes. */
+export const SPADE_LENGTH = 1.1
+/** How long an arm is from the shoulder to the middle of the hand, at rest. */
+export const ARM_LENGTH = 0.42
+/** Where the shoulders are on a digger standing with its feet at the origin and facing −z. */
+export const SHOULDERS: readonly [number, number, number][] = [
+  [-0.2, 1.33, 0],
+  [0.2, 1.33, 0],
+]
+/** Where the hips are, which the legs swing from. */
+export const HIPS: readonly [number, number, number][] = [
+  [-0.09, 0.8, 0],
+  [0.09, 0.8, 0],
+]
+
+/** A blade: a square of steel with its lower corners rounded, thin, its top edge at the origin. */
+function bladeGeometry(): THREE.BufferGeometry {
+  const w = 0.1
+  const h = 0.26
+  const r = 0.07
+  const shape = new THREE.Shape()
+  shape.moveTo(-w, 0)
+  shape.lineTo(w, 0)
+  shape.lineTo(w, -h + r)
+  shape.quadraticCurveTo(w, -h, w - r, -h)
+  shape.lineTo(-w + r, -h)
+  shape.quadraticCurveTo(-w, -h, -w, -h + r)
+  shape.closePath()
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 0.024, bevelEnabled: false, curveSegments: 6 })
+  geometry.translate(0, 0, -0.012)
+  return geometry
+}
+
 /**
- * The miner, as seen in the survey (#212): feet at the origin, facing −z as
- * a yaw of 0 does, inside the box `walk.ts` moves, 0.6 across and 1.7 tall,
- * so it is never drawn into rock it is not in. `models_test.ts` holds it
- * there. A hi-vis suit with a pale band, a pack, a pale helmet with a lamp
- * at its brow: a figure of the game's own, built like the caches from
- * plain shapes. Ducking, it is squashed to the ducking box.
+ * The spade, its origin at the middle of the grip and the rest of it down
+ * its own −y: a D-handle, an ash shaft, and a steel blade with a rounded
+ * foot, `SPADE_LENGTH` from grip to tip.
  */
-export function buildMiner(): THREE.Group {
-  const { suit, helmet, dark, lamp, stripe } = MINER
+export function buildSpade(): THREE.Group {
+  const { handle, blade } = DIGGER
+  const spade = new THREE.Group()
+  spade.name = 'spade'
+  spade.add(
+    part(new THREE.TorusGeometry(0.045, 0.014, 6, 14), handle, [0, 0.0, 0]),
+    part(new THREE.CapsuleGeometry(0.022, 0.8, 3, 8), handle, [0, -0.44, 0]),
+    part(new THREE.CylinderGeometry(0.03, 0.04, 0.06, 10), blade, [0, -0.83, 0]),
+  )
+  const plate = part(bladeGeometry(), blade, [0, -SPADE_LENGTH + 0.26, 0])
+  spade.add(plate)
+  return spade
+}
+
+/**
+ * The digger (#215): feet at the origin, facing −z as a yaw of 0 does, a
+ * gardener in lilac overalls and a straw hat, built of rounded parts with a
+ * spade in the right hand. At rest it stands inside the box `walk.ts` moves,
+ * 0.6 across and 1.7 tall, spade and hat brim included, so it is never drawn
+ * into soil it is not in; `models_test.ts` holds it there.
+ *
+ * Its joints are named for `pose.ts`, which moves them: `leg-0` and `leg-1`
+ * swing from the hips, `arm-0` and `arm-1` point from the shoulders to the
+ * hands, `hand-0` and `hand-1` go where the hands hold, and `spade` is
+ * placed by its grip.
+ */
+export function buildDigger(): THREE.Group {
+  const { overalls, shirt, skin, hat, band, boots } = DIGGER
   const group = new THREE.Group()
-  group.name = 'miner'
-  for (const x of [-0.09, 0.09]) {
-    group.add(
-      part(new THREE.BoxGeometry(0.14, 0.14, 0.24), dark, [x, 0.07, -0.03]),
-      part(new THREE.BoxGeometry(0.13, 0.62, 0.15), suit, [x, 0.45, 0]),
+  group.name = 'digger'
+  HIPS.forEach(([x, y, z], i) => {
+    const leg = new THREE.Group()
+    leg.name = `leg-${i}`
+    leg.position.set(x, y, z)
+    leg.add(
+      part(new THREE.CapsuleGeometry(0.075, 0.5, 4, 10), overalls, [0, -0.36, 0]),
+      part(new THREE.SphereGeometry(1, 12, 8), boots, [0, -0.73, -0.035], { scale: [0.085, 0.07, 0.13] }),
     )
-  }
+    group.add(leg)
+  })
   group.add(
-    part(new THREE.BoxGeometry(0.38, 0.52, 0.24), suit, [0, 1.0, 0]),
-    part(new THREE.BoxGeometry(0.385, 0.06, 0.245), stripe, [0, 0.94, 0]),
-    part(new THREE.BoxGeometry(0.3, 0.36, 0.12), dark, [0, 1.03, 0.18]),
+    // The seat of the overalls, across the hips.
+    part(new THREE.CapsuleGeometry(0.12, 0.1, 4, 10), overalls, [0, 0.84, 0], { rotate: [0, 0, Math.PI / 2] }),
+    part(new THREE.CapsuleGeometry(0.165, 0.28, 4, 12), overalls, [0, 1.12, 0]),
+    // The shirt at the collar, between the overalls' straps.
+    part(new THREE.SphereGeometry(0.12, 12, 8), shirt, [0, 1.36, -0.02], { scale: [1.1, 0.6, 1] }),
+    part(new THREE.SphereGeometry(0.13, 16, 12), skin, [0, 1.5, -0.01]),
+    part(new THREE.CylinderGeometry(0.11, 0.13, 0.1, 16), hat, [0, 1.6, 0]),
+    part(new THREE.CylinderGeometry(0.131, 0.131, 0.03, 16), band, [0, 1.57, 0]),
+    part(new THREE.CylinderGeometry(0.24, 0.24, 0.02, 20), hat, [0, 1.555, 0]),
   )
-  for (const x of [-0.245, 0.245]) {
-    group.add(
-      part(new THREE.BoxGeometry(0.1, 0.46, 0.12), suit, [x, 1.0, -0.02]),
-      part(new THREE.BoxGeometry(0.1, 0.1, 0.12), dark, [x, 0.72, -0.02]),
-    )
-  }
-  group.add(
-    part(new THREE.SphereGeometry(0.12, 14, 10), dark, [0, 1.36, 0]),
-    part(new THREE.SphereGeometry(0.16, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), helmet, [0, 1.41, 0]),
-    part(new THREE.CylinderGeometry(0.19, 0.19, 0.03, 18), helmet, [0, 1.42, 0]),
-    part(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 12), lamp, [0, 1.49, -0.15], {
-      rotate: [Math.PI / 2, 0, 0],
-      glint: lamp,
-    }),
-  )
+  SHOULDERS.forEach(([x, y, z], i) => {
+    const arm = new THREE.Group()
+    arm.name = `arm-${i}`
+    arm.position.set(x, y, z)
+    // Along the arm's own −y, so a scale along y stretches it to the hand.
+    arm.add(part(new THREE.CapsuleGeometry(0.05, ARM_LENGTH - 0.1, 4, 8), shirt, [0, -ARM_LENGTH / 2, 0]))
+    group.add(arm)
+    const hand = part(new THREE.SphereGeometry(0.055, 10, 8), skin, [x, y - ARM_LENGTH, z])
+    hand.name = `hand-${i}`
+    group.add(hand)
+  })
+  const spade = buildSpade()
+  group.add(spade)
   return group
 }
 
-/** The miner's box, in cubes: across, high, and deep. */
-export const MINER_BOX: Extent = [HALF_WIDTH * 2, STAND_HEIGHT, HALF_WIDTH * 2]
+/** The digger's box, in cubes: across, high, and deep. */
+export const DIGGER_BOX: Extent = [HALF_WIDTH * 2, STAND_HEIGHT, HALF_WIDTH * 2]

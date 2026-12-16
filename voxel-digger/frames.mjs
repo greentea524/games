@@ -1,15 +1,14 @@
-// How long Deep Signal takes to draw a frame, from outside the block and from
-// inside it (#206), and from the cavern round it (#212).
+// How long Deep Signal takes to draw a frame, from the survey and from the
+// yard (#206, #212, #215).
 //
 //   QA_URL=http://localhost:5173/games/ node voxel-digger/frames.mjs
 //
-// The descend view puts the camera inside the block, which no view did
-// before, and #206 asked for it to be measured before anything is built on
-// it. This plays the touch suite's round, seed 7 with a shaft and a tunnel
-// drilled, and times six views of it: the survey as the game opens, and an
-// eye looking into the tunnel, out of it, and down the shaft from its rim,
-// clinging to the cavern's wall across from the block, and standing on the
-// ground under it looking up. Each eye is somewhere the miner can be.
+// #215 put the camera behind the digger, over the plot, where #212's miner
+// had an eye inside the block. This plays seed 7 with the gem's shaft and a
+// pit two cubes wide and three deep dug, and times seven views of it: the
+// survey, the yard as the round opens, across the plot from its far edge,
+// from the lawn beside it, and from the bottom of the pit, looking down and
+// looking out. Each is somewhere the digger can stand.
 //
 // Each is timed twice, in two ways, at phone size and on a desktop, with the
 // GPU and on SwiftShader, which is what a container with no GPU draws with.
@@ -33,43 +32,48 @@ const SCREENS = [
   ['phone', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }],
   ['desktop', { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 }],
 ]
+/** Where the digger stands, in the plot's cells; the lawn's top is 6.5 up. */
 const VIEWS = [
   ['survey', null],
-  ['into the tunnel', { x: 7, y: 10, z: 11.5, yaw: 0, pitch: 0 }],
-  ['out of the tunnel', { x: 7, y: 10, z: 10, yaw: Math.PI, pitch: 0 }],
-  ['down the shaft', { x: 5, y: 14, z: 5, yaw: Math.PI / 2, pitch: -1 }],
-  ['from the cavern', { x: 7, y: 5, z: 14.2, yaw: 0, pitch: 0 }],
-  ['under the block', { x: 6, y: -1, z: 9, yaw: 0, pitch: 0.5 }],
+  ['as it opens', { x: 6, y: 6.5, z: 6, yaw: 0.35, pitch: -0.95 }],
+  ['across the plot', { x: 6, y: 6.5, z: 12.4, yaw: 0, pitch: -0.45 }],
+  ['from the lawn', { x: -2.5, y: 6.5, z: 6, yaw: -Math.PI / 2, pitch: -0.5 }],
+  ['down the shaft', { x: 6.2, y: 6.5, z: 5, yaw: -Math.PI / 2, pitch: -1.3 }],
+  ['in the pit, down', { x: 3.5, y: 3.5, z: 9.5, yaw: 0.35, pitch: -1.2 }],
+  ['in the pit, out', { x: 3.5, y: 3.5, z: 9.5, yaw: 0, pitch: 0.2 }],
 ]
 
-/** The touch suite's round: a shaft from the top and a tunnel into the +z face. */
+/** Seed 7, with the gem's shaft and a pit two wide and three deep dug from the lawn. */
 const STAGE = () => {
   const g = window.__game
   g.restart(7)
-  const K = (x, y, z) => (x * 13 + y) * 13 + z
-  const look = (yaw, pitch) => {
-    const v = g.view()
-    g.orbit(yaw - v.yaw, pitch - v.pitch)
+  const { size: N, height: H } = g.world()
+  const K = (x, y, z) => (x * H + y) * N + z
+  const topOf = (x, z) => {
+    const dug = new Set(g.dugCells())
+    for (let y = H - 1; y >= 0; y--) if (!dug.has(K(x, y, z))) return y
+    return -1
   }
-  const drill = (cell, axis, dir) => {
-    const p = g.pointOf(cell, axis, dir)
-    if (!g.dig(p.nx, p.ny)) throw new Error(`cannot drill ${cell}`)
+  const down = (x, z) => {
+    const y = topOf(x, z)
+    g.setDigger({ x, y: y + 0.5, z, yaw: 0, pitch: -1.4 })
+    const a = g.aim()
+    if (!a || a.cell !== K(x, y, z) || !g.dig()) throw new Error(`cannot dig ${x},${y},${z}`)
+    g.finishDig()
   }
-  look(0.7, 0.62)
-  drill(K(3, 12, 5), 1, -1)
-  look(0, 0)
-  let next = K(7, 10, 12)
-  for (let i = 0; i < 3; i++) {
-    drill(next, 2, -1)
-    next = g.readings().at(-1).at - 1
-  }
-  look(0.7, 0.62)
+  for (let i = 0; i < 3; i++) down(7, 5)
+  for (let i = 0; i < 3; i++) for (const [x, z] of [[3, 9], [4, 9], [3, 10], [4, 10]]) down(x, z)
 }
 
 async function time(page, pose) {
   return page.evaluate(async (pose) => {
     const g = window.__game
-    g.setHead(pose)
+    if (pose) {
+      g.setMode('yard')
+      g.setDigger(pose)
+    } else {
+      g.setMode('survey')
+    }
     const gl = g.stage.renderer.getContext()
     const frame = () => new Promise((r) => requestAnimationFrame(r))
     for (let i = 0; i < 20; i++) await frame()

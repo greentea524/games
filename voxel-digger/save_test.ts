@@ -1,4 +1,5 @@
-// Deep Signal's save across the change to the detector hunt (#204).
+// Deep Signal's save across the change to the detector hunt (#204), and
+// from the drill to the backyard's scoops (#215).
 //
 //   npx tsx voxel-digger/save_test.ts
 //
@@ -7,9 +8,9 @@
 // best at all, in the game and on the hub's badge, which both read through
 // `reviveDiggerSave`.
 //
-// The old unit is written out here by value, not imported: `dig.ts`, which
-// made it, is gone, and a check that rebuilt it would agree with whatever it
-// became.
+// The old units are written out here by value, not imported: `dig.ts`, which
+// made the first, is gone, and a check that rebuilt either would agree with
+// whatever it became.
 const store = new Map<string, string>()
 ;(globalThis as unknown as { localStorage: Storage }).localStorage = {
   getItem: (k: string) => store.get(k) ?? null,
@@ -34,6 +35,8 @@ const check = (name: string, pass: boolean, note?: string) => {
 
 /** The unit the guessing round stored its fewest digs in, from #152 until #204. */
 const SHIPPED_UNIT = 'drills of 3x3'
+/** The unit the drill hunt stored its best in, from #204 until #215. */
+const DRILL_UNIT = 'treasure: coin 10, chest 30, gem 50; 10 a charge left of 12'
 
 const write = (payload: unknown) => store.set(KEY, JSON.stringify({ v: 1, d: payload }))
 const hub = () => readStatuses()['voxel-digger']
@@ -62,28 +65,41 @@ store.clear()
 write({ best: 3, finds: 7 })
 check('a save with no unit shows no best', loadDiggerSave().best === 0 && hub().progress === null)
 
+console.log('\na save from the drill hunt')
+
+// A best of 140 from twelve charges: two caches and nothing left over.
+const drilled = { best: 140, rounds: 9, cleared: 3, unit: DRILL_UNIT }
+store.clear()
+write(drilled)
+check('the game shows no best from it', loadDiggerSave().best === 0, `best ${loadDiggerSave().best}`)
+check('nor does the hub', hub().progress === null && !hub().completed, JSON.stringify(hub()))
+const drillRead = reviveDiggerSave(drilled, DRILL_UNIT)
+check('control: read in its own unit, the same save has a best', drillRead?.best === 140, JSON.stringify(drillRead))
+check(
+  "the drill's terms, rebuilt, are the unit written here",
+  scoreUnit(CACHE_SPECS, CLEAR_BONUS, CHARGES) === DRILL_UNIT,
+  scoreUnit(CACHE_SPECS, CLEAR_BONUS, CHARGES),
+)
+
 console.log('\nthe unit')
 
-check("today's unit is not the old one", SCORE_UNIT !== SHIPPED_UNIT, SCORE_UNIT)
+check("today's unit is not either old one", SCORE_UNIT !== SHIPPED_UNIT && SCORE_UNIT !== DRILL_UNIT, SCORE_UNIT)
+check("today's unit is the backyard's scoops", SCORE_UNIT === scoreUnit(CACHE_SPECS, SCOOP_BONUS, SCOOPS), SCORE_UNIT)
 // Every term the score is counted in is in the unit, so retuning any of them
 // sets old bests aside without anyone remembering to.
 const retuned = [
   scoreUnit(
     CACHE_SPECS.map((s) => (s.kind === 'gem' ? { ...s, value: s.value + 10 } : s)),
-    CLEAR_BONUS,
-    CHARGES,
+    SCOOP_BONUS,
+    SCOOPS,
   ),
-  scoreUnit(CACHE_SPECS, CLEAR_BONUS + 5, CHARGES),
-  scoreUnit(CACHE_SPECS, CLEAR_BONUS, CHARGES + 1),
+  scoreUnit(CACHE_SPECS, SCOOP_BONUS + 5, SCOOPS),
+  scoreUnit(CACHE_SPECS, SCOOP_BONUS, SCOOPS + 1),
 ]
 check(
-  "a cache's value, the bonus and the charges each change the unit",
+  "a cache's value, the bonus and the digs each change the unit",
   retuned.every((u) => u !== SCORE_UNIT) && new Set(retuned).size === retuned.length,
 )
-// The backyard's scoops (#214) are a unit of their own, so a drill round's
-// best is set aside when the game moves to them, as the shipped save's was.
-const scoops = scoreUnit(CACHE_SPECS, SCOOP_BONUS, SCOOPS)
-check("the backyard's scoops are a unit apart from the drill's", scoops !== SCORE_UNIT && scoops !== SHIPPED_UNIT, scoops)
 
 console.log('\nrounds recorded')
 
@@ -104,7 +120,7 @@ r = recordRound(60, false)
 check('an equal score is not a new best', !r.newBest && r.save.best === 60)
 
 r = recordRound(120, true)
-check('clearing a round with charges left is a new best', r.newBest && r.save.best === 120)
+check('clearing a round with digs left is a new best', r.newBest && r.save.best === 120)
 check(
   'and the hub ticks it',
   hub().progress === 'Best 120' && hub().completed,

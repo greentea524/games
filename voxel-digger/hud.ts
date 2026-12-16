@@ -1,33 +1,28 @@
-// Deep Signal's HUD (#115, #118, #204, #205), as DOM over the canvas.
+// Deep Signal's HUD (#115, #118, #204, #205, #215), as DOM over the canvas.
 //
-// Along the top: the charges left out of the round's twelve, a chip for each
+// Along the top: the digs left out of the round's forty, a chip for each
 // cache that lights when it is found, and the score so far. Every round buries
 // one of each kind, so the chips say which is still down there, and that is
 // worth knowing: the gem is always near the middle, and a reading measures
 // only to the caches not yet found.
 //
 // At the end of a round a card lists each cache found or missed, the bonus
-// for charges left when all three were found, the score and the best. The
-// caches missed glow on the block where they were, so the card must not cover
+// for digs left when all three were found, the score and the best. The
+// caches missed glow in the plot where they were, so the card must not cover
 // any of it: it stands at the foot of an upright screen and at the right of a
-// wide one, and the game frames the block in the space it leaves.
+// wide one, and the game frames the plot in the space it leaves.
 //
-// Under the way back, How to play (#205): the readings, the rock, the
-// charges and the score, by touch and by keyboard. H opens it too.
+// Under the way back, How to play (#205): the readings, the rock, the digs
+// and the score, by touch and by keyboard. H opens it too.
+//
+// In the yard (#213, #215), on a touch screen, a Jump and a Dig button at the
+// right thumb, and with a mouse, a line saying a click looks round.
 //
 // The round is recorded here, once, as it ends; the save is `save.ts`.
-// The reading markers are drawn by `game.ts`, which knows where each hole is,
-// and the keyboard's sight by `main.ts`, which moves it.
+// The reading markers are drawn by `game.ts`, which knows where each hole is.
 import type { VoxelGame } from './game'
-import {
-  CACHE_SPECS,
-  CHARGES,
-  CLEAR_BONUS,
-  DRILL_DEPTH,
-  READING_RANGE,
-  type CacheKind,
-} from './hunt'
-import { CACHE, css } from './palette'
+import { CACHE_SPECS, READING_RANGE, SCOOPS, SCOOP_BONUS, type CacheKind } from './hunt'
+import { CACHE, READING, bandOf, css, readingLabel } from './palette'
 import { loadDiggerSave, recordRound, type Recorded } from './save'
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -49,54 +44,54 @@ export const HOW_TO_PLAY: { heading: string; lines: string[] }[] = [
   {
     heading: 'The hunt',
     lines: [
-      `Three caches are buried in the block: ${CACHE_SPECS.map((s) => `a ${s.name.toLowerCase()} worth ${s.value}`)
+      `Three caches are buried in the plot: ${CACHE_SPECS.map((s) => `a ${s.name.toLowerCase()} worth ${s.value}`)
         .join(', ')
-        .replace(/, (?=[^,]*$)/, ' and ')}. The gem is always near the middle. You have ${CHARGES} drill charges.`,
+        .replace(/, (?=[^,]*$)/, ' and ')}. The gem is always near the middle. You have ${SCOOPS} digs.`,
     ],
   },
   {
-    heading: 'Drilling',
+    heading: 'Digging',
     lines: [
-      `A tap spends a charge and drills a 3×3 core ${DRILL_DEPTH} cubes in from the face you tap. Tap the bottom of a hole to go deeper. A cache is found once any of it shows.`,
+      'A dig takes out the one cube your spade reaches: the spot marked dark, under your feet or just ahead. Dig the floor of a hole to go deeper. A cache is found once any of it shows.',
     ],
   },
   {
     heading: 'The readings',
     lines: [
-      `Each drill reads how far the bottom of its hole is from the nearest cache not yet found, in steps from cube to cube: red 1–2, amber 3–4, blue 5–6, and a dash for nothing within ${READING_RANGE}.`,
-      'Readings stay in their holes: turn the block to line them up. Once a cache is found, new readings point to the rest.',
+      `Each dig reads how many cubes the spot is from the nearest cache not yet found, and its hole takes the colour: red 1–2, orange 3–4, blue 5–6, and plain for nothing within ${READING_RANGE}. The number shows for a moment and stays at the top; V shows them all. Line readings up to pin a cache down.`,
     ],
   },
   {
-    heading: 'The rock',
+    heading: 'The rock and the score',
     lines: [
-      'Brown soil drills freely. Grey granite stops a drill that meets it; drill on the granite to go through. Dark, striped bedrock cannot be drilled, and nothing is sealed behind it.',
+      'Brown soil digs freely. Grey granite cracks on one dig and comes out on the next. Striped bedrock cannot be dug.',
+      `Each cache scores its value. Find all three and every dig left adds ${SCOOP_BONUS}.`,
     ],
-  },
-  {
-    heading: 'Scoring',
-    lines: [`Each cache scores its value. Find all three and every charge left adds ${CLEAR_BONUS}.`],
   },
   {
     heading: 'Controls',
     lines: [
-      'Tap or click to drill. Drag to turn the block; pinch or scroll to zoom. In descend, drag to look and the bottom-left stick walks on a phone.',
-      'Keys: the arrows turn and + − zoom. WASD moves a sight and Space or Enter drills under it, or deals the next round once one ends. H opens this; Esc closes it.',
+      'Touch: left thumb walks, right thumb turns, tap or Dig digs. Mouse: click to look round, click to dig, Esc lets go. Keys: WASD walks, arrows turn, Space jumps, F digs.',
+      'V shows the plot from outside, to read it: drag, pinch or scroll to turn and zoom.',
     ],
   },
 ]
 
 export interface Hud {
-  /** Whether How to play is open over the block: nothing is played behind it. */
+  /** Whether How to play is open over the plot: nothing is played behind it. */
   helpOpen(): boolean
 }
 
-/** What the HUD's buttons ask of the controls, which know where the sight is. */
+/** What the HUD's buttons ask of the controls. */
 export interface HudActions {
-  /** Into descend, or back to the survey (#208). */
+  /** To the survey, or back to the yard (#215). */
   toggleView(): void
-  /** Reports touch walking-stick deflection, each axis in −1..1. */
-  stickMove(forward: number, strafe: number): void
+  /** The Jump button pressed or let go of, in the yard (#213). */
+  jump(down: boolean): void
+  /** The Dig button, at the marked face (#215). */
+  dig(): void
+  /** Whether the mouse is locked to look round (#213). */
+  locked(): boolean
 }
 
 /** A cache's mark, in its own colours: a pouch is round, a chest is long and a gem is a diamond. */
@@ -156,19 +151,26 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   function setHelp(open: boolean) {
     helpShown = open
     help.hidden = !open
+    // A panel lets the pointer go, or its button cannot be clicked (#185).
+    if (open && document.pointerLockElement) {
+      try {
+        document.exitPointerLock()
+      } catch {
+        // Nothing to let go of.
+      }
+    }
     helpBtn.setAttribute('aria-expanded', String(open))
-    drawStick()
     if (open) {
       helpClose.focus()
     } else {
-      // Focus is let go, not handed back to the button: Space drills, and on
+      // Focus is let go, not handed back to the button: Space jumps, and on
       // a focused button it would press it and open this again (Minigolf).
       ;(document.activeElement as HTMLElement | null)?.blur()
     }
   }
   helpBtn.onclick = () => setHelp(!helpShown)
   helpClose.onclick = () => setHelp(false)
-  // The dimmed block round the card closes it too, on the click and not the
+  // The dimmed screen round the card closes it too, on the click and not the
   // press: closed on the press, the rest of the tap lands on whatever was
   // behind (Potion Sort, #200).
   help.addEventListener('click', (e) => {
@@ -187,9 +189,8 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   // ------------------------------------------------------------- the view
   //
   // Under How to play (#208): the view this button goes to. Let go of after
-  // a pointer's click, or Space, which drills, would press it again (Anomaly
-  // Room, #185); a click the keyboard made keeps focus, for Tab users. Space
-  // jumps in descend (#212) and is let alone on a focused button too.
+  // a pointer's click, or Space, which jumps, would press it again (Anomaly
+  // Room, #185); a click the keyboard made keeps focus, for Tab users.
 
   const viewBtn = el('button', 'vd-view-btn')
   viewBtn.type = 'button'
@@ -199,98 +200,11 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     if (e.detail > 0) viewBtn.blur()
   }
   function drawView() {
-    const inside = game.mode() === 'descend'
-    viewBtn.textContent = inside ? 'Survey' : 'Descend'
-    viewBtn.title = inside ? 'Back to the block from outside (V)' : 'Into the block as the miner (V)'
-    viewBtn.setAttribute('aria-pressed', String(inside))
+    const inYard = game.mode() === 'yard'
+    viewBtn.textContent = inYard ? 'Survey' : 'Yard'
+    viewBtn.title = inYard ? 'See the plot from outside (V)' : 'Back to the digger (V)'
+    viewBtn.setAttribute('aria-pressed', String(!inYard))
     viewBtn.hidden = game.phase() !== 'hunting'
-  }
-
-  // ------------------------------------------------------ walking stick
-  //
-  // Virtual thumbstick for walking the miner in descend, on coarse-pointer
-  // (touch) devices only — the same stick the Anomaly Room uses for walking.
-  // The `(pointer: coarse)` gate mirrors `lookBtn`'s fine-pointer gate there,
-  // so a desktop laptop with a touchscreen does not show a phone stick over
-  // WASD. A drag on the block still turns the view, and a tap still drills.
-
-  const hasTouch = window.matchMedia('(pointer: coarse)').matches
-  const stick = el('div', 'vd-stick')
-  stick.setAttribute('aria-label', 'Walk')
-  const stickKnob = el('div', 'vd-stick-knob')
-  stick.append(stickKnob)
-  stick.hidden = true
-  overlay.append(stick)
-
-  const STICK_RADIUS = 34
-  const STICK_DEAD = 5
-  let stickId: number | null = null
-  let stickOriginX = 0
-  let stickOriginY = 0
-
-  function resetStick() {
-    stickId = null
-    stickKnob.style.transform = 'translate(-50%, -50%)'
-    stick.classList.remove('is-active')
-    actions.stickMove(0, 0)
-  }
-
-  function updateStick(clientX: number, clientY: number) {
-    const dx = clientX - stickOriginX
-    const dy = clientY - stickOriginY
-    const dist = Math.hypot(dx, dy)
-    const clamped = Math.min(dist, STICK_RADIUS)
-    const angle = Math.atan2(dy, dx)
-    const kx = clamped * Math.cos(angle)
-    const ky = clamped * Math.sin(angle)
-    stickKnob.style.transform = `translate(calc(-50% + ${kx.toFixed(1)}px), calc(-50% + ${ky.toFixed(1)}px))`
-    if (dist < STICK_DEAD) {
-      actions.stickMove(0, 0)
-      return
-    }
-    const norm = Math.min(1, (dist - STICK_DEAD) / (STICK_RADIUS - STICK_DEAD))
-    // Up on screen (-y) walks forward (+forward), right (+x) strafes right (+strafe).
-    actions.stickMove(-Math.sin(angle) * norm, Math.cos(angle) * norm)
-  }
-
-  stick.addEventListener('pointerdown', (e) => {
-    if (stickId !== null) return
-    stickId = e.pointerId
-    const rect = stick.getBoundingClientRect()
-    stickOriginX = rect.left + rect.width / 2
-    stickOriginY = rect.top + rect.height / 2
-    stick.classList.add('is-active')
-    try {
-      stick.setPointerCapture(e.pointerId)
-    } catch {
-      // Safari can throw if the pointer ended in the same frame.
-    }
-    updateStick(e.clientX, e.clientY)
-    e.stopPropagation()
-    e.preventDefault()
-  })
-  stick.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== stickId) return
-    updateStick(e.clientX, e.clientY)
-    e.stopPropagation()
-    e.preventDefault()
-  })
-  const endStick = (e: PointerEvent) => {
-    if (e.pointerId !== stickId) return
-    resetStick()
-    e.stopPropagation()
-  }
-  stick.addEventListener('pointerup', endStick)
-  stick.addEventListener('pointercancel', endStick)
-  window.addEventListener('blur', () => {
-    if (stickId !== null) resetStick()
-  })
-
-  /** Shown only while the miner can walk and no panel covers the screen. */
-  function drawStick() {
-    const walking = game.mode() === 'descend' && game.phase() === 'hunting' && !helpShown
-    stick.hidden = !hasTouch || !walking
-    if (stick.hidden && stickId !== null) resetStick()
   }
 
   // ------------------------------------------------------------ the status
@@ -298,11 +212,18 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   const status = el('div', 'vd-status')
   const chargeLabel = el('span', 'vd-charges')
   const chargeCount = el('b', '')
-  chargeLabel.append(chargeCount, `/${CHARGES} charges`)
+  chargeLabel.append(chargeCount, `/${SCOOPS} digs`)
   const scoreLabel = el('span', 'vd-score')
   const chips = el('span', 'vd-chips')
   chips.setAttribute('role', 'group')
-  status.append(chargeLabel, chips, scoreLabel)
+  // The latest reading (#215). In the yard its number stands over its hole
+  // for a moment only, and the hole's colour says its band, so the number is
+  // kept here until the next.
+  const lastLabel = el('span', 'vd-last')
+  const lastValue = el('b', '')
+  lastLabel.append('Reading', lastValue)
+  lastLabel.hidden = true
+  status.append(chargeLabel, lastLabel, chips, scoreLabel)
   overlay.append(status)
 
   // The kinds are the same every round, but read from the game rather than
@@ -324,16 +245,61 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     chips.replaceChildren(...chipEls)
   }
 
+  // ----------------------------------------------------- the digger's hands
+  //
+  // On a touch screen in the yard (#213, #215): Jump and Dig, at the right
+  // thumb, which also turns. Jump is held, as Space is, so it acts on the
+  // press; Dig acts on the click, so two quick taps dig twice (the zoom guard
+  // sends the click it cancels), the second once the spade is back. A screen
+  // whose main pointer is fine gets neither: a laptop with a touch screen
+  // walks on WASD.
+
+  const coarse = window.matchMedia('(pointer: coarse)').matches
+  const hands = el('div', 'vd-hands')
+  const jumpBtn = el('button', 'vd-hand vd-hand-jump', 'Jump')
+  jumpBtn.type = 'button'
+  const digBtn = el('button', 'vd-hand vd-hand-dig', 'Dig')
+  digBtn.type = 'button'
+  hands.append(jumpBtn, digBtn)
+
+  jumpBtn.addEventListener('pointerdown', (e) => {
+    actions.jump(true)
+    try {
+      jumpBtn.setPointerCapture(e.pointerId)
+    } catch {
+      // Safari has thrown here for pointers that ended in the same frame.
+    }
+    e.preventDefault()
+  })
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+    jumpBtn.addEventListener(type, () => actions.jump(false))
+  }
+  digBtn.addEventListener('click', (e) => {
+    actions.dig()
+    if (e.detail > 0) digBtn.blur()
+  })
+
   // -------------------------------------------------------------- the hint
 
   const foot = el('div', 'vd-foot')
   const hint = el(
     'p',
     'vd-hint',
-    'Tap the block to drill: each drill reads how far the nearest treasure is. Drag or use the arrow keys to turn it; WASD aims and Space drills. H for how to play.',
+    'Dig the dark spot: each dig reads how far the nearest treasure is. WASD walks, the arrow keys turn, F digs. V to switch view, H for how to play.',
   )
-  foot.append(hint)
+  // With a mouse in the yard: a click looks round, and Esc lets go (#213).
+  const lookHint = el('p', 'vd-look-hint', 'Click to look round with the mouse · Esc lets go')
+  // The hands stand in the foot's column, above the hint, so a hint that wraps
+  // to three lines on a phone pushes them up rather than running under them.
+  foot.append(hands, hint, lookHint)
   overlay.append(foot)
+  const fine = window.matchMedia('(pointer: fine)').matches
+  function drawHands() {
+    const inYard = game.mode() === 'yard' && game.phase() === 'hunting'
+    hands.hidden = !(inYard && coarse)
+    lookHint.hidden = !(inYard && fine && !actions.locked())
+  }
+  document.addEventListener('pointerlockchange', drawHands)
 
   // ------------------------------------------------------ the end of a round
 
@@ -351,7 +317,7 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   panel.append(panelTitle, panelList, panelNote, stats, panelBtn)
   overlay.append(panel)
 
-  /** Pixels between the card and the block the game frames beside it. */
+  /** Pixels between the card and the plot the game frames beside it. */
   const CARD_GAP = 12
 
   /**
@@ -382,7 +348,7 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     const found = game.found()
     const cleared = found.every(Boolean)
     const { bonus, total } = game.tally()
-    panelTitle.textContent = cleared ? 'All three found' : 'Out of charges'
+    panelTitle.textContent = cleared ? 'All three found' : 'Out of digs'
 
     const rows = game.caches().map(({ kind, name, value }, i) => {
       const row = el('li', found[i] ? 'vd-row vd-row-found' : 'vd-row vd-row-missed')
@@ -400,7 +366,7 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
       const left = game.charges()
       const row = el('li', 'vd-row vd-row-bonus')
       row.append(
-        el('span', 'vd-row-name', left === 1 ? '1 charge left' : `${left} charges left`),
+        el('span', 'vd-row-name', left === 1 ? '1 dig left' : `${left} digs left`),
         el('span', 'vd-row-value', `+${bonus}`),
       )
       rows.push(row)
@@ -432,16 +398,30 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     const count = found.filter(Boolean).length
     const { treasure, total } = game.tally()
     chargeCount.textContent = String(charges)
-    chargeLabel.setAttribute('aria-label', `${charges} of ${CHARGES} charges left`)
+    chargeLabel.setAttribute('aria-label', `${charges} of ${SCOOPS} digs left`)
     chipEls.forEach((chip, i) => chip.classList.toggle('is-found', found[i]))
     chips.setAttribute('aria-label', `${count} of ${found.length} found, worth ${treasure}`)
     scoreLabel.textContent = `Score ${total}`
-    hint.hidden = game.digs() > 0
+    const latest = game.readings().at(-1)
+    lastLabel.hidden = !latest
+    if (latest) {
+      const band = bandOf(latest.value)
+      lastValue.textContent = readingLabel(latest.value)
+      lastValue.style.background = css(READING[band].fill)
+      lastValue.style.color = css(READING[band].ink)
+      lastLabel.setAttribute(
+        'aria-label',
+        latest.value === null ? `Last reading: nothing within ${READING_RANGE}` : `Last reading: ${latest.value} away`,
+      )
+    }
+    // Spent, it keeps its room: the Jump and Dig buttons stand on it, and a
+    // thumb on Dig must not find it gone a hint's height down after the first.
+    hint.classList.toggle('is-spent', game.digs() > 0)
 
     panel.hidden = !over
     foot.hidden = over
     drawView()
-    drawStick()
+    drawHands()
     if (over) showEnd()
     clearForPanel()
   }

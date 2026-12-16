@@ -1010,6 +1010,95 @@ Room's (#185): leaving the yard, How to play and the round's end let go; a
 press under the lock is the click handler's alone, at the marked face; and
 the click that takes the lock digs nothing.
 
+### What #215 built
+
+The game is on #214's rules, in the yard, with the digger seen from behind.
+`camera.ts` is the follow camera's arithmetic and `pose.ts` the digger's
+animation, both pure and both under `qa:units`. Where it differs from the
+plan above, or the plan left it open:
+
+- **The cavern and stilts went now, not at #216.** `walk.ts` has had the
+  yard's space since #214: a flat lawn round the plot, 4 cubes out, at the
+  plot's top. So that is what is drawn, and the digger walks off the plot
+  onto grass. #216 still does the shed, the tree, the fence, the layered
+  soil, the cutaway and the look of the readings.
+- **The aim is the digger's own sight, not the camera's.** The marked face
+  is where a line from the digger's eye along its look first meets rock,
+  and only if the spade reaches it (`canReach`). The camera stands behind
+  and to one side, so its centre ray meets other faces than the digger
+  faces, and the digger digs what it faces. There is no crosshair: the
+  patch is the aim.
+- **The camera is over the right shoulder,** on a spring, and comes in
+  rather than pass into soil (`followPoint`). Looking down, it can tip to
+  -1.565, so it sees straight down a shaft. As it comes in, from a boom of
+  1.4 to 0.5, the digger fades to 0.18, so a camera close behind it in a
+  shaft is not looking at its back.
+- **A still digger over a hole is eased into it.** A body 0.6 across stands
+  on the rim of a hole one cube wide until it is within 0.2 of the middle,
+  so a digger that took the cube at its feet stood over it. With no input
+  it is pushed toward the middle at 0.6 of a walk, and drops.
+- **The survey shows the lawn as a ring** 4 cubes round the plot, pale, so
+  the plot's sides show through it.
+- **The digger wears lilac.** The overalls are most of what is seen of it.
+  #212's green was lost on the lawn, and blue, orange and red sat on the
+  chest and two of the readings. `palette_test.ts` holds it.
+- **A reading in the yard is its hole's colour.** The plan kept #212's pins
+  over every reading. On the lawn they were a field of little circles round
+  the digger, and the player asked for them gone. Each dug cube's reading
+  now tints the faces of soil and granite that look into it (`HOLE` in
+  `palette.ts`): red 1 to 2, orange 3 to 4, blue 5 to 6. The number stands
+  over the hole for 2.5 seconds of play and the status bar keeps the
+  latest. The survey still shows every number. A hole with nothing in range
+  stays plain, since tinted it was the loudest thing on the lawn for the
+  least useful reading. Bedrock stays plain too: blue over it came out the
+  chest's own lacquer.
+  - **The tints are not the markers' colours.** They are the same hues,
+    set further apart and mixed in at 0.8. At 0.55 the amber on granite was
+    9 from a found cache's gold glow, and the markers' blue over soil was 5
+    from the chest. `palette_test.ts` holds a hole's colour 13.7 from its
+    rock, the three bands 15 apart on every rock, and every hole 13.7 from
+    every cache and both glows, each rule with a control that fails it.
+- **Jump and Dig stand above the hint,** in the foot's column. Placed on
+  their own at the foot, they covered the hint's last two lines on a phone.
+  The hint goes after the first dig but keeps its room, or the buttons
+  dropped a hint's height under the thumb.
+- **The zoom guard cancels only what can be cancelled.** A second finger's
+  `touchstart` is not cancelable once the first is moving on a
+  `touch-action: none` surface. Chromium logs an error for the attempt, and
+  the stick and Jump held together made one.
+
+**Checks.** The touch suite plays the yard from where it opens, at phone
+size, then on a desktop under real pointer lock, and again with the lock
+refused. It walks with the stick, turns with the right thumb, digs by tap,
+by Dig, by click and by F and Enter, drops into its own pit and climbs out,
+jumps, and plays a round to the end card by touch and by keyboard. A tap
+out of reach spends nothing, and so does Dig with nothing marked. The
+camera is counted inside soil on every frame of the run: never, against
+218 of 218 frames down a shaft with the camera held at full length as the
+control. `qa:motion` holds the clods and the swing as a pair, by the game's
+count and by the clods' pixels.
+
+**Frame times** (`frames.mjs`, seed 7 with the gem's shaft and a pit two
+wide and three deep). On this laptop's integrated GPU (Intel UHD), median
+draw and 90th percentile, in ms; every view ran at the 60 Hz refresh, a
+median gap of 16.6 to 16.8 ms:
+
+| | phone, 390×844 at 3× | desktop, 1280×800 |
+|---|---|---|
+| survey | 8.4, 13.9 | 5.1, 8.8 |
+| as it opens | 8.9, 13.3 | 5.9, 8.8 |
+| across the plot | 8.8, 13.1 | 6.1, 9.7 |
+| from the lawn | 8.9, 13.0 | 6.0, 8.2 |
+| down the shaft | 9.0, 13.6 | 6.1, 11.1 |
+| in the pit, down | 8.7, 13.4 | 5.4, 8.2 |
+| in the pit, out | 8.8, 13.4 | 5.5, 9.2 |
+
+The view barely changes the cost: the plot is one draw of the faces in
+view (#210), and from the lawn most of it is its top. On SwiftShader at
+phone size the survey drew in 32 ms and the yard in 180 to 200, four or
+five frames a second; the run was stopped there, so the rest of
+SwiftShader is not measured.
+
 ### The yard (#216)
 
 - **The plot is flush with a lawn** that runs a few cubes out to a fence,
@@ -1021,8 +1110,11 @@ the click that takes the lock digs nothing.
   an old buried slab, and the turf's cut edge shows at a hole's rim.
 - **The survey is a cutaway:** the yard from outside, with the plot's near
   sides cut open, so every pit and every reading shows in section.
-- **A reading is a garden stake** with a flag in the reading's colour and
-  its number.
+- **How a reading looks is open again.** The plan was a garden stake with
+  a flag in the reading's colour and its number. #215 took the numbers off
+  the yard at the player's asking, and the hole's colour carries the band,
+  so a stake over every hole would put back what was asked away. Decide it
+  with the player before building it.
 - **Colours stay rules.** `palette_test.ts` holds every reading, cache,
   stake and the digger clear of every layer, by the floors the shipped
   game set.
