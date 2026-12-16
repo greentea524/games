@@ -80,7 +80,7 @@ export const HOW_TO_PLAY: { heading: string; lines: string[] }[] = [
   {
     heading: 'Controls',
     lines: [
-      'Tap or click to drill. Drag to turn the block; pinch or scroll to zoom.',
+      'Tap or click to drill. Drag to turn the block; pinch or scroll to zoom. In descend, drag to look and the bottom-left stick walks on a phone.',
       'Keys: the arrows turn and + − zoom. WASD moves a sight and Space or Enter drills under it, or deals the next round once one ends. H opens this; Esc closes it.',
     ],
   },
@@ -95,6 +95,8 @@ export interface Hud {
 export interface HudActions {
   /** Into descend, or back to the survey (#208). */
   toggleView(): void
+  /** Reports touch walking-stick deflection, each axis in −1..1. */
+  stickMove(forward: number, strafe: number): void
 }
 
 /** A cache's mark, in its own colours: a pouch is round, a chest is long and a gem is a diamond. */
@@ -155,6 +157,7 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     helpShown = open
     help.hidden = !open
     helpBtn.setAttribute('aria-expanded', String(open))
+    drawStick()
     if (open) {
       helpClose.focus()
     } else {
@@ -201,6 +204,93 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     viewBtn.title = inside ? 'Back to the block from outside (V)' : 'Into the block as the miner (V)'
     viewBtn.setAttribute('aria-pressed', String(inside))
     viewBtn.hidden = game.phase() !== 'hunting'
+  }
+
+  // ------------------------------------------------------ walking stick
+  //
+  // Virtual thumbstick for walking the miner in descend, on coarse-pointer
+  // (touch) devices only — the same stick the Anomaly Room uses for walking.
+  // The `(pointer: coarse)` gate mirrors `lookBtn`'s fine-pointer gate there,
+  // so a desktop laptop with a touchscreen does not show a phone stick over
+  // WASD. A drag on the block still turns the view, and a tap still drills.
+
+  const hasTouch = window.matchMedia('(pointer: coarse)').matches
+  const stick = el('div', 'vd-stick')
+  stick.setAttribute('aria-label', 'Walk')
+  const stickKnob = el('div', 'vd-stick-knob')
+  stick.append(stickKnob)
+  stick.hidden = true
+  overlay.append(stick)
+
+  const STICK_RADIUS = 34
+  const STICK_DEAD = 5
+  let stickId: number | null = null
+  let stickOriginX = 0
+  let stickOriginY = 0
+
+  function resetStick() {
+    stickId = null
+    stickKnob.style.transform = 'translate(-50%, -50%)'
+    stick.classList.remove('is-active')
+    actions.stickMove(0, 0)
+  }
+
+  function updateStick(clientX: number, clientY: number) {
+    const dx = clientX - stickOriginX
+    const dy = clientY - stickOriginY
+    const dist = Math.hypot(dx, dy)
+    const clamped = Math.min(dist, STICK_RADIUS)
+    const angle = Math.atan2(dy, dx)
+    const kx = clamped * Math.cos(angle)
+    const ky = clamped * Math.sin(angle)
+    stickKnob.style.transform = `translate(calc(-50% + ${kx.toFixed(1)}px), calc(-50% + ${ky.toFixed(1)}px))`
+    if (dist < STICK_DEAD) {
+      actions.stickMove(0, 0)
+      return
+    }
+    const norm = Math.min(1, (dist - STICK_DEAD) / (STICK_RADIUS - STICK_DEAD))
+    // Up on screen (-y) walks forward (+forward), right (+x) strafes right (+strafe).
+    actions.stickMove(-Math.sin(angle) * norm, Math.cos(angle) * norm)
+  }
+
+  stick.addEventListener('pointerdown', (e) => {
+    if (stickId !== null) return
+    stickId = e.pointerId
+    const rect = stick.getBoundingClientRect()
+    stickOriginX = rect.left + rect.width / 2
+    stickOriginY = rect.top + rect.height / 2
+    stick.classList.add('is-active')
+    try {
+      stick.setPointerCapture(e.pointerId)
+    } catch {
+      // Safari can throw if the pointer ended in the same frame.
+    }
+    updateStick(e.clientX, e.clientY)
+    e.stopPropagation()
+    e.preventDefault()
+  })
+  stick.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== stickId) return
+    updateStick(e.clientX, e.clientY)
+    e.stopPropagation()
+    e.preventDefault()
+  })
+  const endStick = (e: PointerEvent) => {
+    if (e.pointerId !== stickId) return
+    resetStick()
+    e.stopPropagation()
+  }
+  stick.addEventListener('pointerup', endStick)
+  stick.addEventListener('pointercancel', endStick)
+  window.addEventListener('blur', () => {
+    if (stickId !== null) resetStick()
+  })
+
+  /** Shown only while the miner can walk and no panel covers the screen. */
+  function drawStick() {
+    const walking = game.mode() === 'descend' && game.phase() === 'hunting' && !helpShown
+    stick.hidden = !hasTouch || !walking
+    if (stick.hidden && stickId !== null) resetStick()
   }
 
   // ------------------------------------------------------------ the status
@@ -351,6 +441,7 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     panel.hidden = !over
     foot.hidden = over
     drawView()
+    drawStick()
     if (over) showEnd()
     clearForPanel()
   }

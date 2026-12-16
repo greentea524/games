@@ -8,13 +8,16 @@
 // #115's schemes.
 //
 //   Touch     one finger drags to orbit, two fingers pinch to zoom, a tap digs.
+//             In descend, the bottom-left stick walks, a drag looks, and a
+//             tap drills at the crosshair.
 //   Desktop   drag to orbit, wheel to zoom, click to dig.
 //   Keyboard  arrows orbit, + and - zoom, WASD moves a sight, Space drills.
 //
 // In descend (#208, #212), through the miner's eyes, a drag looks and a tap
 // or click drills at the crosshair; WASD walks, Space jumps, F or Enter
-// drills and the arrows look. V or the HUD's button switches view. The
-// thumb stick, a jump button and the mouse's pointer lock are #213's.
+// drills and the arrows look. On touch a thumb stick walks (Anomaly Room's
+// stick). V or the HUD's button switches view. A jump button and the mouse's
+// pointer lock are still to come.
 //
 // A tap and a drag arrive through the same events and are told apart by how
 // far the pointer moved — no time limit, for the reason written up in
@@ -34,9 +37,18 @@ if (!parent) throw new Error('#stage is missing from the page')
 const game = createGame(parent)
 exposeForQA(game)
 preventZoomGestures()
-const hud = createHud(game, { toggleView })
+const hud = createHud(game, { toggleView, stickMove })
 
 const canvas = game.stage.renderer.domElement
+
+// Walking stick deflection in descend, from the HUD's touch stick; combined
+// with WASD each frame in pollKeys.
+let stickForward = 0
+let stickStrafe = 0
+function stickMove(forward: number, strafe: number) {
+  stickForward = forward
+  stickStrafe = strafe
+}
 
 /** Radians of orbit per CSS pixel of drag. */
 const ORBIT_PER_PIXEL = 0.008
@@ -93,7 +105,8 @@ canvas.addEventListener('pointermove', (e) => {
 
   if (game.mode() === 'descend') {
     // The head looks where the finger goes: right turns right, up looks up.
-    // A second finger does nothing here until #209 gives the head a stick.
+    // A finger on the HUD's walking stick is not on the canvas, so it never
+    // arrives here; a second finger on the block does nothing.
     travelled += Math.hypot(dx, dy)
     if (contacts.size === 1) game.look(-dx * LOOK_PER_PIXEL, -dy * LOOK_PER_PIXEL)
     e.preventDefault()
@@ -392,9 +405,12 @@ function pollKeys(now: number) {
   const open = !hud.helpOpen()
   if (game.mode() === 'descend') {
     const on = (code: string) => open && held.has(code)
+    const walking = open && game.phase() === 'hunting'
+    const keyForward = (on('KeyW') ? 1 : 0) - (on('KeyS') ? 1 : 0)
+    const keyStrafe = (on('KeyD') ? 1 : 0) - (on('KeyA') ? 1 : 0)
     game.steer({
-      forward: (on('KeyW') ? 1 : 0) - (on('KeyS') ? 1 : 0),
-      strafe: (on('KeyD') ? 1 : 0) - (on('KeyA') ? 1 : 0),
+      forward: Math.max(-1, Math.min(1, keyForward + (walking ? stickForward : 0))),
+      strafe: Math.max(-1, Math.min(1, keyStrafe + (walking ? stickStrafe : 0))),
       jump: on('Space'),
     })
     const turn = LOOK_RATE * dt

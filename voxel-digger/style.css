@@ -125,6 +125,40 @@
 .vd-help-line { margin: 0 0 4px; color: #c3d0dd; }
 .vd-help-close { display: block; margin: 12px auto 0; }
 
+/* Bottom-left virtual thumbstick for walking the miner in descend on touch
+   screens, clear of the hint below it (Anomaly Room's stick, Deep Signal's
+   colours). */
+.vd-stick {
+  position: absolute;
+  left: 18px;
+  bottom: calc(96px + env(safe-area-inset-bottom));
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: rgba(10, 14, 20, 0.44);
+  border: 1px solid rgba(214, 226, 240, 0.24);
+  backdrop-filter: blur(4px);
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 2;
+}
+.vd-stick.is-active {
+  border-color: rgba(224, 161, 60, 0.65);
+  background: rgba(10, 14, 20, 0.58);
+}
+.vd-stick-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(214, 226, 240, 0.38);
+  border: 1px solid rgba(232, 239, 246, 0.5);
+  pointer-events: none;
+}
+
 /* The keyboard's sight (#205), over the point Space drills: four ticks
    round an open middle, so a reading pinned beside it stays legible, and
    drawn under the rest of the HUD. White edged in near-black, so it reads on
@@ -341,5 +375,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vd-status, .vd-panel, .vd-help, .vd-help-btn { backdrop-filter: none; }
+  .vd-status, .vd-panel, .vd-help, .vd-help-btn, .vd-stick { backdrop-filter: none; }
 }

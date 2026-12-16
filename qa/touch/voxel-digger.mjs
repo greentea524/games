@@ -888,6 +888,11 @@ async function checkDescend(page, hand) {
 
   const before = await roundState(page)
   const face = await page.evaluate(() => window.__game.probe(0.5, 0.5))
+  const surveyStick = await page.evaluate(() => {
+    const s = document.querySelector('.vd-stick')
+    return s ? !s.hidden : false
+  })
+  check('the walking stick is hidden in the survey', !surveyStick)
   const btn = await centreOf(page, '.vd-view-btn')
   await hand.tap(PAD, btn.x, btn.y)
   const mode = await waitMode(page, 'descend')
@@ -896,12 +901,13 @@ async function checkDescend(page, hand) {
   const ui = await page.evaluate(() => ({
     label: document.querySelector('.vd-view-btn').textContent,
     cross: !document.querySelector('.vd-crosshair').hidden,
+    stick: !document.querySelector('.vd-stick').hidden,
     focused: document.activeElement?.className ?? '',
   }))
   check(
-    'tapping Descend shows the round from inside, with the crosshair and a way back to the survey',
-    mode === 'descend' && ui.cross && ui.label === 'Survey',
-    `${mode}, button "${ui.label}", crosshair ${ui.cross ? 'shown' : 'hidden'}`,
+    'tapping Descend shows the round from inside, with the crosshair, the walking stick and a way back to the survey',
+    mode === 'descend' && ui.cross && ui.stick && ui.label === 'Survey',
+    `${mode}, button "${ui.label}", crosshair ${ui.cross ? 'shown' : 'hidden'}, stick ${ui.stick ? 'shown' : 'hidden'}`,
   )
   check('and the same charges, readings and caches', inside === before, inside === before ? '' : `${before} -> ${inside}`)
   check("and the button lets go of focus, so Space jumps rather than pressing it", !ui.focused.includes('vd-view-btn'), ui.focused)
@@ -1019,6 +1025,36 @@ async function checkDescend(page, hand) {
     `yaw ${turned.toFixed(2)} -> ${left.yaw.toFixed(2)}`,
   )
 
+  // ------------------------------------------------ the touch stick walks
+
+  // The bottom-left stick walks the miner with the left thumb while the right
+  // thumb drags on the block to look, as in the Anomaly Room.
+  const stick = await page.evaluate(() => {
+    const s = document.querySelector('.vd-stick')
+    if (!s || s.hidden) return null
+    const r = s.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, inScreen: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight }
+  })
+  check('the walking stick is on the screen while inside', !!stick && stick.inScreen, stick ? `centre ${Math.round(stick.x)},${Math.round(stick.y)}` : 'no stick')
+  if (stick) {
+    const s0 = await page.evaluate(() => ({ head: window.__game.head(), m: window.__game.miner() }))
+    await hand.down(ACT, stick.x, stick.y)
+    await hand.move(ACT, stick.x, stick.y - 30)
+    await hand.down(PAD, mid.x, mid.y)
+    await hand.move(PAD, mid.x - 70, mid.y)
+    await page.waitForTimeout(550)
+    await hand.up(PAD)
+    await hand.up(ACT)
+    await settle(page)
+    const s1 = await page.evaluate(() => ({ head: window.__game.head(), m: window.__game.miner() }))
+    const stepped = Math.hypot(s1.m.x - s0.m.x, s1.m.y - s0.m.y, s1.m.z - s0.m.z)
+    check(
+      'multi-touch: the stick walks the miner while the other hand drags to look',
+      stepped > 0.15 && Math.abs(s1.head.yaw - s0.head.yaw) > 0.2,
+      `moved ${stepped.toFixed(2)} cubes, yaw ${s0.head.yaw.toFixed(2)} -> ${s1.head.yaw.toFixed(2)}`,
+    )
+  }
+
   // ------------------------------------------------ back to the survey, by V
 
   const last = await page.evaluate(() => window.__game.head())
@@ -1030,6 +1066,7 @@ async function checkDescend(page, hand) {
     view: window.__game.view(),
     label: document.querySelector('.vd-view-btn').textContent,
     cross: !document.querySelector('.vd-crosshair').hidden,
+    stickHidden: document.querySelector('.vd-stick').hidden,
   }))
   const d = [last.x - 6, last.y - 6, last.z - 6]
   const wantYaw = Math.atan2(d[0], d[2])
@@ -1038,6 +1075,7 @@ async function checkDescend(page, hand) {
     'V goes back to the survey, turned to look at the block from where the head was',
     out.mode === 'survey' &&
       !out.cross &&
+      out.stickHidden &&
       out.label === 'Descend' &&
       Math.abs(out.view.yaw - wantYaw) < 1e-6 &&
       Math.abs(out.view.pitch - wantPitch) < 1e-6,
