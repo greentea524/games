@@ -898,6 +898,83 @@ miner's. #213's controls were written and tried before it was closed, and
 The rules go in beside the drill's, as #202's did beside the guessing
 round's, and nothing on screen changes until #215.
 
+#### As built and measured
+
+- **`PLOT` is 13 by 7 by 13, sunk.** `Block` has a `height` and a `sunk`
+  flag. A cube keys its cells exactly as before, and a sunk block's surface
+  is its top layer, so `isVisible`, `isDiggable`, the dealer's "below the
+  surface" and the solver's "could hold a cache" are right for a plot with
+  no change. The dealer lays a plot out per axis. A cube is dealt by the
+  same code and its deals are the ones it always dealt, which
+  `generate_test.ts` pins.
+- **`scoop(hunt, cube)`** is the rule. Granite's first scoop is a crack: it
+  spends a scoop, takes nothing and reads nothing, and the view shows it.
+  `SCOOPS` is 40 and `SCOOP_BONUS` 3 a scoop left, the drill's 120 spread
+  over the round.
+- **The reach is 1.5,** from the middle of the body to the middle of a face,
+  with nothing solid on the line (`canReach` in `walk.ts`). Standing in a
+  cell the digger reaches the cube under its feet (0.85), the walls beside it
+  (0.61 and 0.82) and the top of the cube one ahead and one down (1.31). It
+  does not reach the bottom of a hole one ahead (2.1): it steps down into the
+  hole to dig its floor. A plan keeps 0.1 in hand, and from a tenth of a
+  cube off the middle each way, as `seesFace` does.
+- **The solver only scoops what the digger can reach** from somewhere it can
+  stand (`reachableScoops`). Then it takes the cheapest run of scoops to the
+  cells the most unexplained readings agree on, granite counted twice. Where
+  none do, it scoops the cube in reach whose reading would cover the most
+  cells still in question, for what it costs.
+
+| 13 × 7 × 13, over 150 raw deals | clears |
+|---|---|
+| reader, 32 scoops | 70.7% |
+| reader, 36 scoops | 82.0% |
+| **reader, 40 scoops** | **91.3%** |
+| reader, 44 scoops | 94.7% |
+| reader, 40 scoops, 6 deep | 98.7% |
+| blind shafts, 40 scoops | 0.0% |
+| blind shafts, 240 scoops (the control) | 76.0% |
+| the same reasoning, detector off | 2.7% |
+
+The drill's were 89.3% and 10.7%. The reader is where it was. The blind
+digger fails harder than the drill's grid did: a shaft shows only the
+columns beside it, and 40 scoops sink about six. The blind digger sinks
+straight shafts down one column in five, the pattern that leaves no column
+more than one from a shaft, from the middle out. With six times the scoops
+that pattern clears most rounds, so the scoops are what make it fail. The
+generator throws away about one plot in ten, 1.10 deals a round.
+
+**The digger can always climb out of what it dug.** `walk_test.ts` walks
+to within reach of all 1,644 scoops of the solver's first 60 rounds. The
+first run failed 154 of them in two ways, and both were `walk.ts`:
+
+- Digging out the floor of a crawlway left the digger in a hole one cube
+  deep. The only way on was a gap one cube high. Standing, its head met the
+  ceiling a fifth of a cube short of the gap's floor. Now a climber whose
+  head meets a ceiling ducks and climbs on.
+- A gap one cube high in the side of a shaft was climbed straight past,
+  because the digger ducked only on the ground. Now a climber ducks into a
+  gap when the gap's floor is within a tenth of a cube under its feet. #211's
+  rule still holds: a jump at a wall does not tuck under an overhang in it,
+  because under an overhang there is no floor that near.
+
+The test's route planner has the same two moves. A digger that cannot climb
+reaches 74 of 365 scoops in 12 rounds, and is the control.
+
+Every new rule was broken on purpose in a copy, and each break turns a check
+red. Three checks first passed for the wrong reason:
+
+- **The solver's reach.** Over 60 rounds the reader never wanted a cube out
+  of reach, so a solver that ignored the reach went unnoticed. A shaft five
+  deep under a granite lawn makes a cube in the shaft's wall the cheapest
+  way in, and nowhere the digger can stand reaches it (2.7 from the shaft's
+  floor). `solve_test.ts` stages that.
+- **The reach's far side.** Measured from the lawn into a hole beside the
+  digger, the line ran through the cube it stood on. So a reach of 2.5
+  passed. It is measured across the lawn now: the next cube's top is 1.31
+  away, and the one after it is 2.17, with nothing between.
+- **Caches kept off the lawn.** Two guards do it, the placement's range and
+  the refusal of surface cells, and breaking either alone changes nothing.
+
 ### The digger (#215)
 
 - **Seen from behind and above.** The camera follows on a spring and comes

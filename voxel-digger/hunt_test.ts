@@ -5,7 +5,7 @@
 // Every rule in `hunt.ts`, on layouts built by hand so each check knows
 // exactly what is buried where. Where a rule has a way to be wrong that the
 // check would not otherwise see, the wrong version is staged next to it.
-import { BLOCK, key, onSurface, unkey } from './block'
+import { BLOCK, PLOT, allCells, cellCount, heightOf, key, onSurface, unkey, type Block } from './block'
 import {
   BEDROCK,
   CHARGES,
@@ -13,6 +13,8 @@ import {
   DRILL_DEPTH,
   GRANITE,
   READING_RANGE,
+  SCOOPS,
+  SCOOP_BONUS,
   blankLayout,
   createHunt,
   drillCells,
@@ -22,6 +24,7 @@ import {
   isVisible,
   openFaces,
   score,
+  scoop,
   specOf,
   tap,
   viewOf,
@@ -401,6 +404,122 @@ check(
   let skin = 0
   for (let k = 0; k < b.size ** 3; k++) if (onSurface(b, k)) skin++
   check('the surface is the outer skin', skin === b.size ** 3 - (b.size - 2) ** 3)
+}
+
+// --- the plot and the scoop (#214) ---------------------------------------------------
+
+{
+  // The plot is a block shallower than it is wide, sunk in the lawn. Its
+  // cells pack and unpack like the cube's, and the cube's own keys are the
+  // ones they always were, so nothing saved or dealt for the cube moved.
+  const p = PLOT
+  const cells = allCells(p)
+  const roundTrip = cells.every((k, i) => {
+    const c = unkey(p, k)
+    return k === i && key(p, c.x, c.y, c.z) === k
+  })
+  check('every cell of the plot packs and unpacks to itself', roundTrip && cells.length === cellCount(p), `${cells.length} cells, ${p.size}×${heightOf(p)}×${p.size}`)
+  check('the cube keys its cells as it always did', key(BLOCK, 3, 7, 11) === (3 * 13 + 7) * 13 + 11)
+  const surface = cells.filter((k) => onSurface(p, k))
+  check(
+    'a plot’s surface is its top layer alone',
+    surface.length === p.size * p.size && surface.every((k) => unkey(p, k).y === heightOf(p) - 1),
+    `${surface.length} cells`,
+  )
+  // The control: the same shape standing in the open has a whole skin.
+  const open: Block = { size: p.size, height: heightOf(p) }
+  const skin = allCells(open).filter((k) => onSurface(open, k)).length
+  check('and the same shape in the open has its whole skin', skin > surface.length, `${skin} cells`)
+}
+
+{
+  const p = PLOT
+  const top = heightOf(p) - 1
+  const pt = (x: number, y: number, z: number) => key(p, x, y, z)
+  /** A plot round, with a coin somewhere out of the way so it is not over before it starts. */
+  const plotHunt = (layout = blankLayout(p), coin = pt(12, 0, 12)) => createHunt({ ...layout, caches: [{ kind: 'coin', cells: [coin] }] })
+
+  const fresh = plotHunt()
+  check('a plot round starts with the scoops and their bonus', fresh.charges === SCOOPS && fresh.bonus === SCOOP_BONUS, `${SCOOPS} scoops, ${SCOOP_BONUS} a scoop left`)
+  const cube = createHunt({ ...blankLayout(BLOCK), caches: [{ kind: 'coin', cells: [key(BLOCK, 6, 6, 6)] }] })
+  check('and a cube round still with the drill’s', cube.charges === CHARGES && cube.bonus === CLEAR_BONUS)
+
+  // Only the lawn's side is open. A cube on the plot's side or underside is
+  // underground, and cannot be dug.
+  const h = plotHunt()
+  const side = pt(0, 3, 6)
+  const under = pt(6, 0, 6)
+  const refused = scoop(h, side) === null && scoop(h, under) === null && h.charges === SCOOPS
+  check('a cube on the plot’s side or underside cannot be scooped, and nothing is spent', refused)
+  const openBlock: Block = { size: p.size, height: heightOf(p) }
+  const inOpen = createHunt({ ...blankLayout(openBlock), caches: [{ kind: 'coin', cells: [key(openBlock, 6, 3, 6)] }] })
+  check(
+    'the control: on the same shape standing in the open, both can',
+    scoop(inOpen, key(openBlock, 0, 3, 6)) !== null && scoop(inOpen, key(openBlock, 6, 0, 6)) !== null,
+  )
+
+  // One cube a scoop, from the lawn, then from beside what is dug.
+  const first = scoop(h, pt(6, top, 6))
+  check('a scoop on the lawn takes that one cube', !!first && h.removed.size === 1 && h.removed.has(pt(6, top, 6)) && h.charges === SCOOPS - 1)
+  const g = groundOf(h)
+  check(
+    'and opens the cube under it, but not one diagonally under',
+    isDiggable(g, pt(6, top - 1, 6)) && !isDiggable(g, pt(5, top - 1, 6)),
+  )
+  scoop(h, pt(6, top - 1, 6))
+  check('which opens once the cube beside it is dug', isDiggable(groundOf(h), pt(5, top - 1, 6)))
+
+  // Granite takes two scoops: the first cracks it, takes nothing and reads nothing.
+  const veined = blankLayout(p)
+  const granite = pt(6, top, 6)
+  veined.rock[granite] = GRANITE
+  const gh = plotHunt(veined)
+  const crack = scoop(gh, granite)
+  const cracked = !!crack && crack.cracked && crack.reading === null && !gh.removed.has(granite) && gh.readings.length === 0
+  check('granite’s first scoop cracks it and takes nothing', cracked && viewOf(gh).cracked.has(granite) && gh.charges === SCOOPS - 1)
+  const taken = scoop(gh, granite)
+  check(
+    'and its second takes it and reads',
+    !!taken && !taken.cracked && gh.removed.has(granite) && gh.readings.length === 1 && gh.charges === SCOOPS - 2 && !gh.cracked.has(granite),
+  )
+
+  // Bedrock takes none.
+  const slab = blankLayout(p)
+  slab.rock[pt(6, top - 1, 6)] = BEDROCK
+  const bh = plotHunt(slab)
+  scoop(bh, pt(6, top, 6))
+  const spent = bh.charges
+  check('bedrock cannot be scooped, and nothing is spent', scoop(bh, pt(6, top - 1, 6)) === null && bh.charges === spent)
+
+  // The reading is from the cube taken, after anything it uncovered is found.
+  const rh = createHunt({
+    ...blankLayout(p),
+    caches: [
+      { kind: 'coin', cells: [pt(6, top - 1, 6)] },
+      { kind: 'gem', cells: [pt(6, top - 4, 6)] },
+    ],
+  })
+  const r = scoop(rh, pt(6, top, 6))
+  check(
+    'a scoop that uncovers a cache finds it, then reads the next from the cube it took',
+    !!r && r.newlyFound.join() === '0' && r.reading?.value === 4 && r.reading.at === pt(6, top, 6),
+    `found ${r?.newlyFound.join()}; read ${r?.reading?.value}`,
+  )
+
+  // The score's bonus is the round's own.
+  const won = createHunt({ ...blankLayout(p), caches: [{ kind: 'coin', cells: [pt(6, top - 1, 6)] }] })
+  scoop(won, pt(6, top, 6))
+  const parts = hunt.tally(won)
+  check(
+    'a cleared plot round adds the scoop bonus for each scoop left',
+    parts.bonus === SCOOP_BONUS * (SCOOPS - 1) && score(won) === parts.total,
+    `${parts.bonus} of ${score(won)}`,
+  )
+
+  // No scoop once the round is over.
+  const out = plotHunt()
+  out.charges = 0
+  check('no scoop once the scoops are gone', scoop(out, pt(6, top, 6)) === null && out.removed.size === 0)
 }
 
 if (!ok) {

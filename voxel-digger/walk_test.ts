@@ -9,27 +9,32 @@
 // one that cannot duck. The last part is reach: every face the solver drills
 // is walked to and seen, by a route planned over cells and then walked
 // through `walk.ts`.
-import { BLOCK, key } from './block'
+import { BLOCK, PLOT, heightOf as depthOf, key, unkey } from './block'
 import { MAX_PITCH, forwardOf } from './head'
 import { generateLayout } from './generate'
 import { BEDROCK, blankLayout, createHunt, groundOf, isDiggable, type Axis, type Dir, type View } from './hunt'
-import { planTap, play, type Plan } from './solve'
+import { planScoop, planTap, play, playScoops, spaceOf, type Plan } from './solve'
 import {
   CLIMB_SPEED,
   DUCK_EYE,
   DUCK_HEIGHT,
+  REACH,
   SHELL,
+  SKY,
+  YARD,
   STAND_EYE,
   STAND_HEIGHT,
   STEP,
   UNDER,
   bounds,
+  boundsOf,
   cellSolid,
   createMiner,
   entryFor,
   lookMiner,
   eyeOf,
   heightOf,
+  standsToDig,
   walk,
   type Miner,
   type WalkInput,
@@ -57,6 +62,7 @@ const full = spaceWhere(() => true)
  * four vertical edges, from the ground to the block.
  */
 function inSolid(m: Miner, space: Space): boolean {
+  if (space.yard) return inSolidYard(m, space)
   const h = m.ducked ? DUCK_HEIGHT : STAND_HEIGHT
   const lo = [m.x - 0.3, m.y, m.z - 0.3]
   const hi = [m.x + 0.3, m.y + h, m.z + 0.3]
@@ -74,6 +80,35 @@ function inSolid(m: Miner, space: Space): boolean {
   }
   if (lo[1] >= -0.5 - e) return false
   return [-0.5, size - 0.5].some((sx) => [-0.5, size - 0.5].some((sz) => Math.abs(m.x - sx) < 0.45 - e && Math.abs(m.z - sz) < 0.45 - e))
+}
+
+/**
+ * Is this cell of the yard solid (#214)? From the yard's plan, not from
+ * `walk.ts`: the plot's cubes not dug, the lawn round it to the plot's top,
+ * nothing under the plot's floor or over the sky, and the fence `YARD` out.
+ */
+function yardSolid(space: Space, x: number, y: number, z: number): boolean {
+  const h = depthOf(PLOT)
+  if (x >= 0 && z >= 0 && x < size && z < size && y >= 0 && y < h) return space.solid(x, y, z)
+  if (x < -YARD || z < -YARD || x > size - 1 + YARD || z > size - 1 + YARD) return true
+  if (y < 0 || y > h - 1 + SKY) return true
+  return y < h
+}
+
+/** Is the digger's body in anything solid in the yard? */
+function inSolidYard(m: Miner, space: Space): boolean {
+  const h = m.ducked ? DUCK_HEIGHT : STAND_HEIGHT
+  const lo = [m.x - 0.3, m.y, m.z - 0.3]
+  const hi = [m.x + 0.3, m.y + h, m.z + 0.3]
+  const e = 1e-6
+  const first = lo.map((v) => Math.round(v + e))
+  const last = hi.map((v) => Math.round(v - e))
+  for (let x = first[0]; x <= last[0]; x++) {
+    for (let y = first[1]; y <= last[1]; y++) {
+      for (let z = first[2]; z <= last[2]; z++) if (yardSolid(space, x, y, z)) return true
+    }
+  }
+  return false
 }
 
 const STILL: WalkInput = { forward: 0, strafe: 0, jump: false }
@@ -420,7 +455,11 @@ const holed = spaceWhere((x, y, z) => y <= 5 || (x === 8 && !(y === 6 && z === 6
 
 type C = [number, number, number]
 type V = { x: number; y: number; z: number }
-const { lo: LO, hi: HI } = bounds(size)
+// The cavern's and the yard's together: a cell outside one world is solid in
+// it, so the planner never goes there.
+const YARD_BOUNDS = boundsOf({ size, height: depthOf(PLOT), yard: true, solid: () => true })
+const LO = bounds(size).lo.map((v, i) => Math.min(v, YARD_BOUNDS.lo[i]))
+const HI = bounds(size).hi.map((v, i) => Math.max(v, YARD_BOUNDS.hi[i]))
 const inWorld = (c: C) => c.every((v, i) => v >= LO[i] && v <= HI[i])
 const above = (c: C, n = 1): C => [c[0], c[1] + n, c[2]]
 const same = (a: C, b: C) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2]
@@ -443,13 +482,17 @@ const HORIZONTAL: [number, number][] = [
 
 /**
  * Where a miner climbing the wall in column `w`, from standing at `c`, comes
- * over the top: the first level with room to stand in the wall's column.
- * Null if its own column has a ceiling first.
+ * over the top: the first level with room to stand in the wall's column, or
+ * a gap there one cube high with a floor under it, which it ducks into
+ * (#214). A climber whose head meets a ceiling ducks and climbs on, so its
+ * own column must only be open at each level it reaches. Null if its own
+ * column closes first.
  */
 function climbTo(c: C, w: C, open: (c: C) => boolean): C | null {
   for (let level = c[1] + 1; level <= HI[1]; level++) {
+    if (!open([c[0], level, c[2]])) return null
+    if (open([w[0], level, w[2]]) && (open([w[0], level + 1, w[2]]) || !open([w[0], level - 1, w[2]]))) return [w[0], level, w[2]]
     if (!open([c[0], level + 1, c[2]])) return null
-    if (open([w[0], level, w[2]]) && open([w[0], level + 1, w[2]])) return [w[0], level, w[2]]
   }
   return null
 }
@@ -790,6 +833,225 @@ const ROUNDS = 60
     seen += t.seen
   }
   check('the control: a miner that cannot climb does not see some of the same faces', seen < faces, `${seen} of ${faces} in 12 rounds`)
+}
+
+// --- out of a hole under a crawlway (#214) -------------------------------------
+//
+// Digging out the floor of a crawlway leaves the digger in a hole one cube
+// deep whose only ways on are the crawlway's gaps, one cube high. Standing,
+// its head meets the ceiling a fifth of a cube short of the gap's floor.
+
+{
+  // A crawlway along z at y 9 through solid rock, its floor dug out at z 6.
+  const crawlway = spaceWhere((x, y, z) => !((x === 6 && y === 9 && z >= 3 && z <= 9) || (x === 6 && y === 8 && z === 6)))
+  const results = RATES.map((rate) => {
+    const m = createMiner({ x: 6, y: 7.5, z: 6, yaw: FACING['-z'] })
+    const r = run(m, (_t, mm) => (mm.z > 4 ? AHEAD : STILL), 4, rate, crawlway)
+    return { rate, y: m.y, z: m.z, inRock: r.inRock, ducked: m.ducked, grounded: m.grounded }
+  })
+  check(
+    'pushed toward a gap one cube high from a hole under it, it ducks, climbs into the gap and crawls on, at every frame rate',
+    results.every((r) => Math.abs(r.y - 8.5) < 1e-6 && r.z < 5 && r.ducked && r.grounded && r.inRock === 0),
+    results.map((r) => `${r.rate} Hz at z ${r.z.toFixed(1)}, feet ${r.y.toFixed(2)}${r.ducked ? ', ducked' : ''}`).join('; '),
+  )
+  // A gap one cube high in the side of a shaft: climbing past, it crawls in.
+  const shaftGap = spaceWhere((x, y, z) => !((x === 6 && z === 6 && y >= 8) || (x === 6 && y === 9 && z >= 3 && z <= 5)))
+  const side = RATES.map((rate) => {
+    const m = createMiner({ x: 6, y: 7.5, z: 6, yaw: FACING['-z'] })
+    const r = run(m, (_t, mm) => (mm.z > 4 ? AHEAD : STILL), 4, rate, shaftGap)
+    return { rate, y: m.y, z: m.z, inRock: r.inRock, ducked: m.ducked, grounded: m.grounded }
+  })
+  check(
+    'climbing a shaft past a gap one cube high in its side, it ducks into the gap, at every frame rate',
+    side.every((r) => Math.abs(r.y - 8.5) < 1e-6 && r.z < 5 && r.ducked && r.grounded && r.inRock === 0),
+    side.map((r) => `${r.rate} Hz at z ${r.z.toFixed(1)}, feet ${r.y.toFixed(2)}`).join('; '),
+  )
+  // The control: a digger that never ducks stays in the hole.
+  const c = createMiner({ x: 6, y: 7.5, z: 6, yaw: FACING['-z'] })
+  const cr = run(c, AHEAD, 4, 60, crawlway, { duck: false })
+  check('the control, which cannot duck, stays in the hole', c.y < 8 && Math.abs(c.z - 6) < 0.5 && cr.inRock === 0, `feet ${c.y.toFixed(2)}, z ${c.z.toFixed(2)}, highest ${cr.highest.toFixed(2)}`)
+}
+
+// --- the spade's reach, walked (#214) ----------------------------------------------
+//
+// In the backyard the digger takes one cube a scoop, from where it stands.
+// Every cube the scoop solver takes must be one the digger can walk to within
+// reach of: a route planned over the cells it can stand in, by the same five
+// moves, and proved by driving `walk.ts` along it. Then, from where the
+// digger actually came to rest, the middle of its body must be within
+// `REACH` of the middle of one of the cube's open faces, with nothing solid
+// on the line between, both judged here from the yard's plan.
+
+/** The middle of a face of a plot cube that is open to the air or a dug cube, from the yard's plan. */
+function openFaceMiddles(space: Space, k: number): V[] {
+  const c = unkey(PLOT, k)
+  const at = [c.x, c.y, c.z]
+  const out: V[] = []
+  for (const axis of [0, 1, 2]) {
+    for (const step of [-1, 1]) {
+      const n = [...at]
+      n[axis] += step
+      if (yardSolid(space, n[0], n[1], n[2])) continue
+      const mid = [...at]
+      mid[axis] += step * 0.5
+      out.push({ x: mid[0], y: mid[1], z: mid[2] })
+    }
+  }
+  return out
+}
+
+/** Can a spade held at the digger's middle reach one of the cube's open faces: near enough, and nothing solid between? */
+function spadeReaches(m: Miner, k: number, space: Space): { reaches: boolean; nearest: number } {
+  const middle = { x: m.x, y: m.y + (m.ducked ? DUCK_HEIGHT : STAND_HEIGHT) / 2, z: m.z }
+  let nearest = Infinity
+  for (const face of openFaceMiddles(space, k)) {
+    const d = { x: face.x - middle.x, y: face.y - middle.y, z: face.z - middle.z }
+    const len = Math.hypot(d.x, d.y, d.z)
+    nearest = Math.min(nearest, len)
+    if (len > REACH) continue
+    let clear = true
+    for (let t = 0; t < len - 0.02 && clear; t += 0.01) {
+      const f = t / len
+      const p = [middle.x + d.x * f, middle.y + d.y * f, middle.z + d.z * f].map(Math.round)
+      if (yardSolid(space, p[0], p[1], p[2])) clear = false
+    }
+    if (clear) return { reaches: true, nearest: len }
+  }
+  return { reaches: false, nearest }
+}
+
+interface Dig {
+  reached: boolean
+  reaches: boolean
+  inRock: number
+  replans: number
+  moves: MoveKind[]
+}
+
+/** Walks the digger to somewhere `walk.ts` says the spade reaches cube `k` from, and judges the reach from there. */
+function reachToDig(m: Miner, k: number, space: Space, rate: number, options?: WalkOptions): Dig {
+  const open = openIn(space)
+  const c = unkey(PLOT, k)
+  const spots = new Set(standsToDig(space, c.x, c.y, c.z).map((s) => cellId(s.cell)))
+  const r: Dig = { reached: false, reaches: false, inRock: 0, replans: 0, moves: [] }
+  for (;;) {
+    // Come to rest first: the last scoop may have been the floor.
+    r.inRock += run(m, STILL, 0.5, rate, space, options).inRock
+    const route = planRoute(feetCell(m), (s) => spots.has(cellId(s)), open)
+    if (!route) return r
+    const went = follow(m, route, rate, space, options)
+    r.inRock += went.inRock
+    r.moves.push(...went.done)
+    if (went.finished) break
+    if (++r.replans > MAX_REPLANS) return r
+  }
+  r.reached = true
+  r.inRock += run(m, STILL, 0.3, rate, space, options).inRock
+  r.reaches = spadeReaches(m, k, space).reaches
+  return r
+}
+
+/** Where a backyard round starts: on the lawn in the middle of the plot. */
+const onTheLawn = () => createMiner({ x: (size - 1) / 2, y: depthOf(PLOT) - 0.5, z: (size - 1) / 2, yaw: 0 })
+
+/** Plays the scoop solver's round for a seed, walking within reach of every cube before it is taken. */
+function digRound(seed: number, rate: number, options?: WalkOptions) {
+  const { layout } = generateLayout(seed, PLOT)
+  const m = onTheLawn()
+  const tally = { scoops: 0, reaches: 0, inRock: 0, replans: 0, moves: [] as MoveKind[], misses: [] as string[], cleared: false }
+  const result = playScoops(layout, (view: View) => {
+    const k = planScoop(view)
+    if (k === null) return k
+    const r = reachToDig(m, k, spaceOf(view), rate, options)
+    tally.scoops++
+    if (r.reaches) tally.reaches++
+    else tally.misses.push(`seed ${seed} scoop ${tally.scoops}: ${r.reached ? 'out of reach' : 'not reached'}`)
+    tally.inRock += r.inRock
+    tally.replans += r.replans
+    tally.moves.push(...r.moves)
+    return k
+  })
+  tally.cleared = result.cleared
+  return tally
+}
+
+{
+  const started = performance.now()
+  let scoops = 0
+  let reaches = 0
+  let inRock = 0
+  let replans = 0
+  let cleared = 0
+  const moves: MoveKind[] = []
+  const misses: string[] = []
+  for (let seed = 0; seed < ROUNDS; seed++) {
+    const t = digRound(seed, RATES[seed % RATES.length])
+    scoops += t.scoops
+    reaches += t.reaches
+    inRock += t.inRock
+    replans += t.replans
+    if (t.cleared) cleared++
+    moves.push(...t.moves)
+    misses.push(...t.misses)
+  }
+  const count = (k: MoveKind) => moves.filter((v) => v === k).length
+  check(
+    `in the scoop solver's first ${ROUNDS} rounds, the digger walks within reach of every cube it takes`,
+    scoops > 0 && reaches === scoops && cleared === ROUNDS,
+    `${reaches} of ${scoops} scoops, ${cleared} rounds cleared; ${((performance.now() - started) / 1000).toFixed(1)} s${misses.length ? '; ' + misses.slice(0, 3).join(', ') : ''}`,
+  )
+  check('and was never inside soil on the way', inRock === 0, `${inRock} frames`)
+  check(
+    'the routes walked, fell and climbed out of pits',
+    count('walk') > 0 && count('fall') > 0 && count('climb') + count('jump') > 0,
+    KINDS.map((k) => `${count(k)} ${k}`).join(', ') + `; planned again ${replans} times`,
+  )
+}
+
+{
+  // The control: a digger that cannot climb. Every pit it drops into is one
+  // it stays in, so it must fail to reach some of the same cubes, or the
+  // check above proves nothing about getting out of a hole.
+  let scoops = 0
+  let reaches = 0
+  for (let seed = 0; seed < 12; seed++) {
+    const t = digRound(seed, 60, { climb: false })
+    scoops += t.scoops
+    reaches += t.reaches
+  }
+  check('the control: a digger that cannot climb does not reach some of the same cubes', reaches < scoops, `${reaches} of ${scoops} in 12 rounds`)
+}
+
+{
+  // And the reach itself has a far side. A cube under the top has no open
+  // face until the cube over it is dug; then the digger beside the hole on
+  // the lawn is too far from it, 2.1 from its top, and must step down into
+  // the hole, where it is 0.85.
+  const removed = new Set<number>()
+  const space: Space = { size, height: depthOf(PLOT), yard: true, solid: (x, y, z) => !removed.has(key(PLOT, x, y, z)) }
+  const top = depthOf(PLOT) - 1
+  const below = key(PLOT, 6, top - 1, 6)
+  const beside = createMiner({ x: 5, y: top + 0.5, z: 6, yaw: FACING['+x'] })
+  const before = spadeReaches(beside, below, space)
+  removed.add(key(PLOT, 6, top, 6))
+  const fromLawn = spadeReaches(beside, below, space)
+  const inHole = spadeReaches(createMiner({ x: 6, y: top - 0.5, z: 6, yaw: 0 }), below, space)
+  check(
+    'a cube under the top is out of reach until the one over it is dug, and then from the hole but not the lawn beside it',
+    !before.reaches && !fromLawn.reaches && inHole.reaches,
+    `from the lawn ${fromLawn.nearest.toFixed(2)}, in the hole ${inHole.nearest.toFixed(2)}, reach ${REACH}`,
+  )
+  // And by distance alone, with nothing between: from the lawn the next
+  // cube's top is in reach, and the one after is not.
+  const fresh: Space = { size, height: depthOf(PLOT), yard: true, solid: () => true }
+  const standing = createMiner({ x: 2, y: top + 0.5, z: 6, yaw: FACING['+x'] })
+  const next = spadeReaches(standing, key(PLOT, 3, top, 6), fresh)
+  const after = spadeReaches(standing, key(PLOT, 4, top, 6), fresh)
+  check(
+    'from the lawn the next cube is in reach and the one after it is not, with nothing between',
+    next.reaches && !after.reaches,
+    `${next.nearest.toFixed(2)} and ${after.nearest.toFixed(2)}`,
+  )
 }
 
 // --- going in (#212) -----------------------------------------------------------

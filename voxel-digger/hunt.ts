@@ -10,7 +10,12 @@
 // been dug, the rock of every cell in sight, the caches found and the readings
 // taken. The fairness solver in `solve.ts` is given a `View` and nothing else,
 // so it cannot aim at an answer it has not found.
-import { BLOCK, inside, key, neighbours, onSurface, unkey, type Block } from './block'
+//
+// #214 added the scoop beside the drill, for the backyard: one cube a scoop,
+// dug from the lawn or beside a cube already dug, in a plot whose sides and
+// underside are underground. The game plays the drill until #215 moves it
+// over.
+import { BLOCK, cellCount, heightOf, inside, key, neighbours, onSurface, unkey, type Block } from './block'
 
 /** Drill charges a round starts with. One tap spends one. */
 export const CHARGES = 12
@@ -33,6 +38,21 @@ export const CLEAR_BONUS = 10
 
 /** How far a tap's patch reaches from the cube tapped: 1 makes it 3×3. */
 export const BRUSH = 1
+
+/**
+ * Scoops a backyard round starts with (#214). A scoop is one cube, so a round
+ * has many more of them than it had drills, and how many is measured by
+ * `solve_test.ts`: enough that a player who reads the detector clears about
+ * nine raw deals in ten, as #202's drill did.
+ */
+export const SCOOPS = 40
+
+/**
+ * Added for each scoop left when all three caches are found. The drill's 10 a
+ * charge over 12 charges, spread over the scoops, so a clear with a quarter
+ * of the round in hand is worth about what it was.
+ */
+export const SCOOP_BONUS = 3
 
 export const SOIL = 0
 export const GRANITE = 1
@@ -87,11 +107,11 @@ export interface Layout {
 
 /** An empty layout: all soil, nothing buried. Tests and the generator start here. */
 export function blankLayout(block: Block = BLOCK): Layout {
-  return { block, rock: new Uint8Array(block.size ** 3), caches: [] }
+  return { block, rock: new Uint8Array(cellCount(block)), caches: [] }
 }
 
 export interface Reading {
-  /** The cell at the bottom of the core it was taken in. */
+  /** The cell at the bottom of the core it was taken in, or the cube a scoop took. */
   at: number
   /** Distance to the nearest unfound cache, or null for nothing in range. */
   value: number | null
@@ -114,15 +134,26 @@ export interface Hunt {
   charges: number
   /** How deep a column bites: `DRILL_DEPTH`, unless a check stages another drill. */
   depth: number
+  /** Added for each charge left on a clear: `CLEAR_BONUS`, or `SCOOP_BONUS` for scoops. */
+  bonus: number
+  /** Granite a scoop has cracked and not yet taken (#214). */
+  cracked: Set<number>
   readings: Reading[]
 }
 
 export interface HuntOptions {
   charges?: number
   depth?: number
+  bonus?: number
 }
 
-export function createHunt(layout: Layout, { charges = CHARGES, depth = DRILL_DEPTH }: HuntOptions = {}): Hunt {
+/**
+ * A round on a layout. On a plot (#214) it starts with `SCOOPS` and their
+ * bonus; on a block in the open, with the drill's charges.
+ */
+export function createHunt(layout: Layout, options: HuntOptions = {}): Hunt {
+  const sunk = !!layout.block.sunk
+  const { charges = sunk ? SCOOPS : CHARGES, depth = DRILL_DEPTH, bonus = sunk ? SCOOP_BONUS : CLEAR_BONUS } = options
   const cacheOf = new Map<number, number>()
   layout.caches.forEach((cache, i) => cache.cells.forEach((k) => cacheOf.set(k, i)))
   return {
@@ -133,6 +164,8 @@ export function createHunt(layout: Layout, { charges = CHARGES, depth = DRILL_DE
     found: layout.caches.map(() => false),
     charges,
     depth,
+    bonus,
+    cracked: new Set(),
     readings: [],
   }
 }
@@ -304,18 +337,20 @@ export function drillCells(
 // --- the round -----------------------------------------------------------------
 
 /** Every cell's coordinates, packed: the solver measures distances by the million. */
-const COORDS = new Map<number, Int16Array>()
+const COORDS = new Map<string, Int16Array>()
 function coords(b: Block): Int16Array {
-  let table = COORDS.get(b.size)
+  const id = `${b.size}x${heightOf(b)}`
+  let table = COORDS.get(id)
   if (!table) {
-    table = new Int16Array(b.size ** 3 * 3)
-    for (let k = 0; k < b.size ** 3; k++) {
+    const total = cellCount(b)
+    table = new Int16Array(total * 3)
+    for (let k = 0; k < total; k++) {
       const c = unkey(b, k)
       table[k * 3] = c.x
       table[k * 3 + 1] = c.y
       table[k * 3 + 2] = c.z
     }
-    COORDS.set(b.size, table)
+    COORDS.set(id, table)
   }
   return table
 }
@@ -378,11 +413,63 @@ export function tap(hunt: Hunt, target: number, axis: Axis, dir: Dir): TapResult
   return { ...drill, reading, newlyFound }
 }
 
+export interface ScoopResult {
+  /** The cube struck. */
+  cell: number
+  /** It was granite, and this scoop only cracked it: nothing taken, nothing read. */
+  cracked: boolean
+  /** The reading at the cube taken; null when it was only cracked. */
+  reading: Reading | null
+  /** Indices of the caches this scoop uncovered. */
+  newlyFound: number[]
+}
+
+/**
+ * Spends a charge on one scoop (#214): the cube `target`, from whichever of
+ * its open faces the spade reached it by.
+ *
+ * A cube can be scooped when it is in sight and can be dug: on the lawn's
+ * surface, or beside a cube already dug, and not bedrock or a cache. On a
+ * plot the sides and underside are underground, so nothing is dug from them.
+ * Granite takes two scoops: the first cracks it and takes nothing, so reads
+ * nothing; the second takes it. Every cube taken is read from, after any
+ * cache it uncovered is found, as a drill's end was. Null, and nothing spent,
+ * when the round is over or the cube cannot be scooped.
+ *
+ * Where the digger stands is not a rule here. The spade's reach is the
+ * digger's (`walk.ts`), and the solver is held to it.
+ */
+export function scoop(hunt: Hunt, target: number): ScoopResult | null {
+  if (isOver(hunt)) return null
+  const g = groundOf(hunt)
+  if (!isDiggable(g, target)) return null
+  hunt.charges--
+  if (g.rock(target) === GRANITE && !hunt.cracked.has(target)) {
+    hunt.cracked.add(target)
+    return { cell: target, cracked: true, reading: null, newlyFound: [] }
+  }
+  hunt.cracked.delete(target)
+  hunt.removed.add(target)
+  hunt.dug.push(target)
+  const b = hunt.layout.block
+  const newlyFound: number[] = []
+  hunt.layout.caches.forEach((cache, i) => {
+    if (hunt.found[i]) return
+    if (cache.cells.some((k) => isVisible(b, hunt.removed, k))) {
+      hunt.found[i] = true
+      newlyFound.push(i)
+    }
+  })
+  const reading: Reading = { at: target, value: readingAt(hunt, target), found: [...hunt.found] }
+  hunt.readings.push(reading)
+  return { cell: target, cracked: false, reading, newlyFound }
+}
+
 /** A round's score in its parts, as the end of a round shows it (#204). */
 export interface Tally {
   /** The value of the caches found. */
   treasure: number
-  /** `CLEAR_BONUS` for each charge left, when all three were found; else 0. */
+  /** The round's bonus for each charge left, when all three were found; else 0. */
   bonus: number
   total: number
 }
@@ -392,7 +479,7 @@ export function tally(hunt: Hunt): Tally {
   hunt.layout.caches.forEach((cache, i) => {
     if (hunt.found[i]) treasure += specOf(cache.kind).value
   })
-  const bonus = hunt.found.every(Boolean) ? CLEAR_BONUS * hunt.charges : 0
+  const bonus = hunt.found.every(Boolean) ? hunt.bonus * hunt.charges : 0
   return { treasure, bonus, total: treasure + bonus }
 }
 
@@ -411,6 +498,8 @@ export interface View {
   foundCells: readonly (readonly number[] | null)[]
   readings: readonly Reading[]
   charges: number
+  /** Granite a scoop has cracked: a player sees the crack (#214). */
+  cracked: ReadonlySet<number>
 }
 
 /** Everything a player can know about a round, and nothing else. */
@@ -427,6 +516,7 @@ export function viewOf(hunt: Hunt): View {
     foundCells: caches.map((cache, i) => (hunt.found[i] ? cache.cells : null)),
     readings: hunt.readings,
     charges: hunt.charges,
+    cracked: hunt.cracked,
   }
 }
 

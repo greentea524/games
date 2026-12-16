@@ -7,10 +7,10 @@
 // clear. The last is checked by playing every round dealt again, apart from
 // the generator, and the generator is shown to need the check: dealing
 // without it hands out rounds the solver cannot clear.
-import { BLOCK, key, onSurface, unkey } from './block'
+import { BLOCK, PLOT, cellCount, heightOf, key, onSurface, unkey } from './block'
 import { BEDROCK, CACHE_SPECS, GRANITE, blankLayout, manhattan, type Layout } from './hunt'
 import { MAX_ATTEMPTS, MIN_APART, dealLayout, generateLayout, isFair, isReachable, mixSeed } from './generate'
-import { play } from './solve'
+import { play, playScoops } from './solve'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -144,6 +144,116 @@ for (let seed = 0; seed < SEEDS; seed++) {
   }
   check('a gem sealed in bedrock is unreachable, and not fair', !isReachable(build(shell)) && !isFair(build(shell)))
   check('with one side of the shell open it is reachable', isReachable(build(shell.slice(1))))
+}
+
+// --- the cube's deals did not move (#214) ----------------------------------------------
+//
+// The plot is dealt by the same code laid out per axis. The cube's deals
+// must come out exactly as they did: seed 7 is the touch suite's and the hub
+// card's. A digest of the first twenty, pinned from before the plot was added.
+
+{
+  const lines: string[] = []
+  for (let seed = 0; seed < 20; seed++) {
+    const layout = dealLayout(mixSeed(seed, 0))
+    if (!layout) {
+      lines.push(`${seed}:null`)
+      continue
+    }
+    const rock = layout.rock.reduce((a, r, i) => (a * 31 + r * (i + 1)) % 1000000007, 7)
+    lines.push(`${seed}:${layout.rock.length}:${rock}:${JSON.stringify(layout.caches)}`)
+  }
+  let h = 0x811c9dc5
+  for (const ch of lines.join('\n')) {
+    h ^= ch.charCodeAt(0)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  check('the cube’s first twenty deals are the ones it always dealt', h.toString(16) === '6ce8b80b', h.toString(16))
+}
+
+// --- the plot (#214) -----------------------------------------------------------------------
+
+{
+  const p = PLOT
+  const top = heightOf(p) - 1
+  const PLOTS = 60
+  const plots: Layout[] = []
+  let plotAttempts = 0
+  let plotWorst = 0
+  const started = performance.now()
+  for (let seed = 0; seed < PLOTS; seed++) {
+    const r = generateLayout(seed, p)
+    plots.push(r.layout)
+    plotAttempts += r.attempts
+    plotWorst = Math.max(plotWorst, r.attempts)
+  }
+  const unfair = plots.filter((layout) => !isReachable(layout) || !playScoops(layout).cleared).length
+  check(
+    `every plot dealt for ${PLOTS} seeds is cleared by scooping and reading, played again apart from the generator`,
+    unfair === 0 && plots.every((l) => l.block === p),
+    `${unfair} not cleared`,
+  )
+  check(
+    'and the generator rarely throws a plot away',
+    plotAttempts / PLOTS <= 1.4 && plotWorst < MAX_ATTEMPTS,
+    `${(plotAttempts / PLOTS).toFixed(2)} deals a round on average, ${plotWorst} at worst; ${((performance.now() - started) / PLOTS).toFixed(0)} ms a round here`,
+  )
+  let raw = 0
+  let rawUnfair = 0
+  for (let seed = 0; seed < PLOTS; seed++) {
+    const layout = dealLayout(mixSeed(seed, 0), p)
+    if (!layout) continue
+    raw++
+    if (!isFair(layout)) rawUnfair++
+  }
+  check('dealing plots without the check hands out rounds the scoop solver cannot clear', rawUnfair > 0, `${rawUnfair} of ${raw}`)
+
+  // The rules, laid out on a plot: every cache under the lawn, one to six
+  // deep; the gem in the middle five of each axis; bedrock never on the lawn.
+  const middle = (d: number) => {
+    const lo = Math.floor((d - 5) / 2)
+    return (v: number) => v >= lo && v <= lo + 4
+  }
+  const across = middle(p.size)
+  const down = middle(heightOf(p))
+  const problems: string[] = []
+  const depths = new Set<number>()
+  plots.forEach((layout, seed) => {
+    const kinds = layout.caches.map((c) => c.kind).join()
+    if (kinds !== CACHE_SPECS.map((s) => s.kind).join()) problems.push(`${seed}: caches ${kinds}`)
+    for (const cache of layout.caches) {
+      for (const k of cache.cells) {
+        const c = unkey(p, k)
+        depths.add(top - c.y)
+        if (c.y >= top) problems.push(`${seed}: ${cache.kind} on the lawn`)
+        if (layout.rock[k] !== 0) problems.push(`${seed}: ${cache.kind} not in soil`)
+        if (cache.kind === 'gem' && !(across(c.x) && across(c.z) && down(c.y))) problems.push(`${seed}: gem outside the middle`)
+      }
+    }
+    for (let i = 0; i < layout.caches.length; i++) {
+      for (let j = i + 1; j < layout.caches.length; j++) {
+        const near = Math.min(...layout.caches[i].cells.flatMap((a) => layout.caches[j].cells.map((q) => manhattan(p, a, q))))
+        if (near < MIN_APART) problems.push(`${seed}: caches ${near} apart`)
+      }
+    }
+    for (let k = 0; k < cellCount(p); k++) {
+      if (layout.rock[k] === BEDROCK && onSurface(p, k)) {
+        problems.push(`${seed}: bedrock on the lawn`)
+        break
+      }
+    }
+  })
+  const deepest = Math.max(...depths)
+  const shallowest = Math.min(...depths)
+  check(
+    'every plot buries one of each cache under the lawn, in soil, apart, the gem in the middle, and no bedrock on the lawn',
+    problems.length === 0 && shallowest === 1 && deepest === top,
+    problems.slice(0, 3).join('; ') || `caches ${shallowest} to ${deepest} under the lawn`,
+  )
+  check(
+    'and has rock to plan around: granite and bedrock in every plot',
+    plots.every((l) => l.rock.includes(GRANITE) && l.rock.includes(BEDROCK)),
+  )
 }
 
 if (!ok) {

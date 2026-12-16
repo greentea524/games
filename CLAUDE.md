@@ -701,6 +701,32 @@ to play, a keyboard sight and the hub card.
     8.1 ms a frame against 5.0 at #210. `renderOrder` on the world's group
     draws it after the rock, and it is 5.8. Time a view after adding
     anything large behind what is already drawn.
+- **The backyard's rules are scoops, one cube each, beside the drill
+  (#214).** `PLOT` is 13 by 7 by 13 and sunk: its surface is the top layer
+  alone, so every rule that asks `onSurface` is right for it unchanged, and
+  a cube keys and deals exactly as before (`generate_test.ts` pins the
+  deals). 40 scoops clear 91% of raw deals by reading and 0% by blind
+  shafts. Four things from the work:
+  - **The solver scoops only what the digger can reach.** The spade
+    reaches 1.5 from the body's middle, and `walk_test.ts` walks to within
+    reach of every scoop over 60 rounds. A cube under the lawn is reached
+    from the hole over it, not from the lawn beside it.
+  - **A digger must be able to climb out of anything it can dig.** The
+    first walk failed 154 of 1,644 scoops. Digging out a crawlway's floor
+    left a hole whose only way on was a gap one cube high, and a gap in a
+    shaft's side was climbed past. A climber now ducks when its head meets
+    a ceiling, and into a gap whose floor is just under its feet. A jump
+    still catches a wall, because under an overhang there is no floor that
+    near.
+  - **A blind digger fails harder than the drill's did,** because a shaft
+    shows only the columns beside it. So the control is the same shafts
+    with six times the scoops, which clear 76%.
+  - **A distance check must have a clear line.** The reach's far side was
+    first measured from the lawn into a hole, through the cube the digger
+    stood on, and a reach of 2.5 passed it. And a rule the solver never
+    leans on in 60 rounds needs a staged case: ignoring the reach went
+    unnoticed until a granite lawn made a wall out of reach the cheapest
+    way in.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains

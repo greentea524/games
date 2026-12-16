@@ -8,8 +8,11 @@
 // player who reads it well. `generate_test.ts` holds how often a deal has to
 // be thrown away, so the rules are not quietly fighting the generator.
 //
+// A plot (#214) is dealt by the same rules, laid out per axis, and its
+// fairness is the scoop solver's: a round of `SCOOPS` one-cube scoops.
+//
 //   npx tsx voxel-digger/generate_test.ts
-import { BLOCK, inside, key, neighbours, onSurface, type Block } from './block'
+import { BLOCK, cellCount, heightOf, inside, key, neighbours, onSurface, type Block } from './block'
 import {
   BEDROCK,
   CACHE_SPECS,
@@ -20,7 +23,7 @@ import {
   type Cache,
   type Layout,
 } from './hunt'
-import { play } from './solve'
+import { play, playScoops } from './solve'
 
 /** A small, fast, seedable generator, as Potion Sort's benches use. */
 export function mulberry32(seed: number): () => number {
@@ -61,15 +64,21 @@ export const MAX_ATTEMPTS = 64
  *   in the inner 5×5×5, the chest and coin anywhere below the surface. Each
  *   sits in soil, at least `MIN_APART` from the others.
  *
+ * On a plot (#214) the surface is the top layer alone, so bedrock and caches
+ * keep off the top and may lie against the plot's underground sides; the
+ * inner five is the middle five of each axis, which on a plot seven deep is
+ * one to five under the lawn.
+ *
  * Null when the caches could not be placed, which a new deal answers.
  */
 export function dealLayout(seed: number, block: Block = BLOCK): Layout | null {
   const rand = mulberry32(seed)
   const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1))
-  const n = block.size
-  const last = n - 1
+  const dims = [block.size, heightOf(block), block.size]
+  const last = dims.map((d) => d - 1)
   const layout = blankLayout(block)
   const rock = layout.rock
+  const across = (normal: number) => [0, 1, 2].filter((a) => a !== normal)
 
   const sheet = (normal: number, plane: number, w: number, h: number, a0: number, b0: number, fill: (k: number) => void) => {
     const [u, v] = [0, 1, 2].filter((a) => a !== normal)
@@ -88,32 +97,42 @@ export function dealLayout(seed: number, block: Block = BLOCK): Layout | null {
   for (let s = 0; s < slabs; s++) {
     const w = int(3, 5)
     const h = int(3, 5)
-    sheet(int(0, 2), int(2, last - 2), w, h, int(1, last - w), int(1, last - h), (k) => {
+    const normal = int(0, 2)
+    const [u, v] = across(normal)
+    sheet(normal, int(2, last[normal] - 2), w, h, int(1, Math.max(1, last[u] - w)), int(1, Math.max(1, last[v] - h)), (k) => {
       if (!onSurface(block, k)) rock[k] = BEDROCK
     })
   }
 
   const veins = int(5, 7)
-  for (let v = 0; v < veins; v++) {
+  for (let n = 0; n < veins; n++) {
     const w = int(3, 7)
     const h = int(3, 7)
-    sheet(int(0, 2), int(1, last - 1), w, h, int(0, n - w), int(0, n - h), (k) => {
+    const normal = int(0, 2)
+    const [u, v] = across(normal)
+    sheet(normal, int(1, last[normal] - 1), w, h, int(0, Math.max(0, dims[u] - w)), int(0, Math.max(0, dims[v] - h)), (k) => {
       if (rock[k] !== BEDROCK && rand() < 0.85) rock[k] = GRANITE
     })
   }
 
-  const inner = Math.floor((n - 5) / 2)
+  const inner = dims.map((d) => Math.floor((d - 5) / 2))
+  // A cache keeps off the surface: one in from every face of a block in the
+  // open, under the top layer of a plot.
+  const margin = (axis: number, high: boolean) => (block.sunk ? (axis === 1 && high ? 1 : 0) : 1)
   const placed: Cache[] = []
   const order = [...CACHE_SPECS].sort((a, b) => Number(b.inner) - Number(a.inner))
   for (const spec of order) {
-    const span = Math.max(...spec.offsets.flat())
     let cache: Cache | null = null
     for (let tries = 0; tries < 200 && !cache; tries++) {
-      const lo = spec.inner ? inner : 1
-      const hi = spec.inner ? inner + 4 : last - 1 - span
-      const x = int(lo, hi)
-      const y = int(lo, hi)
-      const z = int(lo, hi)
+      const [x, y, z] = [0, 1, 2].map((a) => {
+        // A block in the open keeps the span it always used, the largest
+        // offset on any axis, so its deals are the ones the game has always
+        // dealt (seed 7 is the touch suite's and the hub card's).
+        const span = Math.max(...(block.sunk ? spec.offsets.map((o) => o[a]) : spec.offsets.flat()))
+        const lo = spec.inner ? inner[a] : margin(a, false)
+        const hi = spec.inner ? inner[a] + 4 : last[a] - margin(a, true) - span
+        return int(lo, hi)
+      })
       const cells = spec.offsets.map(([dx, dy, dz]) => key(block, x + dx, y + dy, z + dz))
       if (cells.some((k) => rock[k] === BEDROCK || onSurface(block, k))) continue
       const crowded = placed.some((other) =>
@@ -140,7 +159,7 @@ export function isReachable(layout: Layout): boolean {
   const passable = (k: number) => rock[k] !== BEDROCK && !cacheCells.has(k)
   const reached = new Set<number>()
   const queue: number[] = []
-  const total = block.size ** 3
+  const total = cellCount(block)
   for (let k = 0; k < total; k++) {
     if (onSurface(block, k) && passable(k)) {
       reached.add(k)
@@ -158,8 +177,12 @@ export function isReachable(layout: Layout): boolean {
   return caches.every((c) => c.cells.some((k) => neighbours(block, k).some((n) => reached.has(n))))
 }
 
-/** Reachable, and cleared by a player who reads the detector inside a round's charges. */
-export const isFair = (layout: Layout): boolean => isReachable(layout) && play(layout).cleared
+/**
+ * Reachable, and cleared by a player who reads the detector inside a round's
+ * charges: the drill's, or on a plot the scoop's (#214).
+ */
+export const isFair = (layout: Layout): boolean =>
+  isReachable(layout) && (layout.block.sunk ? playScoops(layout) : play(layout)).cleared
 
 /** The first fair deal for a seed, and how many deals it took to find. */
 export function generateLayout(seed: number, block: Block = BLOCK): { layout: Layout; attempts: number } {

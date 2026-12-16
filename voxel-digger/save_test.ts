@@ -22,7 +22,7 @@ const store = new Map<string, string>()
   },
 } as Storage
 
-const { CACHE_SPECS, CHARGES, CLEAR_BONUS } = await import('./hunt')
+const { CACHE_SPECS, CHARGES, CLEAR_BONUS, SCOOPS, SCOOP_BONUS } = await import('./hunt')
 const { KEY, SCORE_UNIT, diggerBadge, loadDiggerSave, recordRound, reviveDiggerSave, scoreUnit } = await import('./save')
 const { readStatuses } = await import('../shared/completion')
 
@@ -80,6 +80,10 @@ check(
   "a cache's value, the bonus and the charges each change the unit",
   retuned.every((u) => u !== SCORE_UNIT) && new Set(retuned).size === retuned.length,
 )
+// The backyard's scoops (#214) are a unit of their own, so a drill round's
+// best is set aside when the game moves to them, as the shipped save's was.
+const scoops = scoreUnit(CACHE_SPECS, SCOOP_BONUS, SCOOPS)
+check("the backyard's scoops are a unit apart from the drill's", scoops !== SCORE_UNIT && scoops !== SHIPPED_UNIT, scoops)
 
 console.log('\nrounds recorded')
 

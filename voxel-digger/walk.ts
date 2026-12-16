@@ -15,6 +15,13 @@
 // are `SHELL` cubes out from it, under a ceiling as far above. The ground,
 // the walls and the ceiling are whole cells, so the same grid holds
 // everything but the stilts.
+//
+// Or, since #214, the yard: the plot sunk in a lawn that runs `YARD` cubes
+// out on every side to a fence, with open air `SKY` cubes over it. The
+// lawn is whole cells at the plot's level, so the digger walks off the plot
+// onto it without a step, and there are no stilts. The spade's reach is here
+// too, because it is the digger's: where it can stand, and what it can reach
+// from there.
 import { HEAD_RADIUS, MAX_PITCH, forwardOf, rightOf, type HeadPose, type Vec3 } from './head'
 
 /** How many cubes out from the block the cavern's walls are, and its ceiling above it. */
@@ -22,11 +29,20 @@ export const SHELL = 2
 
 /** The rock the miner moves among. */
 export interface Space {
-  /** The block's size, in cubes on a side. */
+  /** The block's size, in cubes on a side, or the plot's across. */
   size: number
+  /** The plot's depth in cubes, for the yard: `size` unless given. */
+  height?: number
+  /** The yard round a plot (#214), in place of the cavern round a block. */
+  yard?: boolean
   /** Is this cell of the block rock, or a cache? Only ever asked of cells inside it. */
   solid(x: number, y: number, z: number): boolean
 }
+
+/** How far the yard's lawn runs out from the plot to the fence, in cubes (#214). */
+export const YARD = 4
+/** How high the yard's air reaches over the lawn before the world's edge: out of a jump's reach. */
+export const SKY = 4
 
 /** Half the body's width, in cubes. Narrower than a cube, so it passes a hole one cube wide. */
 export const HALF_WIDTH = 0.3
@@ -251,15 +267,28 @@ export function bounds(size: number): { lo: [number, number, number]; hi: [numbe
   }
 }
 
+/** The plot's depth in a space. */
+const heightIn = (space: Space): number => space.height ?? space.size
+
+/** The outermost cells the miner may be in, in the cavern or the yard. */
+export function boundsOf(space: Space): { lo: [number, number, number]; hi: [number, number, number] } {
+  if (!space.yard) return bounds(space.size)
+  const n = space.size
+  return { lo: [-YARD, 0, -YARD], hi: [n - 1 + YARD, heightIn(space) - 1 + SKY, n - 1 + YARD] }
+}
+
 /**
  * Is this cell solid: rock in the block, or the ground, a wall or the ceiling
- * outside it? Everything but the stilts.
+ * outside it? Everything but the stilts. In the yard, the lawn round the
+ * plot is solid up to the plot's top, and the air over it is open.
  */
 export function cellSolid(space: Space, x: number, y: number, z: number): boolean {
   const n = space.size
-  if (x >= 0 && y >= 0 && z >= 0 && x < n && y < n && z < n) return space.solid(x, y, z)
-  const { lo, hi } = bounds(n)
-  return x < lo[0] || y < lo[1] || z < lo[2] || x > hi[0] || y > hi[1] || z > hi[2]
+  const h = heightIn(space)
+  if (x >= 0 && y >= 0 && z >= 0 && x < n && y < h && z < n) return space.solid(x, y, z)
+  const { lo, hi } = boundsOf(space)
+  if (x < lo[0] || y < lo[1] || z < lo[2] || x > hi[0] || y > hi[1] || z > hi[2]) return true
+  return !!space.yard && y < h
 }
 
 /** The four stilts, on the block's vertical edges from the ground to its underside. */
@@ -275,9 +304,11 @@ export function stiltsOf(size: number): Box[] {
 }
 
 const stiltCache = new Map<number, Box[]>()
-const stilts = (size: number) => {
-  let s = stiltCache.get(size)
-  if (!s) stiltCache.set(size, (s = stiltsOf(size)))
+/** The stilts a space has: the cavern's four, and none in the yard. */
+const stilts = (space: Space): Box[] => {
+  if (space.yard) return []
+  let s = stiltCache.get(space.size)
+  if (!s) stiltCache.set(space.size, (s = stiltsOf(space.size)))
   return s
 }
 
@@ -302,7 +333,7 @@ export function overlaps(box: Box, space: Space): boolean {
       for (let z = z0; z <= z1; z++) if (cellSolid(space, x, y, z)) return true
     }
   }
-  return stilts(space.size).some((s) => [0, 1, 2].every((k) => s.min[k] < box.max[k] - EPS && s.max[k] > box.min[k] + EPS))
+  return stilts(space).some((s) => [0, 1, 2].every((k) => s.min[k] < box.max[k] - EPS && s.max[k] > box.min[k] + EPS))
 }
 
 /**
@@ -341,7 +372,7 @@ function sweep(box: Box, axis: number, d: number, space: Space): number {
       }
     }
   }
-  for (const s of stilts(space.size)) {
+  for (const s of stilts(space)) {
     if (!o.every((k) => s.min[k] < box.max[k] - EPS && s.max[k] > box.min[k] + EPS)) continue
     if (d > 0 && s.min[axis] >= box.max[axis] - EPS) allowed = Math.min(allowed, Math.max(0, s.min[axis] - box.max[axis]))
     if (d < 0 && s.max[axis] <= box.min[axis] + EPS) allowed = Math.max(allowed, Math.min(0, s.max[axis] - box.min[axis]))
@@ -451,6 +482,18 @@ export function walk(m: Miner, input: WalkInput, dt: number, space: Space, optio
   return { steps }
 }
 
+/** How near under a climber's feet a gap's floor must be for it to duck into the gap. */
+const LEDGE = 0.1
+
+/** Would a ducking body moved `d` along `axis` stand on something within `LEDGE` under it? */
+function ledgeUnder(m: Miner, axis: number, d: number, space: Space): boolean {
+  const moved = { x: m.x, y: m.y, z: m.z, ducked: true }
+  if (axis === 0) moved.x += d
+  else moved.z += d
+  const drop = sweep(bodyOf(moved, DUCK_HEIGHT), 1, -LEDGE, space)
+  return drop > -LEDGE + 1e-9
+}
+
 /** One step of `h` seconds. */
 function stepOnce(m: Miner, input: WalkInput, h: number, space: Space, options: WalkOptions): void {
   const useSweep = options.sweep !== false
@@ -496,12 +539,14 @@ function stepOnce(m: Miner, input: WalkInput, h: number, space: Space, options: 
     const d = v * h
     if (d === 0) continue
     let got = move(bodyOf(m, heightOf(m)), axis, d)
-    if (Math.abs(got) < Math.abs(d) - 1e-12 && !m.ducked && m.grounded && options.duck !== false) {
+    if (Math.abs(got) < Math.abs(d) - 1e-12 && !m.ducked && (m.grounded || m.climbing) && options.duck !== false) {
       // Too low to walk into standing: duck into it, if ducking goes further.
-      // Only from the ground: in the air a jump at a wall would tuck under
-      // any overhang in it instead of catching the wall.
+      // Only from the ground, or climbing with the gap's floor just under its
+      // feet (#214): in the air a jump at a wall would tuck under any
+      // overhang in it instead of catching the wall, but a climber reaching
+      // a gap one cube high in the side of a shaft crawls into it.
       const low = move(bodyOf(m, DUCK_HEIGHT), axis, d)
-      if (Math.abs(low) > Math.abs(got) + 1e-6) {
+      if (Math.abs(low) > Math.abs(got) + 1e-6 && (m.grounded || ledgeUnder(m, axis, low, space))) {
         m.ducked = true
         got = low
       }
@@ -529,7 +574,20 @@ function stepOnce(m: Miner, input: WalkInput, h: number, space: Space, options: 
     m.vy = Math.max(m.vy - GRAVITY * h, -MAX_FALL)
   }
   const dy = m.vy * h
-  const got = move(bodyOf(m, heightOf(m)), 1, dy)
+  let got = move(bodyOf(m, heightOf(m)), 1, dy)
+  if (m.climbing && !m.ducked && dy > 0 && got < dy - 1e-12 && options.duck !== false) {
+    // Climbing into a ceiling: duck, if ducking climbs further (#214). A
+    // digger in a hole under a gap one cube high, which is what digging out
+    // the floor of a crawlway leaves, climbs up into the gap and crawls on;
+    // standing, its head met the ceiling a fifth of a cube short of the
+    // ledge, and it could never leave. Only while climbing, so a jump still
+    // catches a wall rather than tucking under an overhang in it.
+    const low = move(bodyOf(m, DUCK_HEIGHT), 1, dy)
+    if (low > got + 1e-6) {
+      m.ducked = true
+      got = low
+    }
+  }
   m.y += got
   const stopped = Math.abs(got) < Math.abs(dy) - 1e-12
   if (stopped) m.vy = 0
@@ -590,21 +648,28 @@ export function aim(from: Vec3, to: Vec3, yaw: number): { yaw: number; pitch: nu
  */
 export function sightLine(space: Space, from: Vec3, dir: Vec3): Face | null {
   const n = space.size
-  const { lo, hi } = bounds(n)
+  const h = heightIn(space)
+  const { lo, hi } = boundsOf(space)
   const cell = [Math.round(from.x), Math.round(from.y), Math.round(from.z)]
   const d = [dir.x, dir.y, dir.z]
   const p = [from.x + 0.5, from.y + 0.5, from.z + 0.5]
   const step = d.map((v) => (v > 0 ? 1 : v < 0 ? -1 : 0))
   const tDelta = d.map((v) => (v === 0 ? Infinity : 1 / Math.abs(v)))
   const tMax = d.map((v, i) => (v === 0 ? Infinity : (v > 0 ? cell[i] + 1 - p[i] : p[i] - cell[i]) / Math.abs(v)))
-  for (let i = 0; i < 3 * (n + 2 * SHELL + UNDER); i++) {
+  // A line crosses at most one face per cell along each axis before it
+  // leaves the world: a few more than that is enough.
+  const span = hi[0] - lo[0] + hi[1] - lo[1] + hi[2] - lo[2] + 6
+  for (let i = 0; i < span; i++) {
     const axis = (tMax[0] <= tMax[1] && tMax[0] <= tMax[2] ? 0 : tMax[1] <= tMax[2] ? 1 : 2) as 0 | 1 | 2
     cell[axis] += step[axis]
     tMax[axis] += tDelta[axis]
     if (cell.some((v, k) => v < lo[k] || v > hi[k])) return null
-    if (cell.every((v) => v >= 0 && v < n) && space.solid(cell[0], cell[1], cell[2])) {
+    const inPlot = cell[0] >= 0 && cell[0] < n && cell[1] >= 0 && cell[1] < h && cell[2] >= 0 && cell[2] < n
+    if (inPlot && space.solid(cell[0], cell[1], cell[2])) {
       return { x: cell[0], y: cell[1], z: cell[2], axis, dir: step[axis] as 1 | -1 }
     }
+    // The lawn round a plot stops a line too, but is not the plot's to dig.
+    if (!inPlot && space.yard && cellSolid(space, cell[0], cell[1], cell[2])) return null
   }
   return null
 }
@@ -660,7 +725,7 @@ export const CROWD_COST = 2
  */
 export function entryFor(face: Face | null, space: Space, yaw: number): Placing | null {
   const n = space.size
-  const { lo, hi } = bounds(n)
+  const { lo, hi } = boundsOf(space)
   if (!face) {
     const mid = (n - 1) / 2
     let y = n
@@ -710,4 +775,108 @@ export function entryFor(face: Face | null, space: Space, yaw: number): Placing 
     return { x: p.x, y: p.y - 0.5, z: p.z, ...look, ducked: p.ducked, clinging: p.clinging }
   }
   return null
+}
+
+// --- the spade's reach (#214) ----------------------------------------------------
+
+/**
+ * How far the spade reaches, from the middle of the digger's body to the
+ * middle of the face it digs by. A digger standing in a cell reaches the cube
+ * under its feet (0.85), the walls beside it at its feet and its head (0.61
+ * and 0.82) and the top of the cube one ahead and one down (1.31), but not a
+ * wall two over its head (1.72) nor the bottom of a hole one ahead (2.1): it
+ * steps down into a hole to dig its floor.
+ */
+export const REACH = 1.5
+
+/**
+ * The margin a plan keeps inside `REACH`: a digger walked to a cell stands
+ * within a tenth of a cube of its middle, not on it.
+ */
+export const REACH_MARGIN = 0.1
+
+/** The middle of a body whose feet are at `feet`, standing or ducking. */
+export const middleOf = (feet: Vec3, ducked: boolean): Vec3 => ({
+  x: feet.x,
+  y: feet.y + (ducked ? DUCK_HEIGHT : STAND_HEIGHT) / 2,
+  z: feet.z,
+})
+
+/**
+ * Can a spade held at `middle` dig this face: its middle within `reach`, and
+ * the first rock that a line from `middle` to it meets?
+ */
+export function canReach(space: Space, middle: Vec3, face: Face, reach = REACH): boolean {
+  const target = faceMiddle(face)
+  const d = { x: target.x - middle.x, y: target.y - middle.y, z: target.z - middle.z }
+  const len = Math.hypot(d.x, d.y, d.z)
+  if (len > reach) return false
+  if (len < 1e-9) return false
+  return sameFace(sightLine(space, middle, { x: d.x / len, y: d.y / len, z: d.z / len }), face)
+}
+
+/**
+ * Can a digger standing in this cell (its feet at the cell's floor, ducking
+ * if there is no room to stand) dig this face? Planned with `REACH_MARGIN` in
+ * hand, and from a tenth of a cube off the middle each way as well, as
+ * `seesFace` is, so a digger walked there and standing a hair off still can.
+ */
+export function reachesFrom(space: Space, x: number, y: number, z: number, face: Face): boolean {
+  const ducked = cellSolid(space, x, y + 1, z)
+  for (const [dx, dz] of [
+    [0, 0],
+    [0.1, 0],
+    [-0.1, 0],
+    [0, 0.1],
+    [0, -0.1],
+  ]) {
+    const middle = middleOf({ x: x + dx, y: y - 0.5, z: z + dz }, ducked)
+    if (!canReach(space, middle, face, REACH - REACH_MARGIN)) return false
+  }
+  return true
+}
+
+/** The faces of a cell in the plot open to the air or to a cube dug out, as a dig goes in by them. */
+export function openFacesOf(space: Space, x: number, y: number, z: number): Face[] {
+  const out: Face[] = []
+  const at = [x, y, z]
+  for (const axis of [0, 1, 2] as const) {
+    for (const step of [-1, 1] as const) {
+      const n = [...at]
+      n[axis] += step
+      if (!cellSolid(space, n[0], n[1], n[2])) out.push({ x, y, z, axis, dir: (-step) as 1 | -1 })
+    }
+  }
+  return out
+}
+
+/**
+ * The cells a digger could stand in to dig this cell, by any of its open
+ * faces: open, over something solid, and reaching the face from there. The
+ * digger can get to any of them: every cube dug was dug beside one already
+ * open, so all of it is joined to the air, and a digger falls into a pit and
+ * climbs out of one. `walk_test.ts` walks there to prove it.
+ */
+export function standsToDig(space: Space, x: number, y: number, z: number): { cell: [number, number, number]; face: Face }[] {
+  const faces = openFacesOf(space, x, y, z)
+  const out: { cell: [number, number, number]; face: Face }[] = []
+  if (faces.length === 0) return out
+  // Only these cells can be near enough. A face's middle is within half a
+  // cube of its cube's, and a body's middle is 0.35 over its cell's middle
+  // standing, 0.05 under it ducking: within `REACH` that puts the cell no
+  // more than one across and from two under to one over.
+  for (let sx = x - 1; sx <= x + 1; sx++) {
+    for (let sy = y - 2; sy <= y + 1; sy++) {
+      for (let sz = z - 1; sz <= z + 1; sz++) {
+        if (!canStand(space, sx, sy, sz)) continue
+        for (const face of faces) {
+          if (reachesFrom(space, sx, sy, sz, face)) {
+            out.push({ cell: [sx, sy, sz], face })
+            break
+          }
+        }
+      }
+    }
+  }
+  return out
 }

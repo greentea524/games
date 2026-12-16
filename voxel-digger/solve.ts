@@ -12,8 +12,12 @@
 // are enough. A stronger solver would let the generator deal rounds a weaker
 // player could not clear.
 //
+// #214 added the scoop solver beside the drill's: the same reasoning from the
+// readings, and the cheapest run of one-cube scoops to the cells they agree
+// on, only ever from where the digger can stand and reach (`walk.ts`).
+//
 //   npx tsx voxel-digger/solve_test.ts
-import { onSurface, inside, key, neighbours, unkey } from './block'
+import { cellCount, heightOf, onSurface, inside, key, neighbours, topOf, unkey } from './block'
 import {
   DRILL_DEPTH,
   GRANITE,
@@ -23,8 +27,10 @@ import {
   drillCells,
   isDiggable,
   isOver,
+  isVisible,
   manhattan,
   score,
+  scoop,
   tap,
   viewOf,
   type Axis,
@@ -36,6 +42,7 @@ import {
   type Reading,
   type View,
 } from './hunt'
+import { standsToDig, type Space } from './walk'
 
 export interface Plan {
   target: number
@@ -98,9 +105,13 @@ export function candidates(view: View): Map<number, number> {
   for (const cells of view.foundCells) if (cells) for (const k of cells) foundSet.add(k)
   const open = view.readings.filter((r) => r.value !== null && !explained(view, r))
   const out = new Map<number, number>()
-  const total = b.size ** 3
+  const total = cellCount(b)
+  // What is in sight, marked once from the cubes dug out: the cells beside
+  // them. Cells on the surface are left out below anyway.
+  const beside = new Uint8Array(total)
+  for (const k of view.removed) for (const n of neighbours(b, k)) beside[n] = 1
   for (let k = 0; k < total; k++) {
-    if (onSurface(b, k) || view.removed.has(k) || foundSet.has(k) || view.seen(k) !== undefined) continue
+    if (beside[k] || onSurface(b, k) || view.removed.has(k) || foundSet.has(k)) continue
     let ruledOut = false
     for (const r of view.readings) {
       const d = manhattan(b, r.at, k)
@@ -324,3 +335,219 @@ export function blind(pattern: readonly Line[]): Policy {
 
 /** The same reasoning as `planTap`, with the detector switched off. */
 export const deaf: Policy = (view) => planTap({ ...view, readings: [] })
+
+// --- the scoop (#214) ----------------------------------------------------------------
+
+/** Chooses the next cube to scoop from what a player can see. */
+export type ScoopPolicy = (view: View) => number | null
+
+/** Plays a backyard round with a policy, through the game's own `scoop`. */
+export function playScoops(layout: Layout, policy: ScoopPolicy = planScoop, options: HuntOptions = {}): Solution {
+  const hunt = createHunt(layout, options)
+  const start = hunt.charges
+  while (!isOver(hunt)) {
+    const k = policy(viewOf(hunt))
+    if (k === null || !scoop(hunt, k)) break
+  }
+  return {
+    cleared: hunt.found.every(Boolean),
+    found: hunt.found.filter(Boolean).length,
+    taps: start - hunt.charges,
+    score: score(hunt),
+    hunt,
+  }
+}
+
+/** The yard as a player believes it to be: every cube of the plot not dug out is solid. */
+export function spaceOf(view: View): Space {
+  const b = view.block
+  return { size: b.size, height: heightOf(b), yard: true, solid: (x, y, z) => !view.removed.has(key(b, x, y, z)) }
+}
+
+/**
+ * The cubes a scoop can take now from somewhere the digger can stand: the
+ * frontier every plan starts from. A cube on top is always in reach, from
+ * standing on it. One lower down is in reach if some cell the digger can
+ * stand in reaches one of its open faces (`standsToDig`).
+ */
+export function reachableScoops(view: View, space: Space = spaceOf(view)): number[] {
+  const b = view.block
+  const g = believedGround(view)
+  const top = topOf(b)
+  const out: number[] = []
+  const total = cellCount(b)
+  for (let k = 0; k < total; k++) {
+    if (!isDiggable(g, k)) continue
+    const c = unkey(b, k)
+    if (c.y === top || standsToDig(space, c.x, c.y, c.z).length > 0) out.push(k)
+  }
+  return out
+}
+
+/**
+ * Scoops it takes to dig each cube out, as believed: granite two, one if
+ * already cracked, and never for bedrock or a found cache. Worked out once a
+ * plan: asking the ground cube by cube looks up what is in sight each time.
+ */
+function scoopCosts(view: View, g: Ground): Float64Array {
+  const total = cellCount(view.block)
+  const costs = new Float64Array(total)
+  for (let k = 0; k < total; k++) {
+    if (g.removed.has(k)) costs[k] = 0
+    else if (g.solid(k)) costs[k] = Infinity
+    else costs[k] = g.rock(k) === GRANITE && !view.cracked.has(k) ? 2 : 1
+  }
+  return costs
+}
+
+/**
+ * The fewest scoops to dig each cube out, starting from the cubes in reach:
+ * a cube can be dug once a cube beside it is. `via` leads back toward the
+ * first scoop of the cheapest run. Runs are planned on the ground as
+ * believed, so a run may later turn out longer; the solver plans again after
+ * every scoop.
+ */
+function scoopRuns(view: View, g: Ground, costs: Float64Array, sources: number[]): { dist: Float64Array; via: Int32Array } {
+  const b = view.block
+  const total = cellCount(b)
+  const dist = new Float64Array(total).fill(Infinity)
+  const via = new Int32Array(total).fill(-1)
+  const buckets: number[][] = []
+  const push = (k: number, d: number) => (buckets[d] ??= []).push(k)
+  for (const k of sources) {
+    const d = costs[k]
+    if (d < dist[k]) {
+      dist[k] = d
+      push(k, d)
+    }
+  }
+  for (let d = 0; d < buckets.length; d++) {
+    for (const c of buckets[d] ?? []) {
+      if (dist[c] !== d) continue
+      for (const n of neighbours(b, c)) {
+        if (g.removed.has(n)) continue
+        const nd = d + costs[n]
+        if (nd < dist[n]) {
+          dist[n] = nd
+          via[n] = c
+          push(n, nd)
+        }
+      }
+    }
+  }
+  return { dist, via }
+}
+
+/**
+ * The next scoop for a player who reads the detector (#214): `planTap`'s
+ * reasoning, one cube at a time.
+ *
+ * - **Chase a reading.** Where readings point at cells no find has
+ *   explained, go for the cells the most of them agree on: the one that takes
+ *   the fewest scoops to bring into sight, and of those, the one whose last
+ *   scoop would bring the most pointed-at cells into sight with it.
+ * - **Listen.** Where nothing is pointed at, scoop the cube in reach whose
+ *   reading would cover the most cells that could still hold a cache, for
+ *   what it costs.
+ *
+ * Only ever a cube in reach of somewhere the digger can stand.
+ */
+export function planScoop(view: View): number | null {
+  const b = view.block
+  const g = believedGround(view)
+  const cells = candidates(view)
+  if (cells.size === 0) return null
+  const sources = reachableScoops(view)
+  if (sources.length === 0) return null
+  const costs = scoopCosts(view, g)
+  const { dist, via } = scoopRuns(view, g, costs, sources)
+  const firstOf = (k: number) => {
+    while (via[k] !== -1) k = via[k]
+    return k
+  }
+  /** The cube whose scoop brings `t` into sight most cheaply, and what the run to it costs. */
+  const revealer = (t: number): { cell: number; cost: number } | null => {
+    if (isVisible(b, g.removed, t)) return null
+    let best: { cell: number; cost: number } | null = null
+    for (const n of neighbours(b, t)) {
+      if (dist[n] < (best?.cost ?? Infinity)) best = { cell: n, cost: dist[n] }
+    }
+    return best
+  }
+  const coverOf = (n: number) => {
+    let cover = 0
+    for (const m of neighbours(b, n)) cover += cells.get(m) ?? 0
+    return cover
+  }
+
+  let top = 0
+  for (const w of cells.values()) top = Math.max(top, w)
+  for (let want = top; want > 0; want--) {
+    let best: { cell: number; cost: number; cover: number } | null = null
+    for (const [k, w] of cells) {
+      if (w !== want) continue
+      const r = revealer(k)
+      if (!r) continue
+      const cover = coverOf(r.cell)
+      if (!best || r.cost < best.cost || (r.cost === best.cost && cover > best.cover)) best = { ...r, cover }
+    }
+    if (best) return firstOf(best.cell)
+  }
+
+  // Every cell in question against every cube in reach: packed, as the
+  // detector-off control asks it of the whole plot on every scoop.
+  const packed = new Int16Array(cells.size * 3)
+  let i = 0
+  for (const k of cells.keys()) {
+    const c = unkey(b, k)
+    packed[i++] = c.x
+    packed[i++] = c.y
+    packed[i++] = c.z
+  }
+  let listen: number | null = null
+  let bestValue = 0
+  for (const s of sources) {
+    const c = unkey(b, s)
+    let reach = 0
+    for (let j = 0; j < packed.length; j += 3) {
+      if (Math.abs(packed[j] - c.x) + Math.abs(packed[j + 1] - c.y) + Math.abs(packed[j + 2] - c.z) <= READING_RANGE) reach++
+    }
+    const value = reach / costs[s]
+    if (value > bestValue) {
+      bestValue = value
+      listen = s
+    }
+  }
+  if (listen !== null) return listen
+
+  // Nothing a scoop in reach can hear: head for the nearest cell in question.
+  let nearest: { cell: number; cost: number } | null = null
+  for (const k of cells.keys()) {
+    const r = revealer(k)
+    if (r && r.cost < (nearest?.cost ?? Infinity)) nearest = r
+  }
+  return nearest ? firstOf(nearest.cell) : null
+}
+
+/**
+ * A digger who never reads the detector: straight shafts down a fixed list
+ * of columns, each as deep as it goes before the next. The control for "the
+ * detector matters" in the backyard.
+ */
+export function blindShafts(columns: readonly (readonly [number, number])[]): ScoopPolicy {
+  return (view) => {
+    const b = view.block
+    const g = believedGround(view)
+    for (const [x, z] of columns) {
+      let y = topOf(b)
+      while (y >= 0 && view.removed.has(key(b, x, y, z))) y--
+      if (y < 0) continue
+      const k = key(b, x, y, z)
+      if (isDiggable(g, k)) return k
+    }
+    return null
+  }
+}
+
+/** The same reasoning as `planScoop`, with the detector switched off. */
+export const deafScoop: ScoopPolicy = (view) => planScoop({ ...view, readings: [] })
