@@ -4,6 +4,7 @@ import { MapScene } from './scenes/MapScene'
 import { MenuScene } from './scenes/MenuScene'
 import { PlayScene } from './scenes/PlayScene'
 import { HudScene } from './scenes/HudScene'
+import { EndScene } from './scenes/EndScene'
 import { GBC_WIDTH, GBC_HEIGHT } from './constants'
 import { ensureCtx, isMuted, music, setMuted, sfx } from './audio'
 import { setupDpad } from '../shared/dpad'
@@ -57,7 +58,7 @@ function createGame() {
     // reconciling it. Touches outside the canvas are button presses here, not
     // game input (#97).
     input: { windowEvents: false },
-    scene: [BootScene, MenuScene, MapScene, PlayScene, HudScene],
+    scene: [BootScene, MenuScene, MapScene, PlayScene, HudScene, EndScene],
   })
   window.addEventListener('resize', () => {
     const zoom = integerZoom()

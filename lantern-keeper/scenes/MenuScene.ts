@@ -1,7 +1,7 @@
 import Phaser from 'phaser'
 import { GBC_HEIGHT, GBC_WIDTH } from '../constants'
 import { music, isMuted, setMuted } from '../audio'
-import { clearProgress, hasProgress, loadProgress } from '../progress'
+import { hasProgress, loadProgress, startOver } from '../progress'
 import { RETURN, SCREEN_COLOURS, STORY, controls, pageLayout, pageLines, titleLayout, type Box } from '../screens'
 import { SIZE } from '../sprites'
 import { WARM_GLOW } from '../forest'
@@ -137,9 +137,17 @@ export class MenuScene extends Phaser.Scene {
     });
   }
 
-  /** Resumes the saved run — level reached, abilities earned, lanterns lit. */
+  /**
+   * Resumes the saved run — level reached, abilities earned, lanterns lit. A
+   * run that reached the Heart Tree has nothing left to resume, so it shows
+   * the end again (#220).
+   */
   continueGame() {
     const p = loadProgress()
+    if (p.runOver) {
+      this.scene.start('end')
+      return
+    }
     this.scene.start('map', {
       levelKey: p.levelKey,
       hasDoubleJump: p.hasDoubleJump,
@@ -149,9 +157,12 @@ export class MenuScene extends Phaser.Scene {
     });
   }
 
-  /** Starts over. Clears the save so 'Continue' cannot resurrect the old run. */
+  /**
+   * Starts over. The old run is overwritten so 'Continue' cannot resurrect
+   * it, and a finished game stays finished for the hub's badge (#220).
+   */
   newGame() {
-    clearProgress()
+    startOver()
     this.scene.start('map', { levelKey: 'level1', hasDoubleJump: false, hasDash: false, hasWallCling: false });
   }
   

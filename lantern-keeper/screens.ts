@@ -114,6 +114,46 @@ export function pageLayout(screenW: number, heading: Box, lines: number): Box {
 
 export const RETURN = (desktop: boolean): string => (desktop ? 'X: back' : 'B: back')
 
+// --- the end -----------------------------------------------------------------
+
+/**
+ * What the last screen says (#220). Playables needs a game to tell the
+ * player when there is no more to play; this one ended on the run's tally
+ * and went back to the title, and Continue put them in The Hollow again.
+ */
+export const END_TITLE = 'THE END'
+export const END_TEXT = [
+  'Every lantern is lit and the Heart Tree burns again.',
+  'There are no more stages to find. Thank you for playing.',
+]
+export const END_CHOICES = ['New Game', 'Title']
+
+export interface EndLayout {
+  title: Box
+  panel: Box
+  /** One row, side by side, under the panel. */
+  options: Box[]
+  ground: Box
+}
+
+/** The end: its title, the words on a panel, and the two choices in a row. */
+export function endLayout(screenW: number, screenH: number): EndLayout {
+  const title = centred(screenW, END_TITLE.length * CHAR * TITLE_SCALE, 22, CHAR * TITLE_SCALE)
+  const panel = pageLayout(screenW, title, pageLines(END_TEXT).length)
+  // Each choice has room for the marker beside it, and a gap of two between.
+  const widths = END_CHOICES.map((c) => (c.length + 2) * CHAR)
+  const row = widths.reduce((a, b) => a + b, 0) + (END_CHOICES.length - 1) * 2 * CHAR
+  let x = Math.round((screenW - row) / 2)
+  const y = panel.y + panel.height + 12
+  const options = widths.map((w) => {
+    const box = { x, y, width: w, height: CHAR }
+    x += w + 2 * CHAR
+    return box
+  })
+  const ground: Box = { x: 0, y: screenH - GROUND, width: screenW, height: GROUND }
+  return { title, panel, options, ground }
+}
+
 // --- the forest path ---------------------------------------------------------
 
 export const MAP_TITLE = 'THE FOREST PATH'

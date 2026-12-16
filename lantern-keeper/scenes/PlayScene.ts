@@ -814,7 +814,9 @@ export class PlayScene extends Phaser.Scene {
           // No `prompt` override: the panel picks 'Z: continue' or 'Tap to
           // continue' from the pointer type. Hardcoding the key spelled out an
           // input a phone does not have, on the last screen of the game (#97).
-          onDismiss: () => this.scene.start('menu'),
+          // To the end, which says there is no more to play (#220). It
+          // went to the title, and Continue replayed The Hollow.
+          onDismiss: () => this.scene.start('end'),
         })
       })
     }
@@ -877,6 +879,8 @@ export class PlayScene extends Phaser.Scene {
       elapsedMs: this.runElapsedMs,
       deaths: this.deaths,
       completed: completed || loadProgress().completed,
+      // Only the Heart Tree ends a run (#220).
+      runOver: completed,
     })
   }
 

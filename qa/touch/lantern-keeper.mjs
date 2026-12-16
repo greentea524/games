@@ -25,8 +25,17 @@ async function gamePoint(page, gx, gy) {
 }
 
 /** Waits for the title to take input: its own cooldown is 200 ms. */
+/**
+ * Waits for the title. A break that never gets there must fail the check
+ * that follows by its name, not end the run in a timeout, so this does not
+ * throw.
+ */
 async function atTitle(page) {
-  await page.waitForFunction(() => window.__game?.scene?.isActive('menu'), null, { timeout: 15000 })
+  try {
+    await page.waitForFunction(() => window.__game?.scene?.isActive('menu'), null, { timeout: 6000 })
+  } catch {
+    return
+  }
   await page.waitForTimeout(400)
 }
 
@@ -193,6 +202,49 @@ async function mousePlay(page) {
   await page.waitForTimeout(800)
 }
 
+/** The save as the game wrote it. */
+const save = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('lantern_keeper_save') ?? 'null')?.d ?? null)
+
+/**
+ * Lights the Heart Tree in The Hollow, from the title, and waits for the
+ * run's tally. Staged, as the touch suite stages a stage's closing lantern:
+ * what is under test is what comes after it.
+ */
+async function reachTheTree(page) {
+  await page.evaluate(() =>
+    window.__game.scene.getScene('menu').scene.start('play', {
+      levelKey: 'level4', hasDoubleJump: true, hasDash: true, hasWallCling: true, totalLanternsLit: 30,
+    }),
+  )
+  await waitForPlay(page)
+  await page.evaluate(() => {
+    const s = window.__game.scene.getScene('play')
+    s.lightLantern(s.lanterns.find((l) => l.name === 'heart_tree'))
+  })
+  // The tally comes five seconds after the tree is lit.
+  await page.waitForTimeout(5800)
+}
+
+const endChoices = (page) =>
+  page.evaluate(() => {
+    const e = window.__game.scene.getScene('end')
+    return e.children.list.filter((o) => o.type === 'Zone').map((z) => ({ x: z.x + z.width / 2, y: z.y + z.height / 2 }))
+  })
+const endWords = (page) =>
+  page.evaluate(() => window.__game.scene.getScene('end').children.list.filter((o) => o.type === 'Text').map((t) => t.text).join(' '))
+const active = (page, key) => page.evaluate((key) => window.__game.scene.isActive(key), key)
+
+/** The end of the game, chosen by `act` at a point in game pixels (#220). */
+async function theEnd(page, act, label) {
+  await reachTheTree(page)
+  await act({ x: W / 2, y: H / 2 })
+  await page.waitForTimeout(700)
+  check(`${label}: dismissing the tally opens the end`, await active(page, 'end'))
+  check(`${label}: and it says there is no more to play`, /no more stages/i.test((await endWords(page)).replace(/\n/g, ' ')))
+  const s = await save(page)
+  check(`${label}: the save says the run is over and the game finished`, s?.runOver === true && s?.completed === true, JSON.stringify(s && { runOver: s.runOver, completed: s.completed }))
+}
+
 // ---------------------------------------------------- a mouse and no touch
 
 async function desktop() {
@@ -261,6 +313,33 @@ async function desktop() {
   await atTitle(page)
   check('Main Menu goes to the title', await page.evaluate(() => window.__game.scene.isActive('menu')))
 
+  // #220: the end, by mouse and by keys.
+  await theEnd(page, click, 'by mouse')
+  const [, title] = await endChoices(page)
+  await page.waitForTimeout(300)
+  await click(title)
+  await atTitle(page)
+  check('a click on Title goes to the title', await active(page, 'menu'))
+  await click(await option(page, 'Continue'))
+  await page.waitForTimeout(500)
+  check('Continue on a finished run opens the end, not The Hollow', (await active(page, 'end')) && !(await active(page, 'play')))
+  await page.waitForTimeout(300)
+  await press(page, 'ArrowRight')
+  await press(page, 'Enter')
+  await atTitle(page)
+  check('the keys choose Title on the end', await active(page, 'menu'))
+  await click(await option(page, 'Continue'))
+  await page.waitForTimeout(600)
+  const [newGame] = await endChoices(page)
+  await click(newGame)
+  await waitForPlay(page)
+  const fresh = await save(page)
+  check(
+    'New Game on the end starts at the first stage, still finished for the hub',
+    (await page.evaluate(() => window.__game.scene.getScene('play').levelKey)) === 'level1' && fresh?.levelKey === 'level1' && fresh?.runOver === false && fresh?.completed === true,
+    JSON.stringify(fresh && { levelKey: fresh.levelKey, runOver: fresh.runOver, completed: fresh.completed }),
+  )
+
   ok = finish(log) && ok
   await browser.close()
 }
@@ -290,12 +369,38 @@ async function phone() {
   await tap(await back(page))
   check('and closes the story', (await viewMode(page)) === 'menu')
 
+  // #220: the end, by touch.
+  await theEnd(page, tap, 'by touch')
+  const [, title] = await endChoices(page)
+  await page.waitForTimeout(300)
+  await tap(title)
+  await atTitle(page)
+  check('a tap on Title goes to the title', await active(page, 'menu'))
+  // B is the way back, on the pad's own button.
+  await tap(await option(page, 'Continue'))
+  await page.waitForTimeout(600)
+  check('a tap on Continue opens the end again', await active(page, 'end'))
+  const bBox = await page.locator('.a-btn[data-key="KeyX"]').boundingBox()
+  await hand.tap(ACT, bBox.x + bBox.width / 2, bBox.y + bBox.height / 2, 120)
+  await atTitle(page)
+  check('and B on the pad goes back to the title', await active(page, 'menu'))
+
   ok = finish(t.log) && ok
   await t.browser.close()
 }
 
-await desktop()
-await phone()
+// A half that throws is a failure with its name, and the other half still
+// runs: a break early in one should not hide what the other would find.
+for (const [name, half] of [['the desktop', desktop], ['the phone', phone]]) {
+  try {
+    await half()
+  } catch (e) {
+    check(`${name} played through without an error`, false, String(e).split('\n')[0])
+  }
+}
 
+// Every check counts, including those of a half that threw before its own
+// `finish`.
+ok = finish() && ok
 console.log(ok ? '\nALL PASSED' : '\nFAILURES')
 process.exit(ok ? 0 : 1)

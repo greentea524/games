@@ -34,6 +34,12 @@ export interface Progress {
   deaths: number
   /** Set when the Heart Tree is reached. Read by the hub to badge the card. */
   completed: boolean
+  /**
+   * This run has reached the Heart Tree (#220), so Continue shows the end
+   * rather than The Hollow again. `completed` says the player has ever
+   * finished, and survives a new game; this says the run in the save is over.
+   */
+  runOver: boolean
 }
 
 // Order matters only for validation, not for progression — the sequence
@@ -51,6 +57,7 @@ export function defaultProgress(): Progress {
     elapsedMs: 0,
     deaths: 0,
     completed: false,
+    runOver: false,
   }
 }
 
@@ -79,6 +86,10 @@ export function loadProgress(): Progress {
       elapsedMs: typeof p.elapsedMs === 'number' && p.elapsedMs >= 0 ? p.elapsedMs : 0,
       deaths: typeof p.deaths === 'number' && p.deaths >= 0 ? p.deaths : 0,
       completed: p.completed === true,
+      // Absent from saves before #220. Then New Game cleared the whole save,
+      // so a save that says `completed` was written at the Heart Tree, and
+      // its run is over.
+      runOver: typeof p.runOver === 'boolean' ? p.runOver : p.completed === true,
     }
   })
 }
@@ -95,4 +106,14 @@ export function hasProgress(): boolean {
 
 export function clearProgress(): void {
   clearSave(SAVE_KEY)
+}
+
+/**
+ * A new run, keeping that the game has been finished (#220). New Game used
+ * to clear the save, which also took the hub's badge for a finished game.
+ */
+export function startOver(): Progress {
+  const fresh = { ...defaultProgress(), completed: loadProgress().completed }
+  saveProgress(fresh)
+  return fresh
 }

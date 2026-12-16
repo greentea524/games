@@ -1134,6 +1134,36 @@ reaches the next one's start at the foot of the picture.
 
 The game has one palette, so the ticket's green-screen pass does not apply.
 
+**Lantern Keeper is being readied for YouTube Playables (#218 to #227, tracked
+in #228).** Playables asks for every action by touch alone and by mouse
+alone, Esc never cancelled, and a screen that says when there is no more to
+play. `qa/touch/lantern-keeper.mjs` holds what this game owes it.
+
+- **Esc is never cancelled (#218).** Phaser `preventDefault`s every key it
+  captures, and `addKey` captures by default, so the pause key took Esc from
+  the page. It is added with `capture` off. The title's pages close by Esc,
+  a tap or a click on the way back; the pause panel's last item is Main
+  Menu, since an in-game Exit is not allowed there.
+- **A mouse plays through the pad's corners (#219).** One pointer cannot hold
+  Right and press A. `setupDpad({ diagonals: true })` holds two arrows
+  within 15 degrees of a corner, and only this game asks for it; the other
+  four keep the four-way pad, which `shared/dpad_test.ts` holds point for
+  point. A thumb drifting toward a corner must still run, so the diagonal is
+  narrow: the whole corner cell is the test's control. A mouse rolls off the
+  corner and back to jump again, and the suite plays a double jump and a
+  wall kick that way. Read the keeper within a jump's time of the roll: a
+  check that waited 300 ms read a keeper that had landed.
+- **The end says there is no more (#220).** The Heart Tree's tally goes to
+  `EndScene`, and Continue on a finished run opens it, where it put the
+  player back in The Hollow. The save's `runOver` says the run in it is over;
+  `completed` says the game was ever finished, and New Game keeps it, so the
+  hub's badge survives a second run. A save from before #220 that says
+  `completed` was written at the tree, so it loads as over.
+- **A suite that throws must still fail.** Each half of the suite runs under
+  a catch that fails a named check, the title wait returns instead of timing
+  out, and the last line counts every check. Before that, a break that
+  stranded both halves exited 0 with its failures printed.
+
 **Windup is 240×216 by its camera, like Lantern Keeper (#166).** The world
 is untouched: a tile is 16 units, a level is 160 by 144 of them, and the toy
 runs at 80. `VIEW_ZOOM` is 1.5, the tile ratio and also what the screen grew
