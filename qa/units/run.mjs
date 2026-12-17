@@ -105,6 +105,7 @@ const UNITS = [
   'tilt-maze/terrain_test.ts',
   'pocket-dungeon/screens_test.ts',
   'shared/storage_test.ts',
+  'shared/playables_test.ts',
   'static/screens_test.ts',
   'shared/darkness_test.ts',
   'tube-runner/bend_test.ts',

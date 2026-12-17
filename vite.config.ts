@@ -5,6 +5,11 @@ import { fileURLToPath, URL } from 'node:url'
 // https://vite.dev/config/
 export default defineConfig({
   base: '/games/',
+  // Website build drops Playables branches (#231); #222's standalone build sets
+  // this to `true`.
+  define: {
+    __PLAYABLES__: false,
+  },
   plugins: [react()],
   build: {
     chunkSizeWarningLimit: 1500,
