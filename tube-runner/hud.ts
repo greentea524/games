@@ -90,9 +90,11 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   const flash = el('div', 'tr-flash')
   overlay.append(flash)
 
-  const back = el('a', 'stage3d-back', '← Games')
-  back.href = `${import.meta.env.BASE_URL}`
-  overlay.append(back)
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) {
+    const back = el('a', 'stage3d-back', '← Games')
+    back.href = `${import.meta.env.BASE_URL}`
+    overlay.append(back)
+  }
 
   const sound = el('button', 'tr-btn tr-sound')
   sound.type = 'button'

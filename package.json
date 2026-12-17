@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:playables": "node scripts/build-playables.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
     "qa:static": "node static/qa/run.mjs",

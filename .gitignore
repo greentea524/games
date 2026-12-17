@@ -13,6 +13,7 @@ node_modules
 # `qa/dist/` — the suite that checks the build output (#135) — which git then
 # refused to track, silently, because an ignored path is not an error.
 /dist
+/dist-playables
 dist-ssr
 *.local
 

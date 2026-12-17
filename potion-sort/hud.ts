@@ -88,9 +88,11 @@ function wireClick(btn: HTMLButtonElement, fn: () => void): void {
 export function createHud(game: PotionSortGame, options: HudOptions): Hud {
   const overlay = game.stage.overlay
 
-  const back = el('a', 'stage3d-back', '← Games')
-  back.href = `${import.meta.env.BASE_URL}`
-  overlay.append(back)
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) {
+    const back = el('a', 'stage3d-back', '← Games')
+    back.href = `${import.meta.env.BASE_URL}`
+    overlay.append(back)
+  }
 
   const helpBtn = el('button', 'ps-help-btn', 'How to play')
   helpBtn.type = 'button'

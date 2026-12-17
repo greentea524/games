@@ -118,9 +118,11 @@ function stat(label: string): { box: HTMLElement; value: HTMLElement; tag: HTMLE
 export function createHud(game: VoxelGame, actions: HudActions): Hud {
   const overlay = game.stage.overlay
 
-  const back = el('a', 'stage3d-back', '← Games')
-  back.href = `${import.meta.env.BASE_URL}`
-  overlay.append(back)
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) {
+    const back = el('a', 'stage3d-back', '← Games')
+    back.href = `${import.meta.env.BASE_URL}`
+    overlay.append(back)
+  }
 
   // ----------------------------------------------------------- how to play
 

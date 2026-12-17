@@ -32,9 +32,11 @@ function el<K extends keyof HTMLElementTagNameMap>(
 export function createHud(game: TiltGame, onNext: () => void, hooks: HudHooks): Hud {
   const overlay = game.stage.overlay
 
-  const back = el('a', 'stage3d-back', '← Games')
-  back.href = `${import.meta.env.BASE_URL}`
-  overlay.append(back)
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) {
+    const back = el('a', 'stage3d-back', '← Games')
+    back.href = `${import.meta.env.BASE_URL}`
+    overlay.append(back)
+  }
 
   // Distinct class (not `.tm-btn`) so the Restart button stays first in `.tm-btn` queries.
   const soundBtn = el('button', 'tm-sound-btn')
