@@ -48,6 +48,13 @@ npm run qa:motion  # prefers-reduced-motion is honoured, paired runs (#138)
 from `tsconfig.app.json` — that config targets the browser and has no node
 types.
 
+**`qa:units` runs its files side by side, and the list is in
+`qa/units/run.mjs`, not `package.json`.** A new `*_test.ts` goes there. None
+of them may read the clock into a pass or a fail, or write a file, because all
+but one CPU's worth run at once. `qa/units/README.md` says why that is safe and
+what to do with a test that is not. `minigolf/course_test.ts` is most of the
+wall time on its own.
+
 Both QA suites start their own dev server and exit non-zero on failure, and
 treat any page or console error as a failure. Point `QA_URL` at a running
 server to skip the spawn — `static/qa/` takes a game URL, `qa/touch/` takes the
