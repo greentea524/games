@@ -83,6 +83,26 @@ export function inPlayables(): boolean {
 
 let firstFrameSent = false
 let gameReadySent = false
+const readyListeners = new Set<() => void>()
+
+/**
+ * Registers a callback fired once `ready()` emits `gameReady()` in Playables
+ * (or immediately if `gameReady()` has already been sent). No-op outside
+ * Playables. Used by `shared/music.ts` (#233) to attempt unlocking audio at
+ * `gameReady`.
+ */
+export function onGameReady(callback: () => void): UnsetCallback {
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) return NOOP
+  if (!inPlayables()) return NOOP
+  if (gameReadySent) {
+    callback()
+    return NOOP
+  }
+  readyListeners.add(callback)
+  return () => {
+    readyListeners.delete(callback)
+  }
+}
 
 /**
  * Signals that the first visual frame is drawn. Reaches the SDK at most once,
@@ -111,6 +131,14 @@ export function ready(): void {
   }
   gameReadySent = true
   yt.game.gameReady()
+  for (const fn of [...readyListeners]) {
+    readyListeners.delete(fn)
+    try {
+      fn()
+    } catch {
+      // Ready hooks are best-effort and must not disrupt startup.
+    }
+  }
 }
 
 // -------------------------------------------------------------- cloud saves
@@ -252,6 +280,7 @@ export function installErrorReporting(): UnsetCallback {
 export function resetPlayablesForTest(): void {
   firstFrameSent = false
   gameReadySent = false
+  readyListeners.clear()
   errorReportingCleanup?.()
   errorReportingCleanup = null
 }

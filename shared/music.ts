@@ -5,11 +5,25 @@
 //
 //   1. `createAudioBus()` — owns one lazy AudioContext and one masterGain so
 //      mute silences both music and SFX instantaneously (zero lingering tail
-//      for RMS probes in `qa/touch/driver.mjs`).
+//      for RMS probes in `qa/touch/driver.mjs`). In Playables (#233), it also
+//      gates output on YouTube's host audio flag (`isAudioEnabled` /
+//      `onAudioEnabledChange`), suspends the AudioContext on `onPause`,
+//      resumes `'suspended'` and iOS `'interrupted'` contexts on `onResume`
+//      and user gestures, and attempts startup at `gameReady`.
 //   2. `createMusicEngine()` — a lookahead step sequencer supporting melodic
 //      voices, warm filtered pads, pitch-bent synth drums, deterministic noise
 //      percussion, dynamic layers, filter cutoff sweeps, track switching, and
-//      automatic tab-visibility pause/resume.
+//      a pluggable pause source (`visibilitychange` on the website,
+//      `onPause`/`onResume` in Playables).
+import {
+  inPlayables,
+  isAudioEnabled,
+  onAudioEnabledChange,
+  onGameReady,
+  onPause,
+  onResume,
+  type UnsetCallback,
+} from './playables'
 
 export type MusicWave = 'sine' | 'triangle' | 'sawtooth' | 'square' | 'noise'
 
@@ -167,7 +181,112 @@ export function trackCycleSteps(track: MusicTrack): number {
   return cycle
 }
 
+// -------------------------------------------------------------- pause sources
+
+export interface PauseSource {
+  isPaused(): boolean
+  onPause(fn: () => void): UnsetCallback
+  onResume(fn: () => void): UnsetCallback
+}
+
+/** Website pause source: pauses when the browser tab becomes hidden. */
+export function visibilityPauseSource(): PauseSource {
+  return {
+    isPaused: () => typeof document !== 'undefined' && document.hidden,
+    onPause(fn) {
+      if (typeof document === 'undefined') return () => {}
+      const onVisibility = () => {
+        if (document.hidden) fn()
+      }
+      document.addEventListener('visibilitychange', onVisibility)
+      return () => document.removeEventListener('visibilitychange', onVisibility)
+    },
+    onResume(fn) {
+      if (typeof document === 'undefined') return () => {}
+      const onVisibility = () => {
+        if (!document.hidden) fn()
+      }
+      document.addEventListener('visibilitychange', onVisibility)
+      return () => document.removeEventListener('visibilitychange', onVisibility)
+    },
+  }
+}
+
+/** Playables pause source: driven solely by YouTube's `onPause`/`onResume`. */
+export function playablesPauseSource(): PauseSource {
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) {
+    return {
+      isPaused: () => false,
+      onPause: () => () => {},
+      onResume: () => () => {},
+    }
+  }
+  let paused = false
+  const pauseListeners = new Set<() => void>()
+  const resumeListeners = new Set<() => void>()
+  let bound = false
+  let unPause: UnsetCallback | null = null
+  let unResume: UnsetCallback | null = null
+
+  const ensureBound = () => {
+    if (bound) return
+    bound = true
+    unPause = onPause(() => {
+      if (paused) return
+      paused = true
+      for (const fn of [...pauseListeners]) fn()
+    })
+    unResume = onResume(() => {
+      if (!paused) return
+      paused = false
+      for (const fn of [...resumeListeners]) fn()
+    })
+  }
+
+  const maybeUnbind = () => {
+    if (pauseListeners.size === 0 && resumeListeners.size === 0 && bound) {
+      bound = false
+      unPause?.()
+      unResume?.()
+      unPause = null
+      unResume = null
+    }
+  }
+
+  return {
+    isPaused: () => paused,
+    onPause(fn) {
+      ensureBound()
+      pauseListeners.add(fn)
+      return () => {
+        pauseListeners.delete(fn)
+        maybeUnbind()
+      }
+    },
+    onResume(fn) {
+      ensureBound()
+      resumeListeners.add(fn)
+      return () => {
+        resumeListeners.delete(fn)
+        maybeUnbind()
+      }
+    },
+  }
+}
+
+function defaultPauseSource(): PauseSource {
+  if (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__ && inPlayables()) {
+    return playablesPauseSource()
+  }
+  return visibilityPauseSource()
+}
+
 // ------------------------------------------------------------------ audio bus
+
+export interface AudioBusOptions {
+  /** Overrides the pause source (defaults to Playables `onPause`/`onResume` in Playables, none on website). */
+  pauseSource?: PauseSource | null
+}
 
 export interface ToneOptions {
   freq: number
@@ -194,6 +313,7 @@ export interface AudioBus {
   ensureCtx(): AudioContext | null
   context(): AudioContext | null
   master(): GainNode | null
+  /** True whenever output is silenced (either by the player or by YouTube). */
   isMuted(): boolean
   setMuted(next: boolean): void
   toggleMuted(): boolean
@@ -203,6 +323,8 @@ export interface AudioBus {
   tone(opts: ToneOptions): void
   /** Synthesises a short filtered noise burst routed through `masterGain`. */
   noise(opts: NoiseBurstOptions): void
+  /** Releases platform/pause listeners (used by tests). */
+  dispose(): void
 }
 
 /** Deterministic white-noise buffer shared across voices and SFX. */
@@ -218,27 +340,129 @@ function buildNoiseBuffer(ac: AudioContext): AudioBuffer {
   return buffer
 }
 
-export function createAudioBus(): AudioBus {
+export function createAudioBus(options?: AudioBusOptions): AudioBus {
+  const pauseSource: PauseSource | null =
+    options && 'pauseSource' in options
+      ? (options.pauseSource ?? null)
+      : typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__ && inPlayables()
+        ? playablesPauseSource()
+        : null
+
   let ctx: AudioContext | null = null
   let masterGain: GainNode | null = null
   let noiseBuf: AudioBuffer | null = null
-  let muted = false
+  let playerMuted = false
+  let platformAudioEnabled =
+    typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__ && inPlayables()
+      ? isAudioEnabled()
+      : true
+  let paused = pauseSource ? pauseSource.isPaused() : false
+  let needsGestureResume = false
+  let gestureRetryArmed = false
+  let pendingReadyWake = false
   const wakeListeners: ((ac: AudioContext, master: GainNode) => void)[] = []
 
+  const effectiveMuted = () => playerMuted || !platformAudioEnabled
+
+  function applyGain(): void {
+    if (!ctx || !masterGain) return
+    const audible = !paused && !effectiveMuted()
+    masterGain.gain.cancelScheduledValues(ctx.currentTime)
+    masterGain.gain.setValueAtTime(audible ? 1 : 0, ctx.currentTime)
+  }
+
+  function disarmGestureRetry(): void {
+    if (!gestureRetryArmed || typeof window === 'undefined') return
+    gestureRetryArmed = false
+    window.removeEventListener('pointerdown', onGestureRetry, true)
+    window.removeEventListener('keydown', onGestureRetry, true)
+  }
+
+  function onGestureRetry(): void {
+    disarmGestureRetry()
+    if (paused) return
+    ensureCtx()
+  }
+
+  function armGestureRetry(): void {
+    if (paused || gestureRetryArmed || typeof window === 'undefined') return
+    gestureRetryArmed = true
+    window.addEventListener('pointerdown', onGestureRetry, true)
+    window.addEventListener('keydown', onGestureRetry, true)
+  }
+
+  /**
+   * Resumes any non-running AudioContext, covering both standard `'suspended'`
+   * and iOS WebKit's non-standard `'interrupted'` state after backgrounding or
+   * ads. If resume fails outside a user gesture, arms a one-shot retry for the
+   * next pointer/key gesture.
+   */
+  function tryResume(ac: AudioContext): void {
+    if (paused) return
+    if ((ac.state as string) === 'running') {
+      needsGestureResume = false
+      disarmGestureRetry()
+      return
+    }
+    try {
+      const result = ac.resume()
+      if (result && typeof (result as Promise<void>).then === 'function') {
+        void (result as Promise<void>)
+          .then(() => {
+            if (paused) {
+              applyGain()
+              if ((ac.state as string) === 'running' && typeof ac.suspend === 'function') {
+                try {
+                  void Promise.resolve(ac.suspend()).catch(() => {})
+                } catch {
+                  // Ignore already-closed context.
+                }
+              }
+              return
+            }
+            if ((ac.state as string) === 'running') {
+              needsGestureResume = false
+              disarmGestureRetry()
+              applyGain()
+            } else {
+              needsGestureResume = true
+              armGestureRetry()
+            }
+          })
+          .catch(() => {
+            if (paused) return
+            needsGestureResume = true
+            armGestureRetry()
+          })
+      }
+    } catch {
+      needsGestureResume = true
+      armGestureRetry()
+    }
+  }
+
   function ensureCtx(): AudioContext | null {
+    // Pause wins over everything: never create, resume, or wake audio while paused.
+    if (paused) return null
     try {
       if (!ctx) {
+        const win = typeof window !== 'undefined' ? window : undefined
         const Ctor =
-          window.AudioContext ??
-          (window as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+          win?.AudioContext ??
+          (win as { webkitAudioContext?: typeof AudioContext } | undefined)?.webkitAudioContext
         if (!Ctor) return null
         ctx = new Ctor()
         masterGain = ctx.createGain()
-        masterGain.gain.setValueAtTime(muted ? 0 : 1, ctx.currentTime)
+        // Unlock at gain 0 if currently muted (e.g. YouTube starts muted) so a
+        // later host unmute works immediately on iOS without another gesture.
+        masterGain.gain.setValueAtTime(effectiveMuted() ? 0 : 1, ctx.currentTime)
         masterGain.connect(ctx.destination)
         noiseBuf = buildNoiseBuffer(ctx)
       }
-      if (ctx.state === 'suspended') void ctx.resume()
+      if ((ctx.state as string) !== 'running' || needsGestureResume) {
+        tryResume(ctx)
+      }
+      applyGain()
       if (ctx && masterGain) {
         for (const fn of wakeListeners) fn(ctx, masterGain)
       }
@@ -249,15 +473,79 @@ export function createAudioBus(): AudioBus {
   }
 
   function setMuted(next: boolean): void {
-    muted = next
-    if (ctx && masterGain) {
-      masterGain.gain.cancelScheduledValues(ctx.currentTime)
-      masterGain.gain.setValueAtTime(muted ? 0 : 1, ctx.currentTime)
-    }
+    playerMuted = next
+    applyGain()
+  }
+
+  const cleanups: UnsetCallback[] = []
+
+  if (pauseSource) {
+    cleanups.push(
+      pauseSource.onPause(() => {
+        if (paused) return
+        paused = true
+        disarmGestureRetry()
+        applyGain()
+        if (ctx && typeof ctx.suspend === 'function') {
+          try {
+            void Promise.resolve(ctx.suspend()).catch(() => {})
+          } catch {
+            // Ignore already-closed context.
+          }
+        }
+      }),
+    )
+    cleanups.push(
+      pauseSource.onResume(() => {
+        if (!paused) return
+        paused = false
+        applyGain()
+        if (effectiveMuted()) return
+        if (ctx) {
+          if ((ctx.state as string) !== 'running' || needsGestureResume) {
+            tryResume(ctx)
+          }
+        } else if (pendingReadyWake) {
+          pendingReadyWake = false
+          ensureCtx()
+        }
+      }),
+    )
+  }
+
+  if (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__ && inPlayables()) {
+    cleanups.push(
+      onAudioEnabledChange((enabled) => {
+        platformAudioEnabled = enabled
+        if (paused) return
+        applyGain()
+        if (enabled && !effectiveMuted()) {
+          if (ctx) tryResume(ctx)
+          else ensureCtx()
+        }
+      }),
+    )
+    cleanups.push(
+      onGameReady(() => {
+        if (paused) {
+          pendingReadyWake = true
+          return
+        }
+        ensureCtx()
+      }),
+    )
   }
 
   function tone(opts: ToneOptions): void {
-    if (muted) return
+    if (paused) return
+    if (effectiveMuted()) {
+      // Unlock the AudioContext at gain 0 during a user gesture even when
+      // YouTube starts muted so a later host unmute sounds immediately on iOS.
+      if (!ctx || (ctx.state as string) !== 'running' || needsGestureResume) {
+        ensureCtx()
+      }
+      return
+    }
     const ac = ensureCtx()
     if (!ac || !masterGain) return
     const start = ac.currentTime + (opts.delayMs ?? 0) / 1000
@@ -290,7 +578,13 @@ export function createAudioBus(): AudioBus {
   }
 
   function noise(opts: NoiseBurstOptions): void {
-    if (muted) return
+    if (paused) return
+    if (effectiveMuted()) {
+      if (!ctx || (ctx.state as string) !== 'running' || needsGestureResume) {
+        ensureCtx()
+      }
+      return
+    }
     const ac = ensureCtx()
     if (!ac || !masterGain || !noiseBuf) return
     const start = ac.currentTime + (opts.delayMs ?? 0) / 1000
@@ -319,18 +613,24 @@ export function createAudioBus(): AudioBus {
     ensureCtx,
     context: () => ctx,
     master: () => masterGain,
-    isMuted: () => muted,
+    isMuted: () => effectiveMuted(),
     setMuted,
     toggleMuted() {
-      setMuted(!muted)
-      return muted
+      setMuted(!playerMuted)
+      return effectiveMuted()
     },
     onWake(fn) {
       wakeListeners.push(fn)
-      if (ctx && masterGain) fn(ctx, masterGain)
+      if (!paused && ctx && masterGain) fn(ctx, masterGain)
     },
     tone,
     noise,
+    dispose() {
+      disarmGestureRetry()
+      for (const fn of cleanups) fn()
+      cleanups.length = 0
+      wakeListeners.length = 0
+    },
   }
 }
 
@@ -359,9 +659,15 @@ export interface MusicEngine {
   dispose(): void
 }
 
+export interface MusicEngineOptions {
+  /** Pause source controlling scheduler & music gain (defaults to Playables `onPause`/`onResume` in Playables, `visibilitychange` on website). */
+  pauseSource?: PauseSource
+}
+
 export function createMusicEngine(
   tracks: readonly MusicTrack[],
   initialTrackId?: string,
+  options?: MusicEngineOptions,
 ): MusicEngine {
   if (tracks.length === 0) throw new Error('createMusicEngine requires at least one track')
   const byId = new Map<string, MusicTrack>()
@@ -370,8 +676,11 @@ export function createMusicEngine(
     byId.set(t.id, t)
   }
 
+  const pauseSource = options?.pauseSource ?? defaultPauseSource()
+
   let track: MusicTrack = (initialTrackId ? byId.get(initialTrackId) : undefined) ?? tracks[0]
   let playing = false
+  let paused = pauseSource.isPaused()
   let layer = 0
   let volume = 1
   let cutoffOverride: number | null = null
@@ -382,7 +691,7 @@ export function createMusicEngine(
   let busFilter: BiquadFilterNode | null = null
   let busGain: GainNode | null = null
   let noiseBuf: AudioBuffer | null = null
-  let timer: number | null = null
+  let timer: ReturnType<typeof setInterval> | null = null
   const activeNodes = new Set<AudioScheduledSourceNode>()
 
   const effectiveCutoff = () => cutoffOverride ?? track.cutoffHz ?? 7000
@@ -496,8 +805,7 @@ export function createMusicEngine(
   }
 
   function tick(): void {
-    if (!playing || !ctx || ctx.state !== 'running') return
-    if (typeof document !== 'undefined' && document.hidden) return
+    if (!playing || paused || !ctx || (ctx.state as string) !== 'running') return
 
     const now = ctx.currentTime
     // If the context just resumed or the tab stalled, snap cleanly forward
@@ -519,33 +827,43 @@ export function createMusicEngine(
   }
 
   function startTimer(): void {
-    if (timer !== null || typeof window === 'undefined') return
-    timer = window.setInterval(tick, TICK_MS)
+    if (timer !== null || paused) return
+    timer = setInterval(tick, TICK_MS)
   }
 
   function stopTimer(): void {
-    if (timer === null || typeof window === 'undefined') return
-    window.clearInterval(timer)
+    if (timer === null) return
+    clearInterval(timer)
     timer = null
   }
 
-  const onVisibility = () => {
-    if (!ctx || !busGain) return
-    if (document.hidden) {
-      updateBusGain(0, 0.03)
-    } else if (playing) {
-      nextStepTime = ctx.currentTime + 0.05
-      updateBusGain(effectiveGain(), 0.08)
+  const unPause = pauseSource.onPause(() => {
+    if (paused) return
+    paused = true
+    stopTimer()
+    if (ctx && busGain) {
+      busGain.gain.cancelScheduledValues(ctx.currentTime)
+      busGain.gain.setValueAtTime(0, ctx.currentTime)
     }
-  }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', onVisibility)
-  }
+    killActiveNodes()
+  })
+
+  const unResume = pauseSource.onResume(() => {
+    if (!paused) return
+    paused = false
+    if (playing && ctx && busGain) {
+      nextStepTime = ctx.currentTime + 0.03
+      updateBusFilter(0.05)
+      updateBusGain(effectiveGain(), 0.04)
+      startTimer()
+      tick()
+    }
+  })
 
   return {
     attach(ac, destination) {
       if (ctx === ac) {
-        if (playing) {
+        if (playing && !paused) {
           startTimer()
           tick()
         }
@@ -559,11 +877,11 @@ export function createMusicEngine(
       busFilter.Q.setValueAtTime(0.7, ac.currentTime)
 
       busGain = ac.createGain()
-      busGain.gain.setValueAtTime(playing ? effectiveGain() : 0, ac.currentTime)
+      busGain.gain.setValueAtTime(playing && !paused ? effectiveGain() : 0, ac.currentTime)
       busFilter.connect(busGain).connect(destination)
       noiseBuf = buildNoiseBuffer(ac)
 
-      if (playing) {
+      if (playing && !paused) {
         nextStepTime = ac.currentTime + 0.02
         startTimer()
         tick()
@@ -576,10 +894,10 @@ export function createMusicEngine(
         stepIndex = 0
       }
       playing = true
-      if (ctx && busGain) {
+      if (ctx && busGain && !paused) {
         nextStepTime = ctx.currentTime + 0.02
         updateBusFilter(0.05)
-        updateBusGain(typeof document !== 'undefined' && document.hidden ? 0 : effectiveGain(), 0.04)
+        updateBusGain(effectiveGain(), 0.04)
         startTimer()
         tick()
       }
@@ -600,9 +918,11 @@ export function createMusicEngine(
       if (!next || next.id === track.id) return
       track = next
       if (!opts?.keepPhase) stepIndex = 0
-      updateBusFilter(0.25)
-      if (playing && ctx && busGain && !(typeof document !== 'undefined' && document.hidden)) {
-        updateBusGain(effectiveGain(), 0.12)
+      if (!paused) {
+        updateBusFilter(0.25)
+        if (playing && ctx && busGain) {
+          updateBusGain(effectiveGain(), 0.12)
+        }
       }
     },
 
@@ -612,12 +932,12 @@ export function createMusicEngine(
 
     setCutoff(hz, rampSec = 0.25) {
       cutoffOverride = hz
-      updateBusFilter(rampSec)
+      if (!paused) updateBusFilter(rampSec)
     },
 
     setVolume(nextVolume, rampSec = 0.1) {
       volume = Math.max(0, nextVolume)
-      if (playing && !(typeof document !== 'undefined' && document.hidden)) {
+      if (playing && !paused) {
         updateBusGain(effectiveGain(), rampSec)
       }
     },
@@ -629,9 +949,8 @@ export function createMusicEngine(
       playing = false
       stopTimer()
       killActiveNodes()
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', onVisibility)
-      }
+      unPause()
+      unResume()
       try {
         busFilter?.disconnect()
         busGain?.disconnect()

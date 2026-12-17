@@ -18,6 +18,7 @@ import {
   logError,
   logWarning,
   onAudioEnabledChange,
+  onGameReady,
   onPause,
   onResume,
   ready,
@@ -170,10 +171,12 @@ async function exerciseAllOutside(): Promise<{ loaded: string; audio: boolean }>
   const u2 = onResume(() => {})
   const u3 = onAudioEnabledChange(() => {})
   const u4 = installErrorReporting()
+  const u5 = onGameReady(() => {})
   u1()
   u2()
   u3()
   u4()
+  u5()
   await sendScore({ value: 123 })
   logError()
   logWarning()
@@ -262,6 +265,41 @@ async function exerciseAllOutside(): Promise<{ loaded: string; audio: boolean }>
     mock.calls.join(',') === 'firstFrameReady,gameReady',
     `got ${mock.calls.join(',')}`,
   )
+
+  // onGameReady fires once on ready(), supports unsubscribe, immediate call
+  // after ready(), and isolates listener throws.
+  resetPlayablesForTest()
+  mock.calls.length = 0
+  let readyHits = 0
+  let unsubHits = 0
+  let afterThrowHits = 0
+  onGameReady(() => {
+    readyHits++
+  })
+  const cancelReady = onGameReady(() => {
+    unsubHits++
+  })
+  onGameReady(() => {
+    throw new Error('listener boom')
+  })
+  onGameReady(() => {
+    afterThrowHits++
+  })
+  cancelReady()
+  firstFrame()
+  check('onGameReady does not fire on firstFrame()', readyHits === 0 && afterThrowHits === 0)
+  ready()
+  ready()
+  check(
+    'onGameReady fires once on ready(), respects unset, and isolates throws',
+    readyHits === 1 && unsubHits === 0 && afterThrowHits === 1,
+    `readyHits=${readyHits}, unsubHits=${unsubHits}, afterThrowHits=${afterThrowHits}`,
+  )
+  let lateHits = 0
+  onGameReady(() => {
+    lateHits++
+  })
+  check('onGameReady registered after ready() fires immediately once', lateHits === 1)
 }
 
 // --- 3. Pass-throughs inside Playables ------------------------------------
