@@ -79,6 +79,7 @@ const UNITS = [
   'cart-crate/decor_test.ts',
   'lantern-keeper/hud_test.ts',
   'tube-runner/roadgen_test.ts',
+  'tube-runner/pace_test.ts',
   'pocket-dungeon/tiles_test.ts',
   'pocket-dungeon/enemies_test.ts',
   'pocket-dungeon/carryover_test.ts',

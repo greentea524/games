@@ -62,4 +62,7 @@ machine, so they are rough: `course_test` took 420 s here and 269 s idle):
 | `anomaly-room/anomaly_test.ts`  | 104 s   |
 
 The next two are `voxel-digger`'s `walk` and `faces` tests at about 45 s each.
-The rest are under 13 s, and 57 of the 80 under one.
+The rest are under 13 s, and 57 of those 80 under one.
+
+`tube-runner/pace_test.ts` joined the list after these runs. It had never been
+in `qa:units`. It takes half a second and reads no clock and writes no file.
