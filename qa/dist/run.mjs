@@ -94,7 +94,21 @@ function hubGames() {
 
 if (!process.env.QA_SKIP_BUILD) {
   console.log('building...')
-  const built = spawnSync('npm', ['run', 'build'], { cwd: ROOT, stdio: 'inherit' })
+  // `npm` is `npm.cmd` on Windows, a shell command that Node will not spawn
+  // directly, so it goes through the shell there, as the dev server does in
+  // `qa/harness.mjs`. Spawned bare, it never started and had no exit status,
+  // and the suite reported a failed build (#230). The arguments hold nothing
+  // the shell would read, and `cwd` is passed to the process, not quoted in.
+  const win = process.platform === 'win32'
+  const built = spawnSync(win ? 'npm.cmd' : 'npm', ['run', 'build'], {
+    cwd: ROOT,
+    stdio: 'inherit',
+    shell: win,
+  })
+  if (built.error) {
+    console.error(`\nthe build could not be started: ${built.error.message}`)
+    process.exit(1)
+  }
   if (built.status !== 0) {
     console.error('\nthe build failed; there is nothing to serve')
     process.exit(1)
