@@ -57,6 +57,7 @@ const UNITS = [
   'cart-crate/screens_test.ts',
   'tower-stacker/stack_test.ts',
   'lantern-keeper/forest_test.ts',
+  'lantern-keeper/shell_test.ts',
   'static/maps_test.ts',
   'shared/music_test.ts',
   'cart-crate/tiles_test.ts',
@@ -85,6 +86,7 @@ const UNITS = [
   'pocket-dungeon/carryover_test.ts',
   'pocket-dungeon/modifiers_test.ts',
   'lantern-keeper/stages_test.ts',
+  'lantern-keeper/progress_test.ts',
   'potion-sort/bench_test.ts',
   'pocket-dungeon/equipment_test.ts',
   'pocket-dungeon/bosses_test.ts',
@@ -106,6 +108,7 @@ const UNITS = [
   'static/screens_test.ts',
   'shared/darkness_test.ts',
   'tube-runner/bend_test.ts',
+  'shared/dpad_test.ts',
 ]
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))

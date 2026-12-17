@@ -4,7 +4,7 @@
 //   npx tsx lantern-keeper/screens_test.ts
 import { GBC_HEIGHT as H, GBC_WIDTH as W, LEGACY_HEIGHT, LEGACY_WIDTH } from './constants'
 import {
-  CHAR, MAP_TITLE, PAGE_COLS, SCREEN_COLOURS, STORY, controls, mapLayout, pageLayout, pageLines, titleLayout, type Box,
+  CHAR, END_CHOICES, END_TEXT, MAP_TITLE, PAGE_COLS, SCREEN_COLOURS, STORY, controls, endLayout, mapLayout, pageLayout, pageLines, titleLayout, type Box,
 } from './screens'
 import { SIZE } from './sprites'
 import { STAGES } from './stages'
@@ -54,14 +54,35 @@ for (const [name, paragraphs] of [['the story', STORY], ['the desktop controls',
   check(`${name}: every line fits the panel`, widest <= PAGE_COLS && page.width >= widest * CHAR + 16, `${widest} characters`)
   check(`${name}: the panel is on the screen, with room for the way back under it`, inside(page, screen(W, H)) && page.y + page.height + 30 <= H - 12)
   // The way back sits ten under the panel and is eighteen tall. The menu
-  // scene shows the keeper on the controls and hides them on the story.
+  // scene hides the keeper on both pages, because the story and, since the
+  // pad's corners are named on it (#219), the desktop's Controls reach it.
   const back: Box = { x: 0, y: page.y + page.height + 5, width: W, height: 18 }
   const figure = titleLayout(W, H, ['x'], SIZE.player_idle, SIZE.lanternLit).keeper
   const clear = !overlap(back, figure) && !overlap(page, figure)
-  if (name === 'the story') check('the story reaches the keeper, which is why it is shown without them', !clear)
-  else check(`${name}: and clear of the keeper on the stone`, clear)
+  if (name !== 'the phone controls') check(`${name} reaches the keeper, which is why the pages are shown without them`, !clear)
 }
 check('no word of the story is lost in the wrapping', pageLines(STORY).filter(Boolean).join(' ') === STORY.join(' '))
+
+// --- the end (#220)
+{
+  const end = endLayout(W, H)
+  const lines = pageLines(END_TEXT)
+  const named: [string, Box][] = [['the title', end.title], ['the panel', end.panel], ...end.options.map((o, i): [string, Box] => [END_CHOICES[i], o]), ['the ground', end.ground]]
+  const hit = clash(named, W, H)
+  check('the end: nothing overlaps or leaves the screen', hit === null, hit ?? 'clean')
+  const widest = Math.max(...lines.map((l) => l.length))
+  check('the end: every line fits its panel', widest <= PAGE_COLS && end.panel.width >= widest * CHAR + 16, `${widest} characters, ${lines.length} lines`)
+  check('the end: no word is lost in the wrapping', lines.filter(Boolean).join(' ') === END_TEXT.join(' '))
+  check('the end says there is no more to play', /no more/i.test(END_TEXT.join(' ')))
+  // A finger's worth between the two choices and above the stone: each
+  // choice is a target with four pixels round it, and the targets must not
+  // meet.
+  const [a, b] = end.options
+  check('the end: the choices are apart, and clear of the stone', b.x - (a.x + a.width) >= 8 && a.y + a.height + 5 <= end.ground.y, `${b.x - (a.x + a.width)} apart`)
+  // Control: the same words at the old screen's width do not fit.
+  const narrow = clash([['the panel', pageLayout(LEGACY_WIDTH, end.title, lines.length)]], LEGACY_WIDTH, LEGACY_HEIGHT)
+  check('and the check can fail: the panel does not fit 160 wide', narrow !== null, narrow ?? 'it fitted')
+}
 check('a phone is told about the pad and buttons, not keys', controls(false).every((l) => !/Arrows|Z |X:|Enter|Shift/.test(l)))
 check('and a desktop about its keys', controls(true).some((l) => l.startsWith('Arrows')) && controls(true).some((l) => l.startsWith('X:')))
 

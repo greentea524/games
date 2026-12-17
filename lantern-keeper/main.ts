@@ -4,6 +4,7 @@ import { MapScene } from './scenes/MapScene'
 import { MenuScene } from './scenes/MenuScene'
 import { PlayScene } from './scenes/PlayScene'
 import { HudScene } from './scenes/HudScene'
+import { EndScene } from './scenes/EndScene'
 import { GBC_WIDTH, GBC_HEIGHT } from './constants'
 import { ensureCtx, isMuted, music, setMuted, sfx } from './audio'
 import { setupDpad } from '../shared/dpad'
@@ -11,27 +12,43 @@ import { setupButtons } from '../shared/buttons'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/shell.css'
+import './shell.css'
+import { shellLayout, type Box, type ShellLayout } from './shell'
+
+/** Puts an element on a box of `shellLayout`'s, in CSS pixels. */
+function place(el: Element | null, box: Box) {
+  if (!(el instanceof HTMLElement)) return
+  el.style.left = `${box.x}px`
+  el.style.top = `${box.y}px`
+  el.style.width = `${box.w}px`
+  el.style.height = `${box.h}px`
+}
 
 /**
- * How much the canvas is enlarged, in CSS pixels to the game pixel.
- *
- * Must match the #game box sizing in index.html's pre-init script. Counted in
- * device pixels since #171, as the other games are: at 240 wide a whole CSS
- * multiple gives a phone a 1x box, where the 160-wide screen got 2x.
+ * Places the shell for the view as it is now (#221) and returns the layout.
+ * Run before the game is made, so it starts at its size, and on every resize,
+ * which changes the size of the picture and never the game in it.
  */
-function integerZoom(): number {
-  const isDesktop = window.matchMedia('(hover: hover) and (pointer: fine)').matches
-  const availableHeight = window.innerHeight - (isDesktop ? 250 : 380)
-  const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 4))
-  return (
-    Math.max(
-      1,
-      Math.min(
-        Math.floor(((window.innerWidth - 40) * dpr) / GBC_WIDTH),
-        Math.floor((availableHeight * dpr) / GBC_HEIGHT),
-      ),
-    ) / dpr
-  )
+function placeShell(): ShellLayout {
+  const l = shellLayout(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1)
+  const game = document.getElementById('game')
+  if (game) {
+    // The picture is the content box; the frame is its border.
+    place(game, { x: l.frame.x, y: l.frame.y, w: l.picture.w, h: l.picture.h })
+    game.style.borderWidth = `${l.bezel}px`
+    // The inner corner keeps the 25 it had with the full frame.
+    game.style.borderRadius = `10px 10px ${l.bezel + 25}px 10px`
+  }
+  place(document.querySelector('.lk-bar'), l.bar)
+  document.querySelector('.lk-logo')?.classList.toggle('lk-hidden', !l.title)
+  place(document.querySelector('.d-pad'), l.pad)
+  place(document.querySelector('.a-btn[data-key="KeyX"]'), l.b)
+  place(document.querySelector('.a-btn[data-key="KeyZ"]'), l.a)
+  place(document.getElementById('btn-select')?.parentElement ?? null, l.select)
+  place(document.getElementById('btn-start')?.parentElement ?? null, l.start)
+  document.body.dataset.arrangement = l.arrangement
+  document.body.classList.add('lk-placed')
+  return l
 }
 
 let game: Phaser.Game
@@ -42,7 +59,7 @@ function createGame() {
     parent: 'game',
     width: GBC_WIDTH,
     height: GBC_HEIGHT,
-    zoom: integerZoom(),
+    zoom: placeShell().scale,
     pixelArt: true,
     backgroundColor: '#0f1a12',
     physics: {
@@ -57,19 +74,17 @@ function createGame() {
     // reconciling it. Touches outside the canvas are button presses here, not
     // game input (#97).
     input: { windowEvents: false },
-    scene: [BootScene, MenuScene, MapScene, PlayScene, HudScene],
+    scene: [BootScene, MenuScene, MapScene, PlayScene, HudScene, EndScene],
   })
-  window.addEventListener('resize', () => {
-    const zoom = integerZoom()
-    game.scale.setZoom(zoom)
-    const preStyle = document.getElementById('pre-init-game-style')
-    if (preStyle) {
-      preStyle.innerHTML = `#game { width: ${GBC_WIDTH * zoom}px; height: ${GBC_HEIGHT * zoom}px; }`
-    }
-  })
+  // A resize changes the size of the picture and nothing in the game: the
+  // stage, the keeper and the lanterns are as they were (#221).
+  window.addEventListener('resize', () => game.scale.setZoom(placeShell().scale))
   exposeForQA(game)
   exposeSoundForQA({ muted: isMuted, effect: () => sfx.jump(), silence: () => music.stop() })
 }
+
+// The shell shows at once, while the font loads.
+placeShell()
 
 // Load the pixel font before booting so canvas text renders with it from
 // the first frame; boot anyway if the font fails (offline etc.).
@@ -100,7 +115,9 @@ const dispatchSimulatedKey = (type: 'keydown' | 'keyup', keyName: string) => {
 // setupDpad below, not as four buttons.
 setupButtons({ dispatch: (type, code) => dispatchSimulatedKey(type, code) })
 
-setupDpad({ dispatch: dispatchSimulatedKey })
+// With diagonals (#219): a mouse is one pointer, and the pad's upper corners
+// are how it runs and jumps at once. Up jumps in this game.
+setupDpad({ dispatch: dispatchSimulatedKey, diagonals: true })
 
 // Overlay logic for Pause and Info
 const overlay = document.getElementById('overlay')
@@ -113,7 +130,7 @@ let pauseSelectedIndex = 0
  * keyboard navigation and its selection marker alike: the count was written
  * out as 3 in two places, which a fourth item (#143) would have left behind.
  */
-const PAUSE_BUTTONS = ['btn-pause-resume', 'btn-pause-controls', 'btn-pause-sound', 'btn-pause-exit']
+const PAUSE_BUTTONS = ['btn-pause-resume', 'btn-pause-controls', 'btn-pause-sound', 'btn-pause-menu']
 /** Sound's label carries its state, as Static's does (#143). */
 const soundLabel = () => `Sound: ${isMuted() ? 'OFF' : 'ON'}`
 const updatePauseMenuSelection = () => {
@@ -150,7 +167,7 @@ function toggleOverlay(mode: 'pause' | 'info') {
           <button id="btn-pause-resume" class="overlay-btn">Resume</button>
           <button id="btn-pause-controls" class="overlay-btn">Controls</button>
           <button id="btn-pause-sound" class="overlay-btn">${soundLabel()}</button>
-          <button id="btn-pause-exit" class="overlay-btn">Exit Game</button>
+          <button id="btn-pause-menu" class="overlay-btn">Main Menu</button>
         </div>
       `
       
@@ -172,7 +189,9 @@ function toggleOverlay(mode: 'pause' | 'info') {
         updatePauseMenuSelection()
       })
 
-      document.getElementById('btn-pause-exit')?.addEventListener('click', () => {
+      // It goes to the title, and says so (#218): Playables forbids an
+      // in-game exit or quit button, and this one never left the game.
+      document.getElementById('btn-pause-menu')?.addEventListener('click', () => {
         toggleOverlay('pause') // close overlay
         game.scene.stop('play')
         game.scene.start('menu')
@@ -186,6 +205,7 @@ function toggleOverlay(mode: 'pause' | 'info') {
         <p style="font-size:9px; color:#86b06a;">Light lanterns to unlock abilities.<br/><br/>
         <b>Controls</b><br/>
         Arrows / D-Pad: Move & Jump<br/>
+        D-Pad corner: Run + Jump<br/>
         Z / A Button: Jump<br/>
         X / B Button: Dash<br/>
         Sound: Pause menu, or M<br/><br/>
@@ -205,12 +225,21 @@ function toggleOverlay(mode: 'pause' | 'info') {
 
 
 
+/**
+ * Keys the overlays act on are kept from the page, so an arrow does not
+ * scroll it. Esc never is (#218): Playables forbids cancelling it, because
+ * Safari leaves full screen on it.
+ */
+const keepFromPage = (e: KeyboardEvent) => {
+  if (e.key !== 'Escape') e.preventDefault()
+  e.stopPropagation()
+}
+
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return
 
   if (overlayMode === 'pause') {
-    e.preventDefault()
-    e.stopPropagation()
+    keepFromPage(e)
     if (e.key === 'ArrowUp') {
       pauseSelectedIndex = (pauseSelectedIndex - 1 + PAUSE_BUTTONS.length) % PAUSE_BUTTONS.length
       updatePauseMenuSelection()
@@ -223,8 +252,7 @@ window.addEventListener('keydown', (e) => {
        toggleOverlay('pause')
     }
   } else if (overlayMode === 'info') {
-    e.preventDefault()
-    e.stopPropagation()
+    keepFromPage(e)
     if (e.key === 'Enter' || e.key === 'Escape' || e.key === 'Shift' || e.key === 'z' || e.key === 'Z' || e.key === 'KeyZ' || e.key === 'x' || e.key === 'X' || e.key === 'KeyX') {
        toggleOverlay('info')
     }

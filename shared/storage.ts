@@ -111,6 +111,28 @@ export function saveSave(key: string, version: number, data: unknown): boolean {
   }
 }
 
+/**
+ * A plain string setting, such as a mute flag, read without letting storage
+ * throw: `null` if there is none or storage is denied.
+ *
+ * In a frame from another origin, a player who blocks third-party cookies is
+ * denied storage, and then reading `localStorage` at all throws. Lantern
+ * Keeper read its mute flag directly as it loaded, and so did not start.
+ */
+export function readSetting(key: string): string | null {
+  return readRaw(key)
+}
+
+/** Writes a plain string setting; a denied or full storage is ignored. */
+export function writeSetting(key: string, value: string): boolean {
+  try {
+    localStorage.setItem(key, value)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Removes saved state. Safe to call when there is none. */
 export function clearSave(key: string): boolean {
   try {

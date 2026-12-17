@@ -1,7 +1,7 @@
 import Phaser from 'phaser'
 import { GBC_HEIGHT, GBC_WIDTH } from '../constants'
 import { music, isMuted, setMuted } from '../audio'
-import { clearProgress, hasProgress, loadProgress } from '../progress'
+import { hasProgress, loadProgress, startOver } from '../progress'
 import { RETURN, SCREEN_COLOURS, STORY, controls, pageLayout, pageLines, titleLayout, type Box } from '../screens'
 import { SIZE } from '../sprites'
 import { WARM_GLOW } from '../forest'
@@ -49,8 +49,9 @@ export class MenuScene extends Phaser.Scene {
 
     const at = titleLayout(GBC_WIDTH, GBC_HEIGHT, specs.map((s) => s.label), SIZE.player_idle, SIZE.lanternLit)
 
-    // The keeper and a lit lantern, on the stone. Not on the story, whose
-    // page is long enough to reach them: `screens_test.ts` says which.
+    // The keeper and a lit lantern, on the stone. Not on either page: the
+    // story is long enough to reach them, and so is the desktop's Controls
+    // since it names the pad's corners (#219).
     this.figures = this.add.container(0, 0, [
       this.add
         .image(at.lantern.x + at.lantern.width / 2, at.lantern.y + at.lantern.height / 2, 'warm_glow')
@@ -68,8 +69,8 @@ export class MenuScene extends Phaser.Scene {
     this.menuView = this.add.container(0, 0, [panel(this, at.panel), heading(this, at.title, 'LANTERN KEEPER'), ...this.options])
 
     const desktop = isDesktop()
-    this.controlsView = this.page('CONTROLS', controls(desktop), RETURN(desktop)).setVisible(false)
-    this.aboutView = this.page('STORY', pageLines(STORY), RETURN(desktop)).setVisible(false)
+    this.controlsView = this.page('CONTROLS', controls(desktop), RETURN(desktop), () => this.hideControls()).setVisible(false)
+    this.aboutView = this.page('STORY', pageLines(STORY), RETURN(desktop), () => this.hideAbout()).setVisible(false)
 
     this.input.keyboard!.on('keydown', this.handleKey, this);
     this.events.once('shutdown', () => this.input.keyboard?.off('keydown', this.handleKey, this))
@@ -87,8 +88,15 @@ export class MenuScene extends Phaser.Scene {
     mKey.on('down', () => setMuted(!isMuted()))
   }
 
-  /** A heading, a panel of lines, and how to go back. */
-  private page(title: string, lines: string[], back: string): Phaser.GameObjects.Container {
+  /**
+   * A heading, a panel of lines, and how to go back.
+   *
+   * The way back is a button as well as a line (#218): it took only a key or
+   * the on-screen pad, and Playables needs every menu to close by tap and by
+   * click. It acts when a press both starts and ends on it, so the press that
+   * opened the page cannot close it on the way up.
+   */
+  private page(title: string, lines: string[], back: string, onBack: () => void): Phaser.GameObjects.Container {
     const head: Box = { x: Math.round((GBC_WIDTH - title.length * 16) / 2), y: 22, width: title.length * 16, height: 16 }
     const box = pageLayout(GBC_WIDTH, head, lines.length)
     const text = this.add.text(box.x + 12, box.y + 8, lines.join('\n'), {
@@ -101,8 +109,20 @@ export class MenuScene extends Phaser.Scene {
     const backText = this.add
       .text(GBC_WIDTH / 2, box.y + box.height + 10, back, { fontFamily: FONT, fontSize: '8px', color: css(SCREEN_COLOURS.selected), resolution: 1 })
       .setOrigin(0.5, 0)
-    const backPanel = panel(this, { x: backText.x - backText.width / 2 - 6, y: backText.y - 5, width: backText.width + 12, height: 18 })
-    return this.add.container(0, 0, [heading(this, head, title), panel(this, box), text, backPanel, backText])
+    const backBox = { x: backText.x - backText.width / 2 - 6, y: backText.y - 5, width: backText.width + 12, height: 18 }
+    const backPanel = panel(this, backBox)
+    let pressed = false
+    const backButton = this.add
+      .zone(backBox.x, backBox.y, backBox.width, backBox.height)
+      .setOrigin(0)
+      .setInteractive({ useHandCursor: true })
+      .on('pointerdown', () => { pressed = true })
+      .on('pointerout', () => { pressed = false })
+      .on('pointerup', () => {
+        if (pressed) onBack()
+        pressed = false
+      })
+    return this.add.container(0, 0, [heading(this, head, title), panel(this, box), text, backPanel, backText, backButton])
   }
 
   updateSelection() {
@@ -117,9 +137,17 @@ export class MenuScene extends Phaser.Scene {
     });
   }
 
-  /** Resumes the saved run — level reached, abilities earned, lanterns lit. */
+  /**
+   * Resumes the saved run — level reached, abilities earned, lanterns lit. A
+   * run that reached the Heart Tree has nothing left to resume, so it shows
+   * the end again (#220).
+   */
   continueGame() {
     const p = loadProgress()
+    if (p.runOver) {
+      this.scene.start('end')
+      return
+    }
     this.scene.start('map', {
       levelKey: p.levelKey,
       hasDoubleJump: p.hasDoubleJump,
@@ -129,21 +157,26 @@ export class MenuScene extends Phaser.Scene {
     });
   }
 
-  /** Starts over. Clears the save so 'Continue' cannot resurrect the old run. */
+  /**
+   * Starts over. The old run is overwritten so 'Continue' cannot resurrect
+   * it, and a finished game stays finished for the hub's badge (#220).
+   */
   newGame() {
-    clearProgress()
+    startOver()
     this.scene.start('map', { levelKey: 'level1', hasDoubleJump: false, hasDash: false, hasWallCling: false });
   }
   
   showControls() {
     this.viewMode = 'controls';
     this.menuView.setVisible(false);
+    this.figures.setVisible(false);
     this.controlsView.setVisible(true);
   }
 
   hideControls() {
     this.viewMode = 'menu';
     this.menuView.setVisible(true);
+    this.figures.setVisible(true);
     this.controlsView.setVisible(false);
   }
 
@@ -165,15 +198,17 @@ export class MenuScene extends Phaser.Scene {
     if (event.code === 'KeyM') return;
     if (this.time.now < this.inputCooldownUntil) return;
 
+    // Esc closes either page as well (#218), as a dialog's Esc should.
+    const closes = ['KeyX', 'KeyZ', 'Enter', 'Escape'].includes(event.code)
     if (this.viewMode === 'controls') {
-      if (event.code === 'KeyX' || event.code === 'KeyZ' || event.code === 'Enter') {
+      if (closes) {
         this.hideControls();
       }
       return;
     }
 
     if (this.viewMode === 'about') {
-      if (event.code === 'KeyX' || event.code === 'KeyZ' || event.code === 'Enter') {
+      if (closes) {
         this.hideAbout();
       }
       return;

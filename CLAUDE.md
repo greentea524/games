@@ -1141,6 +1141,68 @@ reaches the next one's start at the foot of the picture.
 
 The game has one palette, so the ticket's green-screen pass does not apply.
 
+**Lantern Keeper is being readied for YouTube Playables (#218 to #227, tracked
+in #228).** Playables asks for every action by touch alone and by mouse
+alone, Esc never cancelled, and a screen that says when there is no more to
+play. `qa/touch/lantern-keeper.mjs` holds what this game owes it.
+
+- **Esc is never cancelled (#218).** Phaser `preventDefault`s every key it
+  captures, and `addKey` captures by default, so the pause key took Esc from
+  the page. It is added with `capture` off. The title's pages close by Esc,
+  a tap or a click on the way back; the pause panel's last item is Main
+  Menu, since an in-game Exit is not allowed there.
+- **A mouse plays through the pad's corners (#219).** One pointer cannot hold
+  Right and press A. `setupDpad({ diagonals: true })` holds two arrows
+  within 15 degrees of a corner, and only this game asks for it; the other
+  four keep the four-way pad, which `shared/dpad_test.ts` holds point for
+  point. A thumb drifting toward a corner must still run, so the diagonal is
+  narrow: the whole corner cell is the test's control. A mouse rolls off the
+  corner and back to jump again, and the suite plays a double jump and a
+  wall kick that way. Read the keeper within a jump's time of the roll: a
+  check that waited 300 ms read a keeper that had landed.
+- **The end says there is no more (#220).** The Heart Tree's tally goes to
+  `EndScene`, and Continue on a finished run opens it, where it put the
+  player back in The Hollow. The save's `runOver` says the run in it is over;
+  `completed` says the game was ever finished, and New Game keeps it, so the
+  hub's badge survives a second run. A save from before #220 that says
+  `completed` was written at the tree, so it loads as over.
+- **The shell is placed by `shell.ts`, at any shape of screen (#221).**
+  The column of `shared/shell.css` fell off a phone on its side and off a
+  32:9 window, and cut A off at 9:32. `shellLayout` tries a stacked, a
+  narrow and a side-by-side arrangement and keeps the one with the bigger
+  picture; `main.ts` puts every part on its box, before the game is made
+  and on each resize, and `shell.css` only takes the column's own placing
+  away. The picture is a whole number of device pixels to the game's pixel
+  wherever one fits; at 225 wide on a 1x screen none does, and it is a
+  fraction there by design. `shell_test.ts` holds every view from 9:32 to
+  32:9 down to 320 on the short side, with the old shell as its control,
+  and the suite holds the five shapes the ticket names on a real page, a
+  resize in the middle of a stage, and a start in a frame of no size. The
+  sizing script is gone from this page and its hash from the policy.
+  - **A smaller pad, buttons and frame for small screens changed nothing.**
+    Breaking them out of the layout passed every check: the full sizes fit
+    every view held. So there is one size.
+  - **The picture must be checked to fill its frame.** The canvas is held
+    to `max-width: 100%`, so a resize that never changed the zoom still
+    looked right while the screen shrank. Only growing past the starting
+    size shows it.
+  - **SELECT and START are shown on a desktop now.** A mouse has no Enter
+    key, and pausing is something a mouse alone must reach.
+  - **A finger's press has a length.** A tap of none on START falls between
+    the frames on which the game reads its keys; the check holds it 120 ms.
+- **Storage can be denied outright, and the game must still start.** A
+  Playable runs in a frame from another origin, and with third-party
+  cookies blocked, reading `localStorage` at all throws. `audio.ts` read
+  its mute flag that way as it loaded, so the game never started; found by
+  the zero-view check before it was moved to the game's own origin. It goes
+  through `readSetting` and `writeSetting` in `shared/storage.ts` now. This
+  browser denies storage to a cross-origin frame, so the suite stages it
+  there.
+- **A suite that throws must still fail.** Each half of the suite runs under
+  a catch that fails a named check, the title wait returns instead of timing
+  out, and the last line counts every check. Before that, a break that
+  stranded both halves exited 0 with its failures printed.
+
 **Windup is 240×216 by its camera, like Lantern Keeper (#166).** The world
 is untouched: a tile is 16 units, a level is 160 by 144 of them, and the toy
 runs at 80. `VIEW_ZOOM` is 1.5, the tile ratio and also what the screen grew

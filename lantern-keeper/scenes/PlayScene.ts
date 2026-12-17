@@ -317,7 +317,10 @@ export class PlayScene extends Phaser.Scene {
 
     const mKey = this.input.keyboard!.addKey('M')
     mKey.on('down', () => setMuted(!isMuted()))
-    this.escKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.ESC)
+    // Not captured (#218). Phaser cancels the default of every key it
+    // captures, and Playables forbids cancelling Esc: on Safari it is how a
+    // player leaves full screen. The key is still read here every frame.
+    this.escKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.ESC, false)
     this.shiftKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT)
 
     // The same Enter/Esc/Shift press that resumes from the pause overlay
@@ -811,7 +814,9 @@ export class PlayScene extends Phaser.Scene {
           // No `prompt` override: the panel picks 'Z: continue' or 'Tap to
           // continue' from the pointer type. Hardcoding the key spelled out an
           // input a phone does not have, on the last screen of the game (#97).
-          onDismiss: () => this.scene.start('menu'),
+          // To the end, which says there is no more to play (#220). It
+          // went to the title, and Continue replayed The Hollow.
+          onDismiss: () => this.scene.start('end'),
         })
       })
     }
@@ -874,6 +879,8 @@ export class PlayScene extends Phaser.Scene {
       elapsedMs: this.runElapsedMs,
       deaths: this.deaths,
       completed: completed || loadProgress().completed,
+      // Only the Heart Tree ends a run (#220).
+      runOver: completed,
     })
   }
 
