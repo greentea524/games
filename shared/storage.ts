@@ -1,6 +1,6 @@
-// One read/write path for every game's saved state (#67).
+// One read/write path for every game's saved state (#67, #232).
 //
-// Before this, four games each hand-rolled localStorage access and only one
+// Before #67, four games each hand-rolled localStorage access and only one
 // checked a version, so a malformed or stale value failed differently in each.
 // The rules here are the same everywhere:
 //
@@ -12,12 +12,40 @@
 // data instead of being mixed into it:
 //
 //   { "v": 2, "d": { ...game state... } }
+//
+// On YouTube Playables (#232), this same synchronous API is backed by an
+// in-memory map hydrated once from `ytgame.game.loadData()` (via
+// `storageReady()`) and persisted as one JSON blob via `ytgame.game.saveData()`:
+//
+//   { "v": 1, "keys": { "<key>": "<raw string>" } }
+//
+// Storing the exact raw strings `localStorage` holds means every game's
+// envelope and reviver runs unchanged, while `localStorage` is never touched
+// inside Playables. Behind `__PLAYABLES__`, the website build drops the entire
+// cloud backend.
+import {
+  inPlayables,
+  loadData,
+  logError,
+  logWarning,
+  onPause,
+  onResume,
+  saveData,
+  type UnsetCallback,
+} from './playables'
 
 /** The envelope written by `saveSave`. */
 interface Envelope {
   v: number
   d: unknown
 }
+
+const CLOUD_BLOB_VERSION = 1
+const SAVE_DEBOUNCE_MS = 250
+
+/** Warn above 500 KiB; refuse to send above 3 MiB (YouTube Playables limits). */
+export const WARN_SAVE_BYTES = 500 * 1024
+export const MAX_SAVE_BYTES = 3 * 1024 * 1024
 
 function isEnvelope(value: unknown): value is Envelope {
   return (
@@ -28,19 +56,342 @@ function isEnvelope(value: unknown): value is Envelope {
   )
 }
 
+/** True when `str` contains no lone UTF-16 surrogates. */
+export function isWellFormedUtf16(str: string): boolean {
+  const native = (str as string & { isWellFormed?: () => boolean }).isWellFormed
+  if (typeof native === 'function') return native.call(str)
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = str.charCodeAt(i + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) i++
+      else return false
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false
+    }
+  }
+  return true
+}
+
+function utf8ByteLength(str: string): number {
+  return new TextEncoder().encode(str).byteLength
+}
+
+// ------------------------------------------------ Playables cloud backend
+
+type CloudState = 'idle' | 'loading' | 'loaded' | 'failed' | 'corrupt'
+
+const cloudMap = new Map<string, string>()
+/** Keys modified or deleted in memory before a cloud load/retry settles. */
+const localModifiedKeys = new Set<string>()
+const localDeletedKeys = new Set<string>()
+
+let cloudState: CloudState = 'idle'
+let cloudDirty = false
+let cloudPaused = false
+let readyPromise: Promise<void> | null = null
+let retryPromise: Promise<void> | null = null
+let inFlightSave: Promise<void> | null = null
+let debounceTimer: ReturnType<typeof setTimeout> | null = null
+let lifecycleBound = false
+let unsetPause: UnsetCallback | null = null
+let unsetResume: UnsetCallback | null = null
+
+function isCloudBackend(): boolean {
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) return false
+  return inPlayables()
+}
+
+function parseCloudBlob(raw: string): { ok: true; keys: Map<string, string> } | { ok: false } {
+  if (raw === '') return { ok: true, keys: new Map() }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { ok: false }
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return { ok: false }
+  }
+  const obj = parsed as { v?: unknown; keys?: unknown }
+  if (obj.v !== CLOUD_BLOB_VERSION) return { ok: false }
+  if (typeof obj.keys !== 'object' || obj.keys === null || Array.isArray(obj.keys)) {
+    return { ok: false }
+  }
+  const keys = new Map<string, string>()
+  for (const [k, v] of Object.entries(obj.keys as Record<string, unknown>)) {
+    if (typeof v !== 'string') return { ok: false }
+    keys.set(k, v)
+  }
+  return { ok: true, keys }
+}
+
+function serializeCloudBlob(map: Map<string, string>): string {
+  const keys: Record<string, string> = {}
+  for (const k of [...map.keys()].sort()) {
+    keys[k] = map.get(k)!
+  }
+  return JSON.stringify({ v: CLOUD_BLOB_VERSION, keys })
+}
+
+function clearDebounceTimer(): void {
+  if (debounceTimer !== null) {
+    clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
+}
+
+function bindCloudLifecycle(): void {
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) return
+  if (lifecycleBound || !inPlayables()) return
+  lifecycleBound = true
+  unsetPause = onPause(() => {
+    cloudPaused = true
+    clearDebounceTimer()
+    if (cloudState === 'loaded' && cloudDirty) {
+      void sendCloudSave()
+    }
+  })
+  unsetResume = onResume(() => {
+    cloudPaused = false
+    if (cloudState === 'failed') {
+      void retryCloudLoad()
+    } else if (cloudState === 'loaded' && cloudDirty) {
+      scheduleCloudSave()
+    }
+  })
+}
+
+function applyLoadedCloudKeys(loadedKeys: Map<string, string>): void {
+  for (const [k, v] of loadedKeys) {
+    // Preserve keys already modified or deleted in memory while waiting on a
+    // slow load or failed-load retry so active play is never clobbered.
+    if (localModifiedKeys.has(k) || localDeletedKeys.has(k)) continue
+    cloudMap.set(k, v)
+  }
+  localModifiedKeys.clear()
+  localDeletedKeys.clear()
+}
+
+function sendCloudSave(): Promise<void> {
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) return Promise.resolve()
+  if (!inPlayables() || cloudState !== 'loaded' || !cloudDirty) return Promise.resolve()
+
+  clearDebounceTimer()
+
+  if (inFlightSave) {
+    return inFlightSave.then(() => {
+      if (cloudState === 'loaded' && cloudDirty) return sendCloudSave()
+    })
+  }
+
+  for (const [k, v] of cloudMap) {
+    if (!isWellFormedUtf16(k) || !isWellFormedUtf16(v)) {
+      cloudDirty = false
+      logError()
+      return Promise.resolve()
+    }
+  }
+
+  const blob = serializeCloudBlob(cloudMap)
+  if (!isWellFormedUtf16(blob)) {
+    cloudDirty = false
+    logError()
+    return Promise.resolve()
+  }
+
+  const bytes = utf8ByteLength(blob)
+  if (bytes > MAX_SAVE_BYTES) {
+    cloudDirty = false
+    logError()
+    return Promise.resolve()
+  }
+  if (bytes > WARN_SAVE_BYTES) {
+    logWarning()
+  }
+
+  cloudDirty = false
+  const pending = Promise.resolve(saveData(blob))
+    .catch(() => {
+      // Restore dirty so a subsequent write or flush retries cleanly.
+      cloudDirty = true
+      logError()
+    })
+    .finally(() => {
+      if (inFlightSave === pending) inFlightSave = null
+      if (cloudState === 'loaded' && cloudDirty && !cloudPaused) {
+        scheduleCloudSave()
+      }
+    })
+  inFlightSave = pending
+  return pending
+}
+
+function scheduleCloudSave(): void {
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) return
+  if (!inPlayables() || cloudPaused || cloudState !== 'loaded' || !cloudDirty) return
+  if (debounceTimer !== null) return
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null
+    if (!cloudPaused) void sendCloudSave()
+  }, SAVE_DEBOUNCE_MS)
+}
+
+function retryCloudLoad(): Promise<void> {
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) return Promise.resolve()
+  if (!inPlayables() || cloudPaused || cloudState !== 'failed') return Promise.resolve()
+  if (retryPromise) return retryPromise
+
+  const pending = Promise.resolve(loadData())
+    .then((raw) => {
+      const parsed = parseCloudBlob(typeof raw === 'string' ? raw : '')
+      if (!parsed.ok) {
+        cloudState = 'corrupt'
+        logError()
+        return
+      }
+      applyLoadedCloudKeys(parsed.keys)
+      cloudState = 'loaded'
+      if (cloudDirty && !cloudPaused) scheduleCloudSave()
+    })
+    .catch(() => {
+      cloudState = 'failed'
+      logError()
+    })
+    .finally(() => {
+      if (retryPromise === pending) retryPromise = null
+    })
+  retryPromise = pending
+  return pending
+}
+
 /**
- * Reads localStorage without letting it throw.
+ * Hydrates the Playables cloud save once at startup.
  *
- * Access itself can throw, not just fail — Safari's private mode and some
- * embedded webviews raise on the property access rather than returning null.
+ * On the website this resolves immediately. In Playables it awaits the first
+ * `loadData()` attempt and resolves whether that attempt succeeded, rejected,
+ * or returned a malformed string — so game startup and `gameReady()` never
+ * hang on a failed cloud load.
+ */
+export function storageReady(): Promise<void> {
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) return Promise.resolve()
+  if (!inPlayables()) return Promise.resolve()
+  bindCloudLifecycle()
+  if (cloudState === 'loaded' || cloudState === 'corrupt') return Promise.resolve()
+  if (readyPromise) return readyPromise
+
+  cloudState = 'loading'
+  const pending = Promise.resolve(loadData())
+    .then((raw) => {
+      const parsed = parseCloudBlob(typeof raw === 'string' ? raw : '')
+      if (!parsed.ok) {
+        cloudState = 'corrupt'
+        logError()
+        return
+      }
+      applyLoadedCloudKeys(parsed.keys)
+      cloudState = 'loaded'
+      if (cloudDirty && !cloudPaused) scheduleCloudSave()
+    })
+    .catch(() => {
+      cloudState = 'failed'
+      logError()
+    })
+    .finally(() => {
+      if (readyPromise === pending) readyPromise = null
+    })
+  readyPromise = pending
+  return pending
+}
+
+/**
+ * Cancels any pending debounce timer and persists the current cloud save map
+ * immediately (for milestones and `onPause`). No-op outside Playables, or while
+ * cloud load has not succeeded.
+ */
+export function flushSaves(): Promise<void> {
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) return Promise.resolve()
+  if (!inPlayables()) return Promise.resolve()
+  clearDebounceTimer()
+  if (cloudState === 'failed' && !cloudPaused) {
+    return retryCloudLoad().then(() => {
+      if (cloudState === 'loaded' && cloudDirty) return sendCloudSave()
+    })
+  }
+  if (cloudState !== 'loaded') return Promise.resolve()
+  return sendCloudSave()
+}
+
+function markCloudMutation(key: string, kind: 'set' | 'delete'): void {
+  if (cloudState !== 'loaded') {
+    if (kind === 'set') {
+      localModifiedKeys.add(key)
+      localDeletedKeys.delete(key)
+    } else {
+      localDeletedKeys.add(key)
+      localModifiedKeys.delete(key)
+    }
+  }
+  cloudDirty = true
+  if (cloudState === 'loaded') {
+    scheduleCloudSave()
+  } else if (cloudState === 'failed' && !cloudPaused) {
+    void retryCloudLoad()
+  }
+}
+
+// --------------------------------------------------- raw backend operations
+
+/**
+ * Reads a raw stored string without letting storage throw.
+ *
+ * On the website: Safari's private mode and some embedded webviews raise on
+ * `localStorage` property access rather than returning null.
+ * In Playables: reads the in-memory cloud map without touching `localStorage`.
  */
 function readRaw(key: string): string | null {
+  if (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__ && isCloudBackend()) {
+    return cloudMap.has(key) ? cloudMap.get(key)! : null
+  }
   try {
     return localStorage.getItem(key)
   } catch {
     return null
   }
 }
+
+function writeRaw(key: string, raw: string): boolean {
+  if (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__ && isCloudBackend()) {
+    bindCloudLifecycle()
+    cloudMap.set(key, raw)
+    markCloudMutation(key, 'set')
+    return true
+  }
+  try {
+    localStorage.setItem(key, raw)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function removeRaw(key: string): boolean {
+  if (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__ && isCloudBackend()) {
+    bindCloudLifecycle()
+    if (cloudMap.delete(key)) {
+      markCloudMutation(key, 'delete')
+    }
+    return true
+  }
+  try {
+    localStorage.removeItem(key)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// --------------------------------------------------------------- public API
 
 /**
  * Loads saved state, or `fallback` if there is nothing usable there.
@@ -101,14 +452,14 @@ export function loadSave<T>(
  * must not interrupt play.
  */
 export function saveSave(key: string, version: number, data: unknown): boolean {
+  let raw: string
   try {
     const envelope: Envelope = { v: version, d: data }
-    localStorage.setItem(key, JSON.stringify(envelope))
-    return true
+    raw = JSON.stringify(envelope)
   } catch {
-    // Quota exceeded, disabled storage, or a value that will not serialise.
     return false
   }
+  return writeRaw(key, raw)
 }
 
 /**
@@ -125,22 +476,12 @@ export function readSetting(key: string): string | null {
 
 /** Writes a plain string setting; a denied or full storage is ignored. */
 export function writeSetting(key: string, value: string): boolean {
-  try {
-    localStorage.setItem(key, value)
-    return true
-  } catch {
-    return false
-  }
+  return writeRaw(key, value)
 }
 
 /** Removes saved state. Safe to call when there is none. */
 export function clearSave(key: string): boolean {
-  try {
-    localStorage.removeItem(key)
-    return true
-  } catch {
-    return false
-  }
+  return removeRaw(key)
 }
 
 /**
@@ -165,13 +506,30 @@ export function migrateKey(oldKey: string, newKey: string): boolean {
   if (readRaw(newKey) !== null) return false
   const legacy = readRaw(oldKey)
   if (legacy === null) return false
-  try {
-    localStorage.setItem(newKey, legacy)
-    localStorage.removeItem(oldKey)
-    return true
-  } catch {
+  if (!writeRaw(newKey, legacy)) {
     // Storage full or disabled. Leaving the old key in place is the right
     // failure: the next startup tries again rather than losing the save.
     return false
   }
+  removeRaw(oldKey)
+  return true
+}
+
+/** Resets Playables cloud state and timers between unit-test cases. */
+export function resetStorageForTest(): void {
+  clearDebounceTimer()
+  cloudMap.clear()
+  localModifiedKeys.clear()
+  localDeletedKeys.clear()
+  cloudState = 'idle'
+  cloudDirty = false
+  cloudPaused = false
+  readyPromise = null
+  retryPromise = null
+  inFlightSave = null
+  unsetPause?.()
+  unsetResume?.()
+  unsetPause = null
+  unsetResume = null
+  lifecycleBound = false
 }
