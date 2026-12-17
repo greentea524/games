@@ -1183,6 +1183,14 @@ play. `qa/touch/lantern-keeper.mjs` holds what this game owes it.
     key, and pausing is something a mouse alone must reach.
   - **A finger's press has a length.** A tap of none on START falls between
     the frames on which the game reads its keys; the check holds it 120 ms.
+- **Storage can be denied outright, and the game must still start.** A
+  Playable runs in a frame from another origin, and with third-party
+  cookies blocked, reading `localStorage` at all throws. `audio.ts` read
+  its mute flag that way as it loaded, so the game never started; found by
+  the zero-view check before it was moved to the game's own origin. It goes
+  through `readSetting` and `writeSetting` in `shared/storage.ts` now. This
+  browser denies storage to a cross-origin frame, so the suite stages it
+  there.
 - **A suite that throws must still fail.** Each half of the suite runs under
   a catch that fails a named check, the title wait returns instead of timing
   out, and the last line counts every check. Before that, a break that

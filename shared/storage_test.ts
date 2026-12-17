@@ -5,7 +5,7 @@
 // Renaming a storage key on a deployed site is the kind of change that looks
 // free and silently destroys every existing save. These assert the rules that
 // make it safe, against a stubbed localStorage so no browser is needed.
-import { migrateKey, loadSave, saveSave } from './storage'
+import { migrateKey, loadSave, readSetting, saveSave, writeSetting } from './storage'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -82,6 +82,47 @@ check('a malformed value falls back rather than yielding NaN', junk === 0, `got 
 
 stubStorage({}, true)
 check('a write to a full store reports failure instead of throwing', saveSave('k', 1, {}) === false)
+
+// --- storage that is denied outright ------------------------------------
+//
+// In a frame from another origin with third-party cookies blocked, reading
+// the `localStorage` property itself throws. Lantern Keeper read its mute flag
+// that way as it loaded and never started.
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  get() {
+    throw new DOMException('Access is denied for this document.', 'SecurityError')
+  },
+})
+let threw = false
+try {
+  void (globalThis as { localStorage?: unknown }).localStorage
+} catch {
+  threw = true
+}
+check('control: with storage denied, reading it throws', threw)
+let setting: string | null | 'threw' = 'threw'
+try {
+  setting = readSetting('lantern_keeper_muted')
+} catch {
+  setting = 'threw'
+}
+check('a setting read from denied storage is null, not a throw', setting === null, String(setting))
+let wrote: boolean | 'threw' = 'threw'
+try {
+  wrote = writeSetting('lantern_keeper_muted', '1')
+} catch {
+  wrote = 'threw'
+}
+check('and a setting written to it reports failure, not a throw', wrote === false, String(wrote))
+let loaded: unknown = 'threw'
+try {
+  loaded = loadSave('k', 1, 'fallback', (d) => d)
+} catch {
+  loaded = 'threw'
+}
+check('and a save loaded from it is the fallback', loaded === 'fallback', String(loaded))
+delete (globalThis as { localStorage?: unknown }).localStorage
 
 console.log(ok ? '\nALL STORAGE CHECKS PASS' : '\nFAILURES ABOVE')
 process.exit(ok ? 0 : 1)

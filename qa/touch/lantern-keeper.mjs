@@ -599,9 +599,58 @@ async function shapes() {
   }
 }
 
+// ------------------------------------------------- storage that is denied
+
+/**
+ * A Playable runs in a frame from another origin, and a player who blocks
+ * third-party cookies has storage denied there: reading `localStorage` at all
+ * throws. This browser denies it to a frame from another origin, so the game
+ * is put in one. It must start, play and take M without an error.
+ */
+async function deniedStorage() {
+  const browser = await chromium.launch(browserLaunchOptions())
+  try {
+    const context = await browser.newContext({ viewport: { width: 420, height: 880 } })
+    const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+    await page.setContent(`<body style="margin:0"><iframe id="f" style="border:0;width:390px;height:844px;display:block" src="${gameUrl('lantern-keeper')}?qa=1"></iframe></body>`)
+    const frame = await (await page.waitForSelector('#f', { state: 'attached' })).contentFrame()
+    const denied = await frame.evaluate(() => {
+      try {
+        void window.localStorage
+        return false
+      } catch {
+        return true
+      }
+    })
+    check('in a frame from another origin, storage is denied', denied, 'the condition under test')
+    let started = true
+    try {
+      await frame.waitForFunction(() => window.__game?.scene?.isActive('menu'), null, { timeout: 15000 })
+    } catch {
+      started = false
+    }
+    check('with storage denied, the game starts to its title', started)
+    if (started) {
+      await frame.evaluate(() => window.__game.scene.getScene('menu').newGame())
+      await frame.waitForFunction(() => window.__game.scene.isActive('play'), null, { timeout: 20000 })
+      await frame.waitForTimeout(800)
+      await frame.click('#game canvas')
+      await page.keyboard.press('m')
+      await frame.waitForTimeout(300)
+      check('and plays, and takes M, without an error', errors.length === 0, errors.join(' | ') || 'no errors')
+    }
+    await context.close()
+  } finally {
+    await browser.close()
+  }
+}
+
 // A half that throws is a failure with its name, and the other half still
 // runs: a break early in one should not hide what the other would find.
-for (const [name, half] of [['the desktop', desktop], ['the phone', phone], ['the shapes', shapes]]) {
+for (const [name, half] of [['the desktop', desktop], ['the phone', phone], ['the shapes', shapes], ['denied storage', deniedStorage]]) {
   try {
     await half()
   } catch (e) {
