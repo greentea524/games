@@ -17,6 +17,7 @@
     "qa:dist": "node qa/dist/run.mjs",
     "qa:motion": "node qa/motion/run.mjs",
     "qa:csp": "node qa/csp/run.mjs",
+    "qa:playables": "node qa/playables/run.mjs",
     "thumbnail": "node scripts/thumbnail.mjs",
     "qa:units": "node qa/units/run.mjs"
   },
