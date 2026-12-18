@@ -108,6 +108,7 @@ const UNITS = [
   'shared/playables_test.ts',
   'shared/pausable_test.ts',
   'scripts/playables_build_test.ts',
+  'scripts/playables_zip_test.ts',
   'static/screens_test.ts',
   'shared/darkness_test.ts',
   'tube-runner/bend_test.ts',

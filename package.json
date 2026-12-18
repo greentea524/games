@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:playables": "node scripts/build-playables.mjs",
+    "playables:zip": "node scripts/playables-zip.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
     "qa:static": "node static/qa/run.mjs",
