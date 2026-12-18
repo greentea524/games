@@ -106,6 +106,7 @@ const UNITS = [
   'pocket-dungeon/screens_test.ts',
   'shared/storage_test.ts',
   'shared/playables_test.ts',
+  'shared/pausable_test.ts',
   'scripts/playables_build_test.ts',
   'static/screens_test.ts',
   'shared/darkness_test.ts',

@@ -18,6 +18,11 @@
 // both would be a worse version of three.js. What is here is only the part
 // every one of them would otherwise write identically and get subtly wrong.
 import * as THREE from 'three'
+import { isPaused, onPauseChange } from './pausable'
+import { logError } from './playables'
+
+/** Maximum frame delta passed to `stage.loop` callbacks (seconds). */
+const MAX_FRAME_DT = 0.05
 
 /**
  * Ceiling on the device pixel ratio.
@@ -92,6 +97,8 @@ export interface Stage3DOptions {
   background?: number
   /** Called after a resize, with the new CSS size. */
   onResize?: (width: number, height: number) => void
+  /** Optional pre-built renderer (used by headless unit tests). */
+  renderer?: THREE.WebGLRenderer
 }
 
 export interface Stage3D {
@@ -118,6 +125,14 @@ export interface Stage3D {
   track(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera): void
   render(scene: THREE.Scene, camera: THREE.Camera): void
   /**
+   * Runs the stage's single `requestAnimationFrame` chain (#234), passing frame
+   * delta in seconds (clamped to 50 ms; 0 on the first frame and on the first
+   * frame after `onResume` or `webglcontextrestored`) and the rAF timestamp.
+   *
+   * Calling `loop` again replaces any previous callback. Returns a stop hook.
+   */
+  loop(frame: (dt: number, now: number) => void): () => void
+  /**
    * The frame as RGBA, rows bottom-up, at drawing-buffer resolution.
    *
    * It draws the last frame again to read it, since the stage does not keep
@@ -136,9 +151,11 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
   // of the whole frame each time it was shown — on a phone's tiled GPU, a
   // store and a load of every tile. `readPixels` draws the last frame again
   // and reads it in the same task instead, before the browser can discard it.
-  const renderer = new THREE.WebGLRenderer({
-    antialias: antialiasFor(window.devicePixelRatio),
-  })
+  const renderer =
+    options.renderer ??
+    new THREE.WebGLRenderer({
+      antialias: antialiasFor(window.devicePixelRatio),
+    })
   renderer.setClearColor(background, 1)
 
   const canvas = renderer.domElement
@@ -160,6 +177,55 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
   let last: { scene: THREE.Scene; camera: THREE.Camera } | null = null
   let width = 0
   let height = 0
+  let disposed = false
+  let contextLost = false
+  let paused =
+    typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__ ? isPaused() : false
+  let needsRedraw = false
+  let loopFrame: ((dt: number, now: number) => void) | null = null
+  let rafId: number | null = null
+  let lastFrameTime: number | null = null
+
+  function syncPauseDom(): void {
+    overlay.inert = paused
+    parent.classList.toggle('is-paused', paused)
+  }
+  if (paused) syncPauseDom()
+
+  function stopLoopRaf(): void {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId)
+      rafId = null
+    }
+    lastFrameTime = null
+  }
+
+  function step(now: number): void {
+    rafId = null
+    if (disposed || paused || contextLost || !loopFrame) return
+    const dt =
+      lastFrameTime === null
+        ? 0
+        : Math.min(MAX_FRAME_DT, Math.max(0, (now - lastFrameTime) / 1000))
+    lastFrameTime = now
+    const fn = loopFrame
+    fn(dt, now)
+    if (!disposed && !paused && !contextLost && loopFrame === fn && rafId === null) {
+      rafId = requestAnimationFrame(step)
+    }
+  }
+
+  function resumeRendering(): void {
+    if (disposed || paused || contextLost) return
+    if (needsRedraw && last) {
+      needsRedraw = false
+      renderer.render(last.scene, last.camera)
+    }
+    if (loopFrame && rafId === null) {
+      lastFrameTime = null
+      rafId = requestAnimationFrame(step)
+    }
+  }
 
   function applySize() {
     // `clientWidth` rather than `getBoundingClientRect`: a CSS transform on an
@@ -192,8 +258,44 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
         ortho.updateProjectionMatrix()
       }
     }
+    if (paused || contextLost) needsRedraw = true
     onResize?.(w, h)
   }
+
+  function onContextLost(e: Event): void {
+    e.preventDefault()
+    if (disposed || contextLost) return
+    contextLost = true
+    needsRedraw = true
+    stopLoopRaf()
+    if (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__) {
+      logError()
+    }
+  }
+
+  function onContextRestored(): void {
+    if (disposed || !contextLost) return
+    contextLost = false
+    needsRedraw = true
+    resumeRendering()
+  }
+
+  canvas.addEventListener('webglcontextlost', onContextLost)
+  canvas.addEventListener('webglcontextrestored', onContextRestored)
+
+  const unPauseChange =
+    typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__
+      ? onPauseChange((nextPaused) => {
+          if (disposed || paused === nextPaused) return
+          paused = nextPaused
+          syncPauseDom()
+          if (paused) {
+            stopLoopRaf()
+          } else {
+            resumeRendering()
+          }
+        })
+      : () => {}
 
   // A ResizeObserver, not a window `resize` listener. The parent can change
   // size without the window doing so — a sidebar opening, an orientation
@@ -221,7 +323,25 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
     },
     render(scene, camera) {
       last = { scene, camera }
+      if (disposed || paused || contextLost) {
+        needsRedraw = true
+        return
+      }
+      needsRedraw = false
       renderer.render(scene, camera)
+    },
+    loop(frame) {
+      stopLoopRaf()
+      if (disposed) return () => {}
+      loopFrame = frame
+      if (!paused && !contextLost) {
+        rafId = requestAnimationFrame(step)
+      }
+      return () => {
+        if (loopFrame !== frame) return
+        loopFrame = null
+        stopLoopRaf()
+      }
     },
     readPixels() {
       // The buffer is only defined until the frame is composited, and a check
@@ -239,6 +359,17 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
       return { data, width: w, height: h }
     },
     dispose() {
+      if (disposed) return
+      disposed = true
+      loopFrame = null
+      stopLoopRaf()
+      unPauseChange()
+      canvas.removeEventListener('webglcontextlost', onContextLost)
+      canvas.removeEventListener('webglcontextrestored', onContextRestored)
+      if (paused) {
+        paused = false
+        syncPauseDom()
+      }
       observer.disconnect()
       renderer.dispose()
       canvas.remove()

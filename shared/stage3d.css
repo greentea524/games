@@ -74,3 +74,13 @@ html, body {
 @media (prefers-reduced-motion: reduce) {
   .stage3d-back { backdrop-filter: none; }
 }
+
+/* Playables pause freeze (#234): halt CSS keyframe animations and transitions
+   inside the stage while YouTube has paused the game. */
+.is-paused,
+.is-paused *,
+.is-paused *::before,
+.is-paused *::after {
+  animation-play-state: paused !important;
+  transition-duration: 0s !important;
+}
