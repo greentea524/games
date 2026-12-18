@@ -4,7 +4,10 @@
  */
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
+import { isPaused } from '../shared/pausable'
+import { firstFrame, installErrorReporting, ready } from '../shared/playables'
 import '../shared/stage3d.css'
+import { flushSaves, storageReady } from '../shared/storage'
 import { createGame } from './game'
 import { createHud } from './hud'
 import { chapterOf, LEVELS } from './levels'
@@ -25,6 +28,15 @@ import './style.css'
 
 const parent = document.getElementById('stage')
 if (!parent) throw new Error('#stage is missing from the page')
+
+// On YouTube Playables (#240) errors are reported to YouTube, and the save
+// lives in YouTube's cloud: it is loaded before anything reads it, so the
+// first frame is the level the player reached. The website resolves at once.
+installErrorReporting()
+if (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__) {
+  document.documentElement.classList.add('ps-playables')
+}
+await storageReady()
 
 const game = createGame(parent)
 exposeForQA(game)
@@ -72,6 +84,7 @@ game.onChange(() => {
       if (recordedDailyKey !== dateKey) {
         recordedDailyKey = dateKey
         save = recordDailyClear(dateKey, game.state().moves)
+        void flushSaves()
         hud.refresh()
       }
     } else {
@@ -79,6 +92,7 @@ game.onChange(() => {
       if (recordedCampaignLevel !== levelIndex) {
         recordedCampaignLevel = levelIndex
         save = recordLevelClear(levelIndex, game.state().moves)
+        void flushSaves()
         hud.refresh()
       }
     }
@@ -93,6 +107,8 @@ game.onChange(() => {
 const canvas = game.stage.renderer.domElement
 
 canvas.addEventListener('pointerdown', (e) => {
+  // While YouTube has the Playable paused nothing is played (#240).
+  if (isPaused()) return
   if (hud.helpOpen() || hud.levelsOpen()) return
   e.preventDefault()
   ensureCtx()
@@ -107,6 +123,7 @@ canvas.addEventListener('pointerdown', (e) => {
 // ------------------------------------------------------------------- keyboard
 
 window.addEventListener('keydown', (e) => {
+  if (isPaused()) return
   // Level Select has the keyboard while it is open (#200). Its own handler
   // moves through tabs and tiles; Space and Enter press the focused one, so
   // they are left alone here.
@@ -163,7 +180,9 @@ window.addEventListener('keydown', (e) => {
     return
   }
 
-  if (e.code === 'KeyM') {
+  // YouTube's own mute is the only one in the Playables build (#240): a
+  // second, the game's, could leave a player muted with YouTube's sound on.
+  if (e.code === 'KeyM' && (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__)) {
     e.preventDefault()
     if (!e.repeat) {
       ensureCtx()
@@ -234,4 +253,11 @@ window.addEventListener('keydown', (e) => {
       }
       break
   }
+})
+
+// The first frame, with the saved level on it, then the board taking taps.
+// Each reaches YouTube once, in that order, and nothing outside Playables.
+void game.firstFrameDrawn().then(() => {
+  firstFrame()
+  ready()
 })

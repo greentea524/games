@@ -1326,8 +1326,14 @@ export async function runGenericPlayablesSuite({
       await s3.waitForGameReady(5000)
       await s3.audio.reset()
       await doInteract(s3)
-      await s3.page.waitForTimeout(450)
-      const mutedStartAudio = await s3.audio.peak()
+      // Wait for the audio clock to move rather than a fixed 450 ms (#240). A
+      // game that wakes its context at gameReady, as `shared/music.ts` does,
+      // has it created before any gesture and resumed by the click, and that
+      // took 640 ms to start here; a context created in the click starts at
+      // once. A context that is never resumed never advances, so the
+      // `no_muted_unlock` fixture still fails, and silence is now measured
+      // over audio actually rendered.
+      const mutedStartAudio = await s3.audio.waitForRender(0.25, 2500)
       check(
         'starting with YouTube muted stays silent on first interaction while unlocking AudioContext',
         mutedStartAudio.peak < AUDIBLE &&

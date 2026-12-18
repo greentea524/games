@@ -129,6 +129,12 @@ export interface PotionSortGame {
   /** The highest point any flask reaches, lifted, in CSS px from the top. */
   flaskTopOnScreen(): number
   onChange(listener: () => void): () => void
+  /**
+   * Resolves once the first frame is on the screen, with any level set before
+   * it already drawn (#240). The Playables build signals `firstFrameReady`
+   * from it.
+   */
+  firstFrameDrawn(): Promise<void>
   dispose(): void
 }
 
@@ -246,9 +252,11 @@ export function createGame(parent: HTMLElement): PotionSortGame {
   let shakeTimer = 0
   let clockElapsed = 0
   let currentBob = 0
-  let rafId = 0
-  let lastTime = performance.now()
   let disposed = false
+  let markFirstFrame: (() => void) | null = null
+  const firstFrame = new Promise<void>((resolve) => {
+    markFirstFrame = resolve
+  })
 
   const listeners = new Set<() => void>()
   const raycaster = new THREE.Raycaster()
@@ -667,15 +675,19 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     })
   }
 
-  function loop(now: number) {
+  // The stage's one frame chain (#234, #240). It stops while YouTube has the
+  // Playable paused, so the pours, slosh and bubbles stop with it, and its
+  // first frame after a resume is given no time to catch up on.
+  const stopLoop = stage.loop((dt) => {
     if (disposed) return
-    const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000))
-    lastTime = now
     update(dt)
     stage.render(scene, camera)
-    rafId = requestAnimationFrame(loop)
-  }
-  rafId = requestAnimationFrame(loop)
+    if (markFirstFrame) {
+      const mark = markFirstFrame
+      markFirstFrame = null
+      mark()
+    }
+  })
 
   function selectOrPour(index: number): boolean {
     // One pour may wait behind the one on screen; a third waits for neither.
@@ -1041,9 +1053,12 @@ export function createGame(parent: HTMLElement): PotionSortGame {
         listeners.delete(listener)
       }
     },
+    firstFrameDrawn() {
+      return firstFrame
+    },
     dispose() {
       disposed = true
-      cancelAnimationFrame(rafId)
+      stopLoop()
       pourFx.dispose()
       liquid.dispose()
       for (const rig of rigs) disposeFlaskRig(rig)

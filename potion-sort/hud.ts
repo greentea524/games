@@ -53,7 +53,10 @@ export const HOW_TO_PLAY: readonly {
   {
     heading: 'Controls',
     lines: [
-      'H highlights a suggested pour, F adds one empty helper flask per level, Z undoes with no limit, R restarts, M mutes sound, and ? opens this guide.',
+      // The Playables build has no mute of its own; YouTube's is the one (#240).
+      typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__
+        ? 'H highlights a suggested pour, F adds one empty helper flask per level, Z undoes with no limit, R restarts, and ? opens this guide.'
+        : 'H highlights a suggested pour, F adds one empty helper flask per level, Z undoes with no limit, R restarts, M mutes sound, and ? opens this guide.',
       'L, or tapping the level label, opens Level Select: every level you have reached, by chapter, with your best for each.',
     ],
   },
@@ -147,12 +150,17 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
   restartBtn.title = 'Restart level (R)'
   wireClick(restartBtn, () => game.restart())
 
-  const soundBtn = el('button', 'ps-btn ps-btn-sm ps-sound-btn', 'Sound: On')
-  soundBtn.type = 'button'
-  soundBtn.title = 'Toggle sound (M)'
-  wireClick(soundBtn, () => options.onMuteToggle())
+  actions.append(undoBtn, restartBtn)
 
-  actions.append(undoBtn, restartBtn, soundBtn)
+  // YouTube's mute is the only one in the Playables build (#240).
+  let soundBtn: HTMLButtonElement | null = null
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) {
+    soundBtn = el('button', 'ps-btn ps-btn-sm ps-sound-btn', 'Sound: On')
+    soundBtn.type = 'button'
+    soundBtn.title = 'Toggle sound (M)'
+    wireClick(soundBtn, () => options.onMuteToggle())
+    actions.append(soundBtn)
+  }
   overlay.append(actions)
 
   const stuckBanner = el('div', 'ps-stuck')
@@ -505,9 +513,11 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
     undoBtn.disabled = animating || state.history.length === 0
     restartBtn.disabled = animating
 
-    const mutedNow = isMuted()
-    soundBtn.textContent = mutedNow ? 'Sound: Off' : 'Sound: On'
-    soundBtn.setAttribute('aria-pressed', String(mutedNow))
+    if (soundBtn) {
+      const mutedNow = isMuted()
+      soundBtn.textContent = mutedNow ? 'Sound: Off' : 'Sound: On'
+      soundBtn.setAttribute('aria-pressed', String(mutedNow))
+    }
 
     const remainingExtra = Math.max(0, MAX_EXTRA_FLASKS - game.extraFlasksUsed())
     const canAddExtra = game.canAddExtraFlask()

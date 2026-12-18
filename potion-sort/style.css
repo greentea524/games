@@ -156,6 +156,22 @@
   }
 }
 
+/* The Playables build has no way back (#222, #240), so How to play takes its
+   corner rather than leaving it empty. It is 13px wider than the way back, so
+   the toggle beside it moves over by as much. No row is taken away, so the
+   framing's margins are as they were. */
+.ps-playables .ps-help-btn {
+  top: calc(var(--ps-st) + 12px);
+  left: calc(var(--ps-sl) + 12px);
+  right: auto;
+}
+
+@media (min-width: 640px) and (max-width: 899px) {
+  .ps-playables .ps-mode-toggle {
+    left: calc(var(--ps-sl) + 120px);
+  }
+}
+
 .ps-mode-btn {
   padding: 4px 12px;
   border-radius: 999px;
