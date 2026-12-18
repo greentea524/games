@@ -1074,6 +1074,122 @@ async function run() {
   )
   await page.evaluate(() => window.__game.goTo(0))
 
+  // ------------------------------------------------- Esc is never cancelled (#239)
+
+  // YouTube Playables forbids cancelling Esc, and the game still uses it: it
+  // puts a lifted flask down, and closes How to play and Level Select. Each
+  // press is a cancelable keydown from the focused element, read back.
+  const pressEsc = () =>
+    page.evaluate(() => {
+      const ev = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        code: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      })
+      ;(document.activeElement ?? document.body).dispatchEvent(ev)
+      return ev.defaultPrevented
+    })
+  await page.evaluate(() => {
+    const g = window.__game
+    g.goTo(0)
+    const from = g.state().flasks.findIndex((f) => f.length > 0)
+    g.selectOrPour(from)
+  })
+  const liftedBefore = (await state(page)).selected
+  const escInPlay = await pressEsc()
+  const liftedAfter = (await state(page)).selected
+  await page.keyboard.press('Shift+Slash')
+  const escInHelp = await pressEsc()
+  const helpAfterEsc = await page.evaluate(() => document.querySelector('.ps-help').hidden)
+  await page.keyboard.press('KeyL')
+  const levelsBeforeEsc = await page.evaluate(() => !document.querySelector('.ps-levels').hidden)
+  const escInLevels = await pressEsc()
+  const levelsAfterEsc = await page.evaluate(() => document.querySelector('.ps-levels').hidden)
+  check(
+    'Esc is never cancelled: in play, in How to play, in Level Select',
+    !escInPlay && !escInHelp && !escInLevels,
+    `defaultPrevented: play ${escInPlay}, help ${escInHelp}, levels ${escInLevels}`,
+  )
+  check(
+    'and each Esc still does its job',
+    liftedBefore !== null &&
+      liftedAfter === null &&
+      helpAfterEsc &&
+      levelsBeforeEsc &&
+      levelsAfterEsc,
+    `flask ${liftedBefore} -> ${liftedAfter}, help closed ${helpAfterEsc}, levels ${levelsBeforeEsc} -> closed ${levelsAfterEsc}`,
+  )
+
+  // ---------------------------------------- the top bar at every shape (#239)
+
+  // YouTube's examples run from 9:32 to 32:9, and the overlap followed the
+  // width: at 225 the label covered the way back and the actions ran off the
+  // left edge into How to play. At each shape, with the widest label any
+  // level has, three-digit moves and "Sound: Off", no two controls overlap,
+  // each is on the screen, and every level's lifted flask is under the bar.
+  const topBar = () =>
+    page.evaluate(() => {
+      const g = window.__game
+      const names = {
+        '.stage3d-back': 'way back',
+        '.ps-help-btn': 'How to play',
+        '.ps-status': 'label',
+        '.ps-actions': 'actions',
+        '.ps-mode-toggle': 'mode toggle',
+      }
+      g.goTo(g.levelCount() - 1)
+      document.querySelector('.ps-moves').textContent = 'Moves 135'
+      const sound = document.querySelector('.ps-sound-btn')
+      const soundWas = sound.textContent
+      sound.textContent = 'Sound: Off'
+      const boxes = Object.entries(names).map(([sel, name]) => {
+        const r = document.querySelector(sel).getBoundingClientRect()
+        return { name, l: r.left, t: r.top, r: r.right, b: r.bottom }
+      })
+      sound.textContent = soundWas
+      const problems = []
+      for (const b of boxes) {
+        if (b.l < 0 || b.t < 0 || b.r > innerWidth || b.b > innerHeight) {
+          problems.push(`${b.name} off screen`)
+        }
+      }
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const a = boxes[i]
+          const c = boxes[j]
+          if (a.l < c.r && c.l < a.r && a.t < c.b && c.t < a.b) {
+            problems.push(`${a.name} over ${c.name}`)
+          }
+        }
+      }
+      const hudBottom = Math.max(...boxes.map((b) => b.b))
+      const under = []
+      for (let i = 0; i < g.levelCount(); i++) {
+        g.goTo(i)
+        if (g.flaskTopOnScreen() < hudBottom) under.push(g.levelName())
+      }
+      g.goTo(0)
+      return { problems, under, hudBottom }
+    })
+  for (const [w, h] of [[225, 800], [390, 844], [844, 390], [700, 700], [1600, 450]]) {
+    await page.setViewportSize({ width: w, height: h })
+    await page.waitForTimeout(400)
+    const bar = await topBar()
+    check(
+      `${w}x${h}: the top bar's controls neither overlap nor leave the screen`,
+      bar.problems.length === 0,
+      bar.problems.length ? bar.problems.join(', ') : `bar ends at ${bar.hudBottom.toFixed(0)}px`,
+    )
+    check(
+      `${w}x${h}: and every level's flasks stay under it`,
+      bar.under.length === 0,
+      bar.under.length ? `under the bar: ${bar.under.slice(0, 5).join(', ')}` : 'all levels',
+    )
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(400)
+
   // -------------------------------------------------- hub link & hidden panel
 
   check(

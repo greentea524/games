@@ -16,11 +16,13 @@ import {
   FLASK_RIM_RADIUS,
   FOV,
   VIEW_DIR,
+  clearFor,
   fitDistance,
   layoutFlasks,
   lookAtTarget,
   type FlaskSlot,
 } from './framing'
+import { readSafeArea } from './safearea'
 import {
   LIQUID_BASE_Y,
   LAYER_HEIGHT,
@@ -310,7 +312,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
       }
     }
 
-    const dist = fitDistance(count, width, height)
+    const dist = fitDistance(count, width, height, clearFor(width, readSafeArea()))
     const target = lookAtTarget(count, aspect)
     const dir = new THREE.Vector3(VIEW_DIR.x, VIEW_DIR.y, VIEW_DIR.z).normalize()
     camera.position.set(

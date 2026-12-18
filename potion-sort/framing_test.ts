@@ -1,10 +1,11 @@
 /**
- * Framing tests for Potion Sort (#190, #199).
+ * Framing tests for Potion Sort (#190, #199, #239).
  *
  *   npx tsx potion-sort/framing_test.ts
  */
 import {
   FLASK_SPACING_X,
+  clearFor,
   fitDistance,
   fits,
   layoutFlasks,
@@ -35,7 +36,18 @@ const SCREENS: Array<[string, number, number]> = [
   ['desktop', 1280, 800],
 ]
 
-for (const [label, w, h] of SCREENS) {
+/**
+ * YouTube Playables' examples run from 9:32 to 32:9 (#239). They are framed
+ * like the rest, but held out of the tap-pitch rule below: at 225 wide, twelve
+ * flasks leave 29 px between neighbours, which no top bar changes.
+ */
+const EXTREMES: Array<[string, number, number]> = [
+  ['9:32 strip', 225, 800],
+  ['32:9 strip', 1600, 450],
+  ['square', 700, 700],
+]
+
+for (const [label, w, h] of [...SCREENS, ...EXTREMES]) {
   const loose: number[] = []
   const tight: number[] = []
   for (const count of COUNTS) {
@@ -173,5 +185,45 @@ const MIN_TAP = 44
   )
 }
 
+/**
+ * The top margin follows the stylesheet's rows (#239). Below 360px every row
+ * holds one control or two, and the mode toggle ends at 174px; the margin is
+ * that plus 8. It never shrinks as the screen narrows.
+ */
+check(
+  'below 360px the top margin clears the fourth row',
+  clearFor(225).top === 182 && clearFor(359).top === 182,
+  `${clearFor(225).top}`,
+)
+let grows = ''
+for (let w = 200; w < 1600; w++) {
+  if (clearFor(w + 1).top > clearFor(w).top) grows = `${w} to ${w + 1}`
+}
+check('the top margin never grows as the screen widens', grows === '', grows || 'monotonic')
+
+/** The insets add to the margin on their side, so the flasks clear a notch. */
+const notch = { top: 47, right: 0, bottom: 34, left: 0 }
+const upright = clearFor(390, notch)
+check(
+  'an upright notch and home bar add to the top and bottom margins',
+  upright.top === clearFor(390).top + 47 && upright.bottom === clearFor(390).bottom + 34,
+  `top ${upright.top}, bottom ${upright.bottom}`,
+)
+const sideways = { top: 0, right: 0, bottom: 21, left: 47 }
+check(
+  'a notch on one side widens both side margins',
+  clearFor(844, sideways).side === clearFor(844).side + 47,
+  `side ${clearFor(844, sideways).side}`,
+)
+const crowded: number[] = []
+for (const count of COUNTS) {
+  const clear = clearFor(844, sideways)
+  if (!fits(count, fitDistance(count, 844, 390, clear), 844, 390, clear)) crowded.push(count)
+}
+check(
+  'every flask count still fits a phone on its side, with its notch',
+  crowded.length === 0,
+  crowded.length ? `failed counts: ${crowded.join(', ')}` : `${COUNTS.length} counts`,
+)
 console.log(failed ? `\n${failed} FAILED\n` : '\nALL POTION SORT FRAMING CHECKS PASS\n')
 process.exit(failed ? 1 : 0)

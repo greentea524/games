@@ -110,9 +110,13 @@ window.addEventListener('keydown', (e) => {
   // Level Select has the keyboard while it is open (#200). Its own handler
   // moves through tabs and tiles; Space and Enter press the focused one, so
   // they are left alone here.
+  //
+  // Esc is never cancelled anywhere in this handler: YouTube Playables
+  // forbids it, since the page around the game may need it (#239). It still
+  // closes Level Select and How to play, and puts a lifted flask down.
   if (hud.levelsOpen()) {
     if (e.code === 'Escape' || e.code === 'KeyL') {
-      e.preventDefault()
+      if (e.code === 'KeyL') e.preventDefault()
       if (!e.repeat) hud.closeLevels()
     }
     return
@@ -137,10 +141,7 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (hud.helpOpen()) {
-    if (e.code === 'Escape') {
-      e.preventDefault()
-      hud.closeHelp()
-    }
+    if (e.code === 'Escape') hud.closeHelp()
     return
   }
 
@@ -216,7 +217,6 @@ window.addEventListener('keydown', (e) => {
       }
       break
     case 'Escape':
-      e.preventDefault()
       if (!e.repeat) game.deselect()
       break
     case 'KeyZ':

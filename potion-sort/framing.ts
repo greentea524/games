@@ -21,16 +21,34 @@ export const FOV = 42
 /** Screen margins in CSS pixels reserved for the HUD toggle/bars and bottom hint. */
 export const CLEAR = { top: 116, bottom: 96, side: 18 }
 
+/** The screen's safe-area insets in CSS pixels: a notch, a cut-out, a home bar. */
+export interface Insets {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
+export const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 }
+
 /**
  * The margins at a screen `width`, in step with `style.css`. Below 640px the
  * mode toggle drops to a third row, ending at 122px; below 480px the level
- * label takes two lines and pushes the rows under it down to 140px (#199).
- * Each top is that bottom plus 8.
+ * label takes two lines and pushes the rows under it down to 140px (#199);
+ * below 360px every row holds one control or two and the toggle ends at 174px
+ * (#239). Each top is that bottom plus 8.
+ *
+ * The stylesheet moves every edge control in by the safe-area inset on its
+ * side, so the margins grow by the same. `side` is one number for both sides,
+ * so it takes the larger.
  */
-export function clearFor(width: number): typeof CLEAR {
-  if (width < 480) return { ...CLEAR, top: 148 }
-  if (width < 640) return { ...CLEAR, top: 130 }
-  return CLEAR
+export function clearFor(width: number, insets: Insets = NO_INSETS): typeof CLEAR {
+  const top = width < 360 ? 182 : width < 480 ? 148 : width < 640 ? 130 : CLEAR.top
+  return {
+    top: top + insets.top,
+    bottom: CLEAR.bottom + insets.bottom,
+    side: CLEAR.side + Math.max(insets.left, insets.right),
+  }
 }
 
 export interface Vec3 {
