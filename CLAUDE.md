@@ -1345,6 +1345,23 @@ still, and settled at less than half the lag at 12 frames a second;
 `follow_test.ts` steps it from 240 down to 12 and keeps that version as a
 control.
 
+**Deck Runner's ten stages are a table each, and a pilot plays them (#251).**
+`tube-runner/stages.ts` is the rules alone; the game does not use it until
+#253. `createCourse(track, stage)` plays a stage in place of the endless mix,
+and with no stage it must be the course that shipped. `stages_test.ts` pins
+that by fingerprints taken from the code before the change, because a copy
+worked out from today's code would agree with itself.
+
+- **Later stages are harder by forks, not speed.** Every bound in `DESIGN.md`
+  is derived for 7 to 14 u/s. A runner who goes home to the middle answers a
+  gate by doing nothing, so what a stage asks is counted as the demands that
+  end a run standing still.
+- **`obstacleAt` throws past a stage's last obstacle.** The game's pool reads
+  three ahead, so it has to stop at `obstacleCount`.
+- **A rule that another rule hides needs its own check.** Ignoring a stage's
+  coin cap passed every check at first: more forks leave fewer windows, so the
+  totals fell anyway.
+
 **The zoom guard sends the click it cancels.** `shared/noZoom.ts` cancels
 the `touchend` of a tap within 300 ms of the last, which is what stops iOS
 double-tap zoom. That also cancels the tap's `click`, and its comment said

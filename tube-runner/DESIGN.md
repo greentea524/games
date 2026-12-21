@@ -208,6 +208,52 @@ kinds are met every period after 154 u. The speed caps at 192 u (the old
 game's 32nd ring); this table is what the course does after that instead of
 repeating one loop for ever.
 
+## Stages
+
+The rules of ten stages are in `stages.ts` (#251); the game does not play them
+yet (#252 to #254). A stage is one zone with a finish line at 510 u, about 42 s.
+Stages 1 to 5 run the opening track through the five zones and 6 to 10 the
+alternate track through the same five. `createCourse` takes a stage as an
+optional second argument. With none, the course is the endless one above.
+
+A stage replaces the mix and the fork rotation and nothing else, so every bound
+in this document holds for it unchanged. The speed curve and `SPEED_CAP` do not
+change either: each bound is derived for 7 to 14 u/s.
+
+| Stage | Track | Obstacles | Forks | Barrels | Coins a run | Coins | Asks |
+|---|---|---|---|---|---|---|---|
+| 1 | opening | 10 | 0 | by turn | 3 | 73 | 9 |
+| 2 | opening | 10 | 2 | by turn | 3 | 66 | 11 |
+| 3 | opening | 11 | 2 | by turn | 3 | 69 | 11 |
+| 4 | opening | 12 | 2 | by turn | 3 | 66 | 12 |
+| 5 | opening | 13 | 3 | by turn | 2 | 42 | 14 |
+| 6 | alternate | 13 | 5 | paired | 2 | 40 | 17 |
+| 7 | alternate | 13 | 5 | paired | 2 | 38 | 18 |
+| 8 | alternate | 13 | 7 | paired | 2 | 34 | 19 |
+| 9 | alternate | 13 | 9 | paired | 1 | 15 | 21 |
+| 10 | alternate | 13 | 11 | paired | 1 | 15 | 22 |
+
+"Asks" is how many demands end a run that stands in the middle and does
+nothing. A gate is not one of them and a fork always is, which is why forks do
+most of the work. A paired barrel stands in the lane its bend wants: the open
+branch before a fork, the middle before a gate.
+
+The line is at 510 and not a zone's 500 because the alternate track is still in
+a bend at 500. A demand that would not be over by the line is left out of the
+course, so nothing past it can end a run.
+
+**Test:** `stages_test.ts` plays every stage at 60 and 20 frames a second. A
+pilot who answers `REACTION` after the last demand clears all ten with no crash
+and three stars. One half a second later clears 1 to 5 and loses 6 to 10.
+`npx tsx tube-runner/stages_test.ts --table` prints both pilots' runs, for
+tuning a stage. **Controls:** two demands half a beat apart, a stage 6 with
+stage 1's schedule, and a stage with a barrel in all three lanes.
+
+Clearing a stage scores 500, each coin 10 and each life left 250. A stage that
+is not cleared scores 0. One star is for clearing, two for at most one crash,
+and three for no crash and 80% of the coins. The campaign's score is each
+stage's best added up, and is the one number the Playables build sends.
+
 ## Forks
 
 One bend per period is a fork, from the second period on: period 1 forks its

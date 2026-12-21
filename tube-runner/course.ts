@@ -654,6 +654,42 @@ function barrelLane(cycle: number): Lane {
   return BARREL_LANES[((cycle % n) + n) % n]
 }
 
+/**
+ * What one period of a stage asks for (#251).
+ *
+ * `slots` is one entry per straight, in the track's own order, and null
+ * leaves that straight clear. `forks` names the bends this period forks, as
+ * indices into the track's bends; the rest keep their gates.
+ */
+export interface PeriodPlan {
+  slots: readonly (ObstacleKind | null)[]
+  forks: readonly number[]
+}
+
+/**
+ * A course with an end: what `createCourse` needs of a stage.
+ *
+ * It replaces `mixFor` and the fork rotation and nothing else. The slots, the
+ * bends, the speed curve and every bound are the track's, so a stage cannot
+ * put two demands closer together than its track already does.
+ * `stages.ts` has the ten the game plays.
+ */
+export interface StagePlan {
+  /** The finish line, in `s`. */
+  length: number
+  /** One plan per period, enough of them to reach the finish. */
+  periods: readonly PeriodPlan[]
+  /**
+   * Which lane a barrel blocks. 'turn' rotates by period, as the endless
+   * course does. 'paired' takes it from the bend after it: the open branch of
+   * a fork, so the runner cannot already be standing in the answer, and the
+   * middle before a gate, which leaves one lane that answers both.
+   */
+  barrels: 'turn' | 'paired'
+  /** The most coins one run holds, up to `COIN_MAX`. */
+  coinMax: number
+}
+
 /** The obstacle at a global index, including indices before the start. */
 export function obstacleAt(index: number): Obstacle {
   return OPENING_COURSE.obstacleAt(index)
@@ -746,8 +782,13 @@ export interface Coin {
   lane: Lane
 }
 
-/** What the next demand asks for, so a coin run can refuse the middle. */
-export type CoinNextKind = 'hurdle' | 'arch' | 'pit' | 'barrel' | 'gate' | 'fork'
+/**
+ * What the next demand asks for, so a coin run can refuse the middle.
+ *
+ * 'clear' is a stage's empty slot, or a bend past its finish: nothing to
+ * answer. The endless course has neither.
+ */
+export type CoinNextKind = ObstacleKind | 'gate' | 'fork' | 'clear'
 
 /**
  * The window after one demand, and the run in it.
@@ -820,10 +861,19 @@ export interface Course {
   readonly layout: readonly ChunkSpec[]
   readonly period: number
   readonly bends: readonly BendSpec[]
+  /** The `s` of the finish line, or Infinity for a course with no end. */
+  readonly finish: number
+  /**
+   * How many obstacles there are: Infinity with no stage. `obstacleAt` throws
+   * past it, so a pool that reads a few ahead has to stop here.
+   */
+  readonly obstacleCount: number
   poseAt(s: number): Pose
   chunkAt(s: number): ChunkRef
   chunkFrom(index: number): ChunkRef
   forkAt(ref: ChunkRef): Fork | null
+  /** Whether a bend has its gate: not one that forks, nor one past the finish. */
+  gateAt(ref: ChunkRef): boolean
   hitsGate(player: Player): boolean
   hitsFork(player: Player, fork?: Fork | null): ForkHit | null
   obstacleAt(index: number): Obstacle
@@ -843,10 +893,20 @@ export interface Course {
   respawnAt(at: number): number
 }
 
-/** Binds the path and the obstacle schedule to one track's layout. */
-export function createCourse(track: Track): Course {
+/**
+ * Binds the path and the obstacle schedule to one track's layout.
+ *
+ * With a stage, its plan replaces the endless mix, and the course ends. A
+ * demand that would not be over by the finish is left out, so nothing past
+ * the line can end a run: there is no rule about the finish anywhere else.
+ */
+export function createCourse(track: Track, stage?: StagePlan): Course {
   const { layout } = track
   const period = layout.reduce((sum, chunk) => sum + chunk.length, 0)
+  const finish = stage ? stage.length : Infinity
+  if (stage && stage.periods.length * period < finish) {
+    throw new Error(`a stage ${finish} u long needs more than ${stage.periods.length} periods`)
+  }
   const bends = layout.filter((chunk): chunk is BendSpec => chunk.kind === 'bend')
   // The turns cancel, so the period ends at heading 0 and the next one is this
   // displacement from it, not a rotation.
@@ -882,12 +942,18 @@ export function createCourse(track: Track): Course {
     return chunkFrom(cycle * layout.length + i)
   }
 
+  /** Whether a period forks one of its bends. */
+  function forks(cycle: number, bendIndex: number): boolean {
+    if (stage) return stage.periods[cycle]?.forks.includes(bendIndex) ?? false
+    return cycle >= 1 && (cycle - 1) % bends.length === bendIndex
+  }
+
   function forkAt(ref: ChunkRef): Fork | null {
     if (ref.spec.kind !== 'bend') return null
     const bendIndex = bends.findIndex((bend) => bend.start === ref.spec.start)
-    const forkIndex = ref.cycle < 1 ? -1 : (ref.cycle - 1) % bends.length
-    if (bendIndex < 0 || bendIndex !== forkIndex) return null
+    if (bendIndex < 0 || !forks(ref.cycle, bendIndex)) return null
     const bend = bends[bendIndex]
+    if (ref.start + bend.length > finish) return null
     return {
       bend: ref,
       entry: ref.start,
@@ -898,12 +964,16 @@ export function createCourse(track: Track): Course {
     }
   }
 
-  function hitsGate(player: Player): boolean {
-    const ref = chunkAt(player.s)
-    if (ref.spec.kind !== 'bend') return false
+  function gateAt(ref: ChunkRef): boolean {
+    if (ref.spec.kind !== 'bend' || ref.start + BEND_GATE_LENGTH > finish) return false
     // A fork replaces the gate with a choice between two branches; the outside
     // lane is open past it, so there is no wall at the entry to hit.
-    if (forkAt(ref)) return false
+    return forkAt(ref) === null
+  }
+
+  function hitsGate(player: Player): boolean {
+    const ref = chunkAt(player.s)
+    if (!gateAt(ref)) return false
     if (player.s - ref.start >= BEND_GATE_LENGTH) return false
     return player.lane === ref.spec.outside
   }
@@ -921,19 +991,59 @@ export function createCourse(track: Track): Course {
   const offsets = track.obstacleOffsets
   const obstaclesPerPeriod = offsets.length
 
-  function obstacleAt(index: number): Obstacle {
-    const cycle = Math.floor(index / obstaclesPerPeriod)
-    const slot = index - cycle * obstaclesPerPeriod
+  /** The lane a stage's barrel blocks: by turn, or from the bend after it. */
+  function stageBarrelLane(cycle: number, slot: number): Lane {
+    if (stage?.barrels !== 'paired') return barrelLane(cycle)
+    const straights = layout.flatMap((chunk, i) => (chunk.kind === 'straight' ? [i] : []))
+    return forkAt(chunkFrom(cycle * layout.length + straights[slot] + 1))?.open ?? 0
+  }
+
+  /**
+   * A stage's obstacles, by slot. Only the filled ones, numbered in order, so
+   * the pool that draws three ahead is never handed an empty one.
+   */
+  const staged = new Map<number, Obstacle>()
+  if (stage) {
+    stage.periods.forEach((plan, cycle) => {
+      offsets.forEach((offset, slot) => {
+        const kind = plan.slots[slot]
+        const s = cycle * period + offset
+        if (!kind || s + DEMAND_REACH > finish) return
+        const lane = kind === 'barrel' ? stageBarrelLane(cycle, slot) : 0
+        staged.set(cycle * obstaclesPerPeriod + slot, { index: staged.size, s, kind, lane })
+      })
+    })
+  }
+  const stagedList = [...staged.values()]
+  const obstacleCount = stage ? stagedList.length : Infinity
+
+  /** What a slot holds, or null where a stage leaves it clear. */
+  function obstacleIn(cycle: number, slot: number): Obstacle | null {
+    const at = cycle * obstaclesPerPeriod + slot
+    if (stage) return staged.get(at) ?? null
     const kind = mixFor(cycle)[slot]
     return {
-      index,
+      index: at,
       s: cycle * period + offsets[slot],
       kind,
       lane: kind === 'barrel' ? barrelLane(cycle) : 0,
     }
   }
 
+  function obstacleAt(index: number): Obstacle {
+    const cycle = Math.floor(index / obstaclesPerPeriod)
+    const obstacle = stage
+      ? stagedList[index]
+      : obstacleIn(cycle, index - cycle * obstaclesPerPeriod)
+    if (!obstacle) throw new RangeError(`no obstacle ${index}: the stage has ${obstacleCount}`)
+    return obstacle
+  }
+
   function firstObstacleIndex(s: number, behind = 0): number {
+    if (stage) {
+      const at = stagedList.findIndex((obstacle) => obstacle.s >= s - behind)
+      return at < 0 ? stagedList.length : at
+    }
     let index = Math.max(0, Math.floor((s - behind) / period) * obstaclesPerPeriod)
     while (obstacleAt(index).s < s - behind) index++
     return index
@@ -942,29 +1052,38 @@ export function createCourse(track: Track): Course {
   // ---------------------------------------------------------------- coins
 
   /** The demand one chunk owns: its obstacle's span, or its gate/fork. */
-  function demandSpanOf(ref: ChunkRef): DemandSpan {
+  function demandOf(ref: ChunkRef): DemandSpan | null {
     if (ref.spec.kind === 'bend') {
-      const fork = forkAt(ref)
-      return {
-        start: ref.start,
-        end: ref.start + (fork ? ref.spec.length : BEND_GATE_LENGTH),
-      }
+      if (forkAt(ref)) return { start: ref.start, end: ref.start + ref.spec.length }
+      return gateAt(ref) ? { start: ref.start, end: ref.start + BEND_GATE_LENGTH } : null
     }
     const slot = slotOf(ref)
-    if (slot === null) return { start: ref.start, end: ref.start }
-    const s = ref.cycle * period + offsets[slot]
-    return { start: s - DEMAND_REACH, end: s + DEMAND_REACH }
+    if (slot === null || slot >= offsets.length) return null
+    const obstacle = obstacleIn(ref.cycle, slot)
+    if (!obstacle) return null
+    return { start: obstacle.s - DEMAND_REACH, end: obstacle.s + DEMAND_REACH }
+  }
+
+  /**
+   * The same, for a coin window's two ends, which every chunk has.
+   *
+   * A chunk that asks for nothing is a point: a clear straight's is its slot,
+   * so the road there holds a run before it and another after.
+   */
+  function demandSpanOf(ref: ChunkRef): DemandSpan {
+    const slot = ref.spec.kind === 'bend' ? null : slotOf(ref)
+    const point = slot === null ? ref.start : ref.cycle * period + offsets[slot]
+    return demandOf(ref) ?? { start: point, end: point }
   }
 
   /** What a chunk asks for; a coin run reads the demand after it. */
   function nextDemandOf(ref: ChunkRef): { span: DemandSpan; kind: CoinNextKind; lane: Lane } {
     const span = demandSpanOf(ref)
     if (ref.spec.kind === 'bend') {
-      return { span, kind: forkAt(ref) ? 'fork' : 'gate', lane: 0 }
+      return { span, kind: forkAt(ref) ? 'fork' : gateAt(ref) ? 'gate' : 'clear', lane: 0 }
     }
-    const slot = slotOf(ref) ?? 0
-    const obstacle = obstacleAt(ref.cycle * obstaclesPerPeriod + slot)
-    return { span, kind: obstacle.kind, lane: obstacle.lane }
+    const obstacle = obstacleIn(ref.cycle, slotOf(ref) ?? 0)
+    return { span, kind: obstacle?.kind ?? 'clear', lane: obstacle?.lane ?? 0 }
   }
 
   function coinRunAt(index: number): CoinRun {
@@ -986,10 +1105,14 @@ export function createCourse(track: Track): Course {
     // Earliest placement: the outbound lead is the safety-critical one, so the
     // run takes the first legal start and gives the rest of the window away.
     const earliest = distanceAtTime(timeToDistance(prev.end) + COIN_GAP)
-    const latest = distanceAtTime(timeToDistance(next.span.start) - COIN_LEAD)
+    const latest = Math.min(
+      distanceAtTime(timeToDistance(next.span.start) - COIN_LEAD),
+      // A stage's last coin is a coin's gap short of the line, not on it.
+      finish - COIN_SPACING,
+    )
     if (latest < earliest) return run
     const count = Math.min(
-      COIN_MAX,
+      stage ? Math.min(stage.coinMax, COIN_MAX) : COIN_MAX,
       Math.floor((latest - earliest) / COIN_SPACING + 1e-9) + 1,
     )
     return {
@@ -1027,19 +1150,8 @@ export function createCourse(track: Track): Course {
     const spans: DemandSpan[] = []
     const last = chunkAt(to).index
     for (let index = chunkAt(from).index; index <= last; index++) {
-      const ref = chunkFrom(index)
-      if (ref.spec.kind === 'bend') {
-        const fork = forkAt(ref)
-        spans.push({
-          start: ref.start,
-          end: ref.start + (fork ? ref.spec.length : BEND_GATE_LENGTH),
-        })
-        continue
-      }
-      const slot = slotOf(ref)
-      if (slot === null || slot >= offsets.length) continue
-      const s = ref.cycle * period + offsets[slot]
-      spans.push({ start: s - DEMAND_REACH, end: s + DEMAND_REACH })
+      const span = demandOf(chunkFrom(index))
+      if (span) spans.push(span)
     }
     return spans.sort((a, b) => a.start - b.start)
   }
@@ -1083,10 +1195,13 @@ export function createCourse(track: Track): Course {
     layout,
     period,
     bends,
+    finish,
+    obstacleCount,
     poseAt,
     chunkAt,
     chunkFrom,
     forkAt,
+    gateAt,
     hitsGate,
     hitsFork,
     obstacleAt,

@@ -58,7 +58,7 @@ import {
   type Player,
   type TrackId,
 } from './course'
-import { OUTLINE } from './constants'
+import { LIVES, OUTLINE } from './constants'
 import { loadTubeSave, recordRun } from './save'
 import { createRoadDetail } from './detail'
 import { createScenery } from './scenery'
@@ -236,16 +236,7 @@ const CADENCE = 1.15
 /** How quickly the runner leans into and out of a strafe, per second. */
 const LEAN_RATE = 14
 
-/**
- * Crashes a run survives, the last one included.
- *
- * The course asks for one demand per beat and one mistake ends a run, which
- * on a phone is a lot of endings for one thumb. Three is the smallest number
- * that lets a player learn a demand they have only just met without turning
- * the run into a walk: a crash costs one, and the runner is back on the deck
- * just past it, so no hazard can take a second life.
- */
-export const LIVES = 3
+export { LIVES }
 
 /** Why a run ended, for the over panel. */
 export type CrashCause = 'hurdle' | 'arch' | 'pit' | 'barrel' | 'gate' | 'fork' | 'gap'
