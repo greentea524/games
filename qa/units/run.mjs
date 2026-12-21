@@ -76,6 +76,7 @@ const UNITS = [
   'tube-runner/course_test.ts',
   'cart-crate/sprites_test.ts',
   'tube-runner/save_test.ts',
+  'shared/completion_test.ts',
   'static/sprites_test.ts',
   'cart-crate/decor_test.ts',
   'lantern-keeper/hud_test.ts',

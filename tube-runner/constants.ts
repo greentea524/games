@@ -14,7 +14,7 @@
  * is still deliberately not migrated.
  */
 export const SAVE_KEY = 'tube_runner_save'
-export const SAVE_VERSION = 3
+export const SAVE_VERSION = 4
 
 /**
  * The line drawn around a hurdle's face.

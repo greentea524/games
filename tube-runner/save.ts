@@ -1,19 +1,22 @@
-// Tube Runner's save: a distance record and a coin haul per track, through
-// shared/storage (#189, milestone 8).
+// Deck Runner's save: a distance record and a coin haul per track for
+// Endless (#189), and the best of each of the ten stages (#252), through
+// shared/storage.
 //
-// Endless, like Tower Stacker, so this is a record rather than a resume point
-// and a corrupt value costs a personal best instead of a position in a
-// campaign.
+// A corrupt value costs personal bests and nothing else: Endless has no resume
+// point, and a stage is played from its start.
 //
 // A best is only a best on the layout it was set on, the same shape as
-// Minigolf's course-change guard (#141), so version 3 keeps one record per
-// track. Version 2 held a single distance record and a best coin haul, from
-// before the alternate track was selectable; that record belongs to the
-// opening track and is moved there. Version 1 counted rings, which is not a
-// distance, and is still discarded rather than converted.
+// Minigolf's course-change guard (#141), so there is one record per track.
+// Version 4 adds the stages beside those records and changes nothing in them,
+// so a version 3 save keeps every best and has no stage cleared. Version 2
+// held a single distance record and a best coin haul, from before the
+// alternate track was selectable; that record belongs to the opening track and
+// is moved there. Version 1 counted rings, which is not a distance, and is
+// still discarded rather than converted.
 import { loadSave, saveSave } from '../shared/storage'
 import { SAVE_KEY, SAVE_VERSION } from './constants'
 import type { TrackId } from './course'
+import { STAGES } from './stages'
 
 /** The bests for one track. */
 export interface TrackRecord {
@@ -25,53 +28,138 @@ export interface TrackRecord {
   runs: number
 }
 
+/**
+ * How one play of a stage went, from `stageScore` and `stageStars`, and also
+ * the bests kept for it. As a record, the score and the stars may come from
+ * different plays.
+ */
+export interface StageRecord {
+  score: number
+  /** 0 to 3. */
+  stars: number
+  cleared: boolean
+}
+
 export interface TubeSave {
+  /** Endless's bests. */
   tracks: Record<TrackId, TrackRecord>
+  /** One per stage, stage 1 first. `stageRecord` reads it by number. */
+  stages: readonly StageRecord[]
 }
 
 const emptyRecord = (): TrackRecord => ({ best: 0, bestCoins: 0, runs: 0 })
+const emptyStage = (): StageRecord => ({ score: 0, stars: 0, cleared: false })
 
-const EMPTY: TubeSave = {
+const emptySave = (): TubeSave => ({
   tracks: { opening: emptyRecord(), alt: emptyRecord() },
-}
+  stages: STAGES.map(emptyStage),
+})
+
+/** A whole non-negative number, or zero for anything else. */
+const whole = (v: unknown) =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0
 
 /** Reads one record, accepting only whole non-negative numbers. */
 function readRecord(value: unknown): TrackRecord {
   if (typeof value !== 'object' || value === null) return emptyRecord()
   const d = value as Record<string, unknown>
-  const num = (v: unknown) =>
-    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0
-  return { best: num(d.best), bestCoins: num(d.bestCoins), runs: num(d.runs) }
+  return { best: whole(d.best), bestCoins: whole(d.bestCoins), runs: whole(d.runs) }
+}
+
+/**
+ * Reads one stage. One that was not cleared has no score and no stars, which
+ * is what `stageScore` and `stageStars` give it, so a record saying otherwise
+ * is not believed.
+ */
+function readStage(value: unknown): StageRecord {
+  if (typeof value !== 'object' || value === null) return emptyStage()
+  const d = value as Record<string, unknown>
+  if (d.cleared !== true) return emptyStage()
+  return { score: whole(d.score), stars: Math.min(whole(d.stars), 3), cleared: true }
 }
 
 export function loadTubeSave(): TubeSave {
-  return loadSave<TubeSave>(SAVE_KEY, SAVE_VERSION, EMPTY, (payload, storedVersion) => {
+  return loadSave<TubeSave>(SAVE_KEY, SAVE_VERSION, emptySave(), (payload, storedVersion) => {
     if (typeof payload !== 'object' || payload === null) return null
     const d = payload as Record<string, unknown>
     // A v2 save predates the picker: its one record is the opening track's.
     // A missing `bestCoins` there is zero, which `readRecord` already does.
     if (storedVersion === 2) {
-      return { tracks: { opening: readRecord(d), alt: emptyRecord() } }
+      return { ...emptySave(), tracks: { opening: readRecord(d), alt: emptyRecord() } }
     }
-    if (storedVersion !== SAVE_VERSION) return null
-    // A v3 payload keys its records by track. A missing track is empty, so a
+    if (storedVersion !== 3 && storedVersion !== SAVE_VERSION) return null
+    // From v3 the records are keyed by track. A missing track is empty, so a
     // half-written or partially migrated save cannot lend one track's record
-    // to the other.
-    const tracks = d.tracks
-    if (typeof tracks !== 'object' || tracks === null) return null
-    const byTrack = tracks as Record<string, unknown>
+    // to the other, and a save with no tracks at all still keeps its stages.
+    const byTrack = (
+      typeof d.tracks === 'object' && d.tracks !== null ? d.tracks : {}
+    ) as Record<string, unknown>
+    // A v3 save has no `stages`, which reads as none cleared.
+    const stages: unknown[] = Array.isArray(d.stages) ? d.stages : []
     return {
-      tracks: {
-        opening: readRecord(byTrack.opening),
-        alt: readRecord(byTrack.alt),
-      },
+      tracks: { opening: readRecord(byTrack.opening), alt: readRecord(byTrack.alt) },
+      stages: STAGES.map((_, i) => readStage(stages[i])),
     }
   })
 }
 
+// ------------------------------------------------------------------ stages
+
+/** The bests for stage `number`, 1 to 10. */
+export function stageRecord(save: TubeSave, number: number): StageRecord {
+  const record = save.stages[number - 1]
+  if (!record) throw new RangeError(`there is no stage ${number}`)
+  return record
+}
+
+/** Stage 1 is always open. Any other opens when the one before it is cleared. */
+export function isStageOpen(save: TubeSave, number: number): boolean {
+  stageRecord(save, number)
+  return number === 1 || stageRecord(save, number - 1).cleared
+}
+
 /**
- * Records a finished run on `track`, and says whether it beat that track's
- * distance record.
+ * The last stage cleared, or 0 for none.
+ *
+ * Not `findLastIndex`: Safari has it from 15.4, and the hub calls this as it
+ * loads, so an older phone would lose the whole page over one badge.
+ */
+export function lastCleared(save: TubeSave): number {
+  return save.stages.reduce((last, stage, i) => (stage.cleared ? i + 1 : last), 0)
+}
+
+/**
+ * Keeps the better score and the better stars of stage `number`, and says
+ * whether the score is a new best.
+ *
+ * The two are kept separately, because the higher score can have the fewer
+ * stars: a play that crashed twice and took every coin beats one that crashed
+ * once and took few, for one star against two. A stage that was not cleared
+ * writes nothing, so losing one never costs what was already won there.
+ */
+export function recordStage(
+  number: number,
+  result: StageRecord,
+): StageRecord & { isRecord: boolean } {
+  const prev = loadTubeSave()
+  const before = stageRecord(prev, number)
+  const played = readStage(result)
+  if (!played.cleared) return { ...before, isRecord: false }
+  const record: StageRecord = {
+    score: Math.max(before.score, played.score),
+    stars: Math.max(before.stars, played.stars),
+    cleared: true,
+  }
+  const stages = prev.stages.map((stage, i) => (i === number - 1 ? record : stage))
+  saveSave(SAVE_KEY, SAVE_VERSION, { ...prev, stages })
+  return { ...record, isRecord: played.score > before.score }
+}
+
+// ----------------------------------------------------------------- Endless
+
+/**
+ * Records a finished Endless run on `track`, and says whether it beat that
+ * track's distance record.
  *
  * The haul is its own record on the same track: a shorter run can still set
  * it, and a longer one does not have to. A best on one track never competes
@@ -92,6 +180,6 @@ export function recordRun(
     bestCoins: Math.max(before.bestCoins, haul),
     runs: before.runs + 1,
   }
-  saveSave(SAVE_KEY, SAVE_VERSION, { tracks: { ...prev.tracks, [track]: record } })
+  saveSave(SAVE_KEY, SAVE_VERSION, { ...prev, tracks: { ...prev.tracks, [track]: record } })
   return { ...record, isRecord }
 }

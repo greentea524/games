@@ -1,15 +1,19 @@
-// Tube Runner's save across the track split (#189, milestone 8).
+// Deck Runner's save: the track split (#189, milestone 8) and the ten stages
+// (#252).
 //
 //   npx tsx tube-runner/save_test.ts
 //
-// SAVE_VERSION 3 keys a record by the track it was set on, so a best from one
-// layout never reads as the best on the other — the shape Minigolf's course
-// change wrote down (#141). Version 2 held one distance record and a best
-// coin haul, from before the alternate track was selectable; that record moves
-// to the opening track. Version 1 counted rings and is still discarded. The
-// test stubs localStorage before importing the save module, because
-// shared/storage reads it through the global.
-import { SAVE_KEY} from './constants'
+// Version 4 keeps the best of each stage beside Endless's records. Version 3
+// keyed a record by the track it was set on, so a best from one layout never
+// reads as the best on the other — the shape Minigolf's course change wrote
+// down (#141). Version 2 held one distance record and a best coin haul, from
+// before the alternate track was selectable; that record moves to the opening
+// track. Version 1 counted rings and is still discarded. The test stubs
+// localStorage before importing the save module, because shared/storage reads
+// it through the global.
+//
+// What the hub's card makes of a save is in `shared/completion_test.ts`.
+import { SAVE_KEY } from './constants'
 
 const store = new Map<string, string>()
 ;(globalThis as unknown as { localStorage: Storage }).localStorage = {
@@ -21,7 +25,9 @@ const store = new Map<string, string>()
   length: 0,
 } as Storage
 
-const { loadTubeSave, recordRun } = await import('./save')
+const { isStageOpen, lastCleared, loadTubeSave, recordRun, recordStage, stageRecord } =
+  await import('./save')
+type TubeSave = ReturnType<typeof loadTubeSave>
 
 let ok = true
 const check = (name: string, pass: boolean, note = '') => {
@@ -201,56 +207,6 @@ check(
     `${badTracks.tracks.opening.runs} runs, alternate ${badTracks.tracks.alt.runs} runs`,
 )
 
-// ------------------------------------------------------------- hub badge
-//
-// The hub reads the same save. It names the track its number came from, and
-// prefers the opening record when both tracks have been played, because the
-// card is the opening track's capture.
-
-const { readStatuses } = await import('../shared/completion')
-
-write(1, { best: 40, runs: 3 })
-const oldBadge = readStatuses()['tube-runner']
-check(
-  'the hub badge ignores a v1 ring best',
-  oldBadge.progress === null && !oldBadge.completed,
-  `progress ${oldBadge.progress}`,
-)
-
-write(2, { best: 140, runs: 4 })
-const badge = readStatuses()['tube-runner']
-check(
-  'and names the opening track for a migrated v2 best',
-  badge.progress === 'Best 140 m · Opening' && !badge.completed,
-  `progress ${badge.progress}`,
-)
-
-write(3, {
-  tracks: {
-    opening: { best: 0, bestCoins: 0, runs: 0 },
-    alt: { best: 410, bestCoins: 40, runs: 2 },
-  },
-})
-const altBadge = readStatuses()['tube-runner']
-check(
-  'and reads the alternate when only the alternate has been played',
-  altBadge.progress === 'Best 410 m · Alternate' && !altBadge.completed,
-  `progress ${altBadge.progress}`,
-)
-
-write(3, {
-  tracks: {
-    opening: { best: 140, bestCoins: 9, runs: 1 },
-    alt: { best: 410, bestCoins: 40, runs: 2 },
-  },
-})
-const bothBadge = readStatuses()['tube-runner']
-check(
-  'and prefers the opening track when both have records, naming it',
-  bothBadge.progress === 'Best 140 m · Opening',
-  `progress ${bothBadge.progress}`,
-)
-
 write(1, { best: 99, runs: 5 })
 const afterOld = recordRun('opening', 55.4, 5)
 check(
@@ -262,6 +218,184 @@ check(
     loadTubeSave().tracks.alt.runs === 0,
   `best ${afterOld.best} m, ${afterOld.bestCoins} coins, runs ${afterOld.runs}, ` +
     `record ${afterOld.isRecord}`,
+)
+
+// ------------------------------------------------------------------ stages
+//
+// Version 4 (#252). A player's Endless bests must come through it untouched,
+// so the save it starts from is pinned by value: this is the string the
+// shipped version 3 code wrote for three runs, and not one built from today's
+// constants, which would agree with itself whatever they became.
+
+const V3 =
+  '{"v":3,"d":{"tracks":{"opening":{"best":612,"bestCoins":57,"runs":2},' +
+  '"alt":{"best":274,"bestCoins":19,"runs":1}}}}'
+const STAGE_COUNT = 10
+const numbers = Array.from({ length: STAGE_COUNT }, (_, i) => i + 1)
+/** Endless's records as one line, to compare whole. */
+const endless = (save: TubeSave) =>
+  (['opening', 'alt'] as const)
+    .map((id) => save.tracks[id])
+    .map((r) => `${r.best} m / ${r.bestCoins} coins / ${r.runs} runs`)
+    .join(', ')
+const stagesOf = (save: TubeSave) =>
+  save.stages.map((s) => `${s.score}:${s.stars}:${s.cleared ? 'c' : '-'}`).join(' ')
+const NO_STAGES = numbers.map(() => '0:0:-').join(' ')
+const V3_ENDLESS = '612 m / 57 coins / 2 runs, 274 m / 19 coins / 1 runs'
+
+store.clear()
+store.set('tube_runner_save', V3)
+const fromV3 = loadTubeSave()
+check(
+  'a v3 save keeps every Endless best on both tracks',
+  endless(fromV3) === V3_ENDLESS,
+  endless(fromV3),
+)
+check(
+  'and has all ten stages, none of them cleared',
+  stagesOf(fromV3) === NO_STAGES,
+  stagesOf(fromV3),
+)
+
+const firstClear = recordStage(1, { score: 1420, stars: 2, cleared: true })
+const raw = JSON.parse(store.get('tube_runner_save') ?? '{}') as { v?: number }
+check(
+  'clearing a stage writes version 4 and leaves Endless as it was',
+  firstClear.isRecord && raw.v === 4 && endless(loadTubeSave()) === V3_ENDLESS,
+  `v${raw.v}, ${endless(loadTubeSave())}`,
+)
+const afterRun = recordRun('alt', 300, 5)
+check(
+  'and an Endless run leaves the stages as they were',
+  afterRun.isRecord &&
+    afterRun.runs === 2 &&
+    stagesOf(loadTubeSave()) === ['1420:2:c', ...numbers.slice(1).map(() => '0:0:-')].join(' '),
+  stagesOf(loadTubeSave()),
+)
+
+for (const [name, version, best] of [
+  ['v2', 2, 123],
+  ['v1', 1, 0],
+] as const) {
+  write(version, { best: 123, runs: 2 })
+  const old = loadTubeSave()
+  check(
+    `a ${name} save has all ten stages too, none cleared`,
+    stagesOf(old) === NO_STAGES && old.tracks.opening.best === best,
+    `opening ${old.tracks.opening.best} m, ${stagesOf(old)}`,
+  )
+}
+
+// Every stage is given its own score, so one read from its neighbour shows.
+store.clear()
+for (const n of numbers) recordStage(n, { score: 1000 + 11 * n, stars: (n % 3) + 1, cleared: true })
+const full = loadTubeSave()
+check(
+  'every stage reads back its own record',
+  numbers.every((n) => {
+    const r = stageRecord(full, n)
+    return r.score === 1000 + 11 * n && r.stars === (n % 3) + 1 && r.cleared
+  }),
+  stagesOf(full),
+)
+
+store.clear()
+recordStage(3, { score: 1500, stars: 1, cleared: true })
+const moreStars = recordStage(3, { score: 1300, stars: 3, cleared: true })
+check(
+  'a lower score with more stars keeps the higher score and the more stars',
+  moreStars.score === 1500 &&
+    moreStars.stars === 3 &&
+    !moreStars.isRecord &&
+    stageRecord(loadTubeSave(), 3).score === 1500 &&
+    stageRecord(loadTubeSave(), 3).stars === 3,
+  `${moreStars.score} and ${moreStars.stars} stars, record ${moreStars.isRecord}`,
+)
+const moreScore = recordStage(3, { score: 1600, stars: 2, cleared: true })
+check(
+  'and a higher score with fewer stars keeps the stars',
+  moreScore.score === 1600 && moreScore.stars === 3 && moreScore.isRecord,
+  `${moreScore.score} and ${moreScore.stars} stars, record ${moreScore.isRecord}`,
+)
+check(
+  'the same score again is not a new best',
+  !recordStage(3, { score: 1600, stars: 3, cleared: true }).isRecord,
+)
+
+const kept = store.get(SAVE_KEY)
+const lost = recordStage(3, { score: 0, stars: 0, cleared: false })
+check(
+  'losing a stage writes nothing, and it stays cleared',
+  store.get(SAVE_KEY) === kept && lost.cleared && lost.score === 1600 && !lost.isRecord,
+  `${lost.score} and ${lost.stars} stars, cleared ${lost.cleared}`,
+)
+store.clear()
+const neverWon = recordStage(1, { score: 900, stars: 3, cleared: false })
+check(
+  'nor is a score believed for a stage that was not cleared',
+  !store.has(SAVE_KEY) && neverWon.score === 0 && neverWon.stars === 0 && !neverWon.isRecord,
+  `${neverWon.score} and ${neverWon.stars} stars`,
+)
+
+// Cleared in order, the open stages are the cleared ones and the one after.
+store.clear()
+const openAt = (save: TubeSave) => numbers.filter((n) => isStageOpen(save, n)).join(' ')
+const opened = [openAt(loadTubeSave())]
+const lasts = [lastCleared(loadTubeSave())]
+for (const n of numbers) {
+  recordStage(n, { score: 1000, stars: 1, cleared: true })
+  opened.push(openAt(loadTubeSave()))
+  lasts.push(lastCleared(loadTubeSave()))
+}
+check('only stage 1 is open at first', opened[0] === '1', opened[0])
+check(
+  'stage 5 is closed until stage 4 is cleared',
+  opened[3] === '1 2 3 4' && opened[4] === '1 2 3 4 5',
+  `after 3: ${opened[3]}; after 4: ${opened[4]}`,
+)
+check('stage 6, on the other track, opens once stage 5 is cleared', opened[5] === '1 2 3 4 5 6', opened[5])
+check(
+  'each clear opens one more, and all ten are open at the end',
+  opened.every((open, n) => open === numbers.slice(0, Math.min(n + 1, STAGE_COUNT)).join(' ')),
+)
+check('the last stage cleared is counted from none to ten', lasts.join(' ') === '0 1 2 3 4 5 6 7 8 9 10', lasts.join(' '))
+
+const throws = (fn: () => unknown) => {
+  try {
+    fn()
+    return false
+  } catch {
+    return true
+  }
+}
+const beforeBad = store.get(SAVE_KEY)
+check(
+  'a stage that does not exist is refused, and nothing is written',
+  [0, 11, 1.5].every((n) => throws(() => recordStage(n, { score: 1, stars: 1, cleared: true }))) &&
+    store.get(SAVE_KEY) === beforeBad,
+)
+
+// A damaged save: what can be read is kept, and nothing is invented.
+write(4, {
+  stages: [
+    { score: 1200.9, stars: 7, cleared: true },
+    { score: 800, stars: 2, cleared: false },
+    { score: -5, stars: 'x', cleared: true },
+    null,
+  ],
+})
+const damaged = loadTubeSave()
+check(
+  'a v4 save with no tracks and short, bad stages keeps what is sound',
+  stagesOf(damaged) === ['1200:3:c', '0:0:-', '0:0:c', ...numbers.slice(3).map(() => '0:0:-')].join(' ') &&
+    endless(damaged) === '0 m / 0 coins / 0 runs, 0 m / 0 coins / 0 runs',
+  stagesOf(damaged),
+)
+write(4, { tracks: { opening: { best: 88, bestCoins: 3, runs: 2 } }, stages: 'none' })
+check(
+  'and one whose stages cannot be read keeps its Endless bests',
+  loadTubeSave().tracks.opening.best === 88 && stagesOf(loadTubeSave()) === NO_STAGES,
+  endless(loadTubeSave()),
 )
 
 store.set(SAVE_KEY, '{not json')

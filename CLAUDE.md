@@ -1361,6 +1361,15 @@ worked out from today's code would agree with itself.
 - **A rule that another rule hides needs its own check.** Ignoring a stage's
   coin cap passed every check at first: more forks leave fewer windows, so the
   totals fell anyway.
+- **The save's version 4 keeps Endless's records as they were (#252).**
+  `save_test.ts` starts from a version 3 string the shipped code wrote, pinned
+  by value. `recordRun` and `recordStage` each write the whole save, and
+  leaving out the other's half is the defect to test for. A stage's best has no
+  guard yet for a stage retuned later (#141). When one is, a record with no key
+  is from the stages as they shipped.
+- **The hub reads every game's save as it loads, so one throw loses the page.**
+  `findLastIndex` typechecks and builds, and Safari before 15.4 does not have
+  it. Vite lowers syntax and adds no methods.
 
 **Deck Runner's runner is a jointed figure in `runner.ts`, held to the rule's
 box.** It was capsules in three shades of mint with straight limbs. The figure

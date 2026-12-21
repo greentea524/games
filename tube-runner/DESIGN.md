@@ -345,12 +345,22 @@ chunk, phased by the chunk's own `s`.
 
 ## Score and save
 
-Score is distance, not rings. `SAVE_VERSION` is 2 and a v1 best is treated as
-never played, as Minigolf's course change did — an old 40-ring best must not
-sit unbeatably on a distance score. The HUD shows the best in metres on the
-title and the over panel, and says when a run set a new one; the hub badge
-reads version 2 only, so a ring best cannot appear there either. `save_test.ts`
-holds the migration, including a v1 save being overwritten by the next run.
+Endless's score is distance, not rings. A v1 best is treated as never played,
+as Minigolf's course change did — an old 40-ring best must not sit unbeatably
+on a distance score. The HUD shows the best in metres on the title and the over
+panel, and says when a run set a new one; the hub badge reads through the same
+`loadTubeSave`, so a ring best cannot appear there either. `save_test.ts` holds
+the migration, including a v1 save being overwritten by the next run.
+
+`SAVE_VERSION` is 4 (#252). Version 3 keyed Endless's records by track, and
+version 4 keeps them unchanged beside one record per stage: the best score, the
+best stars and whether it was cleared. The score and the stars are kept
+separately, because two crashes and every coin can outscore one crash and few
+coins, for a star less. A stage that was not cleared writes nothing. Stage 1 is always open, and each of the
+others opens when the one before it is cleared. The hub badge is Endless's best
+until a stage is cleared, then `Stage 4 of 10`, and it is finished at stage 10;
+`shared/completion_test.ts` holds that.
+
 `SAVE_KEY` and the `/games/tube-runner/` URL do not change unless the game is
 renamed, and renaming breaks both.
 

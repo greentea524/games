@@ -10,7 +10,8 @@ import { golfBadge, reviveGolfSave } from '../minigolf/save'
 import { LEVELS } from '../potion-sort/levels'
 import { reviveProgress } from '../potion-sort/progress'
 import { diggerBadge, KEY as DIGGER_KEY, reviveDiggerSave } from '../voxel-digger/save'
-import { loadTubeSave } from '../tube-runner/save'
+import { lastCleared, loadTubeSave } from '../tube-runner/save'
+import { STAGES } from '../tube-runner/stages'
 import { LEVELS as TILT_LEVELS } from '../tilt-maze/levels'
 import { KEY as TILT_KEY, reviveTiltSave } from '../tilt-maze/save'
 import { loadSave } from './storage'
@@ -127,17 +128,24 @@ function towerStackerStatus(): GameStatus {
 }
 
 /**
- * Tube Runner: endless, and two tracks now, so the record shown names the
- * track it came from. A best on one layout is not a best on the other (#141),
- * and the hub cannot know which one the player will open. The opening track is
- * preferred when both have runs, because it is the card's own capture.
+ * Deck Runner, in `tube-runner/`: ten stages and an Endless (#252).
  *
- * `completed` is never true, for the same reason as Tower Stacker's: there is
- * no finish to badge, and inventing a threshold would claim an ending the game
- * does not have.
+ * Once a stage is cleared the card says how far through the ten the player is,
+ * and stage 10 is the game's end. Before that it is Endless's record, which is
+ * all a save from before the stages holds. Endless has two tracks, and a best
+ * on one layout is not a best on the other (#141), so the record names its
+ * track. The opening track is preferred when both have runs, because it is the
+ * card's own capture.
  */
 function tubeRunnerStatus(): GameStatus {
   const save = loadTubeSave()
+  const cleared = lastCleared(save)
+  if (cleared > 0) {
+    return {
+      completed: cleared === STAGES.length,
+      progress: `Stage ${cleared} of ${STAGES.length}`,
+    }
+  }
   const opening = save.tracks.opening
   const alt = save.tracks.alt
   const played =
@@ -153,7 +161,7 @@ function tubeRunnerStatus(): GameStatus {
 /**
  * Tilt Maze: a campaign, so progress is a position rather than a record.
  *
- * Unlike the two endless 3D games, this one has an end — so `completed` means
+ * Unlike Tower Stacker, this one has an end — so `completed` means
  * something here and the badge can finally say so. Read through the game's
  * own reviver (#198): a save that finished the eight boards there were before
  * the campaign grew reads as Level 9, not Finished.
