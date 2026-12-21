@@ -370,6 +370,7 @@
 }
 
 .ps-help-card {
+  box-sizing: border-box;
   margin: auto;
   width: min(100%, 440px);
   padding: 18px 20px;
@@ -677,5 +678,35 @@
     padding: 7px 12px;
     font-size: 0.8rem;
     max-width: 100%;
+  }
+
+  .ps-help {
+    padding: calc(var(--ps-st) + 10px) calc(var(--ps-sr) + 10px) calc(var(--ps-sb) + 10px)
+      calc(var(--ps-sl) + 10px);
+  }
+
+  .ps-help-card {
+    padding: 14px 12px;
+  }
+
+  .ps-levels {
+    padding: calc(var(--ps-st) + 8px) calc(var(--ps-sr) + 8px) calc(var(--ps-sb) + 8px)
+      calc(var(--ps-sl) + 8px);
+  }
+
+  .ps-levels-card {
+    padding: 10px;
+  }
+
+  .ps-levels-tabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ps-levels-range {
+    font-size: 0.68rem;
+  }
+
+  .ps-levels-grid {
+    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
   }
 }

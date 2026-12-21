@@ -87,6 +87,13 @@ export interface HudOptions {
   readonly onMuteToggle: () => void
 }
 
+function focusIfAllowed(node: HTMLElement): void {
+  // Inside a cross-origin iframe (YouTube Playables), calling .focus() before
+  // user activation logs a Permissions Policy violation console error.
+  if (window !== window.top && !navigator.userActivation?.hasBeenActive) return
+  node.focus({ preventScroll: true })
+}
+
 function wireClick(btn: HTMLButtonElement, fn: () => void): void {
   btn.addEventListener('click', (e) => {
     ensureCtx()
@@ -527,7 +534,7 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
       if (helpShown) setHelp(false)
       if (levelsShown) setLevels(false)
       game.deselect()
-      completeDailyBtn.focus({ preventScroll: true })
+      focusIfAllowed(completeDailyBtn)
     } else {
       ;(document.activeElement as HTMLElement | null)?.blur()
     }
@@ -691,7 +698,7 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
         }
       }
       if (clearChanged && !levelsShown && !helpShown) {
-        primaryBtn.focus({ preventScroll: true })
+        focusIfAllowed(primaryBtn)
       }
     } else {
       panelAction = null

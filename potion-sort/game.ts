@@ -971,6 +971,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
     pickAtClientPoint(clientX: number, clientY: number): number | null {
       const rect = stage.renderer.domElement.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return null
+      scene.updateMatrixWorld()
       pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1
       pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1
       raycaster.setFromCamera(pointerNdc, camera)
