@@ -4,7 +4,13 @@
  */
 import type { PotionSortGame } from './game'
 import { chapterOf, LEVELS } from './levels'
-import { gridStep, levelSelect, type ChapterTab, type LevelTile } from './levelselect'
+import {
+  campaignSummary,
+  gridStep,
+  levelSelect,
+  type ChapterTab,
+  type LevelTile,
+} from './levelselect'
 import { MAX_EXTRA_FLASKS, type Difficulty } from './puzzle'
 import type { PotionSortSave } from './save'
 
@@ -65,6 +71,9 @@ export const HOW_TO_PLAY: readonly {
 export interface Hud {
   helpOpen(): boolean
   levelsOpen(): boolean
+  completeOpen(): boolean
+  openComplete(): void
+  closeComplete(): void
   toggleLevels(): void
   closeLevels(): void
   toggleHelp(): void
@@ -239,10 +248,41 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
   primaryBtn.type = 'button'
   const secondaryBtn = el('button', 'ps-btn')
   secondaryBtn.type = 'button'
-  panelActions.append(primaryBtn, secondaryBtn)
+  const tertiaryBtn = el('button', 'ps-btn')
+  tertiaryBtn.type = 'button'
+  tertiaryBtn.hidden = true
+  panelActions.append(primaryBtn, secondaryBtn, tertiaryBtn)
   panelCard.append(panelTitle, panelBody, panelActions)
   panel.append(panelCard)
   overlay.append(panel)
+
+  // Reopened completed-campaign dialog (#255): shown on load when
+  // `save.completed === true` instead of silently dropping onto level 1.
+  const complete = el('div', 'ps-complete')
+  complete.dataset.interactive = ''
+  complete.setAttribute('role', 'dialog')
+  complete.setAttribute('aria-modal', 'true')
+  complete.setAttribute('aria-labelledby', 'ps-complete-title')
+  complete.hidden = true
+  const completeCard = el('div', 'ps-complete-card')
+  const completeTitle = el('h2', 'ps-panel-title', 'Campaign Complete!')
+  completeTitle.id = 'ps-complete-title'
+  const completeBody = el(
+    'p',
+    'ps-panel-body ps-complete-body',
+    `All ${LEVELS.length} campaign levels are complete — there are no more campaign levels. Play today’s Daily Puzzle, choose any level, or replay from level 1.`,
+  )
+  const completeActions = el('div', 'ps-panel-actions')
+  const completeDailyBtn = el('button', 'ps-btn ps-btn-primary', 'Play Daily')
+  completeDailyBtn.type = 'button'
+  const completeLevelsBtn = el('button', 'ps-btn', 'Choose a level')
+  completeLevelsBtn.type = 'button'
+  const completeReplayBtn = el('button', 'ps-btn', 'Replay from level 1')
+  completeReplayBtn.type = 'button'
+  completeActions.append(completeDailyBtn, completeLevelsBtn, completeReplayBtn)
+  completeCard.append(completeTitle, completeBody, completeActions)
+  complete.append(completeCard)
+  overlay.append(complete)
 
   const help = el('div', 'ps-help')
   help.dataset.interactive = ''
@@ -276,11 +316,14 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
   levels.hidden = true
   const levelsCard = el('div', 'ps-levels-card')
   const levelsHead = el('div', 'ps-levels-head')
+  const levelsTitleGroup = el('div', 'ps-levels-title-group')
   const levelsTitle = el('h2', 'ps-levels-title', 'Levels')
   levelsTitle.id = 'ps-levels-title'
+  const levelsSummary = el('p', 'ps-levels-summary')
+  levelsTitleGroup.append(levelsTitle, levelsSummary)
   const levelsClose = el('button', 'ps-btn ps-btn-sm ps-levels-close', 'Close')
   levelsClose.type = 'button'
-  levelsHead.append(levelsTitle, levelsClose)
+  levelsHead.append(levelsTitleGroup, levelsClose)
   const tabList = el('div', 'ps-levels-tabs')
   tabList.setAttribute('role', 'tablist')
   tabList.setAttribute('aria-label', 'Chapters')
@@ -350,7 +393,10 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
   }
 
   function renderLevels(): void {
-    tabs = levelSelect(options.getSave(), game.level())
+    const save = options.getSave()
+    levelsSummary.textContent = campaignSummary(save)
+    levelsSummary.dataset.complete = save.completed ? 'true' : 'false'
+    tabs = levelSelect(save, game.level())
     tabButtons.length = 0
     tabList.replaceChildren()
     for (const tab of tabs) {
@@ -378,8 +424,8 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
     const sameLevel = game.mode() === 'campaign' && game.level() === t.index
     setLevels(false)
     // The level already on the board keeps the pours made so far; any other
-    // level starts fresh.
-    if (!sameLevel) game.goTo(t.index)
+    // level (or re-picking a solved level from the clear panel) starts fresh.
+    if (!sameLevel || game.isSolved()) game.goTo(t.index)
   }
 
   function setLevels(open: boolean): void {
@@ -388,6 +434,7 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
     status.setAttribute('aria-expanded', String(open))
     if (open) {
       if (helpShown) setHelp(false)
+      if (completeShown) setComplete(false)
       game.deselect()
       renderLevels()
       showTab(chapterOf(game.level()))
@@ -453,7 +500,11 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
   })
 
   let helpShown = false
+  let completeShown = false
+  let clearShown = false
   let panelAction: (() => void) | null = null
+  let secondaryAction: (() => void) | null = null
+  let tertiaryAction: (() => void) | null = null
 
   function setHelp(open: boolean): void {
     helpShown = open
@@ -461,12 +512,69 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
     helpBtn.setAttribute('aria-expanded', String(open))
     if (open) {
       if (levelsShown) setLevels(false)
+      if (completeShown) setComplete(false)
       game.deselect()
       helpClose.focus()
     } else {
       ;(document.activeElement as HTMLElement | null)?.blur()
     }
   }
+
+  function setComplete(open: boolean): void {
+    completeShown = open
+    complete.hidden = !open
+    if (open) {
+      if (helpShown) setHelp(false)
+      if (levelsShown) setLevels(false)
+      game.deselect()
+      completeDailyBtn.focus({ preventScroll: true })
+    } else {
+      ;(document.activeElement as HTMLElement | null)?.blur()
+    }
+  }
+
+  function wireArrowCycle(
+    container: HTMLElement,
+    getButtons: () => readonly HTMLButtonElement[],
+  ): void {
+    container.addEventListener('keydown', (e) => {
+      const dir =
+        e.key === 'ArrowRight' || e.key === 'ArrowDown'
+          ? 1
+          : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+            ? -1
+            : 0
+      if (dir === 0) return
+      const btns = getButtons()
+      if (btns.length === 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      const idx = btns.indexOf(document.activeElement as HTMLButtonElement)
+      const next = idx < 0 ? 0 : (idx + dir + btns.length) % btns.length
+      btns[next].focus()
+    })
+  }
+
+  wireArrowCycle(complete, () => [completeDailyBtn, completeLevelsBtn, completeReplayBtn])
+  wireArrowCycle(panel, () =>
+    [primaryBtn, secondaryBtn, tertiaryBtn].filter((b) => !b.hidden),
+  )
+
+  wireClick(completeDailyBtn, () => {
+    setComplete(false)
+    game.enterDaily()
+  })
+  wireClick(completeLevelsBtn, () => {
+    setComplete(false)
+    setLevels(true)
+  })
+  wireClick(completeReplayBtn, () => {
+    setComplete(false)
+    game.restartCampaign()
+  })
+  complete.addEventListener('click', (e) => {
+    if (e.target === complete) setComplete(false)
+  })
 
   wireClick(helpBtn, () => setHelp(!helpShown))
   wireClick(helpClose, () => setHelp(false))
@@ -478,7 +586,10 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
     panelAction?.()
   })
   wireClick(secondaryBtn, () => {
-    game.restart()
+    secondaryAction?.()
+  })
+  wireClick(tertiaryBtn, () => {
+    tertiaryAction?.()
   })
 
   function refresh(): void {
@@ -538,6 +649,8 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
     }
 
     const showClear = solved && !animating
+    const clearChanged = showClear !== clearShown
+    clearShown = showClear
     assistBar.hidden = showClear
     panel.hidden = !showClear
     if (showClear) {
@@ -547,7 +660,10 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
         panelBody.textContent = `${game.dailyLabel()} sorted in ${state.moves} moves (${solveNote}) · Streak ${save.daily.streak} (Best ${save.daily.bestStreak}).`
         primaryBtn.textContent = 'Back to campaign'
         secondaryBtn.textContent = 'Replay daily'
+        tertiaryBtn.hidden = true
         panelAction = () => game.enterCampaign()
+        secondaryAction = () => game.restart()
+        tertiaryAction = null
       } else {
         const diffLabel = DIFFICULTY_LABEL[game.levelDifficulty()]
         const best = save.bestMoves[String(levelIndex)]
@@ -555,20 +671,36 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
         const lastLevel = levelIndex >= LEVELS.length - 1
         if (lastLevel) {
           panelTitle.textContent = 'All Potions Sorted!'
-          panelBody.textContent = `You completed all ${LEVELS.length} levels! Final level (${diffLabel}) in ${state.moves} moves (${solveNote})${bestNote}.`
-          primaryBtn.textContent = 'Play again'
-          secondaryBtn.textContent = 'Replay level'
-          panelAction = () => game.restartCampaign()
+          panelBody.textContent = `All ${LEVELS.length} campaign levels are cleared — there are no more campaign levels. Final level (${diffLabel}) in ${state.moves} moves (${solveNote})${bestNote}.`
+          primaryBtn.textContent = 'Play Daily'
+          secondaryBtn.textContent = 'Levels'
+          tertiaryBtn.textContent = 'Play again'
+          tertiaryBtn.hidden = false
+          panelAction = () => game.enterDaily()
+          secondaryAction = () => setLevels(true)
+          tertiaryAction = () => game.restartCampaign()
         } else {
           panelTitle.textContent = 'Level Complete'
           panelBody.textContent = `${game.levelName()} (${diffLabel}) sorted in ${state.moves} moves (${solveNote})${bestNote}.`
           primaryBtn.textContent = 'Next level'
           secondaryBtn.textContent = 'Replay'
+          tertiaryBtn.hidden = true
           panelAction = () => game.nextLevel()
+          secondaryAction = () => game.restart()
+          tertiaryAction = null
         }
+      }
+      if (clearChanged && !levelsShown && !helpShown) {
+        primaryBtn.focus({ preventScroll: true })
       }
     } else {
       panelAction = null
+      secondaryAction = null
+      tertiaryAction = null
+      tertiaryBtn.hidden = true
+      if (clearChanged && panel.contains(document.activeElement)) {
+        ;(document.activeElement as HTMLElement | null)?.blur()
+      }
     }
   }
 
@@ -578,6 +710,11 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
   return {
     helpOpen: () => helpShown,
     levelsOpen: () => levelsShown,
+    completeOpen: () => completeShown,
+    openComplete: () => setComplete(true),
+    closeComplete: () => {
+      if (completeShown) setComplete(false)
+    },
     toggleLevels: () => setLevels(!levelsShown),
     closeLevels: () => {
       if (levelsShown) setLevels(false)

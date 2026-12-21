@@ -48,7 +48,7 @@ exposeSoundForQA({
 preventZoomGestures()
 
 let save = loadPotionSave()
-if (save.reached > 0 && save.reached < LEVELS.length && !save.completed) {
+if (save.reached > 0 && save.reached < LEVELS.length) {
   game.goTo(save.reached)
 }
 
@@ -62,6 +62,12 @@ const hud = createHud(game, {
     hud.refresh()
   },
 })
+
+// Reopening a completed campaign (#255): show the completed-campaign dialog
+// rather than silently dropping the player back on level 1.
+if (save.completed) {
+  hud.openComplete()
+}
 
 function syncMusic(): void {
   if (game.mode() === 'daily') {
@@ -109,7 +115,7 @@ const canvas = game.stage.renderer.domElement
 canvas.addEventListener('pointerdown', (e) => {
   // While YouTube has the Playable paused nothing is played (#240).
   if (isPaused()) return
-  if (hud.helpOpen() || hud.levelsOpen()) return
+  if (hud.helpOpen() || hud.levelsOpen() || hud.completeOpen()) return
   e.preventDefault()
   ensureCtx()
   const hit = game.pickAtClientPoint(e.clientX, e.clientY)
@@ -135,6 +141,24 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape' || e.code === 'KeyL') {
       if (e.code === 'KeyL') e.preventDefault()
       if (!e.repeat) hud.closeLevels()
+    }
+    return
+  }
+
+  if (hud.completeOpen()) {
+    if (e.code === 'Escape') {
+      if (!e.repeat) hud.closeComplete()
+    } else if (e.code === 'Space' || e.code === 'Enter') {
+      const onBtn =
+        e.target instanceof HTMLElement && e.target.tagName === 'BUTTON'
+      if (!onBtn) {
+        e.preventDefault()
+        if (!e.repeat) {
+          ensureCtx()
+          hud.closeComplete()
+          game.enterDaily()
+        }
+      }
     }
     return
   }

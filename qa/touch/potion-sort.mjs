@@ -1190,6 +1190,295 @@ async function run() {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(400)
 
+  // ---------------------------------------- end-of-campaign & reload (#255)
+
+  const checkCardFits = (panelSel, cardSel) =>
+    page.evaluate(
+      ([pSel, cSel]) => {
+        const panel = document.querySelector(pSel)
+        const card = document.querySelector(cSel)
+        if (!panel || panel.hidden || !card) return { problems: ['panel hidden'] }
+        const cr = card.getBoundingClientRect()
+        const btns = [...card.querySelectorAll('button')].filter((b) => !b.hidden)
+        const rects = btns.map((b) => {
+          const r = b.getBoundingClientRect()
+          return { text: b.textContent.trim(), l: r.left, t: r.top, r: r.right, b: r.bottom }
+        })
+        const problems = []
+        if (cr.left < -1 || cr.top < -1 || cr.right > innerWidth + 1 || cr.bottom > innerHeight + 1) {
+          problems.push(`card ${cr.width.toFixed(0)}x${cr.height.toFixed(0)} out of ${innerWidth}x${innerHeight}`)
+        }
+        for (const b of rects) {
+          if (b.l < cr.left - 1 || b.r > cr.right + 1 || b.t < 0 || b.b > innerHeight + 1) {
+            problems.push(`"${b.text}" clipped`)
+          }
+        }
+        for (let i = 0; i < rects.length; i++) {
+          for (let j = i + 1; j < rects.length; j++) {
+            const a = rects[i]
+            const c = rects[j]
+            if (a.l < c.r - 0.5 && c.l < a.r - 0.5 && a.t < c.b - 0.5 && c.t < a.b - 0.5) {
+              problems.push(`"${a.text}" over "${c.text}"`)
+            }
+          }
+        }
+        return { problems, buttons: rects.map((b) => b.text) }
+      },
+      [panelSel, cardSel],
+    )
+
+  const readSavedCampaign = () =>
+    page.evaluate(() => {
+      const raw = JSON.parse(localStorage.getItem('potion_sort_save') || 'null')
+      const d = raw?.d
+      return {
+        completed: d?.completed === true,
+        reached: d?.reached ?? -1,
+        bestCount: d?.bestMoves ? Object.keys(d.bestMoves).length : 0,
+      }
+    })
+
+  // Seed levels 1–99 cleared so clearing level 100 completes the campaign.
+  await page.evaluate(async () => {
+    const { LEVELS_KEY } = await import('/games/potion-sort/levels.ts')
+    const bestMoves = {}
+    for (let i = 0; i < 99; i++) bestMoves[String(i)] = 20 + (i % 10)
+    const raw = JSON.parse(localStorage.getItem('potion_sort_save') || '{"v":1,"d":{}}')
+    raw.d = { ...raw.d, reached: 99, completed: false, bestMoves, levelsKey: LEVELS_KEY }
+    localStorage.setItem('potion_sort_save', JSON.stringify(raw))
+  })
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+
+  // Clear level 100 using real moves (adding the allowed helper flask keeps solver instant).
+  await page.evaluate(async () => {
+    const g = window.__game
+    g.addExtraFlask()
+    const { solvePuzzle } = await import('/games/potion-sort/puzzle.ts')
+    const solution = solvePuzzle(g.state().flasks)
+    for (const move of solution.moves) {
+      g.selectOrPour(move.from)
+      g.selectOrPour(move.to)
+      const deadline = performance.now() + 4000
+      while (g.isAnimating() && performance.now() < deadline) {
+        await new Promise((r) => requestAnimationFrame(r))
+      }
+    }
+  })
+  await page.waitForTimeout(250)
+
+  const l100Panel = await page.evaluate(() => {
+    const p = document.querySelector('.ps-panel')
+    const body = document.querySelector('.ps-panel .ps-panel-body')?.textContent ?? ''
+    const buttons = [...document.querySelectorAll('.ps-panel .ps-panel-actions button')]
+      .filter((b) => !b.hidden)
+      .map((b) => b.textContent.trim())
+    return {
+      visible: !!p && !p.hidden && getComputedStyle(p).display !== 'none',
+      body,
+      buttons,
+    }
+  })
+  check(
+    'clearing level 100 says there are no more campaign levels and offers Play Daily, Levels and Play again',
+    l100Panel.visible &&
+      /no more campaign levels/i.test(l100Panel.body) &&
+      l100Panel.buttons.join('|') === 'Play Daily|Levels|Play again',
+    `${l100Panel.buttons.join(' / ')} — "${l100Panel.body.slice(0, 72)}"`,
+  )
+
+  // Fit check on Level 100 clear panel across all 5 Playables shapes.
+  const l100FitProblems = []
+  for (const [w, h] of [[225, 800], [390, 844], [844, 390], [700, 700], [1600, 450]]) {
+    await page.setViewportSize({ width: w, height: h })
+    await page.waitForTimeout(250)
+    const fit = await checkCardFits('.ps-panel', '.ps-panel-card')
+    if (fit.problems.length) l100FitProblems.push(`${w}x${h}: ${fit.problems.join(', ')}`)
+  }
+  check(
+    'level 100 clear panel fits 225x800, 390x844, 844x390, 700x700 and 1600x450 with no overlap',
+    l100FitProblems.length === 0,
+    l100FitProblems.join('; ') || 'all 5 shapes',
+  )
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(250)
+
+  const gameMode = () => page.evaluate(() => window.__game.mode())
+
+  // Tap Levels from Level 100 clear panel -> opens Level Select with completed header.
+  await tapAt(await rectOf('.ps-panel .ps-panel-actions button', 'Levels'))
+  const l100LevelsHeader = await page.evaluate(() => ({
+    open: !document.querySelector('.ps-levels').hidden,
+    summary: document.querySelector('.ps-levels-summary')?.textContent?.trim() ?? '',
+  }))
+  check(
+    'Levels button on level 100 clear panel opens Level Select marking the completed campaign',
+    l100LevelsHeader.open &&
+      l100LevelsHeader.summary === '100 of 100 cleared · Campaign complete',
+    l100LevelsHeader.summary,
+  )
+  await page.keyboard.press('Escape')
+
+  // Keyboard Space on Level 100 clear panel triggers Play Daily.
+  await page.evaluate(() => document.querySelector('.ps-panel .ps-panel-actions .ps-btn-primary')?.focus())
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(200)
+  const l100DailyMode = await gameMode()
+  check(
+    'Space on level 100 clear panel hands off to Play Daily',
+    l100DailyMode === 'daily',
+    `mode=${l100DailyMode}`,
+  )
+
+  // Return to solved level 100 and click Play again -> restarts at level 1 keeping completed save.
+  await page.evaluate(() => window.__game.enterCampaign())
+  await page.waitForTimeout(200)
+  await page.locator('.ps-panel .ps-panel-actions button', { hasText: 'Play again' }).click()
+  await page.waitForTimeout(200)
+  const afterPlayAgain = { mode: await gameMode(), game: await state(page), save: await readSavedCampaign() }
+  check(
+    'Play again on level 100 clear panel restarts from level 1 without wiping completed save or bests',
+    afterPlayAgain.mode === 'campaign' &&
+      afterPlayAgain.game.level === 0 &&
+      afterPlayAgain.save.completed &&
+      afterPlayAgain.save.bestCount === 100,
+    `mode=${afterPlayAgain.mode}, level=${afterPlayAgain.game.level + 1}, completed=${afterPlayAgain.save.completed}, bests=${afterPlayAgain.save.bestCount}`,
+  )
+
+  // Reloading with save.completed === true shows the completed-campaign dialog.
+  const reloadCompleted = async () => {
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForSelector('#stage canvas')
+    await page.waitForTimeout(900)
+  }
+  await reloadCompleted()
+  const reopenUi = await page.evaluate(() => {
+    const d = document.querySelector('.ps-complete')
+    const body = document.querySelector('.ps-complete-body')?.textContent ?? ''
+    const buttons = [...document.querySelectorAll('.ps-complete button')].map((b) =>
+      b.textContent.trim(),
+    )
+    return {
+      visible: !!d && !d.hidden && getComputedStyle(d).display !== 'none',
+      body,
+      buttons,
+    }
+  })
+  check(
+    'reloading with a completed save shows the completed-campaign panel instead of silently dropping onto level 1',
+    reopenUi.visible &&
+      /no more campaign levels/i.test(reopenUi.body) &&
+      reopenUi.buttons.join('|') === 'Play Daily|Choose a level|Replay from level 1',
+    reopenUi.buttons.join(' / '),
+  )
+
+  // Fit check on completed-campaign panel across all 5 Playables shapes.
+  const completeFitProblems = []
+  for (const [w, h] of [[225, 800], [390, 844], [844, 390], [700, 700], [1600, 450]]) {
+    await page.setViewportSize({ width: w, height: h })
+    await page.waitForTimeout(250)
+    const fit = await checkCardFits('.ps-complete', '.ps-complete-card')
+    if (fit.problems.length) completeFitProblems.push(`${w}x${h}: ${fit.problems.join(', ')}`)
+  }
+  check(
+    'completed-campaign panel fits 225x800, 390x844, 844x390, 700x700 and 1600x450 with no overlap',
+    completeFitProblems.length === 0,
+    completeFitProblems.join('; ') || 'all 5 shapes',
+  )
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(250)
+
+  // Esc dismisses the completed-campaign panel without calling preventDefault().
+  const completeBeforeEsc = await page.evaluate(
+    () => !document.querySelector('.ps-complete').hidden,
+  )
+  const escOnComplete = await pressEsc()
+  const completeHiddenAfterEsc = await page.evaluate(
+    () => document.querySelector('.ps-complete').hidden,
+  )
+  check(
+    'Esc on the completed-campaign panel closes it and never calls preventDefault()',
+    completeBeforeEsc && !escOnComplete && completeHiddenAfterEsc,
+    `wasOpen=${completeBeforeEsc}, defaultPrevented=${escOnComplete}, closed=${completeHiddenAfterEsc}`,
+  )
+
+  // Action 1 (tap): Play Daily
+  await reloadCompleted()
+  await tapAt(await rectOf('.ps-complete button', 'Play Daily'))
+  const tapDaily = {
+    closed: await page.evaluate(() => document.querySelector('.ps-complete').hidden),
+    mode: await gameMode(),
+    save: await readSavedCampaign(),
+  }
+  check(
+    'completed-campaign panel: tapping Play Daily opens Daily and preserves completed save',
+    tapDaily.closed &&
+      tapDaily.mode === 'daily' &&
+      tapDaily.save.completed &&
+      tapDaily.save.bestCount === 100,
+    `mode=${tapDaily.mode}, bests=${tapDaily.save.bestCount}`,
+  )
+
+  // Action 2 (keyboard): ArrowRight + Enter on Choose a level -> opens Level Select
+  await reloadCompleted()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(200)
+  const keyChoose = {
+    completeClosed: await page.evaluate(() => document.querySelector('.ps-complete').hidden),
+    levelsOpen: await page.evaluate(() => !document.querySelector('.ps-levels').hidden),
+    summary: await page.evaluate(
+      () => document.querySelector('.ps-levels-summary')?.textContent?.trim() ?? '',
+    ),
+    save: await readSavedCampaign(),
+  }
+  check(
+    'completed-campaign panel: ArrowRight + Enter on Choose a level opens Level Select with complete header',
+    keyChoose.completeClosed &&
+      keyChoose.levelsOpen &&
+      keyChoose.summary === '100 of 100 cleared · Campaign complete' &&
+      keyChoose.save.completed &&
+      keyChoose.save.bestCount === 100,
+    keyChoose.summary,
+  )
+
+  // Action 3 (click): Replay from level 1
+  await reloadCompleted()
+  await page.locator('.ps-complete button', { hasText: 'Replay from level 1' }).click()
+  await page.waitForTimeout(200)
+  const clickReplay = {
+    closed: await page.evaluate(() => document.querySelector('.ps-complete').hidden),
+    mode: await gameMode(),
+    game: await state(page),
+    save: await readSavedCampaign(),
+  }
+  check(
+    'completed-campaign panel: clicking Replay from level 1 starts level 1 while keeping completed & bestMoves',
+    clickReplay.closed &&
+      clickReplay.mode === 'campaign' &&
+      clickReplay.game.level === 0 &&
+      clickReplay.game.moves === 0 &&
+      clickReplay.save.completed &&
+      clickReplay.save.bestCount === 100,
+    `mode=${clickReplay.mode}, level=${clickReplay.game.level + 1}, completed=${clickReplay.save.completed}, bests=${clickReplay.save.bestCount}`,
+  )
+
+  // Action 4 (keyboard Space on default primary Play Daily)
+  await reloadCompleted()
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(200)
+  const keyDaily = {
+    closed: await page.evaluate(() => document.querySelector('.ps-complete').hidden),
+    mode: await gameMode(),
+  }
+  check(
+    'completed-campaign panel: pressing Space launches Play Daily',
+    keyDaily.closed && keyDaily.mode === 'daily',
+    `mode=${keyDaily.mode}`,
+  )
+  await page.evaluate(() => window.__game.goTo(0))
+
   // -------------------------------------------------- hub link & hidden panel
 
   check(

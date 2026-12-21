@@ -6,7 +6,7 @@
  *   npx tsx potion-sort/levelselect_test.ts
  */
 import { LEVELS } from './levels'
-import { gridStep, levelSelect, type ChapterTab } from './levelselect'
+import { campaignSummary, gridStep, levelSelect, type ChapterTab } from './levelselect'
 import { NO_PROGRESS, type CampaignProgress } from './progress'
 
 let ok = true
@@ -106,6 +106,14 @@ for (const [label, progress, current] of cases) {
   check(
     'a finished campaign opens all 100 and counts every chapter full',
     done.every((t) => t.cleared === t.total && t.tiles.every((x) => !x.locked)),
+  )
+
+  check(
+    'campaignSummary marks progress and flags a completed campaign (#255)',
+    campaignSummary(NO_PROGRESS) === '0 of 100 cleared' &&
+      campaignSummary(clearedThrough(20)) === '20 of 100 cleared' &&
+      campaignSummary(clearedThrough(100, true)) === '100 of 100 cleared · Campaign complete',
+    campaignSummary(clearedThrough(100, true)),
   )
 }
 

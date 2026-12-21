@@ -81,6 +81,20 @@ export function levelSelect(
 }
 
 /**
+ * Campaign progress line for the Level Select header (#255).
+ * Marks a finished campaign explicitly ("100 of 100 cleared · Campaign complete").
+ */
+export function campaignSummary(progress: CampaignProgress): string {
+  let cleared = 0
+  for (let i = 0; i < LEVELS.length; i++) {
+    if (progress.bestMoves[String(i)] !== undefined) cleared++
+  }
+  return progress.completed
+    ? `${cleared} of ${LEVELS.length} cleared · Campaign complete`
+    : `${cleared} of ${LEVELS.length} cleared`
+}
+
+/**
  * The tile a grid of `columns` moves to from `from` on an arrow key, or
  * `from` itself at an edge. Left and right run on through the rows, as
  * reading does; up and down keep the column.
