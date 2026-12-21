@@ -98,6 +98,7 @@ const UNITS = [
   'lantern-keeper/screens_test.ts',
   'tube-runner/fork_test.ts',
   'tube-runner/stages_test.ts',
+  'tube-runner/runner_test.ts',
   'pocket-dungeon/hud_test.ts',
   'tilt-maze/save_test.ts',
   'tube-runner/zones_test.ts',

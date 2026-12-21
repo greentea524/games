@@ -208,6 +208,26 @@ kinds are met every period after 154 u. The speed caps at 192 u (the old
 game's 32nd ring); this table is what the course does after that instead of
 repeating one loop for ever.
 
+## The runner
+
+`runner.ts` is the figure and its poses: a hooded jacket, a pack, headphones
+and trainers, on a skeleton with knees, elbows, ankles, a waist and a neck.
+`game.ts` picks a pose and places it. The camera is behind the runner, so the
+back carries the character, and it is 78 pixels tall on a phone, so the head,
+the pack and the shoes are drawn larger than life.
+
+A pose is a set of joint angles, so two poses can be eased between. A new
+stance takes 90 ms, and going in and out of the slide 45 ms: a body drawn low
+is a promise that the rule is holding it low. In the run the hips are placed
+from the legs, so the lower foot is on the deck at every moment.
+
+**Test:** `runner_test.ts` measures every vertex in every pose. Standing and
+running it is `BODY_HEIGHT` tall and never low enough to pass for a slide, and
+sliding it is under `SLIDE_HEIGHT` and above the deck. The first slide drawn
+had the pack 0.05 u inside the deck, which no photograph from behind showed.
+The colours are held clear of the four the road uses: hazard red, lane amber,
+coin gold and the best line's cool white.
+
 ## Stages
 
 The rules of ten stages are in `stages.ts` (#251); the game does not play them

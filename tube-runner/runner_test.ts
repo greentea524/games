@@ -1,0 +1,264 @@
+// The drawn runner, against the rules it stands for.
+//
+//   npx tsx tube-runner/runner_test.ts
+//
+// The game collides a box 0.5 u tall, or 0.25 u in a slide. The figure is
+// decoration over that box, so a figure that is taller, or sunk in the deck,
+// or drawn low while the rule is tall, tells a player something untrue. These
+// measure the figure itself, every vertex of it, in every pose.
+import * as THREE from 'three'
+import { ARCH_CLEARANCE, BODY_HEIGHT, SLIDE_HEIGHT } from './course'
+import {
+  createRunner,
+  crouchPose,
+  fallPose,
+  hitPose,
+  jumpPose,
+  KIT,
+  mixPose,
+  runPose,
+  RUNNER_SCALE,
+  slidePose,
+  standPose,
+  type Pose,
+} from './runner'
+import { DECK_LUMA, ZONES } from './zones'
+
+let ok = true
+function check(name: string, pass: boolean, detail = '') {
+  console.log(`  ${pass ? 'ok  ' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`)
+  if (!pass) ok = false
+}
+
+const figure = createRunner()
+
+interface Extent {
+  low: number
+  high: number
+  wide: number
+}
+
+/** The drawn body's reach in world units, the dark edge left out. */
+function extent(pose: Pose): Extent {
+  figure.set(pose)
+  figure.group.updateMatrixWorld(true)
+  const v = new THREE.Vector3()
+  const out = { low: Infinity, high: -Infinity, wide: 0 }
+  figure.group.traverse((node) => {
+    const mesh = node as THREE.Mesh
+    if (!mesh.isMesh || (mesh.material as THREE.Material).side === THREE.BackSide) return
+    const at = mesh.geometry.getAttribute('position')
+    for (let i = 0; i < at.count; i++) {
+      v.fromBufferAttribute(at, i).applyMatrix4(mesh.matrixWorld)
+      out.low = Math.min(out.low, v.y)
+      out.high = Math.max(out.high, v.y)
+      out.wide = Math.max(out.wide, Math.abs(v.x))
+    }
+  })
+  return out
+}
+
+const TURN = Math.PI * 2
+const STEPS = 48
+const phases = Array.from({ length: STEPS }, (_, i) => (i / STEPS) * TURN)
+const EFFORTS = [0.7, 0.85, 1]
+const strides = EFFORTS.flatMap((effort) => phases.map((phase) => ({ phase, effort })))
+const f = (n: number) => n.toFixed(3)
+
+console.log('its height')
+{
+  const stand = extent(standPose())
+  check(
+    'standing, it is as tall as the body the rule collides, with its feet on the deck',
+    Math.abs(stand.high - BODY_HEIGHT) < 0.012 && Math.abs(stand.low) < 0.006,
+    `${f(stand.low)} to ${f(stand.high)} u, for ${BODY_HEIGHT}`,
+  )
+}
+{
+  const all = strides.map(({ phase, effort }) => extent(runPose(phase, effort)))
+  const top = Math.max(...all.map((e) => e.high))
+  const least = Math.min(...all.map((e) => e.high))
+  check(
+    'running, it is never taller than that, and never so low it looks like a slide',
+    top <= BODY_HEIGHT + 0.012 && least > ARCH_CLEARANCE,
+    `the top is ${f(least)} to ${f(top)} u; an arch is ${ARCH_CLEARANCE} up`,
+  )
+  // The foot that is down is on the deck, all the way through the stride.
+  const sunk = Math.min(...all.map((e) => e.low))
+  const float = Math.max(...all.map((e) => e.low))
+  check(
+    'and one foot is on the deck at every moment of it',
+    sunk > -0.012 && float < 0.012,
+    `lowest point ${f(sunk)} to ${f(float)} u over ${all.length} strides`,
+  )
+  const calm = strides.map(({ phase, effort }) => extent(runPose(phase, effort, true)))
+  check(
+    'under reduced motion the hips hold still and neither foot goes through the deck',
+    new Set(phases.map((phase) => runPose(phase, 1, true).hipsY)).size === 1 &&
+      Math.min(...calm.map((e) => e.low)) > -0.012,
+    `lowest ${f(Math.min(...calm.map((e) => e.low)))} u`,
+  )
+}
+{
+  const slide = extent(slidePose())
+  check(
+    'sliding, it is no taller than the low body, and not through the deck',
+    slide.high <= SLIDE_HEIGHT + 0.012 && slide.low > -0.012,
+    `${f(slide.low)} to ${f(slide.high)} u, for ${SLIDE_HEIGHT}`,
+  )
+  check(
+    'control: the figure on its feet does not fit under the arch',
+    extent(standPose()).high > ARCH_CLEARANCE,
+  )
+}
+{
+  const air = Array.from({ length: 21 }, (_, i) => extent(jumpPose(i / 20)))
+  check(
+    'jumping, its feet are never below where the rule has them',
+    Math.min(...air.map((e) => e.low)) > -0.012 && Math.max(...air.map((e) => e.high)) < BODY_HEIGHT + 0.06,
+    `${f(Math.min(...air.map((e) => e.low)))} to ${f(Math.max(...air.map((e) => e.high)))} u`,
+  )
+}
+
+console.log('its joints')
+{
+  // A shin folds back and a forearm folds up. Either the other way is a
+  // broken limb, and at this size it would only look "wrong".
+  const poses: [string, Pose][] = [
+    ['stand', standPose()],
+    ['slide', slidePose()],
+    ['hit', hitPose()],
+    ['fall', fallPose()],
+    ['crouch', crouchPose()],
+    ...[0, 0.25, 0.5, 0.75, 1].map((t): [string, Pose] => [`jump ${t}`, jumpPose(t)]),
+    ...strides.map(({ phase, effort }): [string, Pose] => [`run ${phase.toFixed(1)}`, runPose(phase, effort)]),
+  ]
+  const broken = poses.filter(
+    ([, p]) => p.kneeL > 0 || p.kneeR > 0 || p.elbowL < 0 || p.elbowR < 0 || p.kneeL < -2.5 || p.kneeR < -2.5,
+  )
+  check('no knee or elbow bends the wrong way in any pose', broken.length === 0, broken.map(([n]) => n).join(', '))
+}
+{
+  const knees = phases.map((phase) => runPose(phase, 1).kneeL)
+  check(
+    'the knee folds as the leg comes through and is nearly straight as it drives back',
+    Math.min(...knees) < -1.5 && Math.max(...knees) > -0.3,
+    `${Math.min(...knees).toFixed(2)} to ${Math.max(...knees).toFixed(2)} rad`,
+  )
+  const uneven = phases.filter((phase) => {
+    const a = runPose(phase, 1)
+    const b = runPose(phase + Math.PI, 1)
+    return (
+      Math.abs(a.hipL - b.hipR) > 1e-9 ||
+      Math.abs(a.kneeL - b.kneeR) > 1e-9 ||
+      Math.abs(a.armL - b.armR) > 1e-9 ||
+      Math.abs(a.outL - b.outR) > 1e-9
+    )
+  })
+  check('and the left stride is the right one half a turn later', uneven.length === 0)
+  const across = phases.filter((phase) => {
+    const p = runPose(phase, 1)
+    // The arm goes with the other side's leg.
+    return Math.abs(Math.sin(phase)) > 0.3 && Math.sign(p.armL + 0.12) === Math.sign(Math.sin(phase))
+  })
+  check('and each arm swings against its own leg', across.length === 0)
+}
+{
+  const a = standPose()
+  const b = slidePose()
+  const joints = Object.keys(a) as (keyof Pose)[]
+  const ends = joints.every((j) => mixPose(a, b, 0)[j] === a[j] && Math.abs(mixPose(a, b, 1)[j] - b[j]) < 1e-12)
+  check('easing between two poses starts on one and ends on the other', ends)
+}
+
+console.log('its colours')
+{
+  /** Distance in a space where a step looks like a step (OKLab), times 100. */
+  const lab = (hex: number): [number, number, number] => {
+    const c = new THREE.Color(hex)
+    const l = Math.cbrt(0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b)
+    const m = Math.cbrt(0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b)
+    const s = Math.cbrt(0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b)
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ]
+  }
+  const apart = (a: number, b: number) => {
+    const [p, q] = [lab(a), lab(b)]
+    return 100 * Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])
+  }
+  const MEANS: Record<string, number> = {
+    'a hazard': 0xd06450,
+    'a lane dash': 0xf0b45a,
+    'a coin': 0xffc94d,
+    'the best line': 0xf4fbff,
+  }
+  /** Pairs of a kit colour and a road colour too near to tell apart. */
+  const near = (kit: Record<string, number>) =>
+    Object.entries(kit).flatMap(([part, colour]) =>
+      Object.entries(MEANS)
+        .filter(([, taken]) => apart(colour, taken) < 5)
+        .map(([what, taken]) => `${part} is ${apart(colour, taken).toFixed(1)} from ${what}`),
+    )
+  check('nothing it wears is a colour the road already uses', near(KIT).length === 0, near(KIT).join('; '))
+  check(
+    'control: soles in the best line’s white are caught',
+    near({ ...KIT, pale: 0xf0f8fc }).length === 1,
+    near({ ...KIT, pale: 0xf0f8fc }).join('; '),
+  )
+
+  // The parts that touch in the picture. The dark edge parts the figure from
+  // the deck; inside the figure only the colours do.
+  const touching: [keyof typeof KIT, keyof typeof KIT][] = [
+    ['jacket', 'jacketShade'],
+    ['jacket', 'pack'],
+    ['jacketShade', 'hair'],
+    ['jacketShade', 'packShade'],
+    ['jacket', 'trousers'],
+    ['jacketShade', 'trousers'],
+    ['pack', 'packShade'],
+    ['hair', 'hairLight'],
+    ['hair', 'pale'],
+    ['trousers', 'pale'],
+    ['pack', 'pale'],
+    ['skin', 'jacketShade'],
+  ]
+  const merged = touching.filter(([a, b]) => apart(KIT[a], KIT[b]) < 9)
+  check(
+    'every two parts that touch can be told apart',
+    merged.length === 0,
+    merged.map((pair) => `${pair.join(' and ')} ${apart(KIT[pair[0]], KIT[pair[1]]).toFixed(1)}`).join('; ') ||
+      `nearest ${Math.min(...touching.map(([a, b]) => apart(KIT[a], KIT[b]))).toFixed(1)}`,
+  )
+  const luma = (hex: number) => {
+    const c = new THREE.Color(hex).convertLinearToSRGB()
+    return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+  }
+  check(
+    'the jacket is brighter than every zone’s deck and the hair darker',
+    ZONES.length === 5 && luma(KIT.jacket) > DECK_LUMA + 0.3 && luma(KIT.hair) < DECK_LUMA - 0.1,
+    `${luma(KIT.jacket).toFixed(2)} and ${luma(KIT.hair).toFixed(2)}, for a deck of ${DECK_LUMA}`,
+  )
+}
+
+console.log('its cost')
+{
+  let meshes = 0
+  let triangles = 0
+  figure.group.traverse((node) => {
+    const mesh = node as THREE.Mesh
+    if (!mesh.isMesh) return
+    meshes++
+    triangles += (mesh.geometry.getIndex()?.count ?? 0) / 3
+  })
+  check(
+    'it is a few dozen draws and a few thousand triangles',
+    meshes <= 32 && triangles < 16000,
+    `${meshes} draws, ${triangles} triangles, at a scale of ${RUNNER_SCALE}`,
+  )
+}
+
+console.log(ok ? '\nALL RUNNER CHECKS PASS' : '\nFAILURES ABOVE')
+process.exit(ok ? 0 : 1)

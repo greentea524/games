@@ -23,6 +23,7 @@
 // band on the deck at that distance, placed from the path like everything else.
 import * as THREE from 'three'
 import {
+  AIR_TIME,
   ARCH_CLEARANCE,
   ARCH_DEPTH,
   BARREL_HEIGHT,
@@ -40,6 +41,7 @@ import {
   OPENING,
   PIT_DEPTH,
   SLIDE_DUCK,
+  SPEED_CAP,
   coinAngle,
   coinsCrossed,
   createCourse,
@@ -79,6 +81,19 @@ import type { Screen } from './hud'
 import { playBest, playBlip, playCoin, playCrash, playJump, ensureCtx } from './audio'
 import { prefersReducedMotion } from '../shared/motion'
 import { RELAUNCH_TIME, relaunchShare, skidShare } from './pace'
+import {
+  createRunner,
+  crouchPose,
+  fallPose,
+  hitPose,
+  jumpPose,
+  MESH_HEIGHT,
+  mixPose,
+  runPose,
+  slidePose,
+  standPose,
+  type Pose,
+} from './runner'
 
 /**
  * The lighting, and the tone separation the deck is read by.
@@ -199,39 +214,17 @@ const RUNNER_LAMP_INTENSITY = 0.18
 const RUNNER_LAMP_RANGE = 9
 const RUNNER_LAMP_DECAY = 1.6
 
-/**
- * The runner's colour, against the deck's blue and the dashes' amber.
- *
- * Mint, as before: it is neither the road nor the lane markings, and it is
- * the only thing on screen with a body to read.
- */
-const RUNNER_COLOUR = 0x9fe8d8
-const RUNNER_GLOW = 0x123028
-
-/**
- * The kit's shaded parts: shorts, boots, gloves and the helmet band.
- *
- * The same mint, a long way down. Its own emissive floor keeps it off black in
- * the darkest zone, where the suit's tone is all that separates the two.
- */
-const RUNNER_TRIM = 0x2e6b63
-const RUNNER_TRIM_GLOW = 0x081815
-
-/**
- * The pack's tone, between the suit and the trim.
- *
- * Dark enough to read against a mint back and light enough not to join the
- * shorts into one dark column down the figure.
- */
-const RUNNER_KIT = 0x63b3a4
-const RUNNER_KIT_GLOW = 0x0d2420
-
-/** The height the runner is modelled at, before scaling. */
-const RUNNER_MESH_HEIGHT = 0.8
-
-/** Leg swing amplitude, and how fast the cycle runs per unit of speed. */
-const STRIDE = 0.62
+/** How fast the stride runs, per unit of speed. */
 const CADENCE = 1.15
+
+/** The slowest pace that is still a run: under the title's drift. */
+const JOG = 3
+/** Seconds to ease from one stance to the next, and in and out of a slide. */
+const STANCE_EASE = 0.09
+const SLIDE_EASE = 0.045
+
+/** What the figure is doing, which picks its pose. */
+type Stance = 'run' | 'jump' | 'slide' | 'hit' | 'fall' | 'rise'
 
 /** How quickly the runner leans into and out of a strafe, per second. */
 const LEAN_RATE = 14
@@ -1282,130 +1275,12 @@ export function createGame(
 
   // ----------------------------------------------------------------- runner
 
-  const runner = new THREE.Group()
-  const runnerMaterial = new THREE.MeshLambertMaterial({
-    color: RUNNER_COLOUR,
-    // A floor, so the runner is never darker than the deck behind them.
-    emissive: RUNNER_GLOW,
-    flatShading: true,
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
-  })
-  // The kit's shaded parts. The same mint, a long way down, rather than a
-  // second colour: the runner is the only thing on screen with a body to read
-  // and a contrasting kit would read as two.
-  const trimMaterial = new THREE.MeshLambertMaterial({
-    color: RUNNER_TRIM,
-    emissive: RUNNER_TRIM_GLOW,
-    flatShading: true,
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
-  })
-  // The pack sits between the two: dark enough to read against a mint back,
-  // light enough that the shorts and the pack are not one dark column.
-  const kitMaterial = new THREE.MeshLambertMaterial({
-    color: RUNNER_KIT,
-    emissive: RUNNER_KIT_GLOW,
-    flatShading: true,
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
-  })
-
-  /** One piece of the figure, cut from the suit, its gear, or its trim. */
-  function piece(geometry: THREE.BufferGeometry, material = runnerMaterial): THREE.Mesh {
-    return new THREE.Mesh(geometry, material)
-  }
-
-  /** A limb hung from a joint, so it swings about the shoulder or the hip. */
-  function hinged(at: THREE.Vector3, ...parts: THREE.Object3D[]): THREE.Group {
-    const group = new THREE.Group()
-    group.position.copy(at)
-    group.add(...parts)
-    return group
-  }
-
-  /*
-   * The figure is capsules and low-poly spheres, not boxes.
-   *
-   * It was six boxes, and at half a unit tall the square shoulders and square
-   * head were the first thing a player saw. The joints and the total height
-   * are the old ones: the run cycle, the jump, and the slide's squash all act
-   * on these groups, and `RUNNER_MESH_HEIGHT` is what makes the drawn body the
-   * height the course's rule collides with.
-   */
-
-  // A chest wide at the shoulders and narrow at the waist. Eight sides, flat
-  // shaded, so it has a lit face and a shadowed one instead of one flat tone.
-  const torso = piece(new THREE.CylinderGeometry(0.155, 0.105, 0.28, 8))
-  torso.scale.z = 0.68
-  torso.position.y = 0.44
-
-  const hips = piece(new THREE.CylinderGeometry(0.115, 0.1, 0.1, 8), trimMaterial)
-  hips.scale.z = 0.72
-  hips.position.y = 0.28
-
-  // A helmet with a band round its base and a neck under it. From behind,
-  // those two are what keep the head from sitting on the shoulders.
-  const head = piece(new THREE.SphereGeometry(0.1, 12, 8))
-  head.scale.set(1, 1, 0.95)
-  head.position.y = 0.7
-  const helmetBand = piece(
-    new THREE.CylinderGeometry(0.101, 0.101, 0.045, 12, 1, true),
-    trimMaterial,
-  )
-  helmetBand.position.y = 0.664
-  const neck = piece(new THREE.CylinderGeometry(0.052, 0.06, 0.07, 8), trimMaterial)
-  neck.position.y = 0.595
-
-  // The pack is the detail that matters: the camera is always behind the
-  // runner, so the back is the side that has to say what the figure is.
-  const pack = piece(new THREE.CapsuleGeometry(0.065, 0.07, 3, 8), kitMaterial)
-  pack.scale.set(1.15, 1, 0.5)
-  pack.position.set(0, 0.48, 0.098)
-
-  const shoulders = [-1, 1].map((side) => {
-    const pad = piece(new THREE.SphereGeometry(0.062, 8, 6))
-    pad.scale.y = 0.9
-    pad.position.set(side * 0.145, 0.552, 0)
-    return pad
-  })
-  const straps = [-1, 1].map((side) => {
-    const strap = piece(new THREE.BoxGeometry(0.022, 0.13, 0.014), trimMaterial)
-    strap.position.set(side * 0.05, 0.49, 0.131)
-    return strap
-  })
-
-  const arm = (side: number) => {
-    const sleeve = piece(new THREE.CapsuleGeometry(0.033, 0.19, 3, 8))
-    sleeve.position.y = -0.128
-    const glove = piece(new THREE.SphereGeometry(0.042, 8, 6), trimMaterial)
-    glove.scale.y = 1.15
-    glove.position.y = -0.245
-    return hinged(new THREE.Vector3(side * 0.175, 0.55, 0), sleeve, glove)
-  }
-  const leg = (side: number) => {
-    const shin = piece(new THREE.CapsuleGeometry(0.047, 0.175, 3, 8))
-    shin.position.y = -0.1345
-    const boot = piece(new THREE.SphereGeometry(0.05, 8, 6), trimMaterial)
-    boot.scale.set(1.05, 0.55, 1.6)
-    boot.position.set(0, -0.245, -0.025)
-    return hinged(new THREE.Vector3(side * 0.076, 0.27, 0), shin, boot)
-  }
-  const legLeft = leg(-1)
-  const legRight = leg(1)
-  const armLeft = arm(-1)
-  const armRight = arm(1)
+  // What it is made of, and how each pose bends it, is `runner.ts`'s.
+  const figure = createRunner()
+  const runner = figure.group
   // The figure hangs from one pivot, so a tumble turns it about its own feet
   // and not about the world's x axis: on a bend the two are 45 degrees apart.
-  const body = new THREE.Group()
-  body.add(torso, hips, head, helmetBand, neck, pack, ...shoulders, ...straps)
-  body.add(legLeft, legRight, armLeft, armRight)
-  runner.add(body)
-  const RUNNER_SCALE = 0.5 / RUNNER_MESH_HEIGHT
-  runner.scale.setScalar(RUNNER_SCALE)
+  const body = figure.body
   scene.add(runner)
 
   // A contact shadow, so the figure sits on the deck rather than above it.
@@ -1418,7 +1293,7 @@ export function createGame(
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   })
-  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.3, 24), shadowMaterial)
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.21, 24), shadowMaterial)
   shadow.rotation.x = -Math.PI / 2
   scene.add(shadow)
 
@@ -1773,13 +1648,24 @@ export function createGame(
    * the lateral offset means; on a bend the runner leans with the road, not
    * with the world.
    */
-  function poseRunner(phase: number, reduced: boolean, pose: { x: number; z: number; heading: number }) {
+  function poseRunner(
+    phase: number,
+    reduced: boolean,
+    pose: { x: number; z: number; heading: number },
+    dt: number,
+  ) {
     const airborne = player.airborne
     // The rule keeps the body at 0.5 u for the first SLIDE_DUCK seconds of a
-    // slide; the drawn squash waits for the same instant. Drawn low while the
+    // slide; the drawn slide waits for the same instant. Drawn low while the
     // collision is still tall would tell a player a late slide had worked.
     const low = player.slideTime >= SLIDE_DUCK
-    const swing = Math.sin(phase) * STRIDE
+    const run = () => {
+      const top = Math.min(1, Math.max(0, (paceNow - JOG) / (SPEED_CAP - JOG)))
+      const stride = runPose(phase, 0.7 + 0.3 * top, reduced)
+      // The eyes go to the lane a moment before the body is in it.
+      if (!reduced) stride.headYaw -= lean * 0.35
+      return stride
+    }
     // The crash pose, if one is playing. The rules have already taken the
     // life; the drawn body is what waits for the get-up.
     const crashing = crashKind !== null
@@ -1791,47 +1677,41 @@ export function createGame(
     const recovering = recoverAge >= 0
     const recoverT = recovering ? Math.min(1, recoverAge / RECOVER_TIME) : 0
     const recoverEase = 1 - (1 - recoverT) * (1 - recoverT)
-    // A stride in mid-air reads as floating, so the jump has its own pose:
-    // one knee up, one leg trailing, arms away from the body. Both snap at
-    // take-off and landing, which at this frame rate is a beat, not a glitch.
-    //
-    // The slide is the hard one: the body is squashed to half its height, so
-    // a limb still hanging straight down is inside the blob, and two arms
-    // swept the same way read as one bar. Everything about it is built to
-    // survive the squash — the arms drag back past the hips and splay at two
-    // different angles, and the left leg trails out behind and to the side,
-    // so the low silhouette still has three limbs on it.
-    if (crashing) {
-      // A body that is not running any more: everything flung outward, so
-      // the silhouette says hit before any of the travel does.
-      legLeft.rotation.set(fall ? -0.5 : 0.9, 0, fall ? -0.35 : -0.55)
-      legRight.rotation.set(fall ? 0.4 : -0.7, 0, fall ? 0.35 : 0.55)
-      armLeft.rotation.set(fall ? -2.2 : -1.5, 0, fall ? -0.4 : -0.9)
-      armRight.rotation.set(fall ? -2.2 : -1.5, 0, fall ? 0.4 : 0.9)
-    } else if (recovering) {
-      // One knee under the body and both hands on the deck, straightening
-      // into the stride: the limbs blend from the push-up to the run, so the
-      // first step after it is the same cycle as every other.
-      legLeft.rotation.set(-0.95 * (1 - recoverEase) + swing * recoverEase, 0, -0.3 * (1 - recoverEase))
-      legRight.rotation.set(0.55 * (1 - recoverEase) - swing * recoverEase, 0, 0.22 * (1 - recoverEase))
-      armLeft.rotation.set(-1.15 * (1 - recoverEase) - swing * 0.75 * recoverEase, 0, -0.3 * (1 - recoverEase))
-      armRight.rotation.set(-1.15 * (1 - recoverEase) + swing * 0.75 * recoverEase, 0, 0.3 * (1 - recoverEase))
-    } else if (low) {
-      legLeft.rotation.set(-0.6, 0, -1.15)
-      legRight.rotation.set(0.7, 0, 0.5)
-      armLeft.rotation.set(-1.25, 0, -0.3)
-      armRight.rotation.set(-0.85, 0, 1.05)
-    } else if (airborne) {
-      legLeft.rotation.set(0.85, 0, 0)
-      legRight.rotation.set(-0.4, 0, 0)
-      armLeft.rotation.set(-0.75, 0, 0)
-      armRight.rotation.set(0.75, 0, 0)
-    } else {
-      legLeft.rotation.set(swing, 0, 0)
-      legRight.rotation.set(-swing, 0, 0)
-      armLeft.rotation.set(-swing * 0.75, 0, 0)
-      armRight.rotation.set(swing * 0.75, 0, 0)
+    // A stride in mid-air reads as floating, so the jump has its own pose, and
+    // a body on the deck has two: sliding under an arch and getting up.
+    const stance: Stance = crashing
+      ? fall
+        ? 'fall'
+        : 'hit'
+      : recovering
+        ? 'rise'
+        : low
+          ? 'slide'
+          : airborne
+            ? 'jump'
+            : 'run'
+    let target: Pose
+    if (stance === 'fall') target = fallPose()
+    else if (stance === 'hit') target = hitPose()
+    // One knee up and both hands on the deck, straightening into the stride,
+    // so the first step after a crash is the same cycle as every other.
+    else if (stance === 'rise') target = mixPose(crouchPose(), run(), recoverEase)
+    else if (stance === 'slide') target = slidePose()
+    else if (stance === 'jump') target = jumpPose(Math.min(1, player.airTime / AIR_TIME))
+    else target = run()
+    // A new stance is eased into over a few frames instead of cut to. In and
+    // out of the slide it is quicker, because a body drawn low is a promise
+    // that the rule is holding it low.
+    if (stance !== worn.stance) {
+      worn.from = worn.stance === null ? null : worn.pose
+      worn.age = 0
+      worn.time = stance === 'slide' || worn.stance === 'slide' ? SLIDE_EASE : STANCE_EASE
+      worn.stance = stance
     }
+    worn.age += dt
+    const eased = worn.from ? Math.min(1, worn.age / worn.time) : 1
+    worn.pose = worn.from && eased < 1 ? mixPose(worn.from, target, eased) : target
+    figure.set(worn.pose)
 
     // The bob is the one part that is decoration: nothing is read from it, so
     // `shared/motion.ts` takes it and leaves the cycle. In the air the figure
@@ -1901,16 +1781,12 @@ export function createGame(
     runner.position.set(x, y, z)
     runner.rotation.set(0, pose.heading, crashing || recovering || reduced ? 0 : -lean * 0.18)
     body.rotation.set(pitch, 0, roll)
-    // Half the body's height is the rule's 0.5 -> 0.25, from the same instant
-    // `bodyHeight` switches; the feet stay on the deck because the scale is
-    // about the origin. A crash is not squashed: the tumble is the pose. The
-    // get-up is: a body on the deck is shorter than one on its feet.
-    const squash = recovering
-      ? 0.62 + 0.38 * recoverEase
-      : !crashing && low
-        ? 0.5
-        : 1
-    runner.scale.set(RUNNER_SCALE, RUNNER_SCALE * squash, RUNNER_SCALE)
+    // A somersault turns about the body's middle: about the feet, the head
+    // went down through the deck and the hurdle on its way over. The middle
+    // hands back to the feet as it lands, which is where the get-up stands up
+    // from and where a body lying on the deck has to be.
+    const about = crashing && !fall ? (MESH_HEIGHT / 2) * (1 - crashT * crashT) : 0
+    body.position.set(0, about * (1 - Math.cos(pitch)), -about * Math.sin(pitch))
     // The shadow stays on the deck while the runner leaves it: shrinking and
     // fading with height is what says how high the jump is. A body that has
     // gone below the deck has no shadow on it.
@@ -1947,6 +1823,14 @@ export function createGame(
    */
   let skipped = 0
   let lean = 0
+  /** The pose on the figure, and the one it is being eased out of. */
+  const worn: { stance: Stance | null; pose: Pose; from: Pose | null; age: number; time: number } = {
+    stance: null,
+    pose: standPose(),
+    from: null,
+    age: 0,
+    time: STANCE_EASE,
+  }
   let elapsed = 0
   let runPhase = 0
   // The active track's record is loaded once and kept in step by `recordRun`
@@ -2010,6 +1894,7 @@ export function createGame(
     skipped = 0
     cause = null
     lean = 0
+    worn.stance = null
     runPhase = 0
     jumpQueued = false
     slideQueued = false
@@ -2332,7 +2217,7 @@ export function createGame(
     const strafe = Math.sign(player.goal * LANE_WIDTH - player.x)
     lean += (strafe - lean) * (1 - Math.exp(-LEAN_RATE * dt))
     const pose = course.poseAt(player.s)
-    poseRunner(runPhase, reduced, pose)
+    poseRunner(runPhase, reduced, pose, dt)
     updateEffects(dt, reduced)
 
     // The lamp hangs ahead of the runner along the path, so a bend does not

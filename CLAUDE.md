@@ -1362,6 +1362,21 @@ worked out from today's code would agree with itself.
   coin cap passed every check at first: more forks leave fewer windows, so the
   totals fell anyway.
 
+**Deck Runner's runner is a jointed figure in `runner.ts`, held to the rule's
+box.** It was capsules in three shades of mint with straight limbs. The figure
+is decoration over a box 0.5 u tall, or 0.25 u in a slide, so
+`runner_test.ts` measures every vertex in every pose against those heights
+and the deck. Three things from the work:
+
+- **A figure seen from behind hides its own faults.** The first slide had the
+  pack inside the deck, and it looked right in every screenshot.
+- **A tumble turns about the body's middle.** About the feet, the head went
+  down through the deck and the hurdle. The turn hands back to the feet as it
+  lands, because the get-up stands up from there.
+- **Four colours are taken.** Red ends a run, amber is a lane, gold is a coin
+  and cool white is the saved best, whose touch check counts cool-white
+  pixels. The soles are a green white for that reason.
+
 **The zoom guard sends the click it cancels.** `shared/noZoom.ts` cancels
 the `touchend` of a tap within 300 ms of the last, which is what stops iOS
 double-tap zoom. That also cancels the tap's `click`, and its comment said
