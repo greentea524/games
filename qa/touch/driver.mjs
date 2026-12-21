@@ -139,21 +139,38 @@ const AUDIO_PROBE = `
 
 `
 
+let sharedBrowser = null
+
 /**
- * @param url the game to open
- * @param options.reducedMotion 'reduce' to emulate the media preference (#138)
+ * Connects to the runner's shared Chromium server when `QA_BROWSER_WS` is set,
+ * or launches a standalone browser otherwise. Callers own `browser.close()`.
  */
-export async function launchTouch(url, options = {}) {
-  let browser
+export async function openBrowser() {
   try {
-    browser = await chromium.launch(browserLaunchOptions())
+    return process.env.QA_BROWSER_WS
+      ? await chromium.connect(process.env.QA_BROWSER_WS)
+      : await chromium.launch(browserLaunchOptions())
   } catch (e) {
     throw new Error(
       'could not start a browser for the touch run. Set QA_BROWSER to a ' +
         `Chromium binary, or install Chrome.\n  underlying error: ${e.message}`,
     )
   }
-  const context = await browser.newContext({
+}
+
+async function getSharedBrowser() {
+  if (sharedBrowser?.isConnected()) return sharedBrowser
+  sharedBrowser = await openBrowser()
+  return sharedBrowser
+}
+
+/**
+ * @param url the game to open
+ * @param options.reducedMotion 'reduce' to emulate the media preference (#138)
+ */
+export async function launchTouch(url, options = {}) {
+  const realBrowser = await getSharedBrowser()
+  const context = await realBrowser.newContext({
     // A check may ask for another size: the crop #183 fixed was worst on a
     // short screen.
     viewport: options.viewport ?? PHONE,
@@ -270,6 +287,9 @@ export async function launchTouch(url, options = {}) {
     },
   }
 
+  // Close only this isolated context so the browser process stays warm across
+  // calls; `qa/touch/run.mjs` shuts down the shared browser server on exit.
+  const browser = { close: () => context.close().catch(() => {}) }
   return { browser, context, page, cdp, hand, log }
 }
 

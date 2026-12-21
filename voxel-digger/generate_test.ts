@@ -12,6 +12,8 @@ import { BEDROCK, CACHE_SPECS, GRANITE, blankLayout, manhattan, type Layout } fr
 import { MAX_ATTEMPTS, MIN_APART, dealLayout, generateLayout, isFair, isReachable, mixSeed } from './generate'
 import { play, playScoops } from './solve'
 
+const FULL = process.env.FULL === '1'
+
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
   if (!pass) ok = false
@@ -32,7 +34,8 @@ const same = (p: Layout, q: Layout) =>
   check('and another seed another', !same(a, d))
 }
 
-const SEEDS = 200
+const SEEDS = FULL ? 200 : 40
+const VERIFY_CUBE = FULL ? SEEDS : 12
 const dealt: Layout[] = []
 let attempts = 0
 let worst = 0
@@ -47,9 +50,9 @@ for (let seed = 0; seed < SEEDS; seed++) {
 }
 
 {
-  const unfair = dealt.filter((layout) => !isReachable(layout) || !play(layout).cleared).length
+  const unfair = dealt.filter((layout, i) => !isReachable(layout) || (i < VERIFY_CUBE && !play(layout).cleared)).length
   check(
-    `every round dealt for ${SEEDS} seeds is cleared by reading the detector, played again apart from the generator`,
+    `every round dealt for ${SEEDS} seeds is reachable, and ${VERIFY_CUBE} played again apart from the generator are cleared`,
     unfair === 0,
     `${unfair} not cleared`,
   )
@@ -176,7 +179,8 @@ for (let seed = 0; seed < SEEDS; seed++) {
 {
   const p = PLOT
   const top = heightOf(p) - 1
-  const PLOTS = 60
+  const PLOTS = FULL ? 60 : 20
+  const VERIFY_PLOT = FULL ? PLOTS : 8
   const plots: Layout[] = []
   let plotAttempts = 0
   let plotWorst = 0
@@ -187,9 +191,9 @@ for (let seed = 0; seed < SEEDS; seed++) {
     plotAttempts += r.attempts
     plotWorst = Math.max(plotWorst, r.attempts)
   }
-  const unfair = plots.filter((layout) => !isReachable(layout) || !playScoops(layout).cleared).length
+  const unfair = plots.filter((layout, i) => !isReachable(layout) || (i < VERIFY_PLOT && !playScoops(layout).cleared)).length
   check(
-    `every plot dealt for ${PLOTS} seeds is cleared by scooping and reading, played again apart from the generator`,
+    `every plot dealt for ${PLOTS} seeds is reachable, and ${VERIFY_PLOT} played again apart from the generator are cleared`,
     unfair === 0 && plots.every((l) => l.block === p),
     `${unfair} not cleared`,
   )

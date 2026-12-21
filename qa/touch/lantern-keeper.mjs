@@ -6,9 +6,7 @@
 // a mouse with no touch, and the keyboard's Esc can and cannot do.
 //
 //   QA_URL=http://localhost:5173/games/ node qa/touch/lantern-keeper.mjs
-import { chromium } from 'playwright-core'
-import { browserLaunchOptions } from '../harness.mjs'
-import { launchTouch, gameUrl, checker, ACT } from './driver.mjs'
+import { launchTouch, openBrowser, gameUrl, checker, ACT } from './driver.mjs'
 
 const { check, finish } = checker()
 let ok = true
@@ -250,7 +248,7 @@ async function theEnd(page, act, label) {
 async function desktop() {
   console.log('\n### lantern-keeper, a mouse and the keyboard ###\n')
   const log = []
-  const browser = await chromium.launch(browserLaunchOptions())
+  const browser = await openBrowser()
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   const page = await context.newPage()
   page.on('pageerror', (e) => log.push({ kind: 'pageerror', text: e.message }))
@@ -474,7 +472,7 @@ const SHAPES = [
 ]
 
 async function shapes() {
-  const browser = await chromium.launch(browserLaunchOptions())
+  const browser = await openBrowser()
   try {
     // A phone at 3x for each shape, and a desktop at 1x for the two a desktop
     // window is likely to be: a mouse needs START too.
@@ -608,7 +606,7 @@ async function shapes() {
  * is put in one. It must start, play and take M without an error.
  */
 async function deniedStorage() {
-  const browser = await chromium.launch(browserLaunchOptions())
+  const browser = await openBrowser()
   try {
     const context = await browser.newContext({ viewport: { width: 420, height: 880 } })
     const page = await context.newPage()

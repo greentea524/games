@@ -43,6 +43,8 @@ import {
 } from './solve'
 import { standsToDig } from './walk'
 
+const FULL = process.env.FULL === '1'
+
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
   if (!pass) ok = false
@@ -137,7 +139,7 @@ const GRID: Line[] = [
   ...[2, 6, 10].map((u) => ({ axis: 1 as const, dir: -1 as const, u, w: 6 })),
 ]
 
-const SEEDS = 150
+const SEEDS = FULL ? 150 : 36
 const layouts: Layout[] = []
 for (let seed = 0; layouts.length < SEEDS; seed++) {
   const layout = dealLayout(mixSeed(seed, 0))
@@ -289,7 +291,8 @@ const plotWith = (caches: readonly Cache[], bedrock: number[] = []): Layout => {
   // Every scoop the solver chooses is one the rules allow: never refused.
   let refused = 0
   let scoops = 0
-  for (let seed = 0; seed < 20; seed++) {
+  const verifyRounds = FULL ? 20 : 10
+  for (let seed = 0; seed < verifyRounds; seed++) {
     const layout = dealLayout(mixSeed(seed, 0), p)!
     const hunt = createHunt(layout)
     while (hunt.charges > 0 && !hunt.found.every(Boolean)) {
@@ -302,14 +305,14 @@ const plotWith = (caches: readonly Cache[], bedrock: number[] = []): Layout => {
       }
     }
   }
-  check('the scoop solver never chooses a cube the rules refuse', refused === 0 && scoops > 0, `${scoops} scoops in 20 rounds`)
+  check('the scoop solver never chooses a cube the rules refuse', refused === 0 && scoops > 0, `${scoops} scoops in ${verifyRounds} rounds`)
 }
 
 // Over raw plot deals, as for the drill. A blind digger sinks shafts straight
 // down a pattern of columns, one in five, that leaves no column more than one
 // from a shaft: the whole plot in sight, given the scoops. Ordered from the
 // middle out, as a player who knew the gem is in the middle would.
-const PLOT_SEEDS = 150
+const PLOT_SEEDS = FULL ? 150 : 36
 const plots: Layout[] = []
 for (let seed = 0; plots.length < PLOT_SEEDS; seed++) {
   const layout = dealLayout(mixSeed(seed, 0), p)

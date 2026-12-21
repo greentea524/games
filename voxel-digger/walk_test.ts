@@ -42,6 +42,8 @@ import {
   type WalkOptions,
 } from './walk'
 
+const FULL = process.env.FULL === '1'
+
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
   if (!pass) ok = false
@@ -721,9 +723,29 @@ function reachAndSee(m: Miner, plan: Plan, space: Space, rate: number, options?:
 /** Where a round starts: on the ground in front of the block's +z face, looking at it. */
 const opening = () => createMiner({ x: (size - 1) / 2, y: -UNDER - 0.5, z: size + 1, yaw: 0 })
 
+const cubeLayouts = new Map<number, ReturnType<typeof generateLayout>['layout']>()
+function cubeLayout(seed: number) {
+  let layout = cubeLayouts.get(seed)
+  if (!layout) {
+    layout = generateLayout(seed).layout
+    cubeLayouts.set(seed, layout)
+  }
+  return layout
+}
+
+const plotLayouts = new Map<number, ReturnType<typeof generateLayout>['layout']>()
+function plotLayout(seed: number) {
+  let layout = plotLayouts.get(seed)
+  if (!layout) {
+    layout = generateLayout(seed, PLOT).layout
+    plotLayouts.set(seed, layout)
+  }
+  return layout
+}
+
 /** Plays the solver's round for a seed, walking to see every face before it is drilled. */
 function walkRound(seed: number, rate: number, options?: WalkOptions) {
-  const { layout } = generateLayout(seed)
+  const layout = cubeLayout(seed)
   const m = opening()
   const tally = { faces: 0, reached: 0, seen: 0, inRock: 0, replans: 0, moves: [] as MoveKind[], misses: [] as string[] }
   play(layout, (view: View) => {
@@ -743,7 +765,8 @@ function walkRound(seed: number, rate: number, options?: WalkOptions) {
   return tally
 }
 
-const ROUNDS = 60
+const ROUNDS = FULL ? 60 : 16
+const CONTROL_ROUNDS = FULL ? 12 : 6
 {
   const started = performance.now()
   let faces = 0
@@ -827,12 +850,12 @@ const ROUNDS = 60
   // nothing about climbing.
   let faces = 0
   let seen = 0
-  for (let seed = 0; seed < 12; seed++) {
+  for (let seed = 0; seed < CONTROL_ROUNDS; seed++) {
     const t = walkRound(seed, 60, { climb: false })
     faces += t.faces
     seen += t.seen
   }
-  check('the control: a miner that cannot climb does not see some of the same faces', seen < faces, `${seen} of ${faces} in 12 rounds`)
+  check('the control: a miner that cannot climb does not see some of the same faces', seen < faces, `${seen} of ${faces} in ${CONTROL_ROUNDS} rounds`)
 }
 
 // --- out of a hole under a crawlway (#214) -------------------------------------
@@ -956,7 +979,7 @@ const onTheLawn = () => createMiner({ x: (size - 1) / 2, y: depthOf(PLOT) - 0.5,
 
 /** Plays the scoop solver's round for a seed, walking within reach of every cube before it is taken. */
 function digRound(seed: number, rate: number, options?: WalkOptions) {
-  const { layout } = generateLayout(seed, PLOT)
+  const layout = plotLayout(seed)
   const m = onTheLawn()
   const tally = { scoops: 0, reaches: 0, inRock: 0, replans: 0, moves: [] as MoveKind[], misses: [] as string[], cleared: false }
   const result = playScoops(layout, (view: View) => {
@@ -1014,12 +1037,12 @@ function digRound(seed: number, rate: number, options?: WalkOptions) {
   // check above proves nothing about getting out of a hole.
   let scoops = 0
   let reaches = 0
-  for (let seed = 0; seed < 12; seed++) {
+  for (let seed = 0; seed < CONTROL_ROUNDS; seed++) {
     const t = digRound(seed, 60, { climb: false })
     scoops += t.scoops
     reaches += t.reaches
   }
-  check('the control: a digger that cannot climb does not reach some of the same cubes', reaches < scoops, `${reaches} of ${scoops} in 12 rounds`)
+  check('the control: a digger that cannot climb does not reach some of the same cubes', reaches < scoops, `${reaches} of ${scoops} in ${CONTROL_ROUNDS} rounds`)
 }
 
 {
@@ -1082,7 +1105,7 @@ function digRound(seed: number, rate: number, options?: WalkOptions) {
   let blind = 0
   let blindSlants = 0
   for (let seed = 0; seed < ROUNDS; seed++) {
-    play(generateLayout(seed).layout, (view: View) => {
+    play(cubeLayout(seed), (view: View) => {
       const plan = planTap(view)
       if (!plan) return plan
       const space: Space = { size, solid: (x, y, z) => !view.removed.has(key(BLOCK, x, y, z)) }

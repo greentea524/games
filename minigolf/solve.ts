@@ -173,17 +173,30 @@ interface Stroke {
   power: number
 }
 
-/** Every stroke the solver is allowed to consider. */
-function candidates(): Stroke[] {
+/** Stroke candidates ordered outward from `aimAngle` so straight putts hole early. */
+function candidates(aimAngle: number, angles: number, powers: readonly number[]): Stroke[] {
   const out: Stroke[] = []
-  for (let i = 0; i < 36; i++) {
-    const a = (i / 36) * Math.PI * 2
-    for (const power of [0.25, 0.4, 0.55, 0.7, 0.85, 1]) {
-      out.push({ dirX: Math.cos(a), dirZ: Math.sin(a), power })
+  const step = (Math.PI * 2) / angles
+  const order: number[] = [0]
+  for (let k = 1; k <= Math.floor(angles / 2); k++) {
+    order.push(k)
+    if (k * 2 < angles) order.push(-k)
+  }
+  for (const offset of order) {
+    const a = aimAngle + offset * step
+    const dirX = Math.cos(a)
+    const dirZ = Math.sin(a)
+    for (const power of powers) {
+      out.push({ dirX, dirZ, power })
     }
   }
   return out
 }
+
+const COARSE_ANGLES = 18
+const COARSE_POWERS = [0.4, 0.7, 1] as const
+const FINE_ANGLES = 36
+const FINE_POWERS = [0.25, 0.4, 0.55, 0.7, 0.85, 1] as const
 
 const SETTLE_LIMIT = 14
 
@@ -214,30 +227,35 @@ function copyBall(from: Sim, to: Sim) {
   to.ball.wakeUp()
 }
 
-/**
- * Plays a hole greedily and returns the strokes taken, or null if it could not
- * be finished within `budget`.
- *
- * Greedy rather than optimal on purpose. A search good enough to find a
- * one-in-a-thousand line would call a hole playable that no person could
- * finish; this one only ever takes the stroke that ends nearest the cup, which
- * is roughly what a player does. If greedy can finish it, it is finishable.
- */
-export function solve(hole: Hole, budget: number): Stroke[] | null {
+function runSolve(
+  hole: Hole,
+  budget: number,
+  field: RouteField,
+  angles: number,
+  powers: readonly number[],
+): Stroke[] | null {
   const sim = createSim(hole)
   const probe = createSim(hole)
-  const field = routeField(hole)
   const strokes: Stroke[] = []
+  const visited: [number, number, number][] = []
 
   for (let n = 0; n < budget; n++) {
+    const p0 = sim.ball.position
+    visited.push([p0.x, p0.y, p0.z])
+    const aim = Math.atan2(hole.cup.z - p0.z, hole.cup.x - p0.x)
+    const currentCost = routeCost(sim, hole, field)
     let best: Stroke | null = null
-    let bestCost = Infinity
+    let bestCost = currentCost - 0.05
 
-    for (const stroke of candidates()) {
+    for (const stroke of candidates(aim, angles, powers)) {
       copyBall(sim, probe)
       const outcome = playStroke(probe, stroke)
       if (outcome === 'off') continue
-      const cost = outcome === 'holed' ? -1 : routeCost(probe, hole, field)
+      if (outcome === 'holed') {
+        best = stroke
+        break
+      }
+      const cost = routeCost(probe, hole, field)
       if (cost < bestCost) {
         bestCost = cost
         best = stroke
@@ -249,7 +267,29 @@ export function solve(hole: Hole, budget: number): Stroke[] | null {
     const outcome = playStroke(sim, best)
     if (outcome === 'holed') return strokes
     if (outcome === 'off') return null
+    const p = sim.ball.position
+    if (visited.some(([vx, vy, vz]) => Math.hypot(p.x - vx, p.y - vy, p.z - vz) < 0.05)) return null
   }
   return null
+}
+
+/**
+ * Plays a hole greedily and returns the strokes taken, or null if it could not
+ * be finished within `budget`.
+ *
+ * Greedy rather than optimal on purpose. A search good enough to find a
+ * one-in-a-thousand line would call a hole playable that no person could
+ * finish; this one only ever takes the stroke that ends nearest the cup, which
+ * is roughly what a player does. If greedy can finish it, it is finishable.
+ *
+ * Tries a coarser grid first (proving playability with even wider aim margins)
+ * and falls back to the full 36×6 grid before declaring a hole unplayable.
+ */
+export function solve(hole: Hole, budget: number): Stroke[] | null {
+  const field = routeField(hole)
+  return (
+    runSolve(hole, budget, field, COARSE_ANGLES, COARSE_POWERS) ??
+    runSolve(hole, budget, field, FINE_ANGLES, FINE_POWERS)
+  )
 }
 

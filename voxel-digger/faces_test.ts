@@ -26,6 +26,8 @@ import { generateLayout } from './generate'
 import { createHunt, isOver, scoop, tap, viewOf, type Hunt } from './hunt'
 import { planScoop, planTap } from './solve'
 
+const FULL = process.env.FULL === '1'
+
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
   if (!pass) ok = false
@@ -103,9 +105,19 @@ function drillInto(kept: ReturnType<typeof createRockFaces>, drawn: number[], ce
 
 // --------------------------------------------------------- rounds as played
 
+const cubeLayouts = new Map<number, ReturnType<typeof generateLayout>['layout']>()
+function cubeLayout(seed: number) {
+  let layout = cubeLayouts.get(seed)
+  if (!layout) {
+    layout = generateLayout(seed).layout
+    cubeLayouts.set(seed, layout)
+  }
+  return layout
+}
+
 /** Plays a round by the solver, checking the faces after every drill. */
 function playRound(seed: number, options: FaceOptions = {}) {
-  const { layout } = generateLayout(seed)
+  const layout = cubeLayout(seed)
   const hunt = createHunt(layout)
   const rock = rockOf(hunt)
   const kept = createRockFaces(rock, options)
@@ -128,7 +140,10 @@ function playRound(seed: number, options: FaceOptions = {}) {
   return { first, drills, most, cubes, end: kept.index.count() }
 }
 
-const ROUNDS = 60
+const ROUNDS = FULL ? 60 : 16
+const CONTROL_ROUNDS = FULL ? 12 : 6
+const PLOT_ROUNDS = FULL ? 12 : 6
+const RANDOM_RUNS = FULL ? 200 : 40
 {
   let drills = 0
   let most = 0
@@ -155,11 +170,11 @@ const ROUNDS = 60
   )
 
   let caught = 0
-  for (let seed = 0; seed < 12; seed++) if (playRound(seed, { expose: false }).first) caught++
+  for (let seed = 0; seed < CONTROL_ROUNDS; seed++) if (playRound(seed, { expose: false }).first) caught++
   check(
     'the control, which forgets the faces a drill uncovers, is wrong in every round',
-    caught === 12,
-    `${caught} of 12`,
+    caught === CONTROL_ROUNDS,
+    `${caught} of ${CONTROL_ROUNDS}`,
   )
 }
 
@@ -197,7 +212,7 @@ const ROUNDS = 60
   // Rounds scooped by the solver, the faces checked after every scoop.
   const wrong: string[] = []
   let scoops = 0
-  for (let seed = 0; seed < 12; seed++) {
+  for (let seed = 0; seed < PLOT_ROUNDS; seed++) {
     const { layout } = generateLayout(seed, PLOT)
     const hunt = createHunt(layout)
     const rock: Rock = { size: n, height: h, isRock: (c) => !hunt.removed.has(c) && !hunt.cacheOf.has(c) }
@@ -216,8 +231,8 @@ const ROUNDS = 60
     if (first) wrong.push(`seed ${seed}: ${first}`)
   }
   check(
-    'in 12 plots scooped by the solver, after every scoop the faces kept are the faces in view',
-    wrong.length === 0 && scoops > 12 * 10,
+    `in ${PLOT_ROUNDS} plots scooped by the solver, after every scoop the faces kept are the faces in view`,
+    wrong.length === 0 && scoops > PLOT_ROUNDS * 10,
     `${scoops} scoops${wrong.length ? '; ' + wrong.slice(0, 3).join('; ') : ''}`,
   )
   // Every cell of the plot has a key, and the keys run without a gap.
@@ -237,7 +252,7 @@ const ROUNDS = 60
 {
   let batches = 0
   const wrong: string[] = []
-  for (let run = 0; run < 200; run++) {
+  for (let run = 0; run < RANDOM_RUNS; run++) {
     const random = seeded(run + 1)
     const removed = new Set<number>()
     const rock: Rock = { size, isRock: (c) => !removed.has(c) }

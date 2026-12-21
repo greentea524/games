@@ -12,9 +12,7 @@
 // case that actually breaks — a slightly shaky tap that turns the room instead
 // of flagging, or a short drag that flags something on the way past and spends
 // a guess the player never meant to.
-import { launchTouch, canvasPoint, gameUrl, checker, PAD, ACT, checkSound } from './driver.mjs'
-import { chromium } from 'playwright-core'
-import { browserLaunchOptions } from '../harness.mjs'
+import { launchTouch, openBrowser, canvasPoint, gameUrl, checker, PAD, ACT, checkSound } from './driver.mjs'
 
 const { check, finish } = checker()
 
@@ -523,7 +521,7 @@ async function run() {
  */
 async function desktop(log) {
   console.log('\n### anomaly-room, keyboard and mouse look ###\n')
-  const browser = await chromium.launch(browserLaunchOptions())
+  const browser = await openBrowser()
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   page.on('pageerror', (e) => log.push({ kind: 'pageerror', text: e.message }))
   page.on('console', (m) => {

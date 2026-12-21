@@ -187,8 +187,41 @@ function look(yaw: number, pitch: number, aspect = 390 / 844): THREE.Perspective
 
 // --- 3. Rule two: every mutation is visually detectable ---------------------
 
-function build(posed: Map<string, Pose>): THREE.Object3D {
-  const root = new THREE.Object3D()
+interface StaticEntry {
+  id: string
+  mesh: THREE.Mesh
+  box: THREE.Box3
+}
+
+function collectMeshes(root: THREE.Object3D): THREE.Mesh[] {
+  root.updateMatrixWorld(true)
+  const meshes: THREE.Mesh[] = []
+  root.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) meshes.push(obj as THREE.Mesh)
+  })
+  return meshes
+}
+
+function candidateMeshes(c: Candidate, pose: Pose): THREE.Mesh[] {
+  const group = new THREE.Group()
+  const main = modelOf(c, 'main', pose.variant)
+  const twin = modelOf(c, 'twin', pose.variant)
+  applyPose(main, twin, c, pose)
+  if (main.visible) group.add(main)
+  if (twin.visible) group.add(twin)
+  return collectMeshes(group)
+}
+
+let cachedStaticEntries: StaticEntry[] | null = null
+function staticEntries(): StaticEntry[] {
+  if (cachedStaticEntries) return cachedStaticEntries
+  const entries: StaticEntry[] = []
+  const pushAll = (id: string, root: THREE.Object3D) => {
+    for (const mesh of collectMeshes(root)) {
+      entries.push({ id, mesh, box: new THREE.Box3().setFromObject(mesh) })
+    }
+  }
+  const shell = new THREE.Object3D()
   for (const s of SHELL_SOLIDS) {
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(s.size.x, s.size.y, s.size.z),
@@ -196,19 +229,17 @@ function build(posed: Map<string, Pose>): THREE.Object3D {
     )
     mesh.name = s.id
     mesh.position.set(s.position.x, s.position.y, s.position.z)
-    root.add(mesh)
+    shell.add(mesh)
   }
-  root.add(buildExitDoor())
+  pushAll('__shell__', shell)
+  pushAll('__door__', buildExitDoor())
   for (const c of CANDIDATES) {
-    const pose = posed.get(c.id) ?? homePose(c)
-    const main = modelOf(c, 'main', pose.variant)
-    const twin = modelOf(c, 'twin', pose.variant)
-    applyPose(main, twin, c, pose)
-    if (main.visible) root.add(main)
-    if (twin.visible) root.add(twin)
+    for (const mesh of candidateMeshes(c, homePose(c))) {
+      entries.push({ id: c.id, mesh, box: new THREE.Box3().setFromObject(mesh) })
+    }
   }
-  root.updateMatrixWorld(true)
-  return root
+  cachedStaticEntries = entries
+  return entries
 }
 
 function modelOf(c: Candidate, role: 'main' | 'twin', variant: string | null): THREE.Object3D {
@@ -247,29 +278,35 @@ function visualSignature(hit: THREE.Intersection | undefined): string {
   return `${mesh.name}:${col.toString(16)}:${em.toString(16)}`
 }
 
-function visualGrid(root: THREE.Object3D, eye: THREE.Vector3, centre: THREE.Vector3, spread: number) {
-  const forward = centre.clone().sub(eye).normalize()
-  const up = Math.abs(forward.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)
-  const right = new THREE.Vector3().crossVectors(forward, up).normalize()
-  const localUp = new THREE.Vector3().crossVectors(right, forward)
+function gridFrustum(
+  eye: THREE.Vector3,
+  forward: THREE.Vector3,
+  right: THREE.Vector3,
+  localUp: THREE.Vector3,
+  spread: number,
+  far: number,
+): THREE.Frustum {
+  const s = spread * 1.02
+  const farPoint = eye.clone().addScaledVector(forward, far)
+  const planeFrom = (normal: THREE.Vector3, point: THREE.Vector3) =>
+    new THREE.Plane().setFromNormalAndCoplanarPoint(normal.normalize(), point)
+  return new THREE.Frustum(
+    planeFrom(forward.clone().multiplyScalar(s).sub(right), eye),
+    planeFrom(forward.clone().multiplyScalar(s).add(right), eye),
+    planeFrom(forward.clone().multiplyScalar(s).sub(localUp), eye),
+    planeFrom(forward.clone().multiplyScalar(s).add(localUp), eye),
+    planeFrom(forward.clone(), eye),
+    planeFrom(forward.clone().negate(), farPoint),
+  )
+}
 
-  const n = Math.min(MAX_RAYS, Math.max(8, Math.ceil((2 * spread) / STEP)))
-  const step = (2 * spread) / n
-  const raycaster = new THREE.Raycaster()
-  raycaster.far = 60
-  const hits: string[] = []
-  const dir = new THREE.Vector3()
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j < n; j++) {
-      const u = (i + 0.5) * step - spread
-      const w = (j + 0.5) * step - spread
-      dir.copy(forward).addScaledVector(right, u).addScaledVector(localUp, w).normalize()
-      raycaster.set(eye, dir)
-      const hit = raycaster.intersectObject(root, true)[0]
-      hits.push(visualSignature(hit))
-    }
-  }
-  return { hits, cell: step * step }
+function closerHit(
+  base: THREE.Intersection | undefined,
+  cand: THREE.Intersection | undefined,
+): THREE.Intersection | undefined {
+  if (!base) return cand
+  if (!cand) return base
+  return cand.distance < base.distance ? cand : base
 }
 
 function spreadFor(eye: THREE.Vector3, before: THREE.Box3, after: THREE.Box3): number {
@@ -323,21 +360,52 @@ function visibleChangeFrom(candidate: Candidate, mutation: Mutation, eye: THREE.
   const centre = union.getCenter(new THREE.Vector3())
   const spread = spreadFor(eye, boxBefore, boxAfter)
 
-  const a = visualGrid(build(new Map()), eye, centre, spread)
-  const b = visualGrid(build(new Map([[candidate.id, after]])), eye, centre, spread)
+  const forward = centre.clone().sub(eye).normalize()
+  const up = Math.abs(forward.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)
+  const right = new THREE.Vector3().crossVectors(forward, up).normalize()
+  const localUp = new THREE.Vector3().crossVectors(right, forward)
+
+  const n = Math.min(MAX_RAYS, Math.max(8, Math.ceil((2 * spread) / STEP)))
+  const step = (2 * spread) / n
+  const far = 60
+  const frustum = gridFrustum(eye, forward, right, localUp, spread, far)
+
+  const beforeMeshes = candidateMeshes(candidate, before)
+  const afterMeshes = candidateMeshes(candidate, after)
+  const backgroundMeshes = staticEntries()
+    .filter((e) => e.id !== candidate.id && frustum.intersectsBox(e.box))
+    .map((e) => e.mesh)
+
+  const raycaster = new THREE.Raycaster()
+  raycaster.far = far
+  const dir = new THREE.Vector3()
   let changed = 0
-  for (let i = 0; i < a.hits.length; i++) if (a.hits[i] !== b.hits[i]) changed++
-  return changed * a.cell
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      const u = (i + 0.5) * step - spread
+      const w = (j + 0.5) * step - spread
+      dir.copy(forward).addScaledVector(right, u).addScaledVector(localUp, w).normalize()
+      raycaster.set(eye, dir)
+      // Only rays touching the before or after candidate can differ; rays that
+      // miss both hit the identical background in both scenes.
+      const hitBefore = beforeMeshes.length ? raycaster.intersectObjects(beforeMeshes, false)[0] : undefined
+      const hitAfter = afterMeshes.length ? raycaster.intersectObjects(afterMeshes, false)[0] : undefined
+      if (!hitBefore && !hitAfter) continue
+      const hitBg = backgroundMeshes.length ? raycaster.intersectObjects(backgroundMeshes, false)[0] : undefined
+      if (visualSignature(closerHit(hitBg, hitBefore)) !== visualSignature(closerHit(hitBg, hitAfter))) {
+        changed++
+      }
+    }
+  }
+  return changed * step * step
 }
 
 /** Best visible solid-angle change from either the room centre or a reachable close-up spot. */
 function visibleChange(candidate: Candidate, mutation: Mutation): number {
   const centre = new THREE.Vector3(EYE.x, EYE.y, EYE.z)
-  const close = closeVantageFor(candidate)
-  return Math.max(
-    visibleChangeFrom(candidate, mutation, centre),
-    visibleChangeFrom(candidate, mutation, close),
-  )
+  const fromCentre = visibleChangeFrom(candidate, mutation, centre)
+  if (fromCentre >= DETECTABLE) return fromCentre
+  return Math.max(fromCentre, visibleChangeFrom(candidate, mutation, closeVantageFor(candidate)))
 }
 
 const FOV = (72 * Math.PI) / 180
