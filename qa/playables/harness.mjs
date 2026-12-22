@@ -563,6 +563,37 @@ export async function startPlayablesServers({ dir, mount = '/playables/' }) {
 }
 
 /**
+ * Loads the game again with its shaders counted, and returns a reader of
+ * `{ linked, beforeDraw }`: how many have been made, and how many had been when
+ * the first thing was drawn.
+ *
+ * A frame that compiles a shader, waits for it and goes on to the next holds the
+ * start up for all of them in turn; started together, the driver works on them
+ * side by side. So a game that calls `renderer.compile` has made them all before
+ * it draws, and one that does not has made one.
+ */
+export async function countShaders(session) {
+  await session.page.addInitScript(() => {
+    const GL = WebGL2RenderingContext.prototype
+    const seen = (window.__shaders = { linked: 0, beforeDraw: null })
+    const before = (name, note) => {
+      const was = GL[name]
+      GL[name] = function (...args) {
+        note()
+        return was.apply(this, args)
+      }
+    }
+    before('linkProgram', () => seen.linked++)
+    for (const draw of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
+      before(draw, () => (seen.beforeDraw ??= seen.linked))
+    }
+  })
+  await session.frame.goto(session.frame.url())
+  await session.waitForGameReady(8000)
+  return () => session.frame.evaluate(() => ({ ...window.__shaders }))
+}
+
+/**
  * Launches a Playables bundle inside the cross-origin host iframe under
  * YouTube's CSP and mocked `ytgame` SDK.
  *

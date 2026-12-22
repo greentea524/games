@@ -681,6 +681,12 @@ export function createGame(parent: HTMLElement): PotionSortGame {
   const stopLoop = stage.loop((dt) => {
     if (disposed) return
     update(dt)
+    // Every shader is started here, before the first frame asks for one. Drawing
+    // compiles them one at a time and waits for each; started together, the
+    // driver works on them side by side. It is at the first frame and not when
+    // the game is made, because opening a saved level builds its flasks again
+    // in between, and a program nothing is using any more is thrown away.
+    if (markFirstFrame) stage.renderer.compile(scene, camera)
     stage.render(scene, camera)
     if (markFirstFrame) {
       const mark = markFirstFrame

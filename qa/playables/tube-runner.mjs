@@ -11,7 +11,7 @@
 // what is checked is whether the game reads the gesture and not how fast this
 // machine sends one.
 import { tsImport } from 'tsx/esm/api'
-import { PLAYABLES_VIEWPORTS, launchPlayables, startPlayablesServers } from './harness.mjs'
+import { PLAYABLES_VIEWPORTS, countShaders, launchPlayables, startPlayablesServers } from './harness.mjs'
 
 /** How far a drag travels, in CSS pixels. The game's threshold is 26. */
 const DRAG = 90
@@ -507,32 +507,11 @@ export async function runGamePlayablesChecks({ dir, quiet = false, sessions = SE
     }
   }
 
-  /**
-   * The order the first frame's shaders are made in. A frame that compiles one,
-   * waits for it and goes on to the next holds the start up for all of them in
-   * turn; started together, the driver works on them side by side.
-   */
+  /** That the first frame's shaders are started together. */
   const starting = async (check) => {
     const p = await player(servers, 'mouse', '')
     try {
-      await p.page.addInitScript(() => {
-        const GL = WebGL2RenderingContext.prototype
-        const seen = (window.__shaders = { linked: 0, beforeDraw: null })
-        const before = (name, note) => {
-          const was = GL[name]
-          GL[name] = function (...args) {
-            note()
-            return was.apply(this, args)
-          }
-        }
-        before('linkProgram', () => seen.linked++)
-        for (const draw of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
-          before(draw, () => (seen.beforeDraw ??= seen.linked))
-        }
-      })
-      await p.frame.goto(p.frame.url())
-      await p.waitForGameReady(8000)
-      const seen = await p.frame.evaluate(() => window.__shaders)
+      const seen = await (await countShaders(p))()
       check(
         'every shader is started before the first thing is drawn, and none after it',
         seen.linked > 5 && seen.beforeDraw === seen.linked,

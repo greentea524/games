@@ -5,6 +5,7 @@
 // iframe harness under YouTube's CSP and mocked `ytgame` SDK.
 import {
   PLAYABLES_VIEWPORTS,
+  countShaders,
   launchPlayables,
   startPlayablesServers,
 } from './harness.mjs'
@@ -776,6 +777,66 @@ export async function runGamePlayablesChecks({ dir, quiet = false }) {
       await collectHealth('completed-save', completeSession)
     } finally {
       await completeSession.close()
+    }
+
+    // ------------------------------------------------------------------
+    // Session D: The start-up. Opened on a saved level, because that builds
+    //            the flasks a second time before anything is drawn, and a
+    //            shader started for the first set would be made again.
+    // ------------------------------------------------------------------
+    const savedLevel = 40
+    const startSession = await launchPlayables({
+      servers,
+      frameSize: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      sdkOptions: {
+        initialAudioEnabled: true,
+        loadDataMode: 'resolve',
+        initialData: JSON.stringify({
+          v: 1,
+          keys: {
+            potion_sort_save: JSON.stringify({
+              v: 1,
+              d: { reached: savedLevel, completed: false, bestMoves: {}, levelsKey: capturedLevelsKey ?? '' },
+            }),
+          },
+        }),
+      },
+      gameQuery: 'qa=1',
+    })
+    try {
+      const shaders = await countShaders(startSession)
+      const start = await shaders()
+      const board = await startSession.frame.evaluate(() => ({
+        level: window.__game.level(),
+        flasks: window.__game.state().flasks.map((f) => [...f]),
+      }))
+      check(
+        'every shader is started before the first thing is drawn, on a saved level',
+        board.level === savedLevel && start.linked > 5 && start.beforeDraw === start.linked,
+        `${start.beforeDraw} of ${start.linked} before the first draw, on level ${board.level + 1}`,
+      )
+      const from = board.flasks.findIndex((f) => f.length > 0)
+      const to = board.flasks.findIndex((f) => f.length === 0)
+      await startSession.frame.evaluate(
+        ([a, b]) => {
+          window.__game.selectOrPour(a)
+          window.__game.selectOrPour(b)
+        },
+        [from, to],
+      )
+      await waitIdle(startSession.frame)
+      const moves = await startSession.frame.evaluate(() => window.__game.state().moves)
+      const poured = await shaders()
+      check(
+        'and the first pour is not held up by one',
+        moves === 1 && poured.linked === start.linked,
+        `${poured.linked - start.linked} made during ${moves} pour`,
+      )
+      await collectHealth('start-up', startSession)
+    } finally {
+      await startSession.close()
     }
 
     check(

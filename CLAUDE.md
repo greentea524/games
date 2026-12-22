@@ -1610,6 +1610,15 @@ chapter and on painting afresh at every change. `shared/stage3d_test.ts` now sca
 every three.js module beside a file that imports the stage. `scenery.ts`
 imports three and not the stage, so a light built there was never checked.
 
+**Potion Sort starts every shader at its first frame, not as the game is
+made.** Compiled one at a time by the first draw, they were 0.63 s of a 0.87 s
+start; it is 0.46 now, with the same picture to the pixel, and the first pour
+no longer stops to make two more. Deck Runner calls `renderer.compile` before
+its loop. Here a saved level builds its flasks again in between, which throws
+the liquid's program away, so an early call makes 16 of 18 and waits for two.
+`countShaders` in `qa/playables/harness.mjs` holds both games to it, and Potion
+Sort's check opens on a saved level for that reason.
+
 **Potion Sort's liquid sloshes on a spring, and bubbles ride its skin.**
 `slosh.ts` is pure: each flask's surface is a plane whose slope is a damped
 spring, pulled level by gravity and kicked by the flask's change of velocity

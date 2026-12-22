@@ -6,7 +6,7 @@ Checklist and evidence for shipping Potion Sort (`potion-sort/`) to YouTube Play
 
 ```sh
 npm run build:playables -- potion-sort   # builds dist-playables/potion-sort/
-npm run qa:playables -- potion-sort      # 23 generic + 11 Potion Sort checks under YouTube CSP & mocked ytgame
+npm run qa:playables -- potion-sort      # 23 generic + 13 Potion Sort checks under YouTube CSP & mocked ytgame
 npm run playables:zip -- potion-sort     # 15 bundle checks + POSIX dist-playables/potion-sort.zip + 6 zip checks
 ```
 
@@ -22,7 +22,7 @@ Measured from `npm run playables:zip -- potion-sort`:
 | `assets/index-*.css` | 11.00 kB | 2.65 kB | HUD + `shared/stage3d.css` |
 | `assets/index-*.js` | 100.83 kB | 36.73 kB | Game logic, 100 levels, Daily generator, procedural Web Audio & 3D rigs |
 | `assets/three-*.js` | 496.50 kB (**484.9 KiB**) | 123.25 kB | Largest file; tree-shaken under YouTube's 512 KiB single-file advisory |
-| **Total bundle (6 files)** | **596.9 KiB** | ~164 kB | Well under 15 MiB recommended / 30 MiB hard initial limit and 250 MiB total limit |
+| **Total bundle (6 files)** | **597.0 KiB** | ~164 kB | Well under 15 MiB recommended / 30 MiB hard initial limit and 250 MiB total limit |
 | `dist-playables/potion-sort.zip` | **159.3 KiB** | — | POSIX `/` entry paths, `index.html` at root, 6/6 CRC-32 entries verified |
 
 > **Three.js chunk note:** `assets/three-*.js` currently measures **484.9 KiB** (496,507 B), clearing `playables:zip`'s 512 KiB single-file warning threshold by **27.1 KiB** with zero warnings emitted. Adding further `three` modules could cross 512 KiB and trigger the single-file advisory; monitor `playables:zip` output after any Three.js changes.
@@ -33,9 +33,9 @@ Measured from `npm run playables:zip -- potion-sort`:
 | --- | --- | --- |
 | SDK `<script src="https://www.youtube.com/game_api/v1">` loads before first game script | Verified | `playables:zip`: `SDK script tag precedes the first game script` (`sdk@338 game@402`); `shared/playables_test.ts` ensures only `shared/playables.ts` touches `ytgame` |
 | `firstFrameReady()` called once before `gameReady()`, and `gameReady()` called once | Verified | `qa:playables` (generic): `firstFrameReady called once before gameReady, and gameReady called once` (`order=firstFrameReady,gameReady`) |
-| Reaches interactive state in `< 5 s` | Partially verified / **untested** on real mobile networks | Headless Chromium loads and reaches `gameReady` in `< 1 s` locally (164 kB gzipped initial payload); **untested** on real Android/iOS cellular hardware (#242) |
-| Initial download `< 30 MiB` (`< 15 MiB` recommended) | Verified | `playables:zip`: `596.9 KiB` raw (~164 kB gzipped), all 6 files |
-| Total bundle `< 250 MiB` | Verified | `playables:zip`: `596.9 KiB` |
+| Reaches interactive state in `< 5 s` | Partially verified / **untested** on real mobile networks | About 0.5 s from the page starting to load to `gameReady`, over 6 loads on a laptop with an Intel UHD GPU, the files served locally and the browser's graphics already running; it was 0.9 s before the shaders were started together. With the processor slowed four times, 1.7 s over 4 loads. Own: every shader is started before the first draw, on a saved level, and none is made during the first pour. **Untested** on real Android/iOS cellular hardware (#242) |
+| Initial download `< 30 MiB` (`< 15 MiB` recommended) | Verified | `playables:zip`: `597.0 KiB` raw (~164 kB gzipped), all 6 files |
+| Total bundle `< 250 MiB` | Verified | `playables:zip`: `597.0 KiB` |
 | Single file `< 30 MiB` (`< 512 KiB` recommended) | Verified | `playables:zip`: largest file `assets/three-*.js` at `484.9 KiB` (0 warnings) |
 | Bundle file count `<= 8,000` and valid filename characters `[A-Za-z0-9_.-]` | Verified | `playables:zip`: `6 file(s)`, `6 valid path(s)` |
 | Root `index.html`, relative paths, POSIX zip paths, valid CRC-32 | Verified | `playables:zip`: 6/6 Central Directory checks passed (`dist-playables/potion-sort.zip`) |
