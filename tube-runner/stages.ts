@@ -27,6 +27,7 @@ import { LIVES } from './constants'
 import {
   TRACKS,
   createCourse,
+  type Coin,
   type Course,
   type NamedTrack,
   type ObstacleKind,
@@ -149,9 +150,76 @@ export const LIFE_POINTS = 250
 /** The share of a stage's coins its third star asks for. */
 export const STAR_COIN_SHARE = 0.8
 
+/**
+ * The streak a coin's worth goes up at (#257): x2 from the first, x3 from the
+ * second.
+ *
+ * A streak is the demands passed since the run began or since the last crash,
+ * a gate that asks nothing of the middle lane included. A stage holds 23 to 26.
+ * At 20 the second step left a perfect run of stage 2 its last 3 demands, and 8
+ * of its 66 coins, to enjoy it over. At 16 it is the last third of a stage, and
+ * a runner who crashes early can still get back to it.
+ */
+export const STREAK_STEPS: readonly number[] = [8, 16]
+
+/** The most a coin can be worth, against one taken with no streak. */
+export const MOST_WORTH = STREAK_STEPS.length + 1
+
+/** What a coin taken on a streak of `count` is multiplied by. */
+export function coinWorth(count: number): number {
+  return 1 + STREAK_STEPS.filter((step) => count >= step).length
+}
+
+/** A run's streak, and what its coins have come to. */
+export interface Streak {
+  /** Demands passed since the last crash. */
+  count: number
+  /** The points every coin so far was worth as it was taken. */
+  coinPoints: number
+  /** The most a coin has been worth in this run. */
+  bestWorth: number
+}
+
+export const createStreak = (): Streak => ({ count: 0, coinPoints: 0, bestWorth: 1 })
+
+/**
+ * Runs a streak along a step from `from` to `to`, in which `coins` were taken.
+ *
+ * Each coin is worth what the streak was *where it stood*, and not where the
+ * frame ended, so a slow frame that passes a demand and takes the coins after it
+ * scores as two quick ones do.
+ */
+export function runStreak(
+  streak: Streak,
+  course: Course,
+  from: number,
+  to: number,
+  coins: readonly Coin[] = [],
+): void {
+  let at = from
+  const advance = (s: number) => {
+    streak.count += course.demandsPassed(at, s)
+    streak.bestWorth = Math.max(streak.bestWorth, coinWorth(streak.count))
+    at = Math.max(at, s)
+  }
+  for (const coin of [...coins].sort((a, b) => a.s - b.s)) {
+    advance(coin.s)
+    streak.coinPoints += COIN_POINTS * coinWorth(streak.count)
+  }
+  advance(to)
+}
+
+/** A crash: the count goes, and what the coins were worth stays. */
+export function breakStreak(streak: Streak): void {
+  streak.count = 0
+}
+
 /** How a stage went, once it is over. */
 export interface StageRun {
+  /** Coins taken, which is what the stars count. */
   coins: number
+  /** What they were worth, which is what the score counts. */
+  coinPoints: number
   /** Lives in hand at the finish, the one being played included. */
   livesLeft: number
   cleared: boolean
@@ -161,16 +229,17 @@ export interface StageRun {
  * A stage's score. One that was not cleared scores nothing, coins included,
  * so failing late in a rich stage never beats finishing a poor one.
  */
-export function stageScore({ coins, livesLeft, cleared }: StageRun): number {
+export function stageScore({ coinPoints, livesLeft, cleared }: Omit<StageRun, 'coins'>): number {
   if (!cleared) return 0
-  return CLEAR_POINTS + COIN_POINTS * coins + LIFE_POINTS * livesLeft
+  return CLEAR_POINTS + coinPoints + LIFE_POINTS * livesLeft
 }
 
 /**
  * One star for clearing, two with at most one crash, and three with no crash
- * and at least `STAR_COIN_SHARE` of the stage's `coinTotal`.
+ * and at least `STAR_COIN_SHARE` of the stage's `coinTotal`. Coins and not
+ * their points, so a star asks what it did before there was a streak.
  */
-export function stageStars(run: StageRun, coinTotal: number): 0 | 1 | 2 | 3 {
+export function stageStars(run: Omit<StageRun, 'coinPoints'>, coinTotal: number): 0 | 1 | 2 | 3 {
   if (!run.cleared) return 0
   const crashes = LIVES - run.livesLeft
   if (crashes === 0 && run.coins >= STAR_COIN_SHARE * coinTotal) return 3

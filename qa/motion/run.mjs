@@ -162,6 +162,55 @@ const GAMES = [
     },
   },
   {
+    // What a coin is worth goes up as a stage's streak grows (#257), and the
+    // number pulses as it does. Stage 1 is played as far as its eighth demand,
+    // which is where that first happens.
+    game: 'tube-runner',
+    what: 'the multiplier pulses as a streak raises it',
+    async measure({ page }) {
+      await page.waitForSelector('#stage canvas')
+      await page.waitForTimeout(1200)
+      const out = await page.evaluate(async (path) => {
+        const m = await import(path)
+        const g = window.__game
+        const course = m.stageCourse(m.STAGES[0])
+        const obstacles = Array.from({ length: 6 }, (_, i) => course.obstacleAt(i))
+        g.setStage(1)
+        g.press()
+        const pill = document.querySelector('.tr-worth')
+        const until = g.clock() + 30
+        let next = 0
+        let shown = 0
+        let pulsing = 0
+        while (g.screen() === 'run' && shown < 20 && g.clock() < until) {
+          const o = obstacles[next]
+          const ahead = o ? o.s - g.position() : Infinity
+          const lead = o?.kind === 'arch' ? g.speed() * 0.3 : o?.kind === 'barrel' ? 6 : 2.2
+          if (ahead <= lead) {
+            if (o.kind === 'arch') g.slide()
+            else if (o.kind !== 'barrel') g.jump()
+            else if (o.lane === 0) g.move(-1)
+            next++
+          } else if (g.lane() !== 0 && next > 0 && g.position() > obstacles[next - 1].s + 1.5) {
+            g.move(-g.lane())
+          }
+          await new Promise((r) => requestAnimationFrame(r))
+          if (pill.getBoundingClientRect().width > 0) {
+            shown++
+            if (getComputedStyle(pill).animationName.includes('tr-worth-up')) pulsing++
+          }
+        }
+        return { shown, pulsing, text: pill.textContent, lives: g.lives() }
+      }, '/games/tube-runner/stages.ts')
+      return {
+        value: out.pulsing,
+        note: `${out.pulsing} pulsing frame(s) of ${out.shown} with "${out.text}" shown, ${out.lives} lives`,
+        // The number is there either way, so one that never came cannot pass.
+        busy: out.shown,
+      }
+    },
+  },
+  {
     game: 'tower-stacker',
     what: 'a landing shakes the camera',
     async measure({ page, hand }) {

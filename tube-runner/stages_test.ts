@@ -48,9 +48,18 @@ import { CRASH_STOP_TIME, relaunchShare } from './pace'
 import {
   STAGES,
   STAGE_LENGTH,
+  CLEAR_POINTS,
+  COIN_POINTS,
+  LIFE_POINTS,
+  MOST_WORTH,
   STAR_COIN_SHARE,
+  STREAK_STEPS,
+  breakStreak,
   campaignScore,
+  coinWorth,
+  createStreak,
   isFinished,
+  runStreak,
   stageCoinTotal,
   stageCourse,
   stageScore,
@@ -58,6 +67,7 @@ import {
   stageTrack,
   zoneOn,
   type Stage,
+  type StageRun,
 } from './stages'
 import { ZONES, ZONE_LENGTH, zoneIndexAt, zoneTransitionAt } from './zones'
 
@@ -121,6 +131,9 @@ interface Played {
   crashes: string[]
   livesLeft: number
   coins: number
+  /** What the coins were worth, on the game's own streak. */
+  coinPoints: number
+  bestWorth: number
   seconds: number
 }
 
@@ -146,9 +159,10 @@ function hitAt(course: Course, player: ReturnType<typeof createPlayer>): string 
  * Plays a course to its finish or to the last life.
  *
  * `late` is how much longer than `REACTION` the pilot takes. `lives` is the
- * game's three unless a check wants to count every crash there is.
+ * game's three unless a check wants to count every crash there is. `trip` is a
+ * demand the pilot is made to crash in, however well it answers it.
  */
-function play(course: Course, dt: number, late = 0, lives = LIVES): Played {
+function play(course: Course, dt: number, late = 0, lives = LIVES, trip = -1): Played {
   const demands = demandsOf(course)
   const crashes: string[] = []
   const taken = new Set<number>()
@@ -158,11 +172,15 @@ function play(course: Course, dt: number, late = 0, lives = LIVES): Played {
   let freeAt = 0
   let next = 0
   let launchAge = Infinity
+  const streak = createStreak()
+  let tripped = false
   const result = (cleared: boolean): Played => ({
     cleared,
     crashes,
     livesLeft: lives - crashes.length,
     coins: taken.size,
+    coinPoints: streak.coinPoints,
+    bestWorth: streak.bestWorth,
     seconds: time,
   })
 
@@ -197,15 +215,20 @@ function play(course: Course, dt: number, late = 0, lives = LIVES): Played {
     stepPlayer(player, pace, dt, jump && !player.airborne, slide)
     time += dt
     launchAge += dt
-    for (const run of runsBetween(course, before, player.s)) {
-      for (const coin of coinsCrossed(run.coins, before, player.s, player.lane, taken)) {
-        taken.add(coin.s)
-      }
-    }
+    const crossed = runsBetween(course, before, player.s).flatMap((run) =>
+      coinsCrossed(run.coins, before, player.s, player.lane, taken),
+    )
+    for (const coin of crossed) taken.add(coin.s)
+    runStreak(streak, course, before, player.s, crossed)
     if (isFinished(course, player.s)) return result(true)
 
-    const hit = hitAt(course, player)
+    let hit = hitAt(course, player)
+    if (!hit && !tripped && demands[trip] && player.s >= demands[trip].start) {
+      tripped = true
+      hit = `tripped at ${demands[trip].kind}`
+    }
     if (hit) {
+      breakStreak(streak)
       crashes.push(`${hit} at ${player.s.toFixed(0)}`)
       if (crashes.length >= lives) return result(false)
       // The game's own answer: skid, get up just past it in the same lane, and
@@ -607,6 +630,7 @@ check(
 console.log('the score')
 
 // Worked out by hand, against a stage of 40 coins: 32 of them is 80%.
+// The coins are at x1 here; the streak has its own checks below.
 const SCORED: readonly [string, number, number, boolean, number, number][] = [
   // what, coins, lives left, cleared, score, stars
   ['no crash and every coin', 40, 3, true, 1650, 3],
@@ -619,7 +643,7 @@ const SCORED: readonly [string, number, number, boolean, number, number][] = [
   ['given up with lives in hand', 25, 3, false, 0, 0],
 ]
 for (const [what, coins, livesLeft, cleared, score, stars] of SCORED) {
-  const run = { coins, livesLeft, cleared }
+  const run = { coins, coinPoints: 10 * coins, livesLeft, cleared }
   check(
     `${what}: ${score} and ${stars} star${stars === 1 ? '' : 's'}`,
     stageScore(run) === score && stageStars(run, 40) === stars,
@@ -638,10 +662,133 @@ check(
   campaignScore([1650, 1400, null, undefined, 1000]) === 4050 && campaignScore([]) === 0,
   `${campaignScore([1650, 1400, null, undefined, 1000])}`,
 )
+
+// -------------------------------------------------------------- the streak
+
+console.log('the streak')
+
+check(
+  'a coin is worth x1, then x2 from 8 demands and x3 from 16',
+  [0, 7, 8, 15, 16, 26].map(coinWorth).join(' ') === '1 1 2 2 3 3' && MOST_WORTH === 3,
+  [0, 7, 8, 15, 16, 26].map(coinWorth).join(' '),
+)
 {
-  const most = courses.map((course) =>
-    stageScore({ coins: stageCoinTotal(course), livesLeft: LIVES, cleared: true }),
+  // Counted against the list this file draws up for itself, a step at a time.
+  const wrong = courses.flatMap((course, i) => {
+    const list = demandsOf(course)
+    return [0.02, 0.23, 1.17].flatMap((step) => {
+      let passed = 0
+      for (let s = 0; s < course.finish; s += step) {
+        passed += course.demandsPassed(s, Math.min(s + step, course.finish))
+      }
+      return passed === list.length ? [] : [`stage ${i + 1}: ${passed} of ${list.length} at ${step} u`]
+    })
+  })
+  check('every demand of a stage is passed once, whatever the frame', wrong.length === 0, wrong.join('; '))
+}
+{
+  // The coins stand between demands, so one long frame can hold both sides of
+  // a step. Cut fine or taken whole, they must come to the same points.
+  const course = courses[0]
+  const coins = runsBetween(course, 0, course.finish).flatMap((run) => [...run.coins])
+  const total = (step: number) => {
+    const streak = createStreak()
+    for (let s = 0; s < course.finish; s += step) {
+      const to = Math.min(s + step, course.finish)
+      runStreak(streak, course, s, to, coins.filter((coin) => coin.s > s && coin.s <= to))
+    }
+    return streak.coinPoints
+  }
+  const got = [0.02, 1.17, course.finish].map(total)
+  check(
+    'and a coin is worth the streak where it stood, not where the frame ended',
+    new Set(got).size === 1 && got[0] > COIN_POINTS * coins.length,
+    `${got.join(', ')} for ${coins.length} coins`,
   )
+}
+{
+  const streak = createStreak()
+  runStreak(streak, courses[0], 0, 400)
+  const before = coinWorth(streak.count)
+  breakStreak(streak)
+  runStreak(streak, courses[0], 400, 420)
+  check(
+    'a crash puts it back to x1, and the best it reached is kept',
+    before === 3 && coinWorth(streak.count) === 1 && streak.bestWorth === 3,
+    `x${before}, then x${coinWorth(streak.count)}, best x${streak.bestWorth}`,
+  )
+}
+
+/** The score as it was before #257, when every coin was worth 10. */
+const oldScore = ({ coins, livesLeft, cleared }: StageRun) =>
+  cleared ? CLEAR_POINTS + COIN_POINTS * coins + LIFE_POINTS * livesLeft : 0
+const perfect = courses.map((course) => play(course, 1 / 60))
+{
+  const other = courses.map((course) => play(course, 1 / 20))
+  const short = perfect.flatMap((run, i) =>
+    run.bestWorth === MOST_WORTH && run.coinPoints === other[i].coinPoints
+      ? []
+      : [`stage ${i + 1}: x${run.bestWorth}, ${run.coinPoints} and ${other[i].coinPoints}`],
+  )
+  check(
+    'a perfect run of every stage reaches x3, and is worth the same at 60 and 20 fps',
+    short.length === 0,
+    short.join('; ') || perfect.map((run) => run.coinPoints).join(' '),
+  )
+}
+{
+  // The same run with one crash in it, at each demand of each stage in turn.
+  const runs = courses.flatMap((course, i) =>
+    demandsOf(course).map((d, at) => ({
+      stage: i + 1,
+      at,
+      left: demandsOf(course).length - at,
+      s: d.s,
+      run: play(course, 1 / 60, 0, LIVES, at),
+    })),
+  )
+  const lossOf = ({ stage, run }: (typeof runs)[number]) =>
+    stageScore(perfect[stage - 1]) - stageScore(run)
+  check(
+    'control: each of them crashed once and was cleared',
+    runs.every(({ run }) => run.cleared && run.crashes.length === 1),
+    `${runs.length} runs`,
+  )
+  // Before the first step there is no streak to lose, and after the last coin
+  // there is nothing left to take on it. Between them a crash costs both.
+  const cheap = runs.filter((r) => r.at >= STREAK_STEPS[0] && r.left > 3 && lossOf(r) <= LIFE_POINTS)
+  check(
+    'a crash on a streak costs more than its life',
+    cheap.length === 0,
+    cheap.map((r) => `stage ${r.stage} at ${r.s.toFixed(0)}: ${lossOf(r)}`).join('; ') ||
+      `${Math.min(...runs.filter((r) => r.at >= STREAK_STEPS[0] && r.left > 3).map(lossOf))} at the least`,
+  )
+  check('and never less than its life, wherever it comes', runs.every((r) => lossOf(r) >= LIFE_POINTS))
+  const all = [
+    ...runs.map(({ run }) => run),
+    ...courses.flatMap((course) => RATES.map((rate) => play(course, 1 / rate, LATE))),
+    ...perfect,
+  ]
+  const under = all.filter((run) => stageScore(run) < oldScore(run))
+  check(
+    'no run scores less than the rule before the streak gave it, so an old best can be beaten',
+    under.length === 0 && all.some((run) => stageScore(run) > oldScore(run)),
+    `${under.length} of ${all.length} runs`,
+  )
+  const least = courses.map((_, i) => stageScore(perfect[i]) - oldScore(perfect[i]))
+  check('and a perfect one beats the old perfect on every stage', Math.min(...least) > 0, least.join(' '))
+}
+{
+  const { coins } = perfect[0]
+  const rich: StageRun = { coins: coins / 4, coinPoints: 10 * COIN_POINTS * coins, livesLeft: LIVES, cleared: true }
+  check(
+    'a star counts the coins and not their points',
+    stageStars(rich, coins) === 2 && stageStars({ ...rich, coins, coinPoints: 0 }, coins) === 3,
+    `${stageStars(rich, coins)} for a quarter of them`,
+  )
+}
+{
+  const most = perfect.map(stageScore)
   check(
     'and every score there can be is a whole number',
     most.every(Number.isInteger) && Number.isInteger(campaignScore(most)),

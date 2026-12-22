@@ -1392,6 +1392,12 @@ worked out from today's code would agree with itself.
   website keeps it in `?track=` and must never write it: `save_test.ts` pins
   the website's string by value. The campaign score is sent only when a
   stage's best rises, and Endless sends none.
+- **A streak makes a stage's coins worth more, and stars still count coins
+  (#257).** x2 from 8 demands passed without a crash and x3 from 16. The rule may
+  only ever add to a score: `stages_test.ts` plays 281 runs against the old one,
+  because a saved best has no key saying which rule set it. A coin is scored by
+  the streak where it stood. Scored at the frame's end, a slow frame that passes
+  a demand and takes the coins before it pays more for them.
 
 **Deck Runner's runner is a jointed figure in `runner.ts`, held to the rule's
 box.** It was capsules in three shades of mint with straight limbs. The figure

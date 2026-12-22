@@ -284,6 +284,30 @@ is not cleared scores 0. One star is for clearing, two for at most one crash,
 and three for no crash and 80% of the coins. The campaign's score is each
 stage's best added up, and is the one number the Playables build sends.
 
+### The streak
+
+Each demand passed without a crash adds one to a streak, gates included, and a
+crash puts it back to nothing (#257). A coin is worth twice as much from 8
+demands and three times from 16. A stage has 23 to 26, so a perfect run is at x3
+for its last third. The step was first at 20, which left stage 2 three demands
+and 8 of its 66 coins at x3. A coin is worth the streak where it stood, not
+where the frame ended, so the score does not depend on the frame rate.
+
+The stars count coins and not their points, so they ask what they did. No run
+scores less than it did when every coin was 10, so a best from before the streak
+can still be beaten and needs no guard. Endless has no streak: its score is a
+distance.
+
+The multiplier stands beside the coin count from x2 up, pulses as it rises and
+goes at a crash, and the coins' notes go up a fourth with each step. Under
+reduced motion it does not pulse.
+
+**Test:** `stages_test.ts` crashes a perfect run at every demand of every stage in
+turn: on a streak that costs more than the life. The touch suite adds up stage
+1's coins as they are taken and holds the card to the sum. **Controls:** the
+streak kept through a crash, a star counted from points, a coin scored by the
+frame's end.
+
 ## Forks
 
 One bend per period is a fork, from the second period on: period 1 forks its

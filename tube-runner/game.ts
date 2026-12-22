@@ -67,6 +67,10 @@ import {
   isFinished,
   stageCoinTotal,
   stageCourse,
+  breakStreak,
+  coinWorth,
+  createStreak,
+  runStreak,
   stageScore,
   stageStars,
   zoneOn,
@@ -316,6 +320,8 @@ const RECOVER_STEP = 4
 /** How a stage went, for the result card. */
 export interface StageResult extends StageRun {
   number: number
+  /** The most a coin was worth in it (#257). */
+  bestWorth: number
   /** Every coin the stage holds. */
   coinTotal: number
   score: number
@@ -382,6 +388,11 @@ export interface TubeGame {
   lives(): number
   /** Coins taken this run. They never touch the distance score or best distance. */
   coins(): number
+  /**
+   * What the next coin is multiplied by, from the streak of demands passed
+   * since the last crash (#257). Always 1 in Endless, which scores no coins.
+   */
+  worth(): number
   /**
    * The road's forward speed this frame, in units per second.
    *
@@ -1981,6 +1992,8 @@ export function createGame(
   /** Coins taken this run, and the ones already credited. */
   let coins = 0
   const takenCoins = new Set<number>()
+  /** A stage's demands passed without a crash, and what its coins came to. */
+  let streak = createStreak()
   /**
    * The furthest this run has reached: the score.
    *
@@ -2073,6 +2086,7 @@ export function createGame(
     lives = LIVES
     coins = 0
     takenCoins.clear()
+    streak = createStreak()
     furthest = 0
     skipped = 0
     cause = null
@@ -2163,7 +2177,7 @@ export function createGame(
 
   /** Scores the stage that has just ended and keeps its bests. */
   function settleStage(stagePlayed: Stage, cleared: boolean): void {
-    const run: StageRun = { coins, livesLeft: lives, cleared }
+    const run: StageRun = { coins, coinPoints: streak.coinPoints, livesLeft: lives, cleared }
     const coinTotal = stageCoinTotal(course)
     const score = stageScore(run)
     const stars = stageStars(run, coinTotal)
@@ -2173,6 +2187,7 @@ export function createGame(
     result = {
       ...run,
       number: stagePlayed.number,
+      bestWorth: streak.bestWorth,
       coinTotal,
       score,
       stars,
@@ -2238,15 +2253,22 @@ export function createGame(
    * Called with the distance the frame started at, so a crash later in the
    * same frame cannot credit a run it skipped — the `skipped` rule, applied to
    * pickups. `takenCoins` keeps a run's coins to one credit each, and a step
-   * that does not move (the crash pose and the get-up) takes nothing.
+   * that does not move (the crash pose and the get-up) takes nothing. A stage's
+   * streak takes the same step for the same reason: the demand a placement
+   * skips was not passed.
    */
   function collectCoins(from: number, to: number, lane: Lane): void {
-    for (const run of runsBetween(course, from, to)) {
-      for (const coin of coinsCrossed(run.coins, from, to, lane, takenCoins)) {
-        takenCoins.add(coin.s)
-        coins++
-        playCoin(run.coins.indexOf(coin))
-      }
+    const crossed = runsBetween(course, from, to).flatMap((run) =>
+      coinsCrossed(run.coins, from, to, lane, takenCoins).map((coin) => ({
+        ...coin,
+        step: run.coins.indexOf(coin),
+      })),
+    )
+    if (playing) runStreak(streak, course, from, to, crossed)
+    for (const coin of crossed) {
+      takenCoins.add(coin.s)
+      coins++
+      playCoin(coin.step, coinWorth(streak.count))
     }
   }
 
@@ -2304,6 +2326,7 @@ export function createGame(
   function crash(why: CrashCause) {
     if (screen !== 'run' || crashAge >= 0) return
     playCrash()
+    breakStreak(streak)
     // The pose plays at the point of the hit, with the runner's own place and
     // lane frozen: a crash is the one moment the runner does not run on. The
     // road skids to a stop from the speed it had at the hit (see `pace.ts`).
@@ -2582,6 +2605,7 @@ export function createGame(
     drawn: () => ({ x: drawnAt.x, y: drawnAt.y, z: drawnAt.z }),
     lives: () => lives,
     coins: () => coins,
+    worth: () => coinWorth(streak.count),
     speed: () => paceNow,
     lateral: () => player.x,
     height: () => player.y,

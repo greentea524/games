@@ -39,7 +39,8 @@
 //
 // The stages (#253) are the second half, `stages()`: stage 1 played from the
 // picker over its finish and its card held to `stageScore`, stage 2 lost with
-// nothing written, and the picker, the run and the card measured on five
+// nothing written, the streak's multiplier (#257) read off the pill as it rises
+// and at a crash with the coins added up as they are taken, and the picker, the run and the card measured on five
 // shapes of screen. The rules of each stage are `stages_test.ts`'s.
 import {
   AUDIBLE,
@@ -2442,6 +2443,42 @@ const stagePlan = (page) =>
     return events.sort((a, b) => a.s - b.s)
   }, '/games/tube-runner/stages.ts')
 
+/**
+ * Watches a stage's run from inside the page until it is over (#257): what the
+ * pill says a coin is worth each time that changes, how many demands were
+ * behind the runner then, and what the coins come to at the worth in force as
+ * each is taken. `window.__watched` is the promise of it.
+ */
+const watchStreak = (page) =>
+  page.evaluate(async (path) => {
+    const m = await import(path)
+    const g = window.__game
+    const course = m.stageCourse(m.STAGES[g.stageNumber() - 1])
+    const frame = window.__raf ?? window.requestAnimationFrame.bind(window)
+    const pill = document.querySelector('.tr-worth')
+    const shown = () => (pill.getBoundingClientRect().width > 0 ? pill.textContent : '')
+    window.__watched = (async () => {
+      const says = [{ text: shown(), passed: 0, pulsed: false, lives: g.lives() }]
+      let points = 0
+      let coins = g.coins()
+      let label = ''
+      while (g.screen() === 'run') {
+        await new Promise((r) => frame(r))
+        points += m.COIN_POINTS * g.worth() * (g.coins() - coins)
+        coins = g.coins()
+        const text = g.screen() === 'run' ? shown() : says[says.length - 1].text
+        if (text !== says[says.length - 1].text) {
+          const passed = course.demandsPassed(0, g.position())
+          says.push({ text, passed, pulsed: pill.classList.contains('up'), lives: g.lives() })
+          label = pill.parentElement.getAttribute('aria-label')
+        }
+      }
+      return { says, points, coins, label }
+    })()
+  }, '/games/tube-runner/stages.ts')
+const describeStreak = ({ says }) =>
+  says.map((s) => `"${s.text}" at ${s.passed} passed, ${s.lives} lives`).join('; ')
+
 /** The panel as a player reads it, and what the game says beside it. */
 const panelState = (page) =>
   page.evaluate(() => ({
@@ -2454,6 +2491,10 @@ const panelState = (page) =>
     body: document.querySelector('.tr-panel-body')?.textContent ?? '',
     score: document.querySelector('dd.tr-row-score')?.textContent ?? '',
     best: document.querySelector('dd.tr-row-best')?.textContent ?? '',
+    coinRow: (document.querySelector('dt.tr-row-coins')?.textContent ?? '').replace(/\u00a0/g, ' '),
+    parts: ['clear', 'coins', 'lives'].map((row) =>
+      Number(document.querySelector(`dd.tr-row-${row}`)?.textContent.replace(',', '')),
+    ),
     lit: document.querySelectorAll('.tr-result-stars .tr-star.lit').length,
     buttons: [...document.querySelectorAll('.tr-actions .tr-btn')]
       .filter((b) => b.getBoundingClientRect().width > 0)
@@ -2535,6 +2576,7 @@ async function stages() {
     startFaults.every((a) => a.faults.length === 0 && a.measured >= 7),
     describeFaults(startFaults),
   )
+  await watchStreak(page)
   await thaw(page)
 
   // Played by the run above that answers every demand, stopped short of the
@@ -2551,7 +2593,10 @@ async function stages() {
             window.__held = fn
             return 0
           }
-          resolve({ screen: g.screen(), at: g.position(), lives: g.lives() })
+          const worth = document.querySelector('.tr-worth')
+          resolve({
+            screen: g.screen(), at: g.position(), lives: g.lives(), worth: worth.hidden ? '' : worth.textContent,
+          })
           return
         }
         window.__raf(tick)
@@ -2572,8 +2617,10 @@ async function stages() {
   const finishFaults = await faultsAtEveryShape(page, RUN_HUD)
   check(
     'nothing covers the finish or the runner as they come to it',
-    near.screen === 'run' && finishFaults.every((a) => a.faults.length === 0 && a.finish && a.measured >= 7),
-    `${near.screen} at ${near.at.toFixed(1)} m; ${describeFaults(finishFaults)}`,
+    // With x3 in the pill, which is as wide as it gets.
+    near.screen === 'run' && near.worth === '×3' &&
+      finishFaults.every((a) => a.faults.length === 0 && a.finish && a.measured >= 7),
+    `${near.screen} at ${near.at.toFixed(1)} m, ${near.worth}; ${describeFaults(finishFaults)}`,
   )
 
   // Over the line with Space held down, and the card's button clicked on the
@@ -2597,8 +2644,9 @@ async function stages() {
   const cleared = await panelState(page)
   const owed = await page.evaluate(
     async ([path, run]) => (await import(path)).stageScore(run),
-    ['/games/tube-runner/stages.ts', { coins: cleared.coins, livesLeft: cleared.lives, cleared: true }],
+    ['/games/tube-runner/stages.ts', { coinPoints: cleared.parts[1], livesLeft: cleared.lives, cleared: true }],
   )
+  const watched = await page.evaluate(() => window.__watched)
   check(
     'the finish ends the stage and shows it cleared',
     crossed.at >= startHud.finish && crossed.at < startHud.finish + 3 &&
@@ -2609,6 +2657,24 @@ async function stages() {
     'and neither a held Space nor a tap on its first frame answers the card',
     crossed.screen === 'over' && cleared.screen === 'over' && cleared.stage === 1,
     `${cleared.screen}, stage ${cleared.stage}`,
+  )
+  check(
+    'the pill says ×2 at 8 demands passed and ×3 at 16, with a pulse, and nothing before',
+    watched.says.map((s) => s.text).join() === ',×2,×3' &&
+      watched.says[1].passed === 8 && watched.says[2].passed === 16 &&
+      watched.says[1].pulsed && watched.says[2].pulsed && watched.label.endsWith('now worth ×3'),
+    `${describeStreak(watched)}, "${watched.label}"`,
+  )
+  check(
+    'the coin row is what each coin was worth as it was taken, and names the best',
+    watched.points === cleared.parts[1] && watched.points > 10 * cleared.coins &&
+      cleared.coinRow.startsWith(`Coins ${cleared.coins} of `) && cleared.coinRow.endsWith('up to ×3'),
+    `"${cleared.coinRow}" ${cleared.parts[1]}, ${watched.points} watched`,
+  )
+  check(
+    "the card's rows add up to its score",
+    cleared.parts.reduce((a, b) => a + b, 0) === Number(cleared.score.replace(',', '')),
+    `${cleared.parts.join(' + ')} = ${cleared.score}`,
   )
   check(
     "the card's score is the rule's, for the coins and lives the game reports",
@@ -2643,6 +2709,10 @@ async function stages() {
     second.screen === 'run' && second.stage === 2,
     `${second.screen}, stage ${second.stage}`,
   )
+  // Played as far as x2, and then not at all: the next demand is a fork, whose
+  // middle is a hole.
+  await watchStreak(page)
+  await runToCap(page, { events: (await stagePlan(page)).slice(0, 9), stopIndex: Infinity, untilLoss: true })
   // On the last life two crashes have been skipped past, which the furthest
   // metre leaves out. Read once the runner is up and has run 3 m, because the
   // life goes before the second skip. The closest the strip comes is what
@@ -2682,6 +2752,13 @@ async function stages() {
     lost.screen === 'over' && lost.result?.cleared === false && lost.body.endsWith('not cleared') &&
       lost.title !== 'Run over' && !lost.buttons.includes('Next stage') && lost.best === 'none yet',
     `"${lost.title}", "${lost.body}", best ${lost.best}`,
+  )
+  const broken = await page.evaluate(() => window.__watched)
+  check(
+    'and the first crash took the multiplier off the pill',
+    broken.says[1]?.text === '×2' && broken.says[1].lives === 3 &&
+      broken.says[2]?.text === '' && broken.says[2].lives === 2,
+    describeStreak(broken),
   )
   check('and nothing is written to the save', lost.save === cleared.save, lost.save ?? 'no save')
   await page.keyboard.press('Enter')

@@ -109,6 +109,22 @@
   border: 1px solid rgba(46, 29, 0, 0.75);
   box-shadow: 0 0 6px rgba(255, 201, 77, 0.5);
 }
+/* What each coin is worth on a stage's streak: dark on gold, so it is not read
+   as part of the count beside it. It pulses once as it rises. */
+.tr-worth {
+  padding: 2px 6px 3px;
+  border-radius: 999px;
+  background: #ffc94d;
+  color: #2e1d00;
+  font-weight: 800;
+}
+.tr-worth[hidden] { display: none; }
+.tr-worth.up { animation: tr-worth-up 0.45s ease-out; }
+@keyframes tr-worth-up {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.5); box-shadow: 0 0 14px rgba(255, 214, 138, 0.9); }
+  100% { transform: scale(1); }
+}
 
 /* The speedometer, left under the route strip. The dial is the deck's rate
    against its cap and the number is the same rate in metres per second.
@@ -761,6 +777,8 @@
     border-color: rgba(255, 236, 190, 0.95);
     box-shadow: 0 0 0 2px rgba(255, 236, 190, 0.3);
   }
+  /* The number still changes. */
+  .tr-worth.up { animation: none; }
   /* The zone name still appears and disappears; it just does not slide or
      fade in. */
   .tr-zone-banner { transition: none; }

@@ -884,6 +884,8 @@ export interface Course {
   firstCoinRunIndex(s: number, behind?: number): number
   /** The demand whose span contains `at`, or null between demands. */
   demandAt(at: number): DemandSpan | null
+  /** How many demands a step from `from` to `to` leaves behind it. */
+  demandsPassed(from: number, to: number): number
   /**
    * The distance to come back to after a crash at `at`.
    *
@@ -1162,6 +1164,22 @@ export function createCourse(track: Track, stage?: StagePlan): Course {
   }
 
   /**
+   * A demand is behind the runner once they are past its end, so `from` is
+   * inside the count and `to` is not. A fork ends where the next chunk starts,
+   * which is why the walk begins a chunk back.
+   */
+  function demandsPassed(from: number, to: number): number {
+    if (to <= from) return 0
+    const last = chunkAt(to).index
+    let count = 0
+    for (let index = Math.max(0, chunkAt(Math.max(0, from)).index - 1); index <= last; index++) {
+      const span = demandOf(chunkFrom(index))
+      if (span && span.end >= from && span.end < to) count++
+    }
+    return count
+  }
+
+  /**
    * The distance a crash comes back to.
    *
    * The runner comes back just beyond the demand that took the life, so the
@@ -1209,6 +1227,7 @@ export function createCourse(track: Track, stage?: StagePlan): Course {
     coinRunAt,
     firstCoinRunIndex,
     demandAt,
+    demandsPassed,
     respawnAt,
   }
 }

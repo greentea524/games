@@ -25,7 +25,7 @@ import { LIVES, type CrashCause, type StageResult, type TubeGame } from './game'
 import { SPEED_CAP, TRACKS, type TrackId } from './course'
 import { ZONES, ZONE_LENGTH, zoneAt, zoneIndexAt } from './zones'
 import { isStageOpen, lastCleared, stageRecord } from './save'
-import { campaignScore, CLEAR_POINTS, COIN_POINTS, LIFE_POINTS, STAGES } from './stages'
+import { campaignScore, CLEAR_POINTS, LIFE_POINTS, STAGES } from './stages'
 
 /**
  * How long the result card is up before it can be answered, in ms.
@@ -161,7 +161,10 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   const coinDot = el('span', 'tr-coin-dot')
   coinDot.setAttribute('aria-hidden', 'true')
   const coinCount = el('span', 'tr-coin-count')
-  coins.append(coinDot, coinCount)
+  // What a coin is worth on a stage's streak (#257), from x2 up.
+  const worth = el('span', 'tr-worth')
+  worth.setAttribute('aria-hidden', 'true')
+  coins.append(coinDot, coinCount, worth)
   score.append(distance, bestLabel, coins)
   overlay.append(score)
 
@@ -421,6 +424,8 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   // YouTube paused comes back to it.
   let cancelFlash: CancelTimer | null = null
   let cancelBanner: CancelTimer | null = null
+  /** What the pill last said a coin is worth. */
+  let shownWorth = 1
   /** The place last announced: a zone in Endless, or a stage. */
   let shownPlace = ''
   /** When the result card or the end screen came up, or -1 while both are down. */
@@ -552,7 +557,20 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     const taken = game.coins()
     coins.hidden = screen !== 'run'
     coinCount.textContent = String(taken)
-    const coinLabel = `${taken} coin${taken === 1 ? '' : 's'}`
+    const each = screen === 'run' ? game.worth() : 1
+    worth.hidden = each === 1
+    if (each !== shownWorth) {
+      worth.textContent = `×${each}`
+      // Rising only: a crash takes it away, and says so itself.
+      worth.classList.remove('up')
+      if (each > shownWorth) {
+        // Reflow, so x3 pulses again soon after x2 did.
+        void worth.offsetWidth
+        worth.classList.add('up')
+      }
+      shownWorth = each
+    }
+    const coinLabel = `${taken} coin${taken === 1 ? '' : 's'}${each > 1 ? `, now worth ×${each}` : ''}`
     if (coins.getAttribute('aria-label') !== coinLabel) {
       coins.setAttribute('aria-label', coinLabel)
     }
@@ -748,8 +766,10 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
       value.hidden = !result.cleared
     }
     rowClear.value.textContent = points(CLEAR_POINTS)
-    rowCoins.term.textContent = `Coins ${result.coins} of ${result.coinTotal}`
-    rowCoins.value.textContent = points(result.coins * COIN_POINTS)
+    rowCoins.term.textContent =
+      `Coins ${result.coins} of ${result.coinTotal}` +
+      (result.bestWorth > 1 ? ` · up\u00a0to\u00a0×${result.bestWorth}` : '')
+    rowCoins.value.textContent = points(result.coinPoints)
     rowLives.term.textContent = `Lives left ${result.livesLeft}`
     rowLives.value.textContent = points(result.livesLeft * LIFE_POINTS)
     rowScore.value.textContent = points(result.score)
