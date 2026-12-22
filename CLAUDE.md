@@ -1401,9 +1401,14 @@ worked out from today's code would agree with itself.
 - **`qa/playables/tube-runner.mjs` plays the Playables bundle by mouse alone and
   by touch alone (#244).** The game's frames are stopped while a gesture is made,
   so it checks that a drag is read and not how fast this machine sends one.
-  `PLAYABLES.md` names the evidence for each of YouTube's requirements. The game
-  takes 2.3 to 2.9 s to be ready on a laptop, nearly all of it building the
-  course and the first frame, and YouTube allows 5.
+  `PLAYABLES.md` names the evidence for each of YouTube's requirements.
+- **Every shader is started before the first frame, by `renderer.compile`.**
+  Drawing compiles one, waits for it and goes on to the next: 0.65 s of a 1.1 s
+  start for 14 of them. Started together the driver works side by side, and the
+  wait is 0.13 s. The picture is the same to the pixel. Two traps in timing it:
+  a browser that has just opened spends 1.4 s starting its graphics, which was
+  first put down to the game, and a reload has its shaders cached. Time a first
+  load in a browser that has already drawn something else.
 
 **Deck Runner's runner is a jointed figure in `runner.ts`, held to the rule's
 box.** It was capsules in three shades of mint with straight limbs. The figure

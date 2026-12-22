@@ -104,7 +104,7 @@ async function player(servers, mode, initialData, frameSize = PORTRAIT) {
 
   const hit = (x, y) => (byTouch ? session.touch.tap(x, y, 60) : session.mouse.click(x, y))
   /** Presses the middle of a control, by this session's own input. */
-  const press = async (selector) => {
+  const press = async (selector, wait = 550) => {
     const at = await frame.evaluate((s) => {
       const node = document.querySelector(s)
       const r = node?.getBoundingClientRect()
@@ -113,7 +113,7 @@ async function player(servers, mode, initialData, frameSize = PORTRAIT) {
     if (!at) throw new Error(`nothing to press: ${selector}`)
     await hit(at.x, at.y)
     // Past the moment in which a panel that has just come up takes nothing.
-    await page.waitForTimeout(550)
+    await page.waitForTimeout(wait)
   }
 
   const size = () => frame.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }))
@@ -261,8 +261,8 @@ async function faultsAtEveryShape(p) {
   return { faults: out, measured }
 }
 
-/** The four sessions. A shorter list plays only those, to try one again. */
-const SESSIONS = ['mouse: a new player', 'mouse: the ending', 'touch: a new player', 'touch: the ending']
+/** What is played, the last four at once. A shorter list plays only those, to try one again. */
+const SESSIONS = ['starting', 'mouse: a new player', 'mouse: the ending', 'touch: a new player', 'touch: the ending']
 
 export async function runGamePlayablesChecks({ dir, quiet = false, sessions = SESSIONS }) {
   if (!quiet) console.log('\n### qa:playables: tube-runner (game-specific) ###\n')
@@ -353,9 +353,13 @@ export async function runGamePlayablesChecks({ dir, quiet = false, sessions = SE
       )
 
       // Endless. A lane out by a drag, the frame turned on its side in the
-      // middle of the run, and the lane back by a press on that side.
-      await p.press('.tr-btn-primary')
+      // middle of the run, and the lane back by a press on that side. All of it
+      // is done before the first hurdle, at 15 m, so the frames are stopped for
+      // both gestures and the first comes as soon as the run does.
+      await p.press('.tr-btn-primary', 0)
+      await p.holdAt(0)
       await p.gestures.right()
+      await p.letGo()
       const out = await p.seen('lane', 1)
       const before = await p.read()
       const began = Date.now()
@@ -371,15 +375,18 @@ export async function runGamePlayablesChecks({ dir, quiet = false, sessions = SE
           Math.abs(onScreen.x) < 1 && Math.abs(onScreen.y) < 1,
         `${before.at.toFixed(1)} to ${after.at.toFixed(1)} m, lane ${before.lane} to ${after.lane}, ${after.lives} lives`,
       )
+      await p.holdAt(0)
       await p.hit(now.w * 0.25, now.h * 0.6)
+      await p.letGo()
+      const turned = await p.read()
       const back = await p.seen('lane', 0)
       const course = createCourse(ALT)
       const events = demands(course, 95).filter((e) => e.verb !== 'gate')
       const ran = await p.play(events)
       check(
         `${mode} alone plays Endless: a lane out by a drag and back by a press, jumps and a slide`,
-        out && back && ran.jump === 2 && ran.slide === 1 && ran.missed.length === 0,
-        `out ${out}, back ${back}, ${ran.jump} jumps, ${ran.slide} slide${ran.missed.map((m) => `, missed ${m}`).join('')}`,
+        out && back && turned.at < 12.8 && ran.jump === 2 && ran.slide === 1 && ran.missed.length === 0,
+        `out ${out}, back ${back} from ${turned.at.toFixed(1)} m, ${ran.jump} jumps, ${ran.slide} slide${ran.missed.map((m) => `, missed ${m}`).join('')}`,
       )
 
       // Paused by YouTube: a drag made then is not acted on after the resume.
@@ -488,6 +495,43 @@ export async function runGamePlayablesChecks({ dir, quiet = false, sessions = SE
     }
   }
 
+  /**
+   * The order the first frame's shaders are made in. A frame that compiles one,
+   * waits for it and goes on to the next holds the start up for all of them in
+   * turn; started together, the driver works on them side by side.
+   */
+  const starting = async (check) => {
+    const p = await player(servers, 'mouse', '')
+    try {
+      await p.page.addInitScript(() => {
+        const GL = WebGL2RenderingContext.prototype
+        const seen = (window.__shaders = { linked: 0, beforeDraw: null })
+        const before = (name, note) => {
+          const was = GL[name]
+          GL[name] = function (...args) {
+            note()
+            return was.apply(this, args)
+          }
+        }
+        before('linkProgram', () => seen.linked++)
+        for (const draw of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
+          before(draw, () => (seen.beforeDraw ??= seen.linked))
+        }
+      })
+      await p.frame.goto(p.frame.url())
+      await p.waitForGameReady(8000)
+      const seen = await p.frame.evaluate(() => window.__shaders)
+      check(
+        'every shader is started before the first thing is drawn, and none after it',
+        seen.linked > 5 && seen.beforeDraw === seen.linked,
+        `${seen.beforeDraw} of ${seen.linked} before the first draw`,
+      )
+      await health('starting', p)
+    } finally {
+      await p.close()
+    }
+  }
+
   try {
     // A part that throws is a failed check, and the others still run.
     const part = async (name, run) => {
@@ -499,8 +543,10 @@ export async function runGamePlayablesChecks({ dir, quiet = false, sessions = SE
       }
       print()
     }
+    // The start-up is quick and goes first, so there are never more than four browsers.
+    if (sessions.includes('starting')) await part('starting', starting)
     await Promise.all(
-      sessions.map((name) => {
+      sessions.filter((name) => name !== 'starting').map((name) => {
         const mode = name.split(':')[0]
         return part(name, async (check) => {
           if (name.endsWith('the ending')) await ending(mode, check)

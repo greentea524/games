@@ -1270,12 +1270,13 @@ export function createGame(
     0.08,
     14,
   )
+  const barrelEdges = new THREE.EdgesGeometry(barrelBodyGeometry)
 
   function makeBarrel(): THREE.Group {
     const group = new THREE.Group()
     const body = new THREE.Mesh(barrelBodyGeometry, hurdleMaterial)
     body.position.y = BARREL_HEIGHT / 2
-    body.add(new THREE.LineSegments(new THREE.EdgesGeometry(barrelBodyGeometry), hurdleOutline))
+    body.add(new THREE.LineSegments(barrelEdges, hurdleOutline))
     group.add(body)
     for (const y of [0.32, 0.92]) {
       const band = new THREE.Mesh(barrelBandGeometry, bandMaterial)
@@ -1333,6 +1334,7 @@ export function createGame(
     0.05,
     16,
   ).rotateX(Math.PI / 2)
+  const coinEdges = new THREE.EdgesGeometry(coinGeometry)
   const coinMaterial = new THREE.MeshLambertMaterial({
     color: 0xffc94d,
     emissive: 0x2e1d00,
@@ -1341,7 +1343,7 @@ export function createGame(
   const coinPool: THREE.Mesh[] = []
   for (let i = 0; i < COIN_POOL; i++) {
     const mesh = new THREE.Mesh(coinGeometry, coinMaterial)
-    mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(coinGeometry), hurdleOutline))
+    mesh.add(new THREE.LineSegments(coinEdges, hurdleOutline))
     mesh.visible = false
     scene.add(mesh)
     coinPool.push(mesh)
@@ -2582,6 +2584,10 @@ export function createGame(
   }
 
   showTitle()
+  // Every shader is started here, before the first frame asks for one. Drawing
+  // compiles them one at a time and waits for each; started together, the
+  // driver works on them side by side, and the first frame comes sooner.
+  stage.renderer.compile(scene, camera)
   stage.loop(frame)
 
   return {
