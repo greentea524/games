@@ -94,6 +94,7 @@ import type { Screen } from './hud'
 import { playBest, playBlip, playCoin, playCrash, playJump, ensureCtx } from './audio'
 import { prefersReducedMotion } from '../shared/motion'
 import { RELAUNCH_TIME, relaunchShare, skidShare } from './pace'
+import { BODY_DEPTH, crashFrame, feetOf, flailPose, MIDDLE, SPILL_MOST, spillCount, spilledCoin } from './crash'
 import {
   createRunner,
   crouchPose,
@@ -315,7 +316,7 @@ const isHole = (why: CrashCause | null): boolean => why === 'pit' || why === 'ga
  * longer than this is the old cut: the body is put at the placement and gets
  * up there.
  */
-const RECOVER_STEP = 4
+const RECOVER_STEP = 4.5
 
 /** How a stage went, for the result card. */
 export interface StageResult extends StageRun {
@@ -488,6 +489,13 @@ export interface TubeGame {
    * preference, because the player reads them.
    */
   motionSample(): { coin: number; bob: number; coins: number }
+  /**
+   * The coins flying out of a crash: how many there are now, how many the last
+   * crash threw, and the furthest up the road from the hit any has been.
+   */
+  spill(): { live: number; thrown: number; ahead: number }
+  /** For the picture check: draw a frame without them. */
+  spillVisible(visible: boolean): void
 }
 
 export function createGame(
@@ -1349,6 +1357,52 @@ export function createGame(
     coinPool.push(mesh)
   }
 
+  /**
+   * The coins that fly out of the backpack in a crash (#259).
+   *
+   * A picture: the count, the score and the stars are the coins taken, and
+   * nothing here reads or writes them. One instanced mesh in the coins' own
+   * shape and metal, made here so nothing is built in the middle of a run.
+   */
+  const spill = new THREE.InstancedMesh(coinGeometry, coinMaterial, SPILL_MOST)
+  spill.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  spill.frustumCulled = false
+  spill.count = 0
+  scene.add(spill)
+  const spillDummy = new THREE.Object3D()
+  /** How many flew out of the last crash, and how far up the road any got. */
+  let spillThrown = 0
+  let spillAhead = -Infinity
+  /** Seconds since they did, or -1 with none in the air. */
+  let spillAge = -1
+
+  function updateSpill(dt: number, reduced: boolean): void {
+    if (spillAge < 0) return
+    let live = 0
+    if (!reduced) {
+      const from = course.poseAt(crashS)
+      const [cos, sin] = [Math.cos(from.heading), Math.sin(from.heading)]
+      for (let i = 0; i < spillThrown; i++) {
+        const coin = spilledCoin(i, spillAge)
+        if (!coin) continue
+        const side = crashX + coin.side
+        spillDummy.position.set(
+          from.x + cos * side + sin * coin.back,
+          coin.up,
+          from.z - sin * side + cos * coin.back,
+        )
+        spillDummy.rotation.set(coin.turn * 0.7, from.heading + coin.turn, 0)
+        spillDummy.scale.setScalar(coin.scale)
+        spillDummy.updateMatrix()
+        spill.setMatrixAt(live++, spillDummy.matrix)
+        spillAhead = Math.max(spillAhead, -coin.back)
+      }
+    }
+    spill.count = live
+    spill.instanceMatrix.needsUpdate = true
+    spillAge = live > 0 ? spillAge + dt : -1
+  }
+
   /** What is currently in front of the player, for the collision loop. */
   const liveObstacles: Obstacle[] = []
 
@@ -1873,8 +1927,11 @@ export function createGame(
               ? 'stand'
               : 'run'
     let target: Pose
-    if (stance === 'fall') target = fallPose()
-    else if (stance === 'hit') target = hitPose()
+    // A tumble for each thing hit, or the one plain pose under the preference.
+    const tumble =
+      crashing && !fall && !reduced ? crashFrame(crashKind ?? 'hurdle', crashT, lives === 0) : null
+    if (stance === 'fall') target = reduced ? fallPose() : flailPose(crashT)
+    else if (stance === 'hit') target = tumble ? tumble.pose : hitPose()
     // One knee up and both hands on the deck, straightening into the stride,
     // so the first step after a crash is the same cycle as every other.
     else if (stance === 'rise') target = mixPose(crouchPose(), run(), recoverEase)
@@ -1917,6 +1974,9 @@ export function createGame(
     let y = player.y + bob
     let pitch = 0
     let roll = 0
+    let shadeX: number | null = null
+    let shadeZ = 0
+    let shadeY = 0
     if (crashing) {
       if (fall) {
         // Down through the hole: the body tips forward into it and the run's
@@ -1927,23 +1987,32 @@ export function createGame(
         z += forwardZ * 0.3 * crashT
         pitch = reduced ? 0 : -0.55 * crashT
         roll = reduced ? 0 : 0.14 * crashT
+      } else if (tumble) {
+        // Over a hurdle, flat against a wall or backwards off an arch, about
+        // the body's middle (`crash.ts`). It is placed from the hit and not
+        // from the skidding road, or a body stopped by a barrel slid through
+        // it. Its last frame is the get-up's first.
+        const feet = feetOf(tumble)
+        const spot = course.poseAt(crashS + feet.along)
+        const side = crashX + feet.side
+        x = spot.x + Math.cos(spot.heading) * side
+        z = spot.z - Math.sin(spot.heading) * side
+        // A hit in the air starts there, and is down by the first landing.
+        y = feet.up + player.y * Math.max(0, 1 - crashT * 2)
+        pitch = tumble.pitch
+        roll = tumble.roll
+        // Under the middle: the feet are out to one side, or on top.
+        const under = course.poseAt(crashS + tumble.along)
+        shadeX = under.x + Math.cos(under.heading) * crashX
+        shadeZ = under.z - Math.sin(under.heading) * crashX
+        shadeY = Math.max(0, y + tumble.up - feet.up - MIDDLE)
       } else {
-        // Knocked back toward the camera and up, over in one backward
-        // somersault, then back onto the deck in the lean the get-up starts
-        // from. The turn is a whole one plus that lean, so its last frame is
-        // the get-up's first: the hand-off is a frame of the same motion. Under
-        // the preference the spin is dropped and the lean is all that is left.
+        // Under the preference: knocked back and up, with no spin.
         const thrown = 1 - (1 - crashT) * (1 - crashT)
-        const lift = 0.9 * Math.sin(Math.PI * crashT)
-        y = player.y + lift
+        y = player.y + 0.9 * Math.sin(Math.PI * crashT)
         x -= forwardX * 0.75 * thrown
         z -= forwardZ * 0.75 * thrown
-        // The last life has no get-up to hand over to, so it keeps the tumble's
-        // own end, face down; a crash that will be got up from ends in the
-        // lean the get-up starts on.
-        const endPitch = lives > 0 ? Math.PI * 2 + 0.85 : 5.1
-        pitch = (reduced ? 0.3 : endPitch) * thrown
-        roll = reduced ? 0 : 0.4 * Math.sin(Math.PI * crashT)
+        pitch = 0.3 * thrown
       }
     } else if (recovering) {
       // The get-up's own lean: the body starts over its knees and stands up.
@@ -1969,20 +2038,20 @@ export function createGame(
     runner.position.set(x, y, z)
     runner.rotation.set(0, pose.heading, crashing || recovering || reduced ? 0 : -lean * 0.18)
     body.rotation.set(pitch, 0, roll)
-    // A somersault turns about the body's middle: about the feet, the head
-    // went down through the deck and the hurdle on its way over. The middle
-    // hands back to the feet as it lands, which is where the get-up stands up
-    // from and where a body lying on the deck has to be.
-    const about = crashing && !fall ? (MESH_HEIGHT / 2) * (1 - crashT * crashT) : 0
+    // The lean under the preference turns about the body's middle, and hands
+    // back to the feet as it lands, where the get-up stands up from. A tumble
+    // turns about the middle too, and `feetOf` has already allowed for it.
+    const about = crashing && !fall && reduced ? (MESH_HEIGHT / 2) * (1 - crashT * crashT) : 0
     body.position.set(0, about * (1 - Math.cos(pitch)), -about * Math.sin(pitch))
     // The shadow stays on the deck while the runner leaves it: shrinking and
     // fading with height is what says how high the jump is. A body that has
     // gone below the deck has no shadow on it.
-    shadow.position.set(x, 0.004, z)
-    const shrink = 1 / (1 + Math.max(0, y) * 1.6)
-    shadow.visible = y > -0.05
+    if (shadeX === null) [shadeX, shadeZ, shadeY] = [x, z, y]
+    shadow.position.set(shadeX, 0.004, shadeZ)
+    const shrink = 1 / (1 + Math.max(0, shadeY) * 1.6)
+    shadow.visible = shadeY > -0.05
     shadow.scale.setScalar(reduced ? shrink : shrink * (1 + bob * 1.2))
-    shadowMaterial.opacity = 0.4 / (1 + Math.max(0, y) * 2.5)
+    shadowMaterial.opacity = 0.4 / (1 + Math.max(0, shadeY) * 2.5)
   }
 
   // ------------------------------------------------------------- run state
@@ -2045,6 +2114,9 @@ export function createGame(
    */
   let crashAge = -1
   let crashKind: CrashCause | null = null
+  /** Where the hit was: along the road, and across it. */
+  let crashS = 0
+  let crashX = 0
   /** Seconds into the get-up after the crash placement, or -1 when upright. */
   let recoverAge = -1
   /** Whether the get-up in progress is a climb out of a hole. */
@@ -2101,6 +2173,9 @@ export function createGame(
     bestPassed = false
     crashAge = -1
     crashKind = null
+    spillAge = -1
+    spillThrown = 0
+    spill.count = 0
     recoverAge = -1
     climbOut = false
     crashPace = 0
@@ -2325,9 +2400,43 @@ export function createGame(
     notify()
   }
 
+  /**
+   * Where the body is stopped, which is the face of what it hit.
+   *
+   * The rule finds a hit on the first frame past it, which at 14 u/s and 20
+   * frames a second is 0.7 u inside. A runner spread flat against a gate was
+   * drawn behind it.
+   */
+  function stoppedAt(why: CrashCause): { s: number; x: number } {
+    const { s, x } = player
+    const near = liveObstacles
+      .filter((o) => o.kind === why)
+      .sort((a, b) => Math.abs(a.s - s) - Math.abs(b.s - s))[0]
+    if (why === 'arch' && near) return { s: Math.min(s, near.s), x }
+    if (why === 'barrel' && near) {
+      const across = x - near.lane * LANE_WIDTH
+      const reach = BARREL_RADIUS + BODY_DEPTH
+      const out = Math.sqrt(Math.max(0, reach * reach - across * across))
+      return { s: Math.min(s, near.s - out), x }
+    }
+    if (why === 'gate') {
+      const { start, spec } = course.chunkAt(s)
+      if (s - start < 1) return { s: start - BODY_DEPTH, x }
+      // Stepped into from the side: against the wall that runs along the lane.
+      if (spec.kind === 'bend') return { s, x: spec.outside * (LANE_WIDTH / 2 - BODY_DEPTH) }
+    }
+    const fork = why === 'fork' ? course.forkAt(course.chunkAt(s)) : null
+    if (fork) return { s: Math.min(s, fork.wall - FORK_WALL_DEPTH / 2 - BODY_DEPTH), x }
+    return { s, x }
+  }
+
   function crash(why: CrashCause) {
     if (screen !== 'run' || crashAge >= 0) return
-    playCrash()
+    spillThrown = spillCount(coins)
+    spillAge = spillThrown > 0 ? 0 : -1
+    spillAhead = -Infinity
+    ;({ s: crashS, x: crashX } = stoppedAt(why))
+    playCrash(prefersReducedMotion() ? 0 : spillThrown)
     breakStreak(streak)
     // The pose plays at the point of the hit, with the runner's own place and
     // lane frozen: a crash is the one moment the runner does not run on. The
@@ -2523,6 +2632,7 @@ export function createGame(
     const pose = course.poseAt(player.s)
     poseRunner(runPhase, reduced, pose, dt)
     updateEffects(dt, reduced)
+    updateSpill(dt, reduced)
 
     // The lamp hangs ahead of the runner along the path, so a bend does not
     // slide the light off the road the player is on.
@@ -2694,6 +2804,10 @@ export function createGame(
         bob: runner.position.y,
         coins: shown.length,
       }
+    },
+    spill: () => ({ live: spill.count, thrown: spillThrown, ahead: spillAhead }),
+    spillVisible(visible) {
+      spill.visible = visible
     },
   }
 }

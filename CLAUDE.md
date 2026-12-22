@@ -1425,6 +1425,28 @@ and the deck. Three things from the work:
   and cool white is the saved best, whose touch check counts cool-white
   pixels. The soles are a green white for that reason.
 
+**A Deck Runner crash is a picture in `crash.ts`, worked out from its age
+(#259).** A forward somersault over a hurdle, a stamp on a barrel, gate or
+fork's wall and then off it backwards, right over backwards off an arch, and
+arms going round down a hole. Up to ten coins fly out of the pack. The count,
+the score and how long a crash takes are untouched.
+
+- **A body is placed from the face it hit, not from the road.** The road skids
+  on, and the rule finds a hit up to 0.7 u late at 20 frames a second. The
+  first try spread the runner against a gate from behind it. `stoppedAt` has
+  the faces. Stopping them further back then put the gate's placement past
+  `RECOVER_STEP`, and the get-up became a cut of 4 u.
+- **`crashFrame` says where the body's middle is and `feetOf` turns that into
+  the feet,** so a tumble ends on the get-up's first frame with nothing to
+  blend. `runner_test.ts` measures every vertex of every moment of it.
+- **Flying coins are a third of the size of one to take.** At full size, that
+  near the camera, ten hid the runner. They only go back up the road, and are
+  gone in 0.8 s where the shortest crash and get-up is 0.88.
+- **`qa/touch/tube-crash.mjs` hands out the game's frames itself,** at exactly
+  60 or 20 a second and drawing nothing on the way. It hits all seven things in
+  seven seconds, and its timings do not depend on the machine. `QA_SHOTS`
+  names a folder for a picture of each.
+
 **The zoom guard sends the click it cancels.** `shared/noZoom.ts` cancels
 the `touchend` of a tap within 300 ms of the last, which is what stops iOS
 double-tap zoom. That also cancels the tap's `click`, and its comment said

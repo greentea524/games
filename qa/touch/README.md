@@ -256,6 +256,17 @@ frames are held, because it waits for them. At four times slower the old check
 fails and this one passes; it still fails with the queue dropped or the tap
 ignored.
 
+### Deck Runner's crashes (#259)
+
+`tube-crash.mjs` replaces the page's `requestAnimationFrame` with a queue and
+hands the frames out itself, with the time it wants on them. So a run is played
+at exactly 60 or 20 frames a second whatever the machine, every frame of a
+crash is read, and with the renderer's `render` swapped for nothing on the way
+there, 190 metres take a fraction of a second. Reach for it when a check is
+about timing inside the game and not about a finger. Two traps: nothing resets
+a run that is still going, so the last one is run out first; and `lane()`
+changes part way across, so a pilot keeps the lane it asked for.
+
 ### The stages (#253)
 
 The suite has three parts. The first is Endless, loaded with `?track=opening`.

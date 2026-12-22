@@ -9,6 +9,18 @@
 import * as THREE from 'three'
 import { ARCH_CLEARANCE, BODY_HEIGHT, SLIDE_HEIGHT } from './course'
 import {
+  BODY_DEPTH,
+  crashFrame,
+  feetOf,
+  flailPose,
+  GET_UP_LEAN,
+  SPILL_MOST,
+  SPILL_TIME,
+  spillCount,
+  spilledCoin,
+  type CrashFrame,
+} from './crash'
+import {
   createRunner,
   crouchPose,
   fallPose,
@@ -120,6 +132,90 @@ console.log('its height')
   )
 }
 
+const HITS = ['hurdle', 'arch', 'barrel', 'gate', 'fork'] as const
+const moments = Array.from({ length: 63 }, (_, i) => i / 62)
+const tumbles = HITS.flatMap((why) =>
+  [false, true].flatMap((last) => moments.map((t) => ({ why, last, t, frame: crashFrame(why, t, last) }))),
+)
+
+console.log('its crashes (#259)')
+{
+  /** The body's reach in a frame of a tumble, up and on along the road. */
+  const reach = (frame: CrashFrame, feet = feetOf(frame)) => {
+    figure.set(frame.pose)
+    figure.group.position.set(feet.side, feet.up, -feet.along)
+    figure.body.rotation.set(frame.pitch, 0, frame.roll)
+    figure.group.updateMatrixWorld(true)
+    const v = new THREE.Vector3()
+    const out = { low: Infinity, on: -Infinity }
+    figure.group.traverse((node) => {
+      const mesh = node as THREE.Mesh
+      if (!mesh.isMesh || (mesh.material as THREE.Material).side === THREE.BackSide) return
+      const at = mesh.geometry.getAttribute('position')
+      for (let i = 0; i < at.count; i++) {
+        v.fromBufferAttribute(at, i).applyMatrix4(mesh.matrixWorld)
+        out.low = Math.min(out.low, v.y)
+        out.on = Math.max(out.on, -v.z)
+      }
+    })
+    figure.group.position.set(0, 0, 0)
+    figure.body.rotation.set(0, 0, 0)
+    return out
+  }
+  const all = tumbles.map((c) => ({ ...c, ...reach(c.frame) }))
+  const lowest = all.reduce((a, b) => (b.low < a.low ? b : a))
+  check(
+    'no tumble puts any of it through the deck, whatever was hit and however it ends',
+    lowest.low > -0.02,
+    `lowest ${f(lowest.low)} u, ${lowest.why} at ${lowest.t.toFixed(2)}, over ${all.length} frames`,
+  )
+  const aboutFeet = Math.min(
+    ...tumbles.map((c) => reach(c.frame, { along: c.frame.along, up: 0, side: 0 }).low),
+  )
+  check('control: the same turns about the feet go through it', aboutFeet < -0.2, `${f(aboutFeet)} u`)
+
+  const flat = all.filter((c) => c.why !== 'hurdle' && c.why !== 'arch')
+  const into = Math.max(...flat.map((c) => c.on))
+  check(
+    'flat against a wall, it is on the near side of it',
+    into <= BODY_DEPTH + 0.01,
+    `reaches ${f(into)} u ahead of its middle, for a wall at ${BODY_DEPTH}`,
+  )
+  const same = (a: number, b: number) => Math.abs(Math.sin((a - b) / 2)) < 1e-9
+  check(
+    'every tumble but the last life’s ends in the lean the get-up starts from',
+    HITS.every((why) => {
+      const end = crashFrame(why, 1, false)
+      return same(end.pitch, GET_UP_LEAN) && end.roll === 0
+    }) && HITS.every((why) => !same(crashFrame(why, 1, true).pitch, GET_UP_LEAN)),
+  )
+  const shapes = ['hurdle', 'arch', 'barrel'].map((why) =>
+    crashFrame(why as (typeof HITS)[number], 0.33, false).pitch.toFixed(1),
+  )
+  check('a hurdle, an arch and a barrel each go their own way', new Set(shapes).size === 3, shapes.join(', '))
+}
+{
+  const ages = Array.from({ length: 241 }, (_, i) => i / 200)
+  const coins = ages.flatMap((age) =>
+    Array.from({ length: SPILL_MOST }, (_, i) => ({ age, coin: spilledCoin(i, age) })),
+  )
+  const live = coins.flatMap((c) => (c.coin ? [{ age: c.age, ...c.coin }] : []))
+  check(
+    'every coin is gone before the shortest crash and get-up is over',
+    SPILL_TIME < 0.88 && live.every((c) => c.age < SPILL_TIME) && live.length > 1000,
+    `the last at ${Math.max(...live.map((c) => c.age)).toFixed(2)} s of 0.88`,
+  )
+  check(
+    'and is never up the road from the runner, nor in the deck',
+    live.every((c) => c.back > 0 && c.up >= 0.05),
+    `${f(Math.min(...live.map((c) => c.up)))} to ${f(Math.max(...live.map((c) => c.up)))} u up`,
+  )
+  check(
+    'a run throws what it holds, up to ten',
+    spillCount(0) === 0 && spillCount(3) === 3 && spillCount(10) === 10 && spillCount(73) === SPILL_MOST,
+  )
+}
+
 console.log('its joints')
 {
   // A shin folds back and a forearm folds up. Either the other way is a
@@ -130,6 +226,8 @@ console.log('its joints')
     ['hit', hitPose()],
     ['fall', fallPose()],
     ['crouch', crouchPose()],
+    ...moments.map((t): [string, Pose] => [`flail ${t.toFixed(2)}`, flailPose(t)]),
+    ...tumbles.map((c): [string, Pose] => [`${c.why} ${c.t.toFixed(2)}`, c.frame.pose]),
     ...[0, 0.25, 0.5, 0.75, 1].map((t): [string, Pose] => [`jump ${t}`, jumpPose(t)]),
     ...strides.map(({ phase, effort }): [string, Pose] => [`run ${phase.toFixed(1)}`, runPose(phase, effort)]),
   ]

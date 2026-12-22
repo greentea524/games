@@ -211,6 +211,47 @@ const GAMES = [
     },
   },
   {
+    // Coins fly out of the backpack in a crash (#259). The first hurdle is
+    // jumped, for the coins after it, and the next is not.
+    game: 'tube-runner',
+    what: 'coins fly out of a crash',
+    async measure({ page }) {
+      await page.waitForSelector('#stage canvas')
+      await page.waitForTimeout(900)
+      const out = await page.evaluate(async (path) => {
+        const m = await import(path)
+        const g = window.__game
+        const hurdle = m.createCourse(m.OPENING).obstacleAt(0).s
+        g.setStage(null)
+        g.press()
+        const until = g.clock() + 20
+        let jumped = false
+        let flew = 0
+        let held = 0
+        while (g.clock() < until && g.lives() === 3) {
+          if (!jumped && g.position() > hurdle - 2.2) {
+            g.jump()
+            jumped = true
+          }
+          held = g.coins()
+          await new Promise((r) => requestAnimationFrame(r))
+        }
+        const end = g.clock() + 0.7
+        while (g.clock() < end) {
+          flew = Math.max(flew, g.spill().live)
+          await new Promise((r) => requestAnimationFrame(r))
+        }
+        return { flew, held, lives: g.lives() }
+      }, '/games/tube-runner/course.ts')
+      return {
+        value: out.flew,
+        note: `${out.flew} flew of ${out.held} held, ${out.lives} lives left`,
+        // A crash with nothing in the backpack throws nothing either way.
+        busy: out.lives === 2 ? out.held : 0,
+      }
+    },
+  },
+  {
     game: 'tower-stacker',
     what: 'a landing shakes the camera',
     async measure({ page, hand }) {

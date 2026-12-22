@@ -27,6 +27,7 @@ const SUITES = [
   './tilt-maze.mjs',
   './grid.mjs',
   './tower-stacker.mjs',
+  './tube-crash.mjs',
   './sound.mjs',
   './clicks.mjs',
   './hints.mjs',

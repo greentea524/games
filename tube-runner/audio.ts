@@ -312,8 +312,17 @@ export function playClear(count: number): void {
 }
 
 /** Clipping a hurdle. The run is over. */
-export function playCrash(): void {
+export function playCrash(spilled = 0): void {
   bus.tone({ freq: 180, endFreq: 40, durationMs: 620, type: 'sawtooth', gain: 0.2 })
+  // The clatter under it (#259): a knock for each time the body comes down,
+  // and a ring of small change if any coins came out.
+  for (const [delayMs, freq] of [[90, 240], [360, 190], [490, 150]]) {
+    bus.tone({ freq, endFreq: freq * 0.6, durationMs: 45, type: 'square', gain: 0.07, delayMs })
+  }
+  for (let i = 0; i < Math.min(5, spilled); i++) {
+    const freq = [1760, 2350, 1980, 2640, 2090][i]
+    bus.tone({ freq, endFreq: freq * 0.92, durationMs: 50, type: 'triangle', gain: 0.06, delayMs: 130 + i * 75 })
+  }
 }
 
 /** Taking off. Short and rising, so it reads under the stride. */

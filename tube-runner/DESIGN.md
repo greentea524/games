@@ -398,6 +398,10 @@ until a stage is cleared, then `Stage 4 of 10`, and it is finished at stage 10;
 `SAVE_KEY` and the `/games/tube-runner/` URL do not change unless the game is
 renamed, and renaming breaks both.
 
+How a crash looks is `crash.ts`, and decides nothing (#259): a tumble for each
+thing hit, and up to ten coins out of the backpack that are never taken from
+the count. `runner_test.ts` and the touch suite's `tube-crash` hold it.
+
 A crash does not cut the road to a stop: the road skids to nothing over 0.22 s
 while the pose plays, holds while the runner gets up, then builds back to the
 course pace over 0.8 s once they are on their feet. The speedometer reads this
