@@ -2762,5 +2762,156 @@ async function stages() {
   return passed
 }
 
-const endlessPassed = await run()
-process.exit((await stages()) && endlessPassed ? 0 : 1)
+// ------------------------------------------------- the end of the campaign
+
+/** Nine stages cleared, each with its own score, so a sum cannot be guessed. */
+const NINE_CLEARED = {
+  v: 4,
+  d: {
+    tracks: {},
+    stages: Array.from({ length: 9 }, (_, i) => ({
+      score: 1200 + 71 * i,
+      stars: 1 + (i % 3),
+      cleared: true,
+    })),
+  },
+}
+
+async function ending() {
+  console.log('\n### tube-runner: the end of the campaign ###\n')
+  const t = await launchTouch(gameUrl('tube-runner'))
+  const { page, hand } = t
+  await page.evaluate((s) => localStorage.setItem('tube_runner_save', JSON.stringify(s)), NINE_CLEARED)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(1200)
+
+  /** The panel, and the campaign's score worked out from the save alone. */
+  const read = async () => ({
+    ...(await panelState(page)),
+    ...(await page.evaluate(async (path) => {
+      const shown = (s) => {
+        const node = document.querySelector(s)
+        return node && node.getBoundingClientRect().width > 0 ? node.textContent : ''
+      }
+      const { d } = JSON.parse(localStorage.getItem('tube_runner_save'))
+      const { campaignScore } = await import(path)
+      return {
+        total: shown('.tr-ending-score').replace(',', ''),
+        mark: shown('.tr-campaign').replace(',', ''),
+        owed: String(campaignScore(d.stages.map((s) => s.score))),
+      }
+    }, '/games/tube-runner/stages.ts')),
+  })
+  const atEnd = (p) => p.screen === 'title' && /no more/.test(p.body) && p.buttons.join() === 'Endless,Stages'
+
+  /** Answers a button by a thumb, by a mouse, or by focusing it and pressing Enter. */
+  const answer = async (how, selector) => {
+    const box = await page.locator(selector).boundingBox()
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    if (how === 'tap') await hand.tap(PAD, at.x, at.y)
+    else if (how === 'click') await page.mouse.click(at.x, at.y)
+    else {
+      await page.locator(selector).focus()
+      await page.keyboard.press('Enter')
+    }
+    // Past the moment in which a panel that has just come up takes nothing.
+    await page.waitForTimeout(600)
+  }
+
+  /** Plays the stage that is selected, from Space to its card. */
+  const play = async () => {
+    await page.keyboard.press('Space')
+    await page.waitForFunction(() => window.__game.screen() === 'run')
+    await runToCap(page, { events: await stagePlan(page), stopIndex: Infinity })
+    await page.waitForTimeout(700)
+    return read()
+  }
+
+  const before = await read()
+  check(
+    'with nine cleared the picker is on stage 10 and says nothing of an end',
+    before.stage === 10 && before.mark === '' && before.buttons.includes('Endless'),
+    `stage ${before.stage}, "${before.mark}", ${before.buttons.join(' / ')}`,
+  )
+
+  const first = await play()
+  check(
+    'clearing stage 10 shows its card, which goes on to something',
+    first.title === 'Stage 10 cleared' && first.buttons.join() === 'Continue,Retry',
+    `"${first.title}", ${first.buttons.join(' / ')}`,
+  )
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(600)
+  const end = await read()
+  check(
+    'and then says that every stage is cleared and there are no more',
+    atEnd(end) && end.title === 'Every zone cleared',
+    `"${end.title}", "${end.body}", ${end.buttons.join(' / ')}`,
+  )
+  check(
+    "with the campaign's score, as the save adds up",
+    end.total === end.owed && Number(end.owed) > 9 * 1200,
+    `${end.total} on screen, ${end.owed} from the save`,
+  )
+  const endFaults = await faultsAtEveryShape(page, [...PANEL, '.tr-ending-label', '.tr-ending-score', '.tr-ending-stars'])
+  check(
+    'the end screen fits every shape of screen, clear of itself and the runner',
+    endFaults.every((a) => a.faults.length === 0 && a.measured === 9),
+    describeFaults(endFaults),
+  )
+
+  await answer('tap', '.tr-to-stages')
+  const picker = await read()
+  check(
+    'Stages goes back to a picker that is marked finished, with the score',
+    picker.mark === `Every zone cleared · ${picker.owed}` && picker.buttons[0] === 'Play stage 10',
+    `"${picker.mark}", ${picker.buttons.join(' / ')}`,
+  )
+  const pickerFaults = await faultsAtEveryShape(page, [...PANEL, '.tr-campaign'])
+  check(
+    'the finished picker still fits every shape of screen',
+    pickerFaults.every((a) => a.faults.length === 0 && a.measured === 17),
+    describeFaults(pickerFaults),
+  )
+
+  for (const how of ['tap', 'click', 'key']) {
+    await answer(how, '.tr-campaign')
+    const again = await read()
+    await answer(how, '.tr-to-stages')
+    const stagesUp = await read()
+    await answer(how, '.tr-campaign')
+    await answer(how, '.tr-btn-primary')
+    const endless = await read()
+    await answer(how, '.tr-to-stages')
+    const back = await read()
+    check(
+      `by ${how}: the picker opens the end screen, and Stages and Endless leave it`,
+      atEnd(again) && stagesUp.buttons[0] === 'Play stage 10' && stagesUp.total === '' &&
+        endless.stage === null && endless.buttons.join() === 'Run,Stages' && back.stage === 10,
+      `end ${atEnd(again)}, ${stagesUp.buttons[0]}, ${endless.buttons.join(' / ')}, stage ${back.stage}`,
+    )
+  }
+
+  const second = await play()
+  check(
+    'a second clear of stage 10 shows its card and offers the stages',
+    second.title === 'Stage 10 cleared' && second.buttons.join() === 'Stages,Retry',
+    `"${second.title}", ${second.buttons.join(' / ')}`,
+  )
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(600)
+  const after = await read()
+  check(
+    'and does not show the end screen again',
+    after.screen === 'title' && after.total === '' && after.buttons[0] === 'Play stage 10',
+    after.buttons.join(' / '),
+  )
+
+  const passed = finish(t.log)
+  await t.browser.close()
+  return passed
+}
+
+const passes = [await run(), await stages(), await ending()]
+process.exit(passes.every(Boolean) ? 0 : 1)

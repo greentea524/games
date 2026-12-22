@@ -248,10 +248,12 @@ The rules — the reachability bound that keeps a generated track fair — are i
 
 ### The stages (#253)
 
-The suite has two halves. The first is Endless, loaded with `?track=opening`.
+The suite has three parts. The first is Endless, loaded with `?track=opening`.
 The second, `stages()`, loads the game as a player does. It plays stage 1 to
 its finish, loses stage 2 on purpose, and requires the save to be the same
-string after the loss as before it.
+string after the loss as before it. The third, `ending()`, starts from nine
+stages cleared and plays stage 10 twice, because the end screen must follow the
+first clear and not the second (#254).
 
 It measures the layout at five shapes of screen by stopping `requestAnimationFrame`
 and resizing, so one approach to the finish is measured five times. A new

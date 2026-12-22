@@ -1384,6 +1384,10 @@ worked out from today's code would agree with itself.
   picker, the run, the finish and the card at five shapes against
   `screenBoxes()`, with the frames stopped, and it found the crash notice on
   the speed dial. It stages the notice, because no clean run shows one.
+- **The end screen is a face of the panel, not a screen of the game (#254).**
+  The game stands on stage 10's title under it. It is owed from the first clear
+  until it is shown, so a Retry off that card does not lose it. YouTube
+  Playables requires a game to say when there is no more.
 
 **Deck Runner's runner is a jointed figure in `runner.ts`, held to the rule's
 box.** It was capsules in three shades of mint with straight limbs. The figure

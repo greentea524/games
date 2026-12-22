@@ -13,21 +13,24 @@
 // the distance, and reaching it is the one celebration on the panel: a short
 // tint and a chime, keyed off the game's crossing callback.
 //
-// The panel has four faces (#253). A stage has the picker before a run and the
-// result card after it; Endless has the title and the over panel it always
-// had. The card and the picker are answered by their buttons, or by Space and
+// The panel has five faces (#253, #254). A stage has the picker before a run and
+// the result card after it; Endless has the title and the over panel it always
+// had. The fifth is the end screen, which says there are no more stages: it
+// follows the card of the first clear of the last stage, and the picker opens it
+// again. The card and the picker are answered by their buttons, or by Space and
 // Enter through `confirm`, and never by a tap on the road behind them.
 import { LIVES, type CrashCause, type StageResult, type TubeGame } from './game'
 import { SPEED_CAP, TRACKS, type TrackId } from './course'
 import { ZONES, ZONE_LENGTH, zoneAt, zoneIndexAt } from './zones'
-import { isStageOpen, stageRecord } from './save'
-import { CLEAR_POINTS, COIN_POINTS, LIFE_POINTS, STAGES } from './stages'
+import { isStageOpen, lastCleared, stageRecord } from './save'
+import { campaignScore, CLEAR_POINTS, COIN_POINTS, LIFE_POINTS, STAGES } from './stages'
 
 /**
  * How long the result card is up before it can be answered, in ms.
  *
  * It arrives while a player is still tapping to steer and pressing Space to
- * jump, and either would otherwise answer it before it was read.
+ * jump, and either would otherwise answer it before it was read. The end screen
+ * waits as long, because its first button comes up under the card's.
  */
 const CARD_GUARD_MS = 450
 
@@ -280,7 +283,10 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   }
   const retryBtn = button('tr-retry', 'Retry', () => game.press())
   const stagesBtn = button('tr-to-stages', 'Stages', () => {
-    if (game.stageNumber() === null) hooks.setStage(nextStage())
+    if (ending) {
+      ending = false
+      refresh()
+    } else if (game.stageNumber() === null) hooks.setStage(nextStage())
     else game.toTitle()
   })
   const endlessBtn = button('tr-to-endless', 'Endless', () => hooks.setStage(null))
@@ -337,6 +343,17 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     return { stage, node, stars, lock }
   })
 
+  // Under the tiles once every stage is cleared: the campaign's score, and the
+  // way back to the end screen.
+  const campaign = button('tr-campaign', '', showEnding)
+  picker.append(campaign)
+
+  // The end screen: that there is no more, and what the whole campaign came to.
+  const end = el('div', 'tr-ending')
+  const endScore = el('span', 'tr-ending-score')
+  const endStars = el('span', 'tr-ending-stars')
+  end.append(el('span', 'tr-ending-label', 'Campaign score'), endScore, endStars)
+
   // The result card: the stars, then the score and what it is made of.
   const card = el('div', 'tr-result')
   const cardStars = el('div', 'tr-stars tr-result-stars')
@@ -376,7 +393,7 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   const mapNote = el('p', 'tr-map-note')
   map.append(mapTrack, mapLabels, mapNote)
 
-  panel.append(panelTitle, panelBody, picker, card, map, panelHint, tracks, actions)
+  panel.append(panelTitle, panelBody, picker, card, end, map, panelHint, tracks, actions)
   overlay.append(panel)
 
   const hint = el(
@@ -390,8 +407,12 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   let bannerTimer = 0
   /** The place last announced: a zone in Endless, or a stage. */
   let shownPlace = ''
-  /** When the result card came up, or -1 while it is down. */
+  /** When the result card or the end screen came up, or -1 while both are down. */
   let cardAt = -1
+  /** Whether the end screen is up. The game is on the last stage's title. */
+  let ending = false
+  /** The last stage has been cleared for the first time and the end not shown. */
+  let endOwed = false
   // The game fires this at the crossing, so the flash does not wait for the
   // 120 ms refresh or need a transition flag. The label shares the pill's
   // class rather than being wired separately.
@@ -419,10 +440,23 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   }
 
   /** What the panel's first button is, on whichever face is up. */
-  function primary(): 'play' | 'next' | 'stages' {
+  function primary(): 'play' | 'next' | 'stages' | 'end' | 'endless' {
+    if (ending) return 'endless'
     const result = game.screen() === 'over' ? game.result() : null
     if (!result?.cleared) return 'play'
-    return result.number < STAGES.length ? 'next' : 'stages'
+    if (result.number < STAGES.length) return 'next'
+    return endOwed ? 'end' : 'stages'
+  }
+
+  /** Off a run, the end screen, over the last stage's road. */
+  function showEnding(): void {
+    if (game.screen() === 'run') return
+    ending = true
+    endOwed = false
+    cardAt = performance.now()
+    hooks.setStage(STAGES.length)
+    game.toTitle()
+    refresh()
   }
 
   function confirm(): void {
@@ -432,6 +466,14 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
       game.toTitle()
       return
     }
+    if (action === 'end') {
+      showEnding()
+      return
+    }
+    if (action === 'endless') {
+      hooks.setStage(null)
+      return
+    }
     if (action === 'next') hooks.setStage((game.stageNumber() ?? 0) + 1)
     game.press()
   }
@@ -439,6 +481,8 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   function step(by: number): boolean {
     const number = game.stageNumber()
     if (game.screen() !== 'title' || number === null) return false
+    // The picker is not up, so there is nothing to walk.
+    if (ending) return true
     const to = number + by
     if (to >= 1 && to <= STAGES.length && isStageOpen(game.progress(), to)) hooks.setStage(to)
     return true
@@ -456,7 +500,9 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     const placeIndex = stage ? stage.zone : zoneIndexAt(travelled)
     const place = stage ? ZONES[stage.zone] : zoneAt(travelled)
     const result = screen === 'over' ? game.result() : null
-    if (!result) cardAt = -1
+    if (screen !== 'title' || !stage) ending = false
+    if (result?.isFirst && result.number === STAGES.length) endOwed = true
+    if (!result && !ending) cardAt = -1
     else if (cardAt < 0) cardAt = performance.now()
     sound.textContent = hooks.muted() ? '♪ off' : '♪ on'
     sound.setAttribute('aria-pressed', String(hooks.muted()))
@@ -570,12 +616,17 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     }
     loss.classList.toggle('staged', stage !== null)
     tracks.hidden = stage !== null
-    picker.hidden = !stage || screen !== 'title'
+    picker.hidden = !stage || screen !== 'title' || ending
+    end.hidden = !ending
     card.hidden = !result
     retryBtn.hidden = !result?.cleared
-    endlessBtn.hidden = !stage || screen !== 'title'
-    stagesBtn.hidden = stage ? !result || primary() === 'stages' : false
-    if (stage && screen === 'title') {
+    endlessBtn.hidden = !stage || screen !== 'title' || ending
+    // The end screen's card leaves to the end screen, which has its own Stages.
+    stagesBtn.hidden =
+      stage && !ending ? !result || primary() === 'stages' || primary() === 'end' : false
+    if (ending) {
+      refreshEnding()
+    } else if (stage && screen === 'title') {
       refreshPicker(stage.number)
       panelTitle.textContent = 'Deck Runner'
       const record = stageRecord(game.progress(), stage.number)
@@ -617,8 +668,32 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     game.setClearance(panelShare())
   }
 
+  /** Each stage's best added up, and the stars beside it. */
+  function campaignTotals(): { score: number; stars: number } {
+    const { stages } = game.progress()
+    return {
+      score: campaignScore(stages.map((stage) => stage.score)),
+      stars: stages.reduce((sum, stage) => sum + stage.stars, 0),
+    }
+  }
+
+  function refreshEnding(): void {
+    const { score: total, stars } = campaignTotals()
+    panelTitle.textContent = 'Every zone cleared'
+    panelBody.textContent =
+      `You have cleared all ${STAGES.length} stages, and there are no more. ` +
+      'Endless is open: the same deck, with no finish.'
+    panelHint.hidden = true
+    panelHint.textContent = ''
+    endScore.textContent = points(total)
+    endStars.textContent = `${stars} of ${STAGES.length * 3} stars`
+    panelBtn.textContent = 'Endless'
+  }
+
   function refreshPicker(selected: number): void {
     const save = game.progress()
+    campaign.hidden = lastCleared(save) < STAGES.length
+    campaign.textContent = `Every zone cleared · ${points(campaignTotals().score)}`
     for (const { stage, node, stars, lock } of tiles) {
       const record = stageRecord(save, stage.number)
       const open = isStageOpen(save, stage.number)
@@ -667,7 +742,13 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     panelHint.textContent = advice ?? ''
     const action = primary()
     panelBtn.textContent =
-      action === 'next' ? 'Next stage' : action === 'stages' ? 'Stages' : 'Retry'
+      action === 'next'
+        ? 'Next stage'
+        : action === 'stages'
+          ? 'Stages'
+          : action === 'end'
+            ? 'Continue'
+            : 'Retry'
   }
 
   /**

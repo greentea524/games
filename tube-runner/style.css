@@ -558,6 +558,35 @@
   border-radius: 3px 3px 0 0;
 }
 
+/* The campaign's score once every stage is cleared, and the way to the end
+   screen. In the amber of a best, because that is what it adds up. */
+.tr-campaign {
+  margin-top: 2px;
+  padding: 8px 12px;
+  border-color: rgba(255, 207, 153, 0.55);
+  color: #ffcf99;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The end screen: one number, and the stars it came with. */
+.tr-ending {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.tr-ending-label {
+  color: #a9bdd4;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.tr-ending-score { color: #ffcf99; font-size: 2.4rem; font-weight: 700; line-height: 1; }
+.tr-ending-stars { color: #ffc94d; font-size: 0.9rem; font-weight: 600; }
+
 /* The result card: the stars, then what the score is made of. */
 .tr-result {
   display: flex;
@@ -695,6 +724,7 @@
   .tr-panel-title { font-size: 1.4rem; }
   .tr-panel-body { font-size: 0.82rem; margin: 0; }
   .tr-stage { height: 46px; }
+  .tr-campaign { margin-top: 0; padding: 6px 12px; }
   .tr-result { gap: 4px; }
   .tr-result-stars { font-size: 1.5rem; }
   .tr-result-rows { font-size: 0.82rem; gap: 2px 0; }

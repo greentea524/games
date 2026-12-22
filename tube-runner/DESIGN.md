@@ -274,6 +274,11 @@ rule is only that the runner has reached it: every demand is over before the
 line, so nothing past it can end a run. The stage is scored on that frame, and
 the runner coasts to a stand behind the result card.
 
+The first clear of stage 10 goes on from its card to an end screen: every zone
+is cleared, there are no more stages, and Endless is open. It shows the
+campaign's score. A later clear shows only its card, and the picker, which is
+marked finished, opens the end screen again (#254). Endless is never locked.
+
 Clearing a stage scores 500, each coin 10 and each life left 250. A stage that
 is not cleared scores 0. One star is for clearing, two for at most one crash,
 and three for no crash and 80% of the coins. The campaign's score is each

@@ -61,7 +61,7 @@ import {
   type TrackId,
 } from './course'
 import { LIVES, OUTLINE } from './constants'
-import { isStageOpen, loadTubeSave, recordRun, recordStage, type TubeSave } from './save'
+import { isStageOpen, loadTubeSave, recordRun, recordStage, stageRecord, type TubeSave } from './save'
 import {
   STAGES,
   isFinished,
@@ -324,6 +324,8 @@ export interface StageResult extends StageRun {
   best: number
   /** Whether this play set that best. */
   isRecord: boolean
+  /** Whether this is the first time the stage has been cleared. */
+  isFirst: boolean
 }
 
 /** A box on the screen, in normalised device coordinates. */
@@ -2159,6 +2161,7 @@ export function createGame(
     const coinTotal = stageCoinTotal(course)
     const score = stageScore(run)
     const stars = stageStars(run, coinTotal)
+    const isFirst = cleared && !stageRecord(saved, stagePlayed.number).cleared
     const kept = recordStage(stagePlayed.number, { score, stars, cleared })
     saved = loadTubeSave()
     result = {
@@ -2169,6 +2172,7 @@ export function createGame(
       stars,
       best: kept.score,
       isRecord: kept.isRecord,
+      isFirst,
     }
   }
 
