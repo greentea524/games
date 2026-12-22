@@ -9,9 +9,13 @@
 // A is driven from `touchstart`.
 //
 // Each check here also asserts that the second `touchend` was cancelled. That
-// proves the two taps fell inside the window: a slow round trip that spaced
-// them past 300 ms would otherwise pass on the broken guard. It also shows the
-// zoom is still blocked.
+// proves the two taps fell inside the window, and that the zoom is still
+// blocked.
+//
+// The guard reads its window from `Date.now()`, so the suite holds that clock
+// and says how far apart the taps are. Spaced by real waits, two taps meant to
+// be 100 ms apart were past 300 on a busy machine, and the suite failed on the
+// machine and not on the guard.
 import { launchTouch, gameUrl, checker, PAD } from './driver.mjs'
 
 const { check, finish } = checker()
@@ -20,13 +24,21 @@ let ok = true
 /** Longer than the guard's window, so the next tap is the first in its own. */
 const QUIET_MS = 350
 
-/** Records every touchend's `defaultPrevented`, after the guard has run. */
+/**
+ * Records every touchend's `defaultPrevented`, after the guard has run, and
+ * stops the clock the guard reads. Only `advance` moves it after this.
+ */
 async function watchTouchEnds(page) {
   await page.evaluate(() => {
     window.__ends = []
     document.addEventListener('touchend', (e) => window.__ends.push(e.defaultPrevented))
+    let now = Date.now()
+    Date.now = () => now
+    window.__advance = (ms) => (now += ms)
   })
 }
+const advance = (page, ms) => page.evaluate((by) => void window.__advance(by), ms)
+const endCount = (page) => page.evaluate(() => window.__ends.length)
 
 /** Counts clicks that reach the elements matching `selector`. */
 async function countClicks(page, selector) {
@@ -54,17 +66,20 @@ const centre = (page, selector, text) =>
     [selector, text],
   )
 
-/** A short tap: down, 30 ms, up. */
+/** A short tap, over once the page has had its touchend. */
 async function quickTap(page, hand, pos) {
+  const before = await endCount(page)
   await hand.down(PAD, pos.x, pos.y)
   await page.waitForTimeout(30)
   await hand.up(PAD)
+  await page.waitForFunction((n) => window.__ends.length > n, before, { timeout: 5000 })
 }
 
-/** Two short taps whose touchends are about 100 ms apart. */
-async function doubleTap(page, hand, first, second = first) {
+/** Two short taps whose touchends are `apart` ms apart by the guard's clock. */
+async function doubleTap(page, hand, first, second = first, apart = 100) {
+  await advance(page, QUIET_MS)
   await quickTap(page, hand, first)
-  await page.waitForTimeout(70)
+  await advance(page, apart)
   await quickTap(page, hand, second)
 }
 
@@ -85,7 +100,7 @@ const waitIdle = (page) =>
 async function tapFlask(page, hand, index) {
   const pos = await page.evaluate((i) => window.__game.flaskScreenPos(i), index)
   if (!pos) throw new Error(`no screen position for flask ${index}`)
-  await page.waitForTimeout(QUIET_MS)
+  await advance(page, QUIET_MS)
   await hand.tap(PAD, pos.x, pos.y)
   await hand.settle()
 }
@@ -113,8 +128,7 @@ async function tapFlask(page, hand, index) {
   const undo = await centre(page, '.ps-actions button', 'Undo')
   if (!undo) throw new Error('Potion Sort has no Undo button in view')
   await countClicks(page, '.ps-actions button')
-  await page.waitForTimeout(QUIET_MS)
-  let from = (await page.evaluate(() => window.__ends)).length
+  let from = await endCount(page)
   await doubleTap(page, hand, undo)
   await page.waitForTimeout(200)
   await waitIdle(page)
@@ -132,14 +146,13 @@ async function tapFlask(page, hand, index) {
   )
 
   // Level Select: a tab, and a tile 100 ms later.
-  await page.waitForTimeout(QUIET_MS)
+  await advance(page, QUIET_MS)
   const label = await centre(page, '.ps-status')
   if (!label) throw new Error('Potion Sort has no level label in view')
   await quickTap(page, hand, label)
   await page.waitForFunction(() => !document.querySelector('.ps-levels').hidden, null, {
     timeout: 2000,
   })
-  await page.waitForTimeout(QUIET_MS)
   const tab = await centre(page, '.ps-levels-tab', 'L1–15')
   const tile = await page.evaluate(() => {
     const b = [...document.querySelectorAll('.ps-tile')].find(
@@ -150,7 +163,7 @@ async function tapFlask(page, hand, index) {
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
   })
   if (!tab || !tile) throw new Error('Level Select has no L1–15 tab or level 1 tile in view')
-  from = (await page.evaluate(() => window.__ends)).length
+  from = await endCount(page)
   await doubleTap(page, hand, tab, tile)
   await page.waitForTimeout(200)
   const open = await page.evaluate(() => !document.querySelector('.ps-levels').hidden)
@@ -200,7 +213,6 @@ for (const { name, button, prepare, actions, disables } of GAMES) {
   if (!pos) throw new Error(`${name} has no ${button} in view`)
   await countClicks(page, button)
   const before = await actions?.(page)
-  await page.waitForTimeout(QUIET_MS)
   await doubleTap(page, hand, pos)
   const clicks = await page.evaluate(() => window.__clicks)
 
@@ -212,7 +224,7 @@ for (const { name, button, prepare, actions, disables } of GAMES) {
   if (!disables) {
     await page.mouse.click(pos.x, pos.y)
     const soon = await page.evaluate(() => window.__clicks)
-    await page.waitForTimeout(500)
+    await advance(page, 500)
     await page.mouse.click(pos.x, pos.y)
     await page.waitForTimeout(100)
     ghost = { soon: soon - clicks, later: (await page.evaluate(() => window.__clicks)) - soon }
@@ -236,6 +248,14 @@ for (const { name, button, prepare, actions, disables } of GAMES) {
     pair.guarded,
     `touchend defaultPrevented: [${pair.ends.join(', ')}]`,
   )
+  const from = await endCount(page)
+  await doubleTap(page, hand, pos, pos, QUIET_MS)
+  const slow = (await lastPair(page, from)).ends
+  check(
+    `and two taps ${QUIET_MS} ms apart are left alone`,
+    slow.join() === 'false,false',
+    `touchend defaultPrevented: [${slow.join(', ')}]`,
+  )
   ok = finish(t.log) && ok
   await t.browser.close()
 }
@@ -255,7 +275,6 @@ for (const { name, button, prepare, actions, disables } of GAMES) {
   const start = await centre(page, '#btn-start')
   if (!start) throw new Error('Cart & Crate has no Start button in view')
   await countClicks(page, '#btn-start')
-  await page.waitForTimeout(QUIET_MS)
   await doubleTap(page, hand, start)
   await page.waitForTimeout(200)
   const clicks = await page.evaluate(() => window.__clicks)

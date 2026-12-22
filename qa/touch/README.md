@@ -396,8 +396,11 @@ just after a tab was lost. The guard now sends that click itself. This taps
 Undo twice 100 ms apart and requires two undos. It taps a tab and then a tile,
 and taps one button in each of the other six three.js games. Each check
 also requires the second `touchend` to have been cancelled. That shows the taps
-fell inside the window, which a slow round trip could otherwise stretch past,
-and that the zoom is still blocked. Two controls hold the redelivery's limits.
+fell inside the window, and that the zoom is still blocked. The guard reads its
+window from `Date.now()`, so the suite stops that clock and moves it by hand:
+spaced by real waits, a busy machine stretched 100 ms past 300 and the suite
+failed with the guard right. Two taps moved 350 ms apart must be left alone,
+which shows the clock is the one the guard reads. Two controls hold the redelivery's limits.
 Cart & Crate's Start cancels its own `touchstart` and acts on it, so it must
 get no click. And a browser click for the same tap, staged with the mouse, is
 dropped at once but counted half a second later.

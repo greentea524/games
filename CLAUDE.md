@@ -1485,7 +1485,8 @@ same tap anyway. Two cheaper fixes look right and are not:
   taps on one button.
 
 `qa/touch/clicks.mjs` holds it, and each of its checks fails on the old guard
-or with one rule removed.
+or with one rule removed. It moves the guard's `Date.now()` by hand, because two
+taps meant to be 100 ms apart were past 300 on a busy machine.
 
 **The CSP hashes an inline script, and a stale hash fails silently.** Editing
 the pre-init sizing script in any `index.html` changes its hash; the browser
