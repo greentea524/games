@@ -19,12 +19,16 @@
 // follows the card of the first clear of the last stage, and the picker opens it
 // again. The card and the picker are answered by their buttons, or by Space and
 // Enter through `confirm`, and never by a tap on the road behind them.
+//
+// Over either title the outfits can be opened (#258). A tile is tried on by the
+// runner behind the panel, and put on if it is owned; the first button buys it.
 import { after, every, type CancelTimer } from '../shared/pausable'
-import { ensureCtx } from './audio'
+import { ensureCtx, playBought } from './audio'
 import { LIVES, type CrashCause, type StageResult, type TubeGame } from './game'
 import { SPEED_CAP, TRACKS, type TrackId } from './course'
 import { ZONES, ZONE_LENGTH, zoneAt, zoneIndexAt } from './zones'
-import { isStageOpen, lastCleared, stageRecord } from './save'
+import { OUTFITS, outfitById, type OutfitId } from './outfits'
+import { isStageOpen, lastCleared, ownsOutfit, stageRecord } from './save'
 import { campaignScore, CLEAR_POINTS, LIFE_POINTS, STAGES } from './stages'
 
 /**
@@ -62,6 +66,10 @@ export interface HudHooks {
   setTrack(id: TrackId): void
   /** Select a stage, or Endless with null. */
   setStage(number: number | null): void
+  /** Buys an outfit and puts it on. False if it cannot be. */
+  buy(id: OutfitId): boolean
+  /** Puts on an outfit that is owned. */
+  wear(id: OutfitId): boolean
 }
 
 export interface Hud {
@@ -69,6 +77,8 @@ export interface Hud {
   confirm(): void
   /** Move the picker's selection by `by` stages. False when it is not up. */
   step(by: number): boolean
+  /** Whether the outfits are up, when the road behind takes no press. */
+  dressing(): boolean
 }
 
 /** The over panel's headline for each way a run can end. */
@@ -306,7 +316,13 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   })
   const endlessBtn = button('tr-to-endless', 'Endless', () => hooks.setStage(null))
   const actions = el('div', 'tr-actions')
-  actions.append(panelBtn, retryBtn, endlessBtn, stagesBtn)
+  const outfitsBtn = button('tr-to-outfits', 'Outfits', () => {
+    dressing = true
+    chosen = game.progress().outfit
+    refresh()
+  })
+  const backBtn = button('tr-outfits-back', 'Back', closeOutfits)
+  actions.append(panelBtn, retryBtn, endlessBtn, stagesBtn, outfitsBtn, backBtn)
 
   // The track picker. Buttons, not links: a switch keeps the page and the
   // scene, and only re-reads the chosen track's record. `aria-pressed` is the
@@ -365,6 +381,33 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   const campaign = button('tr-campaign', '', showEnding)
   picker.append(campaign)
 
+  // The outfits: two rows of three, each with its colours, its name and either
+  // its price or that it is owned.
+  const wardrobe = el('div', 'tr-outfits')
+  wardrobe.setAttribute('role', 'group')
+  wardrobe.setAttribute('aria-label', 'Outfits')
+  const outfitTiles = OUTFITS.map((outfit) => {
+    const node = el('button', 'tr-outfit')
+    node.type = 'button'
+    node.dataset.outfit = outfit.id
+    const swatch = el('span', 'tr-outfit-swatch')
+    swatch.setAttribute('aria-hidden', 'true')
+    for (const part of ['hair', 'jacket', 'pack', 'trousers'] as const) {
+      const band = el('span', `tr-outfit-${part}`)
+      band.style.background = `#${outfit.colours[part].toString(16).padStart(6, '0')}`
+      swatch.append(band)
+    }
+    const state = el('span', 'tr-outfit-state')
+    node.append(swatch, el('span', 'tr-outfit-name', outfit.name), state)
+    node.onclick = (e) => {
+      ensureCtx()
+      choose(outfit.id)
+      if (e.detail > 0) node.blur()
+    }
+    wardrobe.append(node)
+    return { outfit, node, state }
+  })
+
   // The end screen: that there is no more, and what the whole campaign came to.
   const end = el('div', 'tr-ending')
   const endScore = el('span', 'tr-ending-score')
@@ -410,7 +453,7 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   const mapNote = el('p', 'tr-map-note')
   map.append(mapTrack, mapLabels, mapNote)
 
-  panel.append(panelTitle, panelBody, picker, card, end, map, panelHint, tracks, actions)
+  panel.append(panelTitle, panelBody, picker, wardrobe, card, end, map, panelHint, tracks, actions)
   overlay.append(panel)
 
   const hint = el(
@@ -432,6 +475,9 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   let cardAt = -1
   /** Whether the end screen is up. The game is on the last stage's title. */
   let ending = false
+  /** Whether the outfits are up, and the one selected there. */
+  let dressing = false
+  let chosen: OutfitId = game.progress().outfit
   /** The last stage has been cleared for the first time and the end not shown. */
   let endOwed = false
   // The game fires this at the crossing, so the flash does not wait for the
@@ -480,8 +526,26 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     refresh()
   }
 
+  /** Selects an outfit: the runner tries it on, and wears it if it is owned. */
+  function choose(id: OutfitId): void {
+    chosen = id
+    if (!hooks.wear(id)) game.tryOn(id)
+    refresh()
+  }
+
+  function closeOutfits(): void {
+    dressing = false
+    refresh()
+  }
+
   function confirm(): void {
     if (game.screen() === 'run' || guarded()) return
+    if (dressing) {
+      const save = game.progress()
+      if (save.outfit === chosen) closeOutfits()
+      else if (hooks.buy(chosen)) playBought()
+      return
+    }
     const action = primary()
     if (action === 'stages') {
       game.toTitle()
@@ -500,6 +564,12 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   }
 
   function step(by: number): boolean {
+    if (dressing) {
+      // Rows of three here, where the stages are in rows of five.
+      const to = OUTFITS.findIndex(({ id }) => id === chosen) + (Math.abs(by) > 1 ? 3 * Math.sign(by) : by)
+      if (OUTFITS[to]) choose(OUTFITS[to].id)
+      return true
+    }
     const number = game.stageNumber()
     if (game.screen() !== 'title' || number === null) return false
     // The picker is not up, so there is nothing to walk.
@@ -522,6 +592,9 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     const place = stage ? ZONES[stage.zone] : zoneAt(travelled)
     const result = screen === 'over' ? game.result() : null
     if (screen !== 'title' || !stage) ending = false
+    if (screen !== 'title') dressing = false
+    // Whatever was only tried on comes off as the outfits close.
+    if (!dressing) game.tryOn(game.progress().outfit)
     if (result?.isFirst && result.number === STAGES.length) endOwed = true
     if (!result && !ending) cardAt = -1
     else if (cardAt < 0) cardAt = performance.now()
@@ -629,7 +702,7 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     // The title and over panels carry the whole journey. The over panel adds
     // the marker at the distance the run reached; the title has no marker,
     // because no run is being shown.
-    map.hidden = stage !== null
+    map.hidden = stage !== null || dressing
     if (screen !== 'run' && !stage) {
       mapBest.hidden = bestDistance <= 0
       mapBest.style.left = routePercent(bestDistance)
@@ -651,16 +724,22 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
       button.setAttribute('aria-pressed', String(id === track))
     }
     loss.classList.toggle('staged', stage !== null)
-    tracks.hidden = stage !== null
-    picker.hidden = !stage || screen !== 'title' || ending
+    tracks.hidden = stage !== null || dressing
+    picker.hidden = !stage || screen !== 'title' || ending || dressing
+    wardrobe.hidden = !dressing
+    outfitsBtn.hidden = screen !== 'title' || ending || dressing
+    backBtn.hidden = !dressing || game.progress().outfit === chosen
+    panelBtn.disabled = false
     end.hidden = !ending
     card.hidden = !result
     retryBtn.hidden = !result?.cleared
-    endlessBtn.hidden = !stage || screen !== 'title' || ending
+    endlessBtn.hidden = !stage || screen !== 'title' || ending || dressing
     // The end screen's card leaves to the end screen, which has its own Stages.
     stagesBtn.hidden =
-      stage && !ending ? !result || primary() === 'stages' || primary() === 'end' : false
-    if (ending) {
+      dressing || (stage && !ending ? !result || primary() === 'stages' || primary() === 'end' : false)
+    if (dressing) {
+      refreshOutfits()
+    } else if (ending) {
       refreshEnding()
     } else if (stage && screen === 'title') {
       refreshPicker(stage.number)
@@ -724,6 +803,33 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     endScore.textContent = points(total)
     endStars.textContent = `${stars} of ${STAGES.length * 3} stars`
     panelBtn.textContent = 'Endless'
+  }
+
+  function refreshOutfits(): void {
+    const save = game.progress()
+    panelTitle.textContent = 'Outfits'
+    panelBody.textContent = `${coinsLabel(save.purse)} to spend. Take more on any run.`
+    panelHint.hidden = true
+    panelHint.textContent = ''
+    for (const { outfit, node, state } of outfitTiles) {
+      const label =
+        save.outfit === outfit.id
+          ? 'Wearing'
+          : ownsOutfit(save, outfit.id)
+            ? 'Owned'
+            : `${outfit.price} coins`
+      state.textContent = label
+      node.classList.toggle('owned', ownsOutfit(save, outfit.id))
+      node.setAttribute('aria-pressed', String(outfit.id === chosen))
+      node.setAttribute('aria-label', `${outfit.name}, ${label}`)
+    }
+    const short = (outfitById(chosen)?.price ?? 0) - save.purse
+    if (save.outfit === chosen) {
+      panelBtn.textContent = 'Done'
+    } else {
+      panelBtn.disabled = short > 0
+      panelBtn.textContent = short > 0 ? `${coinsLabel(short)} short` : 'Buy'
+    }
   }
 
   function refreshPicker(selected: number): void {
@@ -825,5 +931,5 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   // The distance and the hint's one-way hide change without an event.
   every(120, refresh)
   refresh()
-  return { confirm, step }
+  return { confirm, step, dressing: () => dressing }
 }

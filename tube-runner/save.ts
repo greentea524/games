@@ -13,9 +13,14 @@
 // alternate track was selectable; that record belongs to the opening track and
 // is moved there. Version 1 counted rings, which is not a distance, and is
 // still discarded rather than converted.
+//
+// The purse and the outfits (#258) are added to version 4 as it stands. A save
+// without them has an empty purse and the first outfit: no total of the coins
+// taken before them was kept, so there is none to give back.
 import { loadSave, saveSave } from '../shared/storage'
 import { SAVE_KEY, SAVE_VERSION } from './constants'
 import { TRACKS, type TrackId } from './course'
+import { FIRST_OUTFIT, OUTFITS, outfitById, type OutfitId } from './outfits'
 import { STAGES } from './stages'
 
 /** The bests for one track. */
@@ -45,6 +50,12 @@ export interface TubeSave {
   tracks: Record<TrackId, TrackRecord>
   /** One per stage, stage 1 first. `stageRecord` reads it by number. */
   stages: readonly StageRecord[]
+  /** Coins taken and not spent: coins, never the points they came to. */
+  purse: number
+  /** The outfits bought. `ownsOutfit` counts the free one as well. */
+  owned: readonly OutfitId[]
+  /** The outfit worn, which is always one that is owned. */
+  outfit: OutfitId
   /**
    * The track Endless was left on, in the Playables build alone (#243). The
    * website keeps it in the URL and never writes this, so its save is the
@@ -59,6 +70,9 @@ const emptyStage = (): StageRecord => ({ score: 0, stars: 0, cleared: false })
 const emptySave = (): TubeSave => ({
   tracks: { opening: emptyRecord(), alt: emptyRecord() },
   stages: STAGES.map(emptyStage),
+  purse: 0,
+  owned: [],
+  outfit: FIRST_OUTFIT.id,
 })
 
 /** A whole non-negative number, or zero for anything else. */
@@ -84,6 +98,18 @@ function readStage(value: unknown): StageRecord {
   return { score: whole(d.score), stars: Math.min(whole(d.stars), 3), cleared: true }
 }
 
+/** The purse and the outfits. An id there is none of is passed over. */
+function readWardrobe(d: Record<string, unknown>): Pick<TubeSave, 'purse' | 'owned' | 'outfit'> {
+  const listed: unknown[] = Array.isArray(d.owned) ? d.owned : []
+  const owned = OUTFITS.filter((o) => o.price > 0 && listed.includes(o.id)).map((o) => o.id)
+  const worn = outfitById(d.outfit)
+  return {
+    purse: whole(d.purse),
+    owned,
+    outfit: worn && (worn.price === 0 || owned.includes(worn.id)) ? worn.id : FIRST_OUTFIT.id,
+  }
+}
+
 export function loadTubeSave(): TubeSave {
   return loadSave<TubeSave>(SAVE_KEY, SAVE_VERSION, emptySave(), (payload, storedVersion) => {
     if (typeof payload !== 'object' || payload === null) return null
@@ -105,6 +131,7 @@ export function loadTubeSave(): TubeSave {
     const save: TubeSave = {
       tracks: { opening: readRecord(byTrack.opening), alt: readRecord(byTrack.alt) },
       stages: STAGES.map((_, i) => readStage(stages[i])),
+      ...readWardrobe(d),
     }
     const track = TRACKS.find((known) => known.id === d.track)
     return track ? { ...save, track: track.id } : save
@@ -143,24 +170,61 @@ export function lastCleared(save: TubeSave): number {
  * The two are kept separately, because the higher score can have the fewer
  * stars: a play that crashed twice and took every coin beats one that crashed
  * once and took few, for one star against two. A stage that was not cleared
- * writes nothing, so losing one never costs what was already won there.
+ * writes no record, so losing one never costs what was already won there.
+ *
+ * The `coins` taken go into the purse either way.
  */
 export function recordStage(
   number: number,
   result: StageRecord,
+  coins = 0,
 ): StageRecord & { isRecord: boolean } {
   const prev = loadTubeSave()
   const before = stageRecord(prev, number)
   const played = readStage(result)
-  if (!played.cleared) return { ...before, isRecord: false }
+  const purse = prev.purse + whole(coins)
+  if (!played.cleared) {
+    if (purse > prev.purse) saveSave(SAVE_KEY, SAVE_VERSION, { ...prev, purse })
+    return { ...before, isRecord: false }
+  }
   const record: StageRecord = {
     score: Math.max(before.score, played.score),
     stars: Math.max(before.stars, played.stars),
     cleared: true,
   }
   const stages = prev.stages.map((stage, i) => (i === number - 1 ? record : stage))
-  saveSave(SAVE_KEY, SAVE_VERSION, { ...prev, stages })
+  saveSave(SAVE_KEY, SAVE_VERSION, { ...prev, stages, purse })
   return { ...record, isRecord: played.score > before.score }
+}
+
+// ----------------------------------------------------------------- outfits
+
+export const ownsOutfit = (save: TubeSave, id: OutfitId): boolean =>
+  outfitById(id)?.price === 0 || save.owned.includes(id)
+
+/**
+ * Buys an outfit and puts it on. False, with nothing taken, for one that is
+ * owned already or costs more than the purse holds.
+ */
+export function buyOutfit(id: OutfitId): boolean {
+  const prev = loadTubeSave()
+  const outfit = outfitById(id)
+  if (!outfit || ownsOutfit(prev, id) || outfit.price > prev.purse) return false
+  saveSave(SAVE_KEY, SAVE_VERSION, {
+    ...prev,
+    purse: prev.purse - outfit.price,
+    owned: [...prev.owned, id],
+    outfit: id,
+  })
+  return true
+}
+
+/** Puts on an outfit that is owned. False, and nothing changed, for any other. */
+export function wearOutfit(id: OutfitId): boolean {
+  const prev = loadTubeSave()
+  if (!outfitById(id) || !ownsOutfit(prev, id)) return false
+  if (prev.outfit !== id) saveSave(SAVE_KEY, SAVE_VERSION, { ...prev, outfit: id })
+  return true
 }
 
 // ----------------------------------------------------------------- Endless
@@ -188,7 +252,11 @@ export function recordRun(
     bestCoins: Math.max(before.bestCoins, haul),
     runs: before.runs + 1,
   }
-  saveSave(SAVE_KEY, SAVE_VERSION, { ...prev, tracks: { ...prev.tracks, [track]: record } })
+  saveSave(SAVE_KEY, SAVE_VERSION, {
+    ...prev,
+    tracks: { ...prev.tracks, [track]: record },
+    purse: prev.purse + haul,
+  })
   return { ...record, isRecord }
 }
 

@@ -335,6 +335,13 @@ export function playBlip(): void {
   bus.tone({ freq: 620, endFreq: 880, durationMs: 60, type: 'square', gain: 0.12 })
 }
 
+/** An outfit bought: a coin's note, then the two above it. */
+export function playBought(): void {
+  for (const [i, freq] of [660, 880, 1320].entries()) {
+    bus.tone({ freq, endFreq: freq * 1.02, durationMs: 90, type: 'triangle', gain: 0.1, delayMs: i * 70 })
+  }
+}
+
 /**
  * Taking a coin. One short, rising note per coin, stepped across a run so a
  * full three reads as an arpeggio rather than the same blip three times. It is

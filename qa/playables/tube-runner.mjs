@@ -456,7 +456,7 @@ export async function runGamePlayablesChecks({ dir, quiet = false, sessions = SE
 
   /** Stage 10 from a save with nine cleared, and on to the end screen. */
   const ending = async (mode, check) => {
-    const p = await player(servers, mode, cloudSave(clearedTo(9)))
+    const p = await player(servers, mode, cloudSave({ ...clearedTo(9), purse: 200 }))
     try {
       const opened = await p.read()
       await p.press('.tr-btn-primary')
@@ -486,8 +486,20 @@ export async function runGamePlayablesChecks({ dir, quiet = false, sessions = SE
       const endless = await p.read()
       check(
         `${mode}: and leads to Endless`,
-        endless.stage === null && endless.buttons.join() === 'Run,Stages',
+        endless.stage === null && endless.buttons.join() === 'Run,Stages,Outfits',
         endless.buttons.join(' / '),
+      )
+      // Bought from stage 10's coins and the 200 staged, and sent at once.
+      const before = await p.saved()
+      await p.press('.tr-to-outfits')
+      await p.press('[data-outfit="blossom"]')
+      await p.press('.tr-btn-primary')
+      const after = await p.saved()
+      check(
+        `${mode} alone buys an outfit, and it is in the save YouTube gets`,
+        before.purse === 200 + card.result.coins && after.purse === before.purse - 120 &&
+          after.outfit === 'blossom' && (await p.scores()).length === 1,
+        `${before.purse} coins, then ${after.purse} in ${after.outfit}`,
       )
       await health(`${mode}, the ending`, p)
     } finally {

@@ -16,34 +16,12 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { BODY_HEIGHT } from './course'
 import { OUTLINE } from './constants'
+import { FIRST_OUTFIT, KIT, type Outfit, type OutfitPart } from './outfits'
 
 /** The height the figure is modelled at, the top of the headphones included. */
 export const MESH_HEIGHT = 0.8
 /** Model units to world units. */
 export const RUNNER_SCALE = BODY_HEIGHT / MESH_HEIGHT
-
-/**
- * What the runner wears.
- *
- * Four colours on the road already mean something, and none of these is near
- * one: red ends a run, amber is a lane, gold is a coin, and cool white is the
- * saved best. The mint is the runner's own and always was. `runner_test.ts`
- * holds each of these clear of all four.
- */
-export const KIT = {
-  jacket: 0x9fe8d8,
-  jacketShade: 0x4fae9d,
-  trousers: 0x2b3a63,
-  pack: 0x5a49b8,
-  packShade: 0x3c3183,
-  /** Soles, socks and headphones. A green white, never the best line's blue. */
-  pale: 0xe6efd9,
-  skin: 0x9a6244,
-  hair: 0x3d2238,
-  /** The ponytail, lighter, or it is lost against the hair behind it. */
-  hairLight: 0x7a4468,
-  eye: 0x1c1420,
-} as const
 
 /** The pack's light strip: the jacket's mint, brighter than a surface can be. */
 const GLOW = 1.7
@@ -596,12 +574,39 @@ export interface Runner {
   /** Turns about the feet: a tumble's pivot. */
   body: THREE.Group
   set(pose: Pose): void
+  /** Repaints the figure in an outfit's colours. Its shape is not touched. */
+  dress(colours: Outfit['colours']): void
 }
 
 /** How far the dark edge stands off the skin, in model units. */
 const EDGE = 0.0085
 
 export function createRunner(): Runner {
+  /** The colours of every piece, and which part of the kit each vertex is. */
+  const painted: { colour: THREE.BufferAttribute; parts: (OutfitPart | null)[]; glow: number[] }[] = []
+  const kit = Object.entries(KIT).map(([part, hex]) => ({ part, colour: new THREE.Color(hex) }))
+  /**
+   * Finds the part a vertex was built as from its colour, once. An outfit is
+   * then one pass over the colours and no geometry is made or thrown away.
+   */
+  function register(geometry: THREE.BufferGeometry): void {
+    const colour = geometry.getAttribute('color') as THREE.BufferAttribute
+    const parts: (OutfitPart | null)[] = []
+    const glow: number[] = []
+    for (let i = 0; i < colour.count; i++) {
+      const [r, g, b] = [colour.getX(i), colour.getY(i), colour.getZ(i)]
+      const found = [1, GLOW].flatMap((by) =>
+        kit
+          .filter((k) => Math.abs(k.colour.r * by - r) + Math.abs(k.colour.g * by - g) + Math.abs(k.colour.b * by - b) < 1e-4)
+          .map((k) => ({ part: k.part, by })),
+      )[0]
+      if (!found) throw new Error('a vertex of the runner is no colour of the kit')
+      parts.push(found.part in FIRST_OUTFIT.colours ? (found.part as OutfitPart) : null)
+      glow.push(found.by)
+    }
+    painted.push({ colour, parts, glow })
+  }
+
   // Three flat steps of light instead of a gradient, to go with the edge.
   const steps = new THREE.DataTexture(new Uint8Array([120, 120, 190, 255]), 4, 1, THREE.RedFormat)
   steps.minFilter = THREE.NearestFilter
@@ -619,6 +624,7 @@ export function createRunner(): Runner {
   function limb(parts: THREE.BufferGeometry[]): THREE.Group {
     const geometry = mergeGeometries(parts)
     if (!geometry) throw new Error('the runner has parts that do not merge')
+    register(geometry)
     const shell = geometry.clone()
     const at = shell.getAttribute('position')
     const out = shell.getAttribute('normal')
@@ -688,6 +694,21 @@ export function createRunner(): Runner {
     armRight.upper.rotation.set(pose.armR, 0, pose.outR)
     armRight.forearm.rotation.x = pose.elbowR
   }
+  function dress(colours: Outfit['colours']): void {
+    const mixed = Object.fromEntries(
+      Object.entries(colours).map(([part, hex]) => [part, new THREE.Color(hex)]),
+    ) as Record<OutfitPart, THREE.Color>
+    for (const { colour, parts, glow } of painted) {
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i]
+        if (part === null) continue
+        const c = mixed[part]
+        colour.setXYZ(i, c.r * glow[i], c.g * glow[i], c.b * glow[i])
+      }
+      colour.needsUpdate = true
+    }
+  }
+
   set(standPose())
-  return { group, body, set }
+  return { group, body, set, dress }
 }

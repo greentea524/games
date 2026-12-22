@@ -228,6 +228,28 @@ had the pack 0.05 u inside the deck, which no photograph from behind showed.
 The colours are held clear of the four the road uses: hazard red, lane amber,
 coin gold and the best line's cool white.
 
+### Outfits
+
+`outfits.ts` has six (#258), each seven colours and a price in coins. They are
+colours only, so a run plays the same in any of them. The figure is repainted
+in place: `createRunner` works out once which part each vertex belongs to, and
+`dress` writes the colours over. No geometry or material is made by a change,
+so nothing is compiled or thrown away.
+
+The shipped outfit is the measure for the rest. Each jacket is at least as far
+from all five zones' decks and walls as its mint, and at least 9 from the four
+taken colours. Its brightness rule leaves only pale jackets, and pale is near
+the best line's white: a first lavender passed at 10.5 and was drawn as white
+under the runner's light. A search for the pink and violet furthest from white
+gave the two there are now.
+
+The purse is every coin taken, in any run, cleared or not. The ten stages hold
+458 coins and the first two 139, so the prices run from 120 to 360.
+
+Outfits opens over either title. A tile is tried on by the runner behind the
+panel, and an owned one goes on at once; the first button buys the rest. Trying
+one on writes nothing, and it comes off as the panel closes.
+
 ## Stages
 
 The rules of ten stages are in `stages.ts` (#251), and the game opens on them
@@ -390,10 +412,14 @@ the migration, including a v1 save being overwritten by the next run.
 version 4 keeps them unchanged beside one record per stage: the best score, the
 best stars and whether it was cleared. The score and the stars are kept
 separately, because two crashes and every coin can outscore one crash and few
-coins, for a star less. A stage that was not cleared writes nothing. Stage 1 is always open, and each of the
+coins, for a star less. A stage that was not cleared writes no record. Stage 1 is always open, and each of the
 others opens when the one before it is cleared. The hub badge is Endless's best
 until a stage is cleared, then `Stage 4 of 10`, and it is finished at stage 10;
 `shared/completion_test.ts` holds that.
+
+The purse, the outfits bought and the one worn are beside those (#258), still in
+version 4: a save without them has an empty purse and the first outfit. An id
+there is none of is passed over, and one worn but not owned comes off.
 
 `SAVE_KEY` and the `/games/tube-runner/` URL do not change unless the game is
 renamed, and renaming breaks both.

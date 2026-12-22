@@ -61,7 +61,17 @@ import {
   type TrackId,
 } from './course'
 import { LIVES, OUTLINE } from './constants'
-import { isStageOpen, loadTubeSave, recordRun, recordStage, stageRecord, type TubeSave } from './save'
+import {
+  buyOutfit,
+  isStageOpen,
+  loadTubeSave,
+  recordRun,
+  recordStage,
+  stageRecord,
+  wearOutfit,
+  type TubeSave,
+} from './save'
+import { FIRST_OUTFIT, outfitById, type OutfitId } from './outfits'
 import {
   STAGES,
   isFinished,
@@ -453,6 +463,14 @@ export interface TubeGame {
   onLifeLost(fn: (cause: CrashCause) => void): void
   /** Start or retry. */
   press(): void
+  /** Draws the runner in an outfit without wearing it. */
+  tryOn(id: OutfitId): void
+  /** Puts on an outfit that is owned, and keeps the choice. */
+  wear(id: OutfitId): boolean
+  /** Buys an outfit from the purse and puts it on. False, and nothing taken, if it cannot. */
+  buy(id: OutfitId): boolean
+  /** What the runner is drawn in. */
+  dressed(): OutfitId
   /** Jump, if the runner is on the deck and the run is going. */
   jump(): void
   /** Ask for one lane left (-1) or right (1). */
@@ -2259,7 +2277,7 @@ export function createGame(
     const score = stageScore(run)
     const stars = stageStars(run, coinTotal)
     const isFirst = cleared && !stageRecord(saved, stagePlayed.number).cleared
-    const kept = recordStage(stagePlayed.number, { score, stars, cleared })
+    const kept = recordStage(stagePlayed.number, { score, stars, cleared }, coins)
     saved = loadTubeSave()
     result = {
       ...run,
@@ -2463,6 +2481,7 @@ export function createGame(
     }
     // The run's distance is what it reached, not where the last life ended.
     const record = recordRun(currentTrack.id, furthest, coins)
+    saved = loadTubeSave()
     best = record.best
     bestCoins = record.bestCoins
     runs = record.runs
@@ -2693,6 +2712,16 @@ export function createGame(
     }
   }
 
+  /** What the figure is drawn in, which is a preview while one is tried on. */
+  let dressed: OutfitId = FIRST_OUTFIT.id
+  function dressIn(id: OutfitId): void {
+    const outfit = outfitById(id)
+    if (!outfit || dressed === id) return
+    dressed = id
+    figure.dress(outfit.colours)
+  }
+  dressIn(saved.outfit)
+
   showTitle()
   // Every shader is started here, before the first frame asks for one. Drawing
   // compiles them one at a time and waits for each; started together, the
@@ -2711,6 +2740,24 @@ export function createGame(
     },
     result: () => result,
     progress: () => saved,
+    tryOn(id) {
+      dressIn(id)
+    },
+    wear(id) {
+      if (screen === 'run' || !wearOutfit(id)) return false
+      saved = loadTubeSave()
+      dressIn(id)
+      notify()
+      return true
+    },
+    buy(id) {
+      if (screen === 'run' || !buyOutfit(id)) return false
+      saved = loadTubeSave()
+      dressIn(id)
+      notify()
+      return true
+    },
+    dressed: () => dressed,
     finish: () => course.finish,
     setClearance(share) {
       clearance = share

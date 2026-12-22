@@ -26,7 +26,6 @@ import {
   fallPose,
   hitPose,
   jumpPose,
-  KIT,
   mixPose,
   runPose,
   RUNNER_SCALE,
@@ -34,7 +33,8 @@ import {
   standPose,
   type Pose,
 } from './runner'
-import { DECK_LUMA, ZONES } from './zones'
+import { FIRST_OUTFIT, KIT, OUTFITS, type Outfit, type OutfitPart } from './outfits'
+import { DECK_LUMA, ZONES, zoneDeck, zoneWall, type Rgb } from './zones'
 
 let ok = true
 function check(name: string, pass: boolean, detail = '') {
@@ -272,8 +272,8 @@ console.log('its joints')
 console.log('its colours')
 {
   /** Distance in a space where a step looks like a step (OKLab), times 100. */
-  const lab = (hex: number): [number, number, number] => {
-    const c = new THREE.Color(hex)
+  const lab = (colour: number | Rgb): [number, number, number] => {
+    const c = typeof colour === 'number' ? new THREE.Color(colour) : colour
     const l = Math.cbrt(0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b)
     const m = Math.cbrt(0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b)
     const s = Math.cbrt(0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b)
@@ -283,7 +283,7 @@ console.log('its colours')
       0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
     ]
   }
-  const apart = (a: number, b: number) => {
+  const apart = (a: number | Rgb, b: number | Rgb) => {
     const [p, q] = [lab(a), lab(b)]
     return 100 * Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])
   }
@@ -323,22 +323,63 @@ console.log('its colours')
     ['pack', 'pale'],
     ['skin', 'jacketShade'],
   ]
-  const merged = touching.filter(([a, b]) => apart(KIT[a], KIT[b]) < 9)
+  const worn = OUTFITS.map((outfit) => ({ ...outfit, kit: { ...KIT, ...outfit.colours } }))
+  const merged = worn.flatMap(({ id, kit }) =>
+    touching
+      .map(([a, b]) => ({ what: `${id}: ${a} and ${b}`, by: apart(kit[a], kit[b]) }))
+      .filter(({ by }) => by < 9),
+  )
   check(
-    'every two parts that touch can be told apart',
+    'every two parts that touch can be told apart, in every outfit',
     merged.length === 0,
-    merged.map((pair) => `${pair.join(' and ')} ${apart(KIT[pair[0]], KIT[pair[1]]).toFixed(1)}`).join('; ') ||
-      `nearest ${Math.min(...touching.map(([a, b]) => apart(KIT[a], KIT[b]))).toFixed(1)}`,
+    merged.map(({ what, by }) => `${what} ${by.toFixed(1)}`).join('; ') ||
+      `nearest ${Math.min(...worn.flatMap(({ kit }) => touching.map(([a, b]) => apart(kit[a], kit[b])))).toFixed(1)}`,
   )
   const luma = (hex: number) => {
     const c = new THREE.Color(hex).convertLinearToSRGB()
     return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
   }
+  const dim = worn.filter(({ kit }) => luma(kit.jacket) <= DECK_LUMA + 0.3 || luma(kit.hair) >= DECK_LUMA - 0.1)
   check(
-    'the jacket is brighter than every zone’s deck and the hair darker',
-    ZONES.length === 5 && luma(KIT.jacket) > DECK_LUMA + 0.3 && luma(KIT.hair) < DECK_LUMA - 0.1,
-    `${luma(KIT.jacket).toFixed(2)} and ${luma(KIT.hair).toFixed(2)}, for a deck of ${DECK_LUMA}`,
+    'the jacket is brighter than every zone’s deck and the hair darker, in every outfit',
+    ZONES.length === 5 && dim.length === 0,
+    dim.map(({ id }) => id).join(', ') ||
+      `${luma(KIT.jacket).toFixed(2)} and ${luma(KIT.hair).toFixed(2)}, for a deck of ${DECK_LUMA}`,
   )
+
+  // The outfits (#258). The shipped one is the measure: it is known to be seen
+  // on all five zones, so each other must stand as far from every one of them.
+  const grounds = ZONES.flatMap((zone) => [zoneDeck(zone), zoneWall(zone)])
+  const clear = (colours: Outfit['colours'], part: OutfitPart) =>
+    Math.min(...grounds.map((ground) => apart(colours[part], ground)))
+  const parts = Object.keys(FIRST_OUTFIT.colours) as OutfitPart[]
+  const jacketClear = clear(FIRST_OUTFIT.colours, 'jacket')
+  const partClear = Math.min(...parts.map((part) => clear(FIRST_OUTFIT.colours, part)))
+  /** What is wrong with an outfit's colours, or nothing. */
+  const faults = ({ id, colours }: Pick<Outfit, 'id' | 'colours'>) => [
+    ...(clear(colours, 'jacket') < jacketClear
+      ? [`${id}: the jacket is ${clear(colours, 'jacket').toFixed(1)} from the road, for ${jacketClear.toFixed(1)}`]
+      : []),
+    ...parts
+      .filter((part) => clear(colours, part) < partClear)
+      .map((part) => `${id}: ${part} is ${clear(colours, part).toFixed(1)} from the road, for ${partClear.toFixed(1)}`),
+    ...near(colours).map((what) => `${id}: ${what}`),
+    // The jacket is most of what is seen, so it is held further off than a trim.
+    ...Object.entries(MEANS)
+      .filter(([, taken]) => apart(colours.jacket, taken) < 9)
+      .map(([what, taken]) => `${id}: the jacket is ${apart(colours.jacket, taken).toFixed(1)} from ${what}`),
+  ]
+  const wrong = OUTFITS.flatMap(faults)
+  check(
+    'every outfit stands as clear of all five zones as the first, and off the four taken colours',
+    OUTFITS.length === 6 && wrong.length === 0,
+    wrong.join('; ') ||
+      OUTFITS.map(({ id, colours }) => `${id} ${clear(colours, 'jacket').toFixed(0)}`).join(', '),
+  )
+  const red = faults({ id: 'gala', colours: { ...FIRST_OUTFIT.colours, jacket: 0xd8473a } })
+  check('control: a red jacket is caught, as a hazard and against the road', red.length >= 2, red.join('; '))
+  const jackets = OUTFITS.flatMap((a, i) => OUTFITS.slice(i + 1).map((b) => apart(a.colours.jacket, b.colours.jacket)))
+  check('and no two jackets are the same to look at', Math.min(...jackets) > 7, `nearest ${Math.min(...jackets).toFixed(1)}`)
 }
 
 console.log('its cost')

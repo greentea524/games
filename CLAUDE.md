@@ -1425,6 +1425,23 @@ and the deck. Three things from the work:
   and cool white is the saved best, whose touch check counts cool-white
   pixels. The soles are a green white for that reason.
 
+**Deck Runner's outfits are colours in `outfits.ts`, bought with coins
+(#258).** Every coin taken goes into the save's purse, on a lost run too.
+Four things from the work:
+
+- **The hub reads this list.** The save reads `outfits.ts` and the hub reads
+  the save, so nothing there may import three.js. `KIT` moved out of
+  `runner.ts` for that.
+- **The figure is repainted, not rebuilt.** Each vertex's part is found from
+  its colour as it is made, once, and a colour that is none of the kit's
+  throws. A second colour in `KIT` with the same value would be taken for the
+  first.
+- **A colour rule measures the paint, not the picture.** A pale lavender jacket
+  passed at 10.5 from the best line's white and was drawn as white. Look at the
+  figure close up in the game.
+- **`readPixels` rows start at the foot of the screen.** The outfit check first
+  read them from the top and counted no jacket at all, in any outfit.
+
 **A Deck Runner crash is a picture in `crash.ts`, worked out from its age
 (#259).** A forward somersault over a hurdle, a stamp on a barrel, gate or
 fork's wall and then off it backwards, right over backwards off an arch, and

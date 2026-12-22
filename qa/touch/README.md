@@ -269,12 +269,16 @@ changes part way across, so a pilot keeps the lane it asked for.
 
 ### The stages (#253)
 
-The suite has three parts. The first is Endless, loaded with `?track=opening`.
+The suite has four parts, and a name on the command line runs one alone
+(`run`, `stages`, `ending` or `outfits`). The first is Endless, loaded with `?track=opening`.
 The second, `stages()`, loads the game as a player does. It plays stage 1 to
-its finish, loses stage 2 on purpose, and requires the save to be the same
-string after the loss as before it. The third, `ending()`, starts from nine
+its finish, loses stage 2 on purpose, and requires the loss to
+change nothing in the save but the purse. The third, `ending()`, starts from nine
 stages cleared and plays stage 10 twice, because the end screen must follow the
 first clear and not the second (#254).
+The fourth, `outfits()`, buys one by tap and one by keyboard (#258). It counts
+the pixels of each jacket's hue inside the runner's own box on the screen, so a
+save that is right and a figure that was never repainted still fails.
 
 It measures the layout at five shapes of screen by stopping `requestAnimationFrame`
 and resizing, so one approach to the finish is measured five times. A new

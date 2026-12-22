@@ -2386,7 +2386,7 @@ const RUN_HUD = [
 ]
 const PANEL = [
   '.stage3d-back', '.tr-sound', '.tr-panel-title', '.tr-panel-body', '.tr-panel-hint',
-  '.tr-stage', '.tr-result-stars', '.tr-result-rows', '.tr-actions .tr-btn',
+  '.tr-stage', '.tr-outfit', '.tr-result-stars', '.tr-result-rows', '.tr-actions .tr-btn',
 ]
 
 /** Measures the layout at every shape, and puts the phone's back. */
@@ -2549,7 +2549,7 @@ async function stages() {
   const pickerFaults = await faultsAtEveryShape(page, PANEL)
   check(
     'the picker fits every shape of screen, clear of itself and the runner',
-    pickerFaults.every((a) => a.faults.length === 0 && a.measured === 16),
+    pickerFaults.every((a) => a.faults.length === 0 && a.measured === 17),
     describeFaults(pickerFaults),
   )
 
@@ -2760,7 +2760,14 @@ async function stages() {
       broken.says[2]?.text === '' && broken.says[2].lives === 2,
     describeStreak(broken),
   )
-  check('and nothing is written to the save', lost.save === cleared.save, lost.save ?? 'no save')
+  const purses = [cleared, lost].map((p) => JSON.parse(p.save).d.purse)
+  const without = (save) => JSON.stringify({ ...JSON.parse(save).d, purse: 0 })
+  check(
+    'and all it changes in the save is the purse, by the coins each run took',
+    lost.coins > 0 && purses[0] === cleared.coins && purses[1] === cleared.coins + lost.coins &&
+      without(lost.save) === without(cleared.save),
+    `${purses.join(' then ')} coins, for runs of ${cleared.coins} and ${lost.coins}`,
+  )
   await page.keyboard.press('Enter')
   await page.waitForTimeout(300)
   const again = await panelState(page)
@@ -2806,7 +2813,7 @@ async function stages() {
   check(
     'Endless is its own choice: a tap anywhere runs it, and it has no finish',
     endless.stage === null && endless.search.includes('track=opening') &&
-      endless.buttons.join() === 'Run,Stages' &&
+      endless.buttons.join() === 'Run,Stages,Outfits' &&
       endlessRun.screen === 'run' && endlessRun.end === 'Infinity',
     `${endless.buttons.join(' / ')}, "${endless.search}", ${endlessRun.screen} to ${endlessRun.end}`,
   )
@@ -2948,7 +2955,7 @@ async function ending() {
   const pickerFaults = await faultsAtEveryShape(page, [...PANEL, '.tr-campaign'])
   check(
     'the finished picker still fits every shape of screen',
-    pickerFaults.every((a) => a.faults.length === 0 && a.measured === 17),
+    pickerFaults.every((a) => a.faults.length === 0 && a.measured === 18),
     describeFaults(pickerFaults),
   )
 
@@ -2965,7 +2972,7 @@ async function ending() {
     check(
       `by ${how}: the picker opens the end screen, and Stages and Endless leave it`,
       atEnd(again) && stagesUp.buttons[0] === 'Play stage 10' && stagesUp.total === '' &&
-        endless.stage === null && endless.buttons.join() === 'Run,Stages' && back.stage === 10,
+        endless.stage === null && endless.buttons.join() === 'Run,Stages,Outfits' && back.stage === 10,
       `end ${atEnd(again)}, ${stagesUp.buttons[0]}, ${endless.buttons.join(' / ')}, stage ${back.stage}`,
     )
   }
@@ -2990,5 +2997,203 @@ async function ending() {
   return passed
 }
 
-const passes = [await run(), await stages(), await ending()]
+// ------------------------------------------------------ the outfits (#258)
+
+/** Coins for the first outfit and not the last, and stage 1 cleared. */
+const COINS = {
+  v: 4,
+  d: { tracks: {}, stages: [{ score: 1200, stars: 2, cleared: true }], purse: 200 },
+}
+
+async function outfits() {
+  console.log('\n### tube-runner: the outfits ###\n')
+  const t = await launchTouch(gameUrl('tube-runner'))
+  const { page, hand } = t
+  const open = async () => {
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForSelector('#stage canvas')
+    await page.waitForTimeout(900)
+  }
+  const seed = (save) =>
+    page.evaluate((s) => localStorage.setItem('tube_runner_save', JSON.stringify(s)), save)
+  await seed(COINS)
+  await open()
+  const away = await canvasPoint(page, 0.5, 0.2, '#stage canvas')
+  const list = await page.evaluate(async (path) => (await import(path)).OUTFITS, '/games/tube-runner/outfits.ts')
+  const [first, cheap, next] = list
+  const last = list[list.length - 1]
+
+  const tapOn = async (selector) => {
+    const box = await page.locator(selector).boundingBox()
+    if (!box) throw new Error(`nothing to tap: ${selector}`)
+    await hand.tap(PAD, box.x + box.width / 2, box.y + box.height / 2)
+    await page.waitForTimeout(300)
+  }
+  const tile = (outfit) => `.tr-outfit[data-outfit="${outfit.id}"]`
+
+  /** The panel and the save, and how much of the drawn figure is each jacket. */
+  const read = async () => ({
+    ...(await panelState(page)),
+    ...(await page.evaluate((outfits) => {
+      const { d } = JSON.parse(localStorage.getItem('tube_runner_save'))
+      const { runner } = window.__game.screenBoxes()
+      const { data, width, height } = window.__game.stage.readPixels()
+      const hueOf = (r, g, b) => {
+        const hi = Math.max(r, g, b)
+        const lo = Math.min(r, g, b)
+        // Greys, and the pale soles, have no hue to speak of.
+        if (hi < 90 || (hi - lo) / hi < 0.14) return null
+        const h = hi === r ? (g - b) / (hi - lo) : hi === g ? 2 + (b - r) / (hi - lo) : 4 + (r - g) / (hi - lo)
+        return ((h * 60) + 360) % 360
+      }
+      const jackets = outfits.map((o) => hueOf(o.jacket >> 16, (o.jacket >> 8) & 255, o.jacket & 255))
+      const drawn = Object.fromEntries(outfits.map((o) => [o.id, 0]))
+      // The frame's rows start at the foot of the screen, as the box's do.
+      for (let y = Math.floor(((runner.bottom + 1) / 2) * height); y < ((runner.top + 1) / 2) * height; y++) {
+        for (let x = Math.floor(((runner.left + 1) / 2) * width); x < ((runner.right + 1) / 2) * width; x++) {
+          const i = (y * width + x) * 4
+          const hue = hueOf(data[i], data[i + 1], data[i + 2])
+          if (hue === null || Math.max(data[i], data[i + 1], data[i + 2]) < 190) continue
+          jackets.forEach((jacket, n) => {
+            const off = Math.abs(jacket - hue)
+            if (Math.min(off, 360 - off) < 12) drawn[outfits[n].id]++
+          })
+        }
+      }
+      return {
+        purse: d.purse ?? 0, owned: d.owned ?? [], worn: d.outfit ?? '', drawn,
+        dressed: window.__game.dressed(),
+        states: [...document.querySelectorAll('.tr-outfit-state')].map((n) => n.textContent),
+        stuck: document.querySelector('.tr-btn-primary').disabled,
+      }
+    }, list.map((o) => ({ id: o.id, jacket: o.colours.jacket })))),
+  })
+  const says = (p) => `${p.purse} coins, wears ${p.worn || 'nothing said'}, drawn in ${p.dressed} (${list.slice(0, 3).map((o) => `${o.id} ${p.drawn[o.id]}`).join(', ')} px)`
+  const isDrawn = (p, outfit, not) => p.drawn[outfit.id] > 60 && p.drawn[outfit.id] > 4 * p.drawn[not.id]
+
+  await tapOn('.tr-to-outfits')
+  const up = await read()
+  check(
+    'Outfits opens on the six, with the purse, the prices and the one that is worn',
+    up.title === 'Outfits' && up.body.startsWith('200 coins ') && up.dressed === first.id &&
+      up.states.join() === ['Wearing', ...list.slice(1).map((o) => `${o.price} coins`)].join() &&
+      up.buttons.join() === 'Done',
+    `"${up.body}", ${up.states.join(' / ')}`,
+  )
+
+  await tapOn(tile(last))
+  const dear = await read()
+  await tapOn('.tr-btn-primary')
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(200)
+  const refused = await read()
+  check(
+    'one that costs too much is tried on, says how short the purse is, and takes nothing',
+    dear.dressed === last.id && dear.buttons.join() === `${last.price - 200} coins short,Back` && dear.stuck &&
+      refused.purse === 200 && refused.owned.length === 0 && refused.title === 'Outfits',
+    `${dear.buttons.join(' / ')}; then ${says(refused)}`,
+  )
+  const faults = await faultsAtEveryShape(page, PANEL)
+  check(
+    'the outfits fit every shape of screen, clear of themselves and the runner',
+    faults.every((a) => a.faults.length === 0 && a.measured === 12),
+    describeFaults(faults),
+  )
+
+  await tapOn(tile(cheap))
+  const tried = await read()
+  await tapOn('.tr-outfits-back')
+  const off = await read()
+  check(
+    'one only tried on is drawn, and comes off again with Back',
+    isDrawn(tried, cheap, first) && tried.purse === 200 && isDrawn(off, first, cheap) &&
+      off.purse === 200 && off.buttons[0] === 'Play stage 2',
+    `${says(tried)}; then ${says(off)}`,
+  )
+
+  await tapOn('.tr-to-outfits')
+  await tapOn(tile(cheap))
+  await tapOn('.tr-btn-primary')
+  const bought = await read()
+  check(
+    'one tap on Buy takes the price once and puts it on',
+    bought.purse === 200 - cheap.price && bought.owned.join() === cheap.id && bought.worn === cheap.id &&
+      isDrawn(bought, cheap, first) && bought.states[1] === 'Wearing' && bought.states[0] === 'Owned' &&
+      bought.buttons.join() === 'Done',
+    `${says(bought)}, ${bought.states.slice(0, 2).join(' / ')}`,
+  )
+  await open()
+  const back = await read()
+  check(
+    'and it is still worn, and still drawn, after a reload',
+    back.worn === cheap.id && isDrawn(back, cheap, first) && back.purse === bought.purse,
+    says(back),
+  )
+  await tapOn('.tr-to-outfits')
+  await tapOn(tile(first))
+  const free = await read()
+  check(
+    'an outfit that is owned goes on with one tap, for nothing',
+    free.worn === first.id && isDrawn(free, first, cheap) && free.purse === bought.purse,
+    says(free),
+  )
+
+  // By keyboard, from Endless's title, where a press on the road would run.
+  await seed({ ...COINS, d: { ...COINS.d, purse: 500 } })
+  await page.goto(`${page.url().split('?')[0]}?qa=1&track=opening`, { waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  await page.locator('.tr-to-outfits').focus()
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(150)
+  await hand.tap(PAD, away.x, away.y)
+  await page.waitForTimeout(300)
+  const behind = await read()
+  check(
+    'over Endless too, where a tap on the road behind them runs nothing',
+    behind.screen === 'title' && behind.title === 'Outfits' && behind.stage === null,
+    `${behind.screen}, "${behind.title}"`,
+  )
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  const walked = await read()
+  // Held down, so its repeats are the presses that must not close the panel.
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.down('Space')
+    await page.waitForTimeout(80)
+  }
+  await page.keyboard.up('Space')
+  const keyed = await read()
+  check(
+    'the arrows walk the outfits, and Space buys the one they stop on, once',
+    walked.dressed === next.id && walked.purse === 500 && keyed.title === 'Outfits' &&
+      keyed.purse === 500 - next.price && keyed.worn === next.id && isDrawn(keyed, next, first),
+    `${says(walked)}; then ${says(keyed)}`,
+  )
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(200)
+  const closed = await read()
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(500)
+  const ran = await read()
+  check(
+    'Space again closes them, and only then runs, in what was bought',
+    closed.screen === 'title' && closed.title === 'Deck Runner' && closed.purse === keyed.purse &&
+      ran.screen === 'run' && ran.dressed === next.id,
+    `${closed.screen} "${closed.title}", then ${ran.screen} in ${ran.dressed}`,
+  )
+
+  const passed = finish(t.log)
+  await t.browser.close()
+  return passed
+}
+
+// Named on the command line, one part runs alone.
+const parts = { run, stages, ending, outfits }
+const only = process.argv.slice(2).filter((name) => name in parts)
+const passes = []
+for (const name of only.length ? only : Object.keys(parts)) passes.push(await parts[name]())
 process.exit(passes.every(Boolean) ? 0 : 1)

@@ -25,8 +25,20 @@ const store = new Map<string, string>()
   length: 0,
 } as Storage
 
-const { isStageOpen, lastCleared, loadTubeSave, recordRun, recordStage, recordTrack, stageRecord } =
-  await import('./save')
+const {
+  buyOutfit,
+  isStageOpen,
+  lastCleared,
+  loadTubeSave,
+  ownsOutfit,
+  recordRun,
+  recordStage,
+  recordTrack,
+  stageRecord,
+  wearOutfit,
+} = await import('./save')
+const { FIRST_OUTFIT, OUTFITS } = await import('./outfits')
+const { STAGES, stageCoinTotal, stageCourse } = await import('./stages')
 type TubeSave = ReturnType<typeof loadTubeSave>
 
 let ok = true
@@ -406,14 +418,17 @@ recordStage(1, { score: 1420, stars: 2, cleared: true })
 recordRun('alt', 300, 5)
 // Pinned by value: the string #252's code wrote for the same two plays.
 const NONE = Array.from({ length: 9 }, () => '{"score":0,"stars":0,"cleared":false}').join(',')
-const WEBSITE =
+/** From before the outfits (#258), which must go on loading as it is. */
+const BEFORE_OUTFITS =
   '{"v":4,"d":{"tracks":{"opening":{"best":0,"bestCoins":0,"runs":0},' +
   '"alt":{"best":300,"bestCoins":5,"runs":1}},' +
   `"stages":[{"score":1420,"stars":2,"cleared":true},${NONE}]}}`
+/** The same two plays today: the run's five coins are in the purse. */
+const WEBSITE = `${BEFORE_OUTFITS.slice(0, -2)},"purse":5,"owned":[],"outfit":"courier"}}`
 check(
-  'the website, which never records one, saves the string it did before',
+  'the website, which never records one, saves no track',
   store.get(SAVE_KEY) === WEBSITE,
-  String(store.get(SAVE_KEY)).slice(0, 60),
+  String(store.get(SAVE_KEY)).slice(-60),
 )
 const bestsOf = (s: TubeSave) => `${endless(s)} | ${stagesOf(s)}`
 const beforeTrack = bestsOf(loadTubeSave())
@@ -428,6 +443,86 @@ recordStage(2, { score: 900, stars: 1, cleared: true })
 check('and a run and a stage after it keep the track', loadTubeSave().track === 'alt')
 write(4, { tracks: {}, stages: [], track: 'sideways' })
 check('a track there is none of reads as absent', loadTubeSave().track === undefined)
+
+// ------------------------------------------------------ the outfits (#258)
+
+const wardrobe = (s: TubeSave) => `${s.purse} coins, owns [${s.owned.join(' ')}], wears ${s.outfit}`
+const now = () => wardrobe(loadTubeSave())
+
+store.set(SAVE_KEY, BEFORE_OUTFITS)
+check(
+  'a save from before the outfits keeps every best, with an empty purse and the first outfit',
+  bestsOf(loadTubeSave()) === beforeTrack && now() === '0 coins, owns [], wears courier',
+  `${bestsOf(loadTubeSave()).slice(0, 60)}…; ${now()}`,
+)
+
+recordStage(2, { score: 1300, stars: 2, cleared: true }, 60)
+recordStage(3, { score: 0, stars: 0, cleared: false }, 40)
+recordRun('opening', 80, 30)
+check(
+  'coins from a stage cleared, a stage lost and an Endless run all go in the purse',
+  loadTubeSave().purse === 130,
+  now(),
+)
+const lostStage = stageRecord(loadTubeSave(), 3)
+check('and the lost stage is still not cleared', !lostStage.cleared && lostStage.score === 0)
+
+const [, cheap, dearer] = OUTFITS
+const bestsBefore = bestsOf(loadTubeSave())
+const tooDear = [buyOutfit(dearer.id), now()] as const
+check(
+  'an outfit that costs more than the purse takes nothing',
+  !tooDear[0] && dearer.price > 130 && tooDear[1] === '130 coins, owns [], wears courier',
+  `${dearer.price} coins: ${tooDear[1]}`,
+)
+check('nor can it be put on', !wearOutfit(dearer.id) && now() === tooDear[1])
+const bought = buyOutfit(cheap.id)
+const afterBuying = now()
+check(
+  'buying takes the price once and puts it on',
+  bought && afterBuying === `${130 - cheap.price} coins, owns [${cheap.id}], wears ${cheap.id}`,
+  afterBuying,
+)
+recordRun('opening', 10, 500)
+const rich = now()
+check(
+  'buying it again takes nothing, with the coins for it',
+  !buyOutfit(cheap.id) && now() === rich && loadTubeSave().purse >= cheap.price,
+  rich,
+)
+check('nor does buying the free one', !buyOutfit(FIRST_OUTFIT.id) && now() === rich)
+check(
+  'an owned outfit is put on and taken off for nothing',
+  wearOutfit(FIRST_OUTFIT.id) && loadTubeSave().outfit === FIRST_OUTFIT.id &&
+    wearOutfit(cheap.id) && now() === rich,
+  now(),
+)
+check(
+  'none of that costs a best, and a run after it keeps the outfit',
+  bestsOf(loadTubeSave()).split(' | ')[1] === bestsBefore.split(' | ')[1] &&
+    recordRun('alt', 1, 1).best === 300 &&
+    loadTubeSave().outfit === cheap.id && ownsOutfit(loadTubeSave(), cheap.id),
+)
+
+for (const [name, d, read] of [
+  ['an id there is none of is passed over', { purse: 9, owned: ['cape', cheap.id, 4], outfit: 'cape' }, `9 coins, owns [${cheap.id}], wears courier`],
+  ['one worn that is not owned comes off', { purse: 9, owned: [], outfit: dearer.id }, '9 coins, owns [], wears courier'],
+  ['a purse below nothing is empty', { purse: -40, owned: 'all', outfit: null }, '0 coins, owns [], wears courier'],
+] as const) {
+  write(4, { tracks: {}, stages: [], ...d })
+  check(name, now() === read, now())
+}
+
+const totals = STAGES.map((stage) => stageCoinTotal(stageCourse(stage)))
+const sum = (list: readonly number[]) => list.reduce((a, b) => a + b, 0)
+const prices = OUTFITS.map((outfit) => outfit.price)
+check(
+  'the first is within two stages’ coins and the last is most of a campaign’s',
+  prices[0] === 0 && prices[1] <= sum(totals.slice(0, 2)) && prices[1] > totals[0] &&
+    prices[5] > sum(totals) / 2 && prices[5] <= sum(totals) &&
+    prices.every((price, i) => i === 0 || price > prices[i - 1]),
+  `${prices.join(', ')}, where two stages hold ${sum(totals.slice(0, 2))} and all ten ${sum(totals)}`,
+)
 
 store.set(SAVE_KEY, '{not json')
 const corrupt = loadTubeSave()

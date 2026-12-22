@@ -98,6 +98,11 @@ if (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__) {
   })
 }
 
+/** A purchase reaches YouTube's cloud at once, as a run's bests do. */
+function sendSave() {
+  if (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__) void flushSaves()
+}
+
 /**
  * Keeps the choice of track: in `?track=` on the website, which names the track
  * in Endless and nothing for the stages, and in the save on Playables.
@@ -137,6 +142,16 @@ const hud = createHud(game, {
     if (game.screen() === 'run') return
     game.setStage(number)
     mirrorMode()
+  },
+  buy(id) {
+    const bought = game.buy(id)
+    if (bought) sendSave()
+    return bought
+  },
+  wear(id) {
+    const worn = game.wear(id)
+    if (worn) sendSave()
+    return worn
   },
 })
 
@@ -201,7 +216,9 @@ canvas.addEventListener('pointerdown', (e) => {
   if (isPaused()) return
   ensureCtx()
   if (game.screen() !== 'run') {
-    if (game.stageNumber() === null) game.press()
+    // Endless's title and over panel take a press anywhere, but not while the
+    // outfits are up over it.
+    if (game.stageNumber() === null && !hud.dressing()) game.press()
     e.preventDefault()
     return
   }
@@ -288,7 +305,8 @@ window.addEventListener('keydown', (e) => {
     hud.confirm()
     return
   }
-  // The stage picker is two rows of five, and the arrows walk it.
+  // The stage picker is two rows of five, and the arrows walk it, as they do the
+  // outfits' two rows of three.
   const by = LEFT.has(e.code)
     ? -1
     : RIGHT.has(e.code)
