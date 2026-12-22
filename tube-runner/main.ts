@@ -16,27 +16,46 @@
 // picker and result card are answered by their own buttons, or by Space and
 // Enter: they come up under a thumb that is still steering.
 import { createGame, STEER_LEFT, STEER_RIGHT } from './game'
-import { ALT, OPENING } from './course'
+import { ALT, OPENING, TRACKS } from './course'
 import { createHud } from './hud'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
+import { every, isPaused, onPauseChange } from '../shared/pausable'
+import { firstFrame, installErrorReporting, ready, sendScore } from '../shared/playables'
+import { flushSaves, storageReady } from '../shared/storage'
 import { ensureCtx, isMuted, playBlip, setMusicState, setMuted, stopMusic } from './audio'
-import { lastCleared, loadTubeSave } from './save'
-import { STAGES } from './stages'
+import { lastCleared, loadTubeSave, recordTrack } from './save'
+import { campaignScore, STAGES } from './stages'
 import '../shared/stage3d.css'
 import './style.css'
 
 const parent = document.getElementById('stage')
 if (!parent) throw new Error('#stage is missing from the page')
 
-// The game opens on the stages, at the first one still to clear. `?track=`
-// opens Endless, on the track it names. The title's pickers switch in place
-// and mirror the choice into the URL, so a reload or a shared link lands where
-// the player was.
-const requested = new URLSearchParams(window.location.search).get('track')
-const track = requested === ALT.id ? ALT : OPENING
-const stage =
-  requested === null ? Math.min(lastCleared(loadTubeSave()) + 1, STAGES.length) : null
+// On YouTube Playables (#243) errors are reported to YouTube, and the save lives
+// in YouTube's cloud: it is loaded before anything reads it, so the first frame
+// is the stage the player reached. The website resolves at once.
+installErrorReporting()
+if (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__) {
+  document.documentElement.classList.add('tr-playables')
+}
+await storageReady()
+
+// The game opens on the stages, at the first one still to clear. On the website
+// `?track=` opens Endless, on the track it names. The title's pickers switch in
+// place and mirror the choice into the URL, so a reload or a shared link lands
+// where the player was. A Playable has no URL of its own, so there the track
+// Endless was left on is in the save.
+let track = OPENING
+let stage: number | null = Math.min(lastCleared(loadTubeSave()) + 1, STAGES.length)
+if (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__) {
+  const kept = loadTubeSave().track
+  track = TRACKS.find((known) => known.id === kept) ?? OPENING
+} else {
+  const requested = new URLSearchParams(window.location.search).get('track')
+  if (requested === ALT.id) track = ALT
+  if (requested !== null) stage = null
+}
 
 const game = createGame(parent, { track, stage })
 exposeForQA(game)
@@ -58,11 +77,38 @@ function syncMusic() {
   setMusicState(s, z)
 }
 game.onChange(syncMusic)
-window.setInterval(syncMusic, 250)
+every(250, syncMusic)
 syncMusic()
 
-/** Keeps `?track=` in step: the track in Endless, and nothing for the stages. */
+if (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__) {
+  // A run has just ended. Its bests are already in the save, and are sent now
+  // rather than on the save's own delay. A stage's new best raises the
+  // campaign's score, which is the one score this game has: Endless sends none.
+  let ended = false
+  game.onChange(() => {
+    const over = game.screen() === 'over'
+    if (over && !ended) {
+      void flushSaves()
+      if (game.result()?.isRecord) {
+        const bests = game.progress().stages.map((record) => record.score)
+        void sendScore({ value: campaignScore(bests) })
+      }
+    }
+    ended = over
+  })
+}
+
+/**
+ * Keeps the choice of track: in `?track=` on the website, which names the track
+ * in Endless and nothing for the stages, and in the save on Playables.
+ */
 function mirrorMode() {
+  if (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__) {
+    if (game.stageNumber() === null && loadTubeSave().track !== game.track()) {
+      recordTrack(game.track())
+    }
+    return
+  }
   const url = new URL(window.location.href)
   if (game.stageNumber() === null) url.searchParams.set('track', game.track())
   else url.searchParams.delete('track')
@@ -129,7 +175,7 @@ function finishPress(e: PointerEvent, clientX: number, clientY: number) {
   const start = presses.get(e.pointerId)
   if (!start) return
   presses.delete(e.pointerId)
-  if (game.screen() !== 'run') return
+  if (isPaused() || game.screen() !== 'run') return
   const dx = clientX - start.x
   const dy = clientY - start.y
   if (Math.abs(dy) >= SWIPE && Math.abs(dy) > Math.abs(dx)) {
@@ -151,6 +197,8 @@ function finishPress(e: PointerEvent, clientX: number, clientY: number) {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
+  // While YouTube has the Playable paused nothing is played (#243).
+  if (isPaused()) return
   ensureCtx()
   if (game.screen() !== 'run') {
     if (game.stageNumber() === null) game.press()
@@ -175,6 +223,9 @@ canvas.addEventListener('pointerup', (e) => {
 canvas.addEventListener('pointercancel', (e) => presses.delete(e.pointerId))
 canvas.addEventListener('lostpointercapture', (e) => presses.delete(e.pointerId))
 window.addEventListener('blur', () => presses.clear())
+// A finger that was down when YouTube paused the game is not a swipe when it
+// lifts after the resume.
+onPauseChange(() => presses.clear())
 
 // -------------------------------------------------------------- keyboard
 
@@ -187,7 +238,9 @@ const CONFIRM = new Set(['KeyZ', 'KeyX', 'Space', 'Enter', 'NumpadEnter'])
 const keys = new Set<string>()
 
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'KeyM') {
+  if (isPaused()) return
+  // YouTube's own mute is the only one in the Playables build.
+  if (e.code === 'KeyM' && (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__)) {
     e.preventDefault()
     if (!e.repeat) {
       const next = !isMuted()
@@ -261,3 +314,10 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('keyup', (e) => keys.delete(e.code))
 window.addEventListener('blur', () => keys.clear())
+
+// The first frame, on the stage the player reached, then the buttons taking
+// taps. Each reaches YouTube once, in that order, and nothing on the website.
+void game.firstFrameDrawn().then(() => {
+  firstFrame()
+  ready()
+})

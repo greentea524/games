@@ -19,6 +19,8 @@
 // follows the card of the first clear of the last stage, and the picker opens it
 // again. The card and the picker are answered by their buttons, or by Space and
 // Enter through `confirm`, and never by a tap on the road behind them.
+import { after, every, type CancelTimer } from '../shared/pausable'
+import { ensureCtx } from './audio'
 import { LIVES, type CrashCause, type StageResult, type TubeGame } from './game'
 import { SPEED_CAP, TRACKS, type TrackId } from './course'
 import { ZONES, ZONE_LENGTH, zoneAt, zoneIndexAt } from './zones'
@@ -134,15 +136,20 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     overlay.append(back)
   }
 
-  const sound = el('button', 'tr-btn tr-sound')
-  sound.type = 'button'
-  sound.title = 'Toggle sound (M)'
-  sound.onclick = (e) => {
-    hooks.setMuted(!hooks.muted())
-    refresh()
-    if (e.detail > 0) sound.blur()
+  // YouTube's mute is the only one in the Playables build (#243).
+  let sound: HTMLButtonElement | null = null
+  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) {
+    const node = el('button', 'tr-btn tr-sound')
+    node.type = 'button'
+    node.title = 'Toggle sound (M)'
+    node.onclick = (e) => {
+      hooks.setMuted(!hooks.muted())
+      refresh()
+      if (e.detail > 0) node.blur()
+    }
+    overlay.append(node)
+    sound = node
   }
-  overlay.append(sound)
 
   const score = el('div', 'tr-score')
   const distance = el('span', 'tr-distance')
@@ -266,7 +273,11 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   const panelHint = el('p', 'tr-panel-hint')
   const panelBtn = el('button', 'tr-btn tr-btn-primary')
   panelBtn.type = 'button'
+  // Every button here wakes the audio, as a press on the road does. A stage is
+  // played from the panel, so on a phone the first tap may never touch the road,
+  // and iOS starts sound only from a tap.
   panelBtn.onclick = (e) => {
+    ensureCtx()
     confirm()
     if (e.detail > 0) panelBtn.blur()
   }
@@ -274,6 +285,7 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     const node = el('button', `tr-btn ${className}`, label)
     node.type = 'button'
     node.onclick = (e) => {
+      ensureCtx()
       if (guarded()) return
       act()
       // As for the tracks below: a pointer's click must not keep Space.
@@ -295,7 +307,7 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
 
   // The track picker. Buttons, not links: a switch keeps the page and the
   // scene, and only re-reads the chosen track's record. `aria-pressed` is the
-  // selected state; the caller mirrors the choice into the URL.
+  // selected state; the caller keeps the choice, in the URL or in the save.
   const tracks = el('div', 'tr-tracks')
   tracks.setAttribute('role', 'group')
   tracks.setAttribute('aria-label', 'Track')
@@ -306,6 +318,7 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     const button = el('button', 'tr-btn tr-track', track.label)
     button.type = 'button'
     button.onclick = (e) => {
+      ensureCtx()
       hooks.setTrack(track.id)
       // A pointer click should not leave the button focused: Space starts a
       // run, and on a focused track button it would only choose the track
@@ -336,6 +349,7 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     const lock = el('span', 'tr-lock')
     node.append(el('span', 'tr-stage-number', String(stage.number)), stars, lock)
     node.onclick = (e) => {
+      ensureCtx()
       hooks.setStage(stage.number)
       if (e.detail > 0) node.blur()
     }
@@ -399,12 +413,14 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   const hint = el(
     'p',
     'tr-hint',
-    'Tap a side or use the arrow keys — swipe up/down or Space/↓ to jump and slide.',
+    'Tap or click a side to move, swipe or drag up/down to jump and slide — or use the arrow keys and Space.',
   )
   overlay.append(hint)
 
-  let flashTimer = 0
-  let bannerTimer = 0
+  // Pausable timers (#234), so a message is not over before a player whom
+  // YouTube paused comes back to it.
+  let cancelFlash: CancelTimer | null = null
+  let cancelBanner: CancelTimer | null = null
   /** The place last announced: a zone in Endless, or a stage. */
   let shownPlace = ''
   /** When the result card or the end screen came up, or -1 while both are down. */
@@ -423,11 +439,11 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     void flash.offsetWidth
     flash.classList.add('on')
     score.classList.add('hit')
-    window.clearTimeout(flashTimer)
-    flashTimer = window.setTimeout(() => {
+    cancelFlash?.()
+    cancelFlash = after(650, () => {
       flash.classList.remove('on')
       score.classList.remove('hit')
-    }, 650)
+    })
   })
 
   const guarded = (): boolean => cardAt >= 0 && performance.now() - cardAt < CARD_GUARD_MS
@@ -504,8 +520,10 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     if (result?.isFirst && result.number === STAGES.length) endOwed = true
     if (!result && !ending) cardAt = -1
     else if (cardAt < 0) cardAt = performance.now()
-    sound.textContent = hooks.muted() ? '♪ off' : '♪ on'
-    sound.setAttribute('aria-pressed', String(hooks.muted()))
+    if (sound) {
+      sound.textContent = hooks.muted() ? '♪ off' : '♪ on'
+      sound.setAttribute('aria-pressed', String(hooks.muted()))
+    }
 
     score.hidden = screen !== 'run'
     distance.textContent = `${Math.floor(travelled)} m`
@@ -580,8 +598,8 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
         banner.classList.remove('on')
         void banner.offsetWidth
         banner.classList.add('on')
-        window.clearTimeout(bannerTimer)
-        bannerTimer = window.setTimeout(() => banner.classList.remove('on'), 2200)
+        cancelBanner?.()
+        cancelBanner = after(2200, () => banner.classList.remove('on'))
       }
     } else {
       banner.classList.remove('on')
@@ -769,7 +787,7 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
      * for a couple of seconds; a later death restarts the hold, so the cause
      * left on screen is the last one.
    */
-  let lossTimer = 0
+  let cancelLoss: CancelTimer | null = null
   game.onLifeLost((why) => {
     lossTitle.textContent = CAUSE_TITLE[why]
     const advice = CAUSE_HINT[why]
@@ -779,13 +797,13 @@ export function createHud(game: TubeGame, hooks: HudHooks): Hud {
     // Reflow, so a second life lost inside the same hold fades in again.
     void loss.offsetWidth
     loss.classList.add('on')
-    window.clearTimeout(lossTimer)
-    lossTimer = window.setTimeout(() => loss.classList.remove('on'), 2400)
+    cancelLoss?.()
+    cancelLoss = after(2400, () => loss.classList.remove('on'))
   })
 
   game.onChange(refresh)
   // The distance and the hint's one-way hide change without an event.
-  window.setInterval(refresh, 120)
+  every(120, refresh)
   refresh()
   return { confirm, step }
 }

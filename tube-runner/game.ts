@@ -422,6 +422,12 @@ export interface TubeGame {
   /** Seconds since load. */
   clock(): number
   stage: Stage3D
+  /**
+   * Resolves once the first frame is on the screen, with any stage or track set
+   * before it already drawn. The Playables build signals `firstFrameReady`
+   * from it (#243).
+   */
+  firstFrameDrawn(): Promise<void>
   onChange(fn: () => void): void
   /** Called once each run, when the runner reaches the saved best. */
   onBestCrossed(fn: () => void): void
@@ -2349,14 +2355,19 @@ export function createGame(
 
   // ---------------------------------------------------------------- the loop
 
-  let last = performance.now()
   const lookAt = new THREE.Vector3()
+  let markFirstFrame: (() => void) | null = null
+  const firstFrame = new Promise<void>((resolve) => {
+    markFirstFrame = resolve
+  })
 
-  function frame(now: number) {
-    // Clamped: a backgrounded tab hands back a delta of seconds, which would
-    // teleport the player down the deck between two frames.
-    const dt = Math.min((now - last) / 1000, 1 / 20)
-    last = now
+  /**
+   * One frame of the stage's loop, which hands over the time clamped: a
+   * backgrounded tab's delta of seconds would teleport the player down the
+   * deck between two frames. The loop stops while YouTube has the Playable
+   * paused, and the first frame after it is given no time to catch up on.
+   */
+  function frame(dt: number) {
     elapsed += dt
 
     const reduced = prefersReducedMotion()
@@ -2540,11 +2551,15 @@ export function createGame(
     raise(dt, reduced)
 
     stage.render(scene, camera)
-    requestAnimationFrame(frame)
+    if (markFirstFrame) {
+      const mark = markFirstFrame
+      markFirstFrame = null
+      mark()
+    }
   }
 
   showTitle()
-  requestAnimationFrame(frame)
+  stage.loop(frame)
 
   return {
     screen: () => screen,
@@ -2581,6 +2596,7 @@ export function createGame(
     bodyTilt: () => body.rotation.x,
     clock: () => elapsed,
     stage,
+    firstFrameDrawn: () => firstFrame,
     onChange(fn) {
       listeners.push(fn)
     },

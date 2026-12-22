@@ -1388,6 +1388,10 @@ worked out from today's code would agree with itself.
   The game stands on stage 10's title under it. It is owed from the first clear
   until it is shown, so a Retry off that card does not lose it. YouTube
   Playables requires a game to say when there is no more.
+- **On Playables the chosen track is in the save, and only there (#243).** The
+  website keeps it in `?track=` and must never write it: `save_test.ts` pins
+  the website's string by value. The campaign score is sent only when a
+  stage's best rises, and Endless sends none.
 
 **Deck Runner's runner is a jointed figure in `runner.ts`, held to the rule's
 box.** It was capsules in three shades of mint with straight limbs. The figure

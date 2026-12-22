@@ -14,6 +14,9 @@
 }
 @media (max-width: 379px) {
   #stage { --tr-row: 44px; --tr-note: 62px; }
+  /* A Playable has no way back and no sound button, so there is nothing for the
+     score to stand under (#243). */
+  .tr-playables #stage { --tr-row: 0px; }
 }
 /* Above the panel, which reaches the top of the screen when it is a column. */
 .stage3d-back, .tr-sound { z-index: 1; }

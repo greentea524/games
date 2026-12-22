@@ -15,7 +15,7 @@
 // still discarded rather than converted.
 import { loadSave, saveSave } from '../shared/storage'
 import { SAVE_KEY, SAVE_VERSION } from './constants'
-import type { TrackId } from './course'
+import { TRACKS, type TrackId } from './course'
 import { STAGES } from './stages'
 
 /** The bests for one track. */
@@ -45,6 +45,12 @@ export interface TubeSave {
   tracks: Record<TrackId, TrackRecord>
   /** One per stage, stage 1 first. `stageRecord` reads it by number. */
   stages: readonly StageRecord[]
+  /**
+   * The track Endless was left on, in the Playables build alone (#243). The
+   * website keeps it in the URL and never writes this, so its save is the
+   * string it was. Absent means the opening track.
+   */
+  track?: TrackId
 }
 
 const emptyRecord = (): TrackRecord => ({ best: 0, bestCoins: 0, runs: 0 })
@@ -96,10 +102,12 @@ export function loadTubeSave(): TubeSave {
     ) as Record<string, unknown>
     // A v3 save has no `stages`, which reads as none cleared.
     const stages: unknown[] = Array.isArray(d.stages) ? d.stages : []
-    return {
+    const save: TubeSave = {
       tracks: { opening: readRecord(byTrack.opening), alt: readRecord(byTrack.alt) },
       stages: STAGES.map((_, i) => readStage(stages[i])),
     }
+    const track = TRACKS.find((known) => known.id === d.track)
+    return track ? { ...save, track: track.id } : save
   })
 }
 
@@ -182,4 +190,9 @@ export function recordRun(
   }
   saveSave(SAVE_KEY, SAVE_VERSION, { ...prev, tracks: { ...prev.tracks, [track]: record } })
   return { ...record, isRecord }
+}
+
+/** Keeps the track Endless was left on, for the Playables build (#243). */
+export function recordTrack(track: TrackId): void {
+  saveSave(SAVE_KEY, SAVE_VERSION, { ...loadTubeSave(), track })
 }

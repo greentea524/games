@@ -25,7 +25,7 @@ const store = new Map<string, string>()
   length: 0,
 } as Storage
 
-const { isStageOpen, lastCleared, loadTubeSave, recordRun, recordStage, stageRecord } =
+const { isStageOpen, lastCleared, loadTubeSave, recordRun, recordStage, recordTrack, stageRecord } =
   await import('./save')
 type TubeSave = ReturnType<typeof loadTubeSave>
 
@@ -397,6 +397,37 @@ check(
   loadTubeSave().tracks.opening.best === 88 && stagesOf(loadTubeSave()) === NO_STAGES,
   endless(loadTubeSave()),
 )
+
+// ------------------------------------------------ the Playables track (#243)
+
+store.clear()
+check('a save without a track says none, which opens the opening one', loadTubeSave().track === undefined)
+recordStage(1, { score: 1420, stars: 2, cleared: true })
+recordRun('alt', 300, 5)
+// Pinned by value: the string #252's code wrote for the same two plays.
+const NONE = Array.from({ length: 9 }, () => '{"score":0,"stars":0,"cleared":false}').join(',')
+const WEBSITE =
+  '{"v":4,"d":{"tracks":{"opening":{"best":0,"bestCoins":0,"runs":0},' +
+  '"alt":{"best":300,"bestCoins":5,"runs":1}},' +
+  `"stages":[{"score":1420,"stars":2,"cleared":true},${NONE}]}}`
+check(
+  'the website, which never records one, saves the string it did before',
+  store.get(SAVE_KEY) === WEBSITE,
+  String(store.get(SAVE_KEY)).slice(0, 60),
+)
+const bestsOf = (s: TubeSave) => `${endless(s)} | ${stagesOf(s)}`
+const beforeTrack = bestsOf(loadTubeSave())
+recordTrack('alt')
+check(
+  'recording the track costs no best',
+  loadTubeSave().track === 'alt' && bestsOf(loadTubeSave()) === beforeTrack,
+  bestsOf(loadTubeSave()),
+)
+recordRun('opening', 120, 2)
+recordStage(2, { score: 900, stars: 1, cleared: true })
+check('and a run and a stage after it keep the track', loadTubeSave().track === 'alt')
+write(4, { tracks: {}, stages: [], track: 'sideways' })
+check('a track there is none of reads as absent', loadTubeSave().track === undefined)
 
 store.set(SAVE_KEY, '{not json')
 const corrupt = loadTubeSave()

@@ -400,6 +400,22 @@ without the animation or tint. The touch suite seeds a low best and crosses
 it, holding the label, the band's pixels, the pill pulse, the tint class and
 the sound.
 
+## On YouTube Playables
+
+The Playables build is the same game on the shared layer (#243). What differs:
+
+- The save is YouTube's cloud, loaded before the game is made, so the first
+  frame is the stage the player reached. It is sent as a run ends.
+- A Playable has no URL of its own, so the track Endless was left on is in the
+  save, as `track`. The game always opens on the stages, and Endless opens on
+  that track. The website never writes `track`, and `save_test.ts` pins its
+  string by value.
+- The campaign score is sent when a stage's best rises, and at no other time.
+  Endless sends none: YouTube takes one kind of score from a game.
+- The frame, the HUD's timers and the music stop while YouTube has it paused,
+  and nothing is played. A finger down at the pause is let go of.
+- There is no way back, no sound button and no M. YouTube's mute is the one.
+
 ## Milestones
 
 0. **Ship the defects.** Fix the rail recycle; add pause (`P`/`Escape`, a HUD
