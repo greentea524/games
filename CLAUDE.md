@@ -1398,6 +1398,12 @@ worked out from today's code would agree with itself.
   because a saved best has no key saying which rule set it. A coin is scored by
   the streak where it stood. Scored at the frame's end, a slow frame that passes
   a demand and takes the coins before it pays more for them.
+- **`qa/playables/tube-runner.mjs` plays the Playables bundle by mouse alone and
+  by touch alone (#244).** The game's frames are stopped while a gesture is made,
+  so it checks that a drag is read and not how fast this machine sends one.
+  `PLAYABLES.md` names the evidence for each of YouTube's requirements. The game
+  takes 2.3 to 2.9 s to be ready on a laptop, nearly all of it building the
+  course and the first frame, and YouTube allows 5.
 
 **Deck Runner's runner is a jointed figure in `runner.ts`, held to the rule's
 box.** It was capsules in three shades of mint with straight limbs. The figure
