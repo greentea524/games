@@ -331,23 +331,45 @@ async function run() {
     `animating=${midPour.animating} selected=${midPour.selected} bob=${midPour.bob.toFixed(3)}`,
   )
 
-  // Again, the four taps back to back, so the second pour is confirmed while
-  // the first is still in the air. A loaded machine can take longer over four
-  // taps than a pour takes, which tests nothing; try again, up to three times.
-  let queuedNow = null
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await waitIdle(page, 8000)
-    await page.evaluate(() => {
-      window.__game.deselect()
-      window.__game.restart()
+  // Again, with the second pour confirmed while the first is in the air. Four
+  // taps take about as long as a pour, so this was a race the machine could
+  // lose. The game's frames stop six into the pour instead, and run on once the
+  // queue has been read: a tap is acted on as it arrives, not on a frame.
+  await waitIdle(page, 8000)
+  await page.evaluate(() => {
+    const g = window.__game
+    g.deselect()
+    g.restart()
+    const real = window.requestAnimationFrame.bind(window)
+    let frames = 0
+    const held = []
+    window.__inAir = new Promise((stopped) => {
+      // A pour that never starts must fail the check, not hang the suite.
+      setTimeout(stopped, 8000)
+      window.requestAnimationFrame = (fn) =>
+        real((now) => {
+          if (g.isAnimating() && ++frames > 6) {
+            held.push(fn)
+            stopped()
+          } else fn(now)
+        })
     })
-    await tapFlask(page, hand, plan.first.from)
-    await tapFlask(page, hand, plan.first.to)
-    await tapFlask(page, hand, plan.second.from)
-    await tapFlask(page, hand, plan.second.to)
-    queuedNow = await state(page)
-    if (queuedNow.animating && queuedNow.moves === 0) break
+    window.__runOn = () => {
+      window.requestAnimationFrame = real
+      for (const fn of held) real(fn)
+    }
+  })
+  await tapFlask(page, hand, plan.first.from)
+  const target = await page.evaluate((i) => window.__game.flaskScreenPos(i), plan.first.to)
+  await hand.tap(PAD, target.x, target.y)
+  await page.evaluate(() => window.__inAir)
+  for (const index of [plan.second.from, plan.second.to]) {
+    const at = await page.evaluate((i) => window.__game.flaskScreenPos(i), index)
+    // No `settle`, which waits for the frames that are stopped.
+    await hand.tap(PAD, at.x, at.y)
   }
+  const queuedNow = await state(page)
+  await page.evaluate(() => window.__runOn())
   await waitIdle(page, 8000)
   const afterBoth = await state(page)
   const landed = await page.evaluate(() => window.__game.state().flasks.map((f) => f.join(',')))

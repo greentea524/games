@@ -246,6 +246,16 @@ the check exists to rule out. Against `clock()` it is 3.60 every sample.
 The rules — the reachability bound that keeps a generated track fair — are in
 `tube-runner/track_test.ts` under `npm run qa:units`, not here.
 
+### Taps that must land during an animation
+
+Four taps take about 1.17 s and a Potion Sort pour about 1.18, so a check that
+tapped through a pour passed or failed by the machine. It holds the game's
+`requestAnimationFrame` six frames into the pour instead, taps, reads, and lets
+it run on: a tap is acted on as it arrives. Do not call `hand.settle()` while
+frames are held, because it waits for them. At four times slower the old check
+fails and this one passes; it still fails with the queue dropped or the tap
+ignored.
+
 ### The stages (#253)
 
 The suite has three parts. The first is Endless, loaded with `?track=opening`.
