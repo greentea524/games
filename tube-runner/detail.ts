@@ -50,10 +50,8 @@ import {
 import {
   ZONES,
   zoneDeck,
-  zoneIndexAt,
   zoneKerb,
   zoneProp,
-  zoneTransitionAt,
   zoneWall,
   type Rgb,
   type Zone,
@@ -80,6 +78,8 @@ export interface RoadDetailHost {
   poseAt(s: number): Pose
   /** The demand span containing `s`, if any. */
   demandAt(s: number): { start: number; end: number } | null
+  /** The zone at `s`, and how far into the crossfade to the next one. */
+  zoneAt(s: number): { index: number; blend: number }
 }
 
 export interface RoadDetailCounts {
@@ -183,8 +183,7 @@ export function createRoadDetail(scene: THREE.Scene, host: RoadDetailHost): Road
 
   /** The zone's surface at `s`, blended into the next place over the boundary. */
   function mixed(s: number, pick: (zone: Zone) => Rgb, scale: number): THREE.Color {
-    const i = zoneIndexAt(s)
-    const t = zoneTransitionAt(s)
+    const { index: i, blend: t } = host.zoneAt(s)
     const a = pick(ZONES[i])
     const b = pick(ZONES[(i + 1) % ZONES.length])
     return scratch.setRGB((a.r + (b.r - a.r) * t) * scale, (a.g + (b.g - a.g) * t) * scale, (a.b + (b.b - a.b) * t) * scale)

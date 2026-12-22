@@ -1346,8 +1346,7 @@ still, and settled at less than half the lag at 12 frames a second;
 control.
 
 **Deck Runner's ten stages are a table each, and a pilot plays them (#251).**
-`tube-runner/stages.ts` is the rules alone; the game does not use it until
-#253. `createCourse(track, stage)` plays a stage in place of the endless mix,
+`tube-runner/stages.ts` is the rules alone; #253 put them in the game. `createCourse(track, stage)` plays a stage in place of the endless mix,
 and with no stage it must be the course that shipped. `stages_test.ts` pins
 that by fingerprints taken from the code before the change, because a copy
 worked out from today's code would agree with itself.
@@ -1370,6 +1369,21 @@ worked out from today's code would agree with itself.
 - **The hub reads every game's save as it loads, so one throw loses the page.**
   `findLastIndex` typechecks and builds, and Safari before 15.4 does not have
   it. Vite lowers syntax and adds no methods.
+- **The game opens on the stages, and `?track=` opens Endless (#253).** The
+  touch suite's Endless half loads that and is otherwise untouched. A tap on
+  the road starts Endless and nothing else: the picker and the result card
+  come up under a thumb that is still steering, so they take their buttons,
+  or Space and Enter, and the card takes neither for its first 450 ms.
+- **A stage's strip follows `position()`, not `distance()`.** The distance
+  leaves out the steps a crash skips, so after one it comes up short of the
+  finish.
+- **The picture moves up for the panel.** The title stood on the runner on
+  every upright phone. The HUD says how much of the foot the panel covers
+  (`setClearance`) and the camera's view offset lifts the runner over it; on a
+  wide screen the panel is a column at the side. The touch suite measures the
+  picker, the run, the finish and the card at five shapes against
+  `screenBoxes()`, with the frames stopped, and it found the crash notice on
+  the speed dial. It stages the notice, because no clean run shows one.
 
 **Deck Runner's runner is a jointed figure in `runner.ts`, held to the rule's
 box.** It was capsules in three shades of mint with straight limbs. The figure

@@ -116,7 +116,11 @@ const GAMES = [
       await page.reload()
       await page.waitForSelector('#stage canvas')
       await page.waitForTimeout(900)
-      await page.evaluate(() => window.__game.press())
+      // The saved best is Endless's, and the game opens on its stages.
+      await page.evaluate(() => {
+        window.__game.setStage(null)
+        window.__game.press()
+      })
       const out = await page.evaluate(async () => {
         let pulsing = 0
         let crossed = 0

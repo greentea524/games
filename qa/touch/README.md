@@ -246,6 +246,18 @@ the check exists to rule out. Against `clock()` it is 3.60 every sample.
 The rules — the reachability bound that keeps a generated track fair — are in
 `tube-runner/track_test.ts` under `npm run qa:units`, not here.
 
+### The stages (#253)
+
+The suite has two halves. The first is Endless, loaded with `?track=opening`.
+The second, `stages()`, loads the game as a player does. It plays stage 1 to
+its finish, loses stage 2 on purpose, and requires the save to be the same
+string after the loss as before it.
+
+It measures the layout at five shapes of screen by stopping `requestAnimationFrame`
+and resizing, so one approach to the finish is measured five times. A new
+control goes in `RUN_HUD` or `PANEL`, and the count beside the check goes up
+with it: the count is what stops an empty screen from passing.
+
 ### The track picker (#189)
 
 Tube Runner's two tracks share one deck, and a record belongs to the track it

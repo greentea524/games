@@ -230,8 +230,8 @@ coin gold and the best line's cool white.
 
 ## Stages
 
-The rules of ten stages are in `stages.ts` (#251); the game does not play them
-yet (#252 to #254). A stage is one zone with a finish line at 510 u, about 42 s.
+The rules of ten stages are in `stages.ts` (#251), and the game opens on them
+(#253). Endless is beside them on the title and is the game as it was. A stage is one zone with a finish line at 510 u, about 42 s.
 Stages 1 to 5 run the opening track through the five zones and 6 to 10 the
 alternate track through the same five. `createCourse` takes a stage as an
 optional second argument. With none, the course is the endless one above.
@@ -268,6 +268,11 @@ and three stars. One half a second later clears 1 to 5 and loses 6 to 10.
 `npx tsx tube-runner/stages_test.ts --table` prints both pilots' runs, for
 tuning a stage. **Controls:** two demands half a beat apart, a stage 6 with
 stage 1's schedule, and a stage with a barrel in all three lanes.
+
+The finish is a chequered band and a banner in the lane marking's amber. The
+rule is only that the runner has reached it: every demand is over before the
+line, so nothing past it can end a run. The stage is scored on that frame, and
+the runner coasts to a stand behind the result card.
 
 Clearing a stage scores 500, each coin 10 and each life left 250. A stage that
 is not cleared scores 0. One star is for clearing, two for at most one crash,

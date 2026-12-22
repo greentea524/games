@@ -61,7 +61,18 @@ import {
   type TrackId,
 } from './course'
 import { LIVES, OUTLINE } from './constants'
-import { loadTubeSave, recordRun } from './save'
+import { isStageOpen, loadTubeSave, recordRun, recordStage, type TubeSave } from './save'
+import {
+  STAGES,
+  isFinished,
+  stageCoinTotal,
+  stageCourse,
+  stageScore,
+  stageStars,
+  zoneOn,
+  type Stage,
+  type StageRun,
+} from './stages'
 import { createRoadDetail } from './detail'
 import { createScenery } from './scenery'
 import {
@@ -70,9 +81,7 @@ import {
   WALL_LUMA,
   ZONES,
   zoneDeck,
-  zoneIndexAt,
   zoneKerb,
-  zoneTransitionAt,
   zoneWall,
   type Rgb,
 } from './zones'
@@ -164,6 +173,31 @@ const BEST_LINE_Y = 0.017
 const BEST_LINE_DEPTH = 0.12
 const BEST_LINE_COLOUR = 0xf4fbff
 
+/**
+ * A stage's finish: a chequered band on the deck, under a banner.
+ *
+ * The band alone is a sliver from the chase camera until the runner is nearly
+ * on it. The banner hangs at `FINISH_CLEAR`, above the camera, so it is read
+ * from as far as the fog allows and the camera passes under it. Both are the
+ * lane marking's amber, and nothing that ends a run is.
+ */
+const FINISH_DEPTH = 1.2
+const FINISH_CLEAR = 1.95
+const FINISH_BANNER = 0.46
+/** Seconds the runner takes to slow to a stand once over the line. */
+const FINISH_TIME = 1.5
+
+/**
+ * Where the runner's feet and head are down the screen, as shares of its
+ * height. The field of view is the vertical one, so these hold at any shape.
+ */
+const FEET_AT = 0.725
+const HEAD_AT = 0.61
+/** The highest the framing takes the runner's head, clear of the top row. */
+const HEAD_TOP = 0.14
+/** How quickly the picture moves up for a panel, per second. */
+const CLEAR_RATE = 7
+
 /** The tube's radius, and the deck's width as a chord: 2 * asin(1.8 / 2.2). */
 const TUBE_RADIUS = 2.2
 /**
@@ -224,7 +258,7 @@ const STANCE_EASE = 0.09
 const SLIDE_EASE = 0.045
 
 /** What the figure is doing, which picks its pose. */
-type Stance = 'run' | 'jump' | 'slide' | 'hit' | 'fall' | 'rise'
+type Stance = 'run' | 'jump' | 'slide' | 'hit' | 'fall' | 'rise' | 'stand'
 
 /** How quickly the runner leans into and out of a strafe, per second. */
 const LEAN_RATE = 14
@@ -279,6 +313,27 @@ const isHole = (why: CrashCause | null): boolean => why === 'pit' || why === 'ga
  */
 const RECOVER_STEP = 4
 
+/** How a stage went, for the result card. */
+export interface StageResult extends StageRun {
+  number: number
+  /** Every coin the stage holds. */
+  coinTotal: number
+  score: number
+  stars: number
+  /** The best score kept for the stage, this play included. Zero for none. */
+  best: number
+  /** Whether this play set that best. */
+  isRecord: boolean
+}
+
+/** A box on the screen, in normalised device coordinates. */
+export interface ScreenBox {
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
+
 /** The handle `exposeForQA` publishes. */
 export interface TubeGame {
   screen(): Screen
@@ -286,6 +341,29 @@ export interface TubeGame {
   track(): TrackId
   /** Switch tracks from the title or the over panel; refused during a run. */
   setTrack(id: TrackId): void
+  /** The stage selected or being played, or null for Endless. */
+  stageNumber(): number | null
+  /**
+   * Select a stage, or Endless with null, and go to its title. Refused during
+   * a run, and for a stage that is not open yet.
+   */
+  setStage(number: number | null): void
+  /** Back to the title of whatever was being played. */
+  toTitle(): void
+  /** How the last play of a stage went; null in Endless, or before one ends. */
+  result(): StageResult | null
+  /** The save as it stands, which is what says a stage is open. */
+  progress(): TubeSave
+  /** Where the finish line is, or Infinity in Endless. */
+  finish(): number
+  /**
+   * How much of the screen's foot a panel covers, as a share of its height.
+   * The picture is moved up so the runner stands above it. A run is always
+   * framed whole, whatever this says.
+   */
+  setClearance(share: number): void
+  /** Which of `ZONES` the runner is in. */
+  zone(): number
   /** Metres down the deck: the furthest this run has reached. The score. */
   distance(): number
   /** Where the runner is on the deck, which a crash moves on without running. */
@@ -366,6 +444,11 @@ export interface TubeGame {
   /** Where the runner is on screen, in normalised device coordinates. */
   runnerScreen(): { x: number; y: number }
   /**
+   * The runner and the finish as boxes on the screen, for the touch suite to
+   * hold the HUD clear of. The finish is null when it is not in view.
+   */
+  screenBoxes(): { runner: ScreenBox; finish: ScreenBox | null }
+  /**
    * How many pieces of the generated road detail are live, for the touch
    * suite. It is a count of what is in the scene, not of what is on screen.
    */
@@ -390,10 +473,14 @@ export interface TubeGame {
 
 export function createGame(
   parent: HTMLElement,
-  options: { track?: NamedTrack } = {},
+  options: { track?: NamedTrack; stage?: number | null } = {},
 ): TubeGame {
+  /** Endless's track. A stage has its own, and leaves this one alone. */
   let currentTrack = options.track ?? OPENING
-  let course = createCourse(currentTrack)
+  let saved = loadTubeSave()
+  /** The stage being played, or null for Endless. */
+  let playing: Stage | null = options.stage ? STAGES[options.stage - 1] : null
+  let course = playing ? stageCourse(playing) : createCourse(currentTrack)
   const stage = createStage3D({ parent })
 
   const scene = new THREE.Scene()
@@ -519,7 +606,11 @@ export function createGame(
    * reads the player's distance; the zone at each prop's `s` decides what it
    * is, so the next place's structures arrive as the road reaches them.
    */
-  const scenery = createScenery(scene, (s) => course.poseAt(s))
+  const scenery = createScenery(
+    scene,
+    (s) => course.poseAt(s),
+    (s) => zoneOn(playing, s).index,
+  )
 
   /**
        * The generated road detail: wear, wall seams, lamp pools, kerb studs and
@@ -529,6 +620,7 @@ export function createGame(
   const roadDetail = createRoadDetail(scene, {
     poseAt: (s) => course.poseAt(s),
     demandAt: (s) => course.demandAt(s),
+    zoneAt: (s) => zoneOn(playing, s),
   })
 
   /** The saved best: a band across the deck, under the hole planes. */
@@ -539,6 +631,67 @@ export function createGame(
   )
   bestLine.visible = false
   scene.add(bestLine)
+
+  const finishLine = makeFinish()
+  scene.add(finishLine)
+
+  /** Two rows of squares, `columns` across, amber and near-black. */
+  function chequer(columns: number): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas')
+    canvas.width = columns * 16
+    canvas.height = 32
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('2D canvas is unavailable for the finish line')
+    ctx.fillStyle = '#0a0f16'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.fillStyle = '#fff'
+    for (let i = 0; i < columns; i++) ctx.fillRect(i * 16, (i % 2) * 16, 16, 16)
+    const texture = new THREE.CanvasTexture(canvas)
+    texture.minFilter = THREE.LinearMipmapLinearFilter
+    texture.magFilter = THREE.LinearFilter
+    texture.anisotropy = 4
+    return texture
+  }
+
+  function makeFinish(): THREE.Group {
+    const group = new THREE.Group()
+    const width = DECK_HALF * 2 - 0.12
+    const texture = chequer(12)
+    // Unlit: the banner faces the runner, where only the ambient reaches, and
+    // the band and the banner have to be the same amber.
+    // At the brightness the key and the ambient give the lane dashes.
+    const lit = markColour.clone().multiplyScalar(AMBIENT + KEY)
+    const chequered = new THREE.MeshBasicMaterial({ color: lit, map: texture })
+    const plain = new THREE.MeshBasicMaterial({ color: lit })
+    const band = new THREE.Mesh(
+      new THREE.PlaneGeometry(width, FINISH_DEPTH).rotateX(-Math.PI / 2),
+      chequered,
+    )
+    // The band starts at the line, which is the metre the rule ends the run at.
+    band.position.set(0, BEST_LINE_Y, -FINISH_DEPTH / 2)
+    group.add(band)
+    const banner = new THREE.Mesh(new THREE.PlaneGeometry(width, FINISH_BANNER), chequered)
+    banner.position.set(0, FINISH_CLEAR + FINISH_BANNER / 2, 0.03)
+    group.add(banner)
+    const postHeight = FINISH_CLEAR + FINISH_BANNER
+    const postGeometry = new THREE.BoxGeometry(0.08, postHeight, 0.05)
+    for (const side of [-1, 1]) {
+      const post = new THREE.Mesh(postGeometry, plain)
+      post.position.set(side * (DECK_HALF - 0.06), postHeight / 2, 0)
+      group.add(post)
+    }
+    group.visible = false
+    return group
+  }
+
+  /** Puts the finish where the stage ends. Endless has none. */
+  function placeFinish(): void {
+    finishLine.visible = playing !== null
+    if (!playing) return
+    const pose = course.poseAt(course.finish)
+    finishLine.position.set(pose.x, 0, pose.z)
+    finishLine.rotation.y = pose.heading
+  }
 
   // -------------------------------------------------------------- geometry
   //
@@ -962,9 +1115,10 @@ export function createGame(
       mesh.group.visible = true
       // One bend per period is a fork: its normal gate is hidden and the gap
       // and dead branch take its place. The same mesh serves both roles, so
-      // the pool and the allocation count do not grow.
+      // the pool and the allocation count do not grow. A bend past a stage's
+      // finish has neither.
       const fork = ref.spec.kind === 'bend' ? course.forkAt(ref) : null
-      if (mesh.gate) mesh.gate.visible = !fork
+      if (mesh.gate) mesh.gate.visible = course.gateAt(ref)
       if (mesh.fork) mesh.fork.visible = Boolean(fork)
       // The dash pattern is fixed in the world: its phase is the chunk's own
       // distance, so the dashes cross a join without a step.
@@ -1184,8 +1338,11 @@ export function createGame(
     liveObstacles.length = 0
     const first = course.firstObstacleIndex(player.s, 6)
     const used: Record<ObstacleKind, number> = { hurdle: 0, arch: 0, pit: 0, barrel: 0 }
-    for (let i = 0; i < OBSTACLE_POOL; i++) {
-      const obstacle = course.obstacleAt(first + i)
+    // A stage runs out of obstacles before its finish, and `obstacleAt` throws
+    // past the last one.
+    const last = Math.min(first + OBSTACLE_POOL, course.obstacleCount)
+    for (let i = first; i < last; i++) {
+      const obstacle = course.obstacleAt(i)
       const mesh = obstaclePool[obstacle.kind][used[obstacle.kind]++]
       if (!mesh) continue
       const pose = course.poseAt(obstacle.s)
@@ -1266,7 +1423,7 @@ export function createGame(
    */
   function placeBestLine() {
     bestLine.visible = false
-    if (best <= 0 || bandOverHole(best)) return
+    if (playing || best <= 0 || bandOverHole(best)) return
     const pose = course.poseAt(best)
     bestLine.position.set(pose.x, BEST_LINE_Y, pose.z)
     bestLine.rotation.y = pose.heading
@@ -1675,6 +1832,8 @@ export function createGame(
       : 0
     // The get-up after the crash: the same pivot, from the deck to standing.
     const recovering = recoverAge >= 0
+    // Over the finish line and slowed to nothing.
+    const standing = finishAge >= FINISH_TIME * 0.7
     const recoverT = recovering ? Math.min(1, recoverAge / RECOVER_TIME) : 0
     const recoverEase = 1 - (1 - recoverT) * (1 - recoverT)
     // A stride in mid-air reads as floating, so the jump has its own pose, and
@@ -1689,7 +1848,9 @@ export function createGame(
           ? 'slide'
           : airborne
             ? 'jump'
-            : 'run'
+            : standing
+              ? 'stand'
+              : 'run'
     let target: Pose
     if (stance === 'fall') target = fallPose()
     else if (stance === 'hit') target = hitPose()
@@ -1698,6 +1859,7 @@ export function createGame(
     else if (stance === 'rise') target = mixPose(crouchPose(), run(), recoverEase)
     else if (stance === 'slide') target = slidePose()
     else if (stance === 'jump') target = jumpPose(Math.min(1, player.airTime / AIR_TIME))
+    else if (stance === 'stand') target = standPose()
     else target = run()
     // A new stance is eased into over a few frames instead of cut to. In and
     // out of the slide it is quicker, because a body drawn low is a promise
@@ -1705,7 +1867,12 @@ export function createGame(
     if (stance !== worn.stance) {
       worn.from = worn.stance === null ? null : worn.pose
       worn.age = 0
-      worn.time = stance === 'slide' || worn.stance === 'slide' ? SLIDE_EASE : STANCE_EASE
+      worn.time =
+        stance === 'slide' || worn.stance === 'slide'
+          ? SLIDE_EASE
+          : stance === 'stand'
+            ? FINISH_TIME * 0.2
+            : STANCE_EASE
       worn.stance = stance
     }
     worn.age += dt
@@ -1717,7 +1884,7 @@ export function createGame(
     // `shared/motion.ts` takes it and leaves the cycle. In the air the figure
     // is driven by the jump, and a bob on top of it would be a second lie; a
     // sliding figure is crouched, and a body getting up is not running.
-    const bob = reduced || airborne || low || recovering ? 0 : Math.abs(Math.cos(phase)) * 0.04
+    const bob = reduced || airborne || low || recovering || standing ? 0 : Math.abs(Math.cos(phase)) * 0.04
     const rightX = Math.cos(pose.heading)
     const rightZ = -Math.sin(pose.heading)
     // Forward is -z in the path's own frame, so the two offsets below move
@@ -1836,7 +2003,6 @@ export function createGame(
   // The active track's record is loaded once and kept in step by `recordRun`
   // or a switch; the HUD reads it every 120 ms, and a localStorage read on
   // that timer would be silly.
-  const saved = loadTubeSave()
   let best = saved.tracks[currentTrack.id].best
   let bestCoins = saved.tracks[currentTrack.id].bestCoins
   let runs = saved.tracks[currentTrack.id].runs
@@ -1876,6 +2042,15 @@ export function createGame(
   const camBase = new THREE.Vector3()
   const lookBase = new THREE.Vector3()
   let camFromSet = false
+  /** Seconds since the finish line, or -1 when it has not been crossed. */
+  let finishAge = -1
+  /** The road's pace as the runner crossed it, which the coast falls from. */
+  let finishPace = 0
+  /** What the panel covers, and how far up the picture has moved for it. */
+  let clearance = 0
+  let raised = 0
+  /** How the stage went, once it is over. */
+  let result: StageResult | null = null
   /** Seconds until the slide's next speed line. */
   let slideFx = 0
 
@@ -1909,8 +2084,13 @@ export function createGame(
     paceNow = 0
     camFromSet = false
     slideFx = 0
+    finishAge = -1
+    finishPace = 0
+    result = null
     clearEffects()
-    applyZone(0, 0)
+    placeFinish()
+    const zone = zoneOn(playing, 0)
+    applyZone(zone.index, zone.blend)
     scenery.reset()
     roadDetail.reset()
   }
@@ -1945,16 +2125,65 @@ export function createGame(
    * layout, so `showTitle` hides it and `startRun` places it from the new one.
    */
   function setTrack(id: TrackId) {
-    if (screen === 'run' || id === currentTrack.id) return
+    if (screen === 'run' || (id === currentTrack.id && !playing)) return
     const next = TRACKS.find((track) => track.id === id)
     if (!next) return
     currentTrack = next
+    playing = null
     course = createCourse(next)
-    const record = loadTubeSave().tracks[id]
+    saved = loadTubeSave()
+    const record = saved.tracks[id]
     best = record.best
     bestCoins = record.bestCoins
     runs = record.runs
     showTitle()
+  }
+
+  /** Selects a stage or Endless, as `setTrack` does a track. */
+  function setStage(number: number | null) {
+    if (screen === 'run' || number === (playing?.number ?? null)) return
+    if (number === null) {
+      setTrack(currentTrack.id)
+      return
+    }
+    saved = loadTubeSave()
+    if (!isStageOpen(saved, number)) return
+    playing = STAGES[number - 1]
+    course = stageCourse(playing)
+    showTitle()
+  }
+
+  /** Scores the stage that has just ended and keeps its bests. */
+  function settleStage(stagePlayed: Stage, cleared: boolean): void {
+    const run: StageRun = { coins, livesLeft: lives, cleared }
+    const coinTotal = stageCoinTotal(course)
+    const score = stageScore(run)
+    const stars = stageStars(run, coinTotal)
+    const kept = recordStage(stagePlayed.number, { score, stars, cleared })
+    saved = loadTubeSave()
+    result = {
+      ...run,
+      number: stagePlayed.number,
+      coinTotal,
+      score,
+      stars,
+      best: kept.score,
+      isRecord: kept.isRecord,
+    }
+  }
+
+  /**
+   * Over the line: the stage is scored on this frame and the card comes up.
+   * Nothing more is asked of the runner, who coasts to a stand behind it.
+   */
+  function finishStage(stagePlayed: Stage): void {
+    furthest = Math.min(furthest, course.finish)
+    finishAge = 0
+    finishPace = paceNow
+    settleStage(stagePlayed, true)
+    screen = 'over'
+    playBest()
+    notify()
   }
 
   function press() {
@@ -2083,6 +2312,11 @@ export function createGame(
     lives = 0
     cause = why
     bestLine.visible = false
+    if (playing) {
+      settleStage(playing, false)
+      notify()
+      return
+    }
     // The run's distance is what it reached, not where the last life ended.
     const record = recordRun(currentTrack.id, furthest, coins)
     best = record.best
@@ -2090,6 +2324,23 @@ export function createGame(
     runs = record.runs
     lastRecord = record.isRecord
     notify()
+  }
+
+  /** Moves the picture up the screen until the runner is clear of the panel. */
+  function raise(dt: number, reduced: boolean): void {
+    const wanted =
+      screen === 'run'
+        ? 0
+        : Math.min(Math.max(0, FEET_AT + clearance - 1), HEAD_AT - HEAD_TOP)
+    // A run starts framed whole. A panel coming up is eased to, unless the
+    // player asked for less motion or this is the title, which is a new place.
+    if (screen !== 'over' || reduced) raised = wanted
+    else raised += (wanted - raised) * (1 - Math.exp(-CLEAR_RATE * dt))
+    if (raised < 1e-4) {
+      if (camera.view) camera.clearViewOffset()
+      return
+    }
+    camera.setViewOffset(camera.aspect, 1, 0, raised, camera.aspect, 1)
   }
 
   // ---------------------------------------------------------------- the loop
@@ -2171,6 +2422,13 @@ export function createGame(
       pace = speedAt(0) * 0.45
       player.s += pace * dt
       runPhase += pace * CADENCE * dt
+    } else if (finishAge >= 0) {
+      // The coast after a finish. The body still steps, so a jump or a lane
+      // move taken over the line is finished and not frozen.
+      finishAge += dt
+      pace = finishPace * Math.max(0, 1 - finishAge / FINISH_TIME)
+      stepPlayer(player, pace, dt)
+      runPhase += pace * CADENCE * dt
     } else {
       pace = 0
     }
@@ -2179,7 +2437,8 @@ export function createGame(
     // The palette follows the runner's own place on the road, including the
     // title's slow drift. A crash moves them a step past the hazard, and the
     // wall follows them: the world is where they are, not the score.
-    applyZone(zoneIndexAt(player.s), zoneTransitionAt(player.s))
+    const zone = zoneOn(playing, player.s)
+    applyZone(zone.index, zone.blend)
     scenery.update(player.s)
     roadDetail.update(player.s)
 
@@ -2204,11 +2463,16 @@ export function createGame(
       // at that metre. Checked after the collision, so a crossing that ends
       // the run does not flash or chime over the over panel; the flag keeps
       // a live crossing to once per run.
-      if (screen === 'run' && best > 0 && !bestPassed && furthest >= best) {
+      if (!playing && screen === 'run' && best > 0 && !bestPassed && furthest >= best) {
         bestPassed = true
         bestLine.visible = false
         bestListeners.forEach((fn) => fn())
         playBest()
+      }
+      // Last, so a demand the runner is still inside is answered first. A
+      // body being put back on its feet finishes that before it finishes this.
+      if (playing && crashAge < 0 && recoverAge < 0 && isFinished(course, player.s)) {
+        finishStage(playing)
       }
     }
 
@@ -2269,6 +2533,7 @@ export function createGame(
       lookAt.lerpVectors(lookFrom, lookBase, getUpEase)
     }
     camera.lookAt(lookAt)
+    raise(dt, reduced)
 
     stage.render(scene, camera)
     requestAnimationFrame(frame)
@@ -2281,6 +2546,18 @@ export function createGame(
     screen: () => screen,
     track: () => currentTrack.id,
     setTrack,
+    stageNumber: () => playing?.number ?? null,
+    setStage,
+    toTitle() {
+      if (screen !== 'run') showTitle()
+    },
+    result: () => result,
+    progress: () => saved,
+    finish: () => course.finish,
+    setClearance(share) {
+      clearance = share
+    },
+    zone: () => zoneOn(playing, player.s).index,
     distance: () => furthest,
     position: () => player.s,
     drawn: () => ({ x: drawnAt.x, y: drawnAt.y, z: drawnAt.z }),
@@ -2322,6 +2599,35 @@ export function createGame(
       camera.updateMatrixWorld()
       const p = runner.position.clone().project(camera)
       return { x: p.x, y: p.y }
+    },
+    screenBoxes() {
+      camera.updateMatrixWorld()
+      const point = new THREE.Vector3()
+      const boxOf = (corners: readonly (readonly [number, number, number])[], root: THREE.Object3D) => {
+        const box: ScreenBox = { left: Infinity, right: -Infinity, top: -Infinity, bottom: Infinity }
+        root.updateMatrixWorld()
+        for (const [x, y, z] of corners) {
+          point.set(x, y, z).applyMatrix4(root.matrixWorld)
+          // Behind the camera, where a projection comes back mirrored.
+          if (point.clone().applyMatrix4(camera.matrixWorldInverse).z > -camera.near) return null
+          point.project(camera)
+          box.left = Math.min(box.left, point.x)
+          box.right = Math.max(box.right, point.x)
+          box.top = Math.max(box.top, point.y)
+          box.bottom = Math.min(box.bottom, point.y)
+        }
+        return box
+      }
+      const span = (halfWidth: number, height: number) =>
+        [-halfWidth, halfWidth].flatMap((x) => [0, height].map((y) => [x, y, 0] as const))
+      const drawnRunner = boxOf(span(0.2, MESH_HEIGHT), runner)
+      if (!drawnRunner) throw new Error('the runner is behind the camera')
+      return {
+        runner: drawnRunner,
+        finish: finishLine.visible
+          ? boxOf(span(DECK_HALF - 0.06, FINISH_CLEAR + FINISH_BANNER), finishLine)
+          : null,
+      }
     },
     roadDetail: () => roadDetail.counts(),
     roadDetailVisible(visible) {

@@ -12,27 +12,33 @@
 // Space or Up jumps, Down or S slides. A lane key acts once per press, so
 // holding one does not run the runner across the deck.
 //
-// Off a run, a press anywhere is the button, as before.
+// Off a run in Endless, a press anywhere is the button, as before. A stage's
+// picker and result card are answered by their own buttons, or by Space and
+// Enter: they come up under a thumb that is still steering.
 import { createGame, STEER_LEFT, STEER_RIGHT } from './game'
 import { ALT, OPENING } from './course'
 import { createHud } from './hud'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
 import { ensureCtx, isMuted, playBlip, setMusicState, setMuted, stopMusic } from './audio'
-import { zoneIndexAt } from './zones'
+import { lastCleared, loadTubeSave } from './save'
+import { STAGES } from './stages'
 import '../shared/stage3d.css'
 import './style.css'
 
 const parent = document.getElementById('stage')
 if (!parent) throw new Error('#stage is missing from the page')
 
-// `?track=alt` opens the alternate. The title's picker switches in place and
-// mirrors the choice into the URL, so a reload or a shared link lands on the
-// track the player was on.
+// The game opens on the stages, at the first one still to clear. `?track=`
+// opens Endless, on the track it names. The title's pickers switch in place
+// and mirror the choice into the URL, so a reload or a shared link lands where
+// the player was.
 const requested = new URLSearchParams(window.location.search).get('track')
 const track = requested === ALT.id ? ALT : OPENING
+const stage =
+  requested === null ? Math.min(lastCleared(loadTubeSave()) + 1, STAGES.length) : null
 
-const game = createGame(parent, { track })
+const game = createGame(parent, { track, stage })
 exposeForQA(game)
 exposeSoundForQA({
   muted: isMuted,
@@ -45,7 +51,7 @@ let lastMusicScreen = ''
 let lastMusicZone = -1
 function syncMusic() {
   const s = game.screen()
-  const z = zoneIndexAt(game.position())
+  const z = game.zone()
   if (s === lastMusicScreen && z === lastMusicZone) return
   lastMusicScreen = s
   lastMusicZone = z
@@ -54,7 +60,21 @@ function syncMusic() {
 game.onChange(syncMusic)
 window.setInterval(syncMusic, 250)
 syncMusic()
-createHud(game, {
+
+/** Keeps `?track=` in step: the track in Endless, and nothing for the stages. */
+function mirrorMode() {
+  const url = new URL(window.location.href)
+  if (game.stageNumber() === null) url.searchParams.set('track', game.track())
+  else url.searchParams.delete('track')
+  try {
+    window.history.replaceState(null, '', url.href)
+  } catch {
+    // A history this browser will not rewrite is not worth a failed switch;
+    // the game has already moved to the choice.
+  }
+}
+
+const hud = createHud(game, {
   muted: isMuted,
   setMuted(next) {
     setMuted(next)
@@ -65,15 +85,12 @@ createHud(game, {
     // rewriting the URL for a switch the game did not make.
     if (game.screen() === 'run') return
     game.setTrack(id)
-    const url = new URL(window.location.href)
-    if (id === OPENING.id) url.searchParams.delete('track')
-    else url.searchParams.set('track', id)
-    try {
-      window.history.replaceState(null, '', url.href)
-    } catch {
-      // A history this browser will not rewrite is not worth a failed switch;
-      // the game has already moved to the chosen track.
-    }
+    mirrorMode()
+  },
+  setStage(number) {
+    if (game.screen() === 'run') return
+    game.setStage(number)
+    mirrorMode()
   },
 })
 
@@ -136,7 +153,7 @@ function finishPress(e: PointerEvent, clientX: number, clientY: number) {
 canvas.addEventListener('pointerdown', (e) => {
   ensureCtx()
   if (game.screen() !== 'run') {
-    game.press()
+    if (game.stageNumber() === null) game.press()
     e.preventDefault()
     return
   }
@@ -212,10 +229,24 @@ window.addEventListener('keydown', (e) => {
   }
   if (CONFIRM.has(e.code) && !(onControl && controlKey)) {
     e.preventDefault()
-    if (keys.has(e.code)) return
+    if (e.repeat || keys.has(e.code)) return
     keys.add(e.code)
     ensureCtx()
-    game.press()
+    hud.confirm()
+    return
+  }
+  // The stage picker is two rows of five, and the arrows walk it.
+  const by = LEFT.has(e.code)
+    ? -1
+    : RIGHT.has(e.code)
+      ? 1
+      : e.code === 'ArrowUp' || e.code === 'KeyW'
+        ? -5
+        : SLIDE.has(e.code)
+          ? 5
+          : 0
+  if (by !== 0 && hud.step(by)) {
+    e.preventDefault()
     return
   }
   // An arrow on the title or the over panel is still the game's key: it has

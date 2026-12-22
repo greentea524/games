@@ -161,7 +161,7 @@ const GAME_SECTIONS: GameSection[] = [
         image: thumbTubeRunner,
         href: `${import.meta.env.BASE_URL}tube-runner/`,
         description:
-          "An endless run down a three-lane deck inside a lit tunnel. Tap a side — or use the arrow keys — to change lane; swipe up or down, or Space and ↓, to jump hurdles and pits and slide arches. Dodge the barrels and take the open fork.",
+          "Run a three-lane deck inside a lit tunnel, through ten stages in five places, or with no finish in Endless. Tap a side — or use the arrow keys — to change lane; swipe up or down, or Space and ↓, to jump hurdles and pits and slide arches. Dodge the barrels and take the open fork.",
       },
       {
         title: "Potion Sort",

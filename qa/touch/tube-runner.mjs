@@ -36,6 +36,11 @@
 // selected track's best and no other's, and both buttons must be on screen.
 // The bounds themselves, and their controls, are in `jump_test.ts`,
 // `course_test.ts`, `bend_test.ts`, `fork_test.ts` and `coin_test.ts`.
+//
+// The stages (#253) are the second half, `stages()`: stage 1 played from the
+// picker over its finish and its card held to `stageScore`, stage 2 lost with
+// nothing written, and the picker, the run and the card measured on five
+// shapes of screen. The rules of each stage are `stages_test.ts`'s.
 import {
   AUDIBLE,
   MUTE_SETTLE_MS,
@@ -535,7 +540,9 @@ const runToCap = (page, { events, stopIndex, untilLoss = false }) =>
 
 async function run() {
   console.log('\n### tube-runner ###\n')
-  const t = await launchTouch(gameUrl('tube-runner'))
+  // `?track=` opens Endless, which is what this half plays: the game without
+  // it opens on the stage picker, and `stages()` below plays that.
+  const t = await launchTouch(`${gameUrl('tube-runner')}?track=opening`)
   const { page, hand } = t
   await page.waitForSelector('#stage canvas')
   await page.waitForTimeout(1200)
@@ -2317,4 +2324,443 @@ async function run() {
   return passed
 }
 
-process.exit((await run()) ? 0 : 1)
+// ------------------------------------------------------------- the stages
+
+/** The four shapes #253 names, and the square one between them. */
+const SHAPES = [
+  { width: 390, height: 844 },
+  { width: 225, height: 800 },
+  { width: 700, height: 700 },
+  { width: 844, height: 390 },
+  { width: 1600, height: 450 },
+]
+
+/**
+ * What is wrong with the layout: a control off the screen, two over each
+ * other, or one over the runner or the finish. Empty when nothing is.
+ *
+ * Boxes are the elements' own. `names` are selectors, and one that is not on
+ * screen is skipped; how many were measured comes back too, so a page with
+ * nothing on it cannot pass.
+ */
+const layoutFaults = (page, names) =>
+  page.evaluate((selectors) => {
+    const W = window.innerWidth
+    const H = window.innerHeight
+    const boxes = []
+    for (const name of selectors) {
+      for (const node of document.querySelectorAll(name)) {
+        const r = node.getBoundingClientRect()
+        if (r.width === 0 || getComputedStyle(node).visibility === 'hidden') continue
+        boxes.push({ name: node.dataset.stage ? `stage ${node.dataset.stage}` : name, node, l: r.left, r: r.right, t: r.top, b: r.bottom })
+      }
+    }
+    const faults = []
+    for (const b of boxes) {
+      if (b.l < -0.5 || b.t < -0.5 || b.r > W + 0.5 || b.b > H + 0.5) {
+        faults.push(`${b.name} is off the screen`)
+      }
+    }
+    const { runner, finish } = window.__game.screenBoxes()
+    const drawn = (name, n) => ({
+      name, l: ((n.left + 1) / 2) * W, r: ((n.right + 1) / 2) * W, t: ((1 - n.top) / 2) * H, b: ((1 - n.bottom) / 2) * H,
+    })
+    const all = [...boxes, drawn('the runner', runner)]
+    if (finish && window.__game.screen() === 'run') all.push(drawn('the finish', finish))
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < all.length; j++) {
+        const a = all[i]
+        const b = all[j]
+        if (a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5) {
+          faults.push(`${a.name} over ${b.name}`)
+        }
+      }
+    }
+    return { faults, measured: boxes.length, finish: Boolean(finish) }
+  }, names)
+
+const RUN_HUD = [
+  '.stage3d-back', '.tr-sound', '.tr-score', '.tr-lives', '.tr-route', '.tr-speedo',
+  '.tr-zone-banner.on', '.tr-loss.on', '.tr-hint',
+]
+const PANEL = [
+  '.stage3d-back', '.tr-sound', '.tr-panel-title', '.tr-panel-body', '.tr-panel-hint',
+  '.tr-stage', '.tr-result-stars', '.tr-result-rows', '.tr-actions .tr-btn',
+]
+
+/** Measures the layout at every shape, and puts the phone's back. */
+async function faultsAtEveryShape(page, names) {
+  const out = []
+  for (const shape of SHAPES) {
+    await page.setViewportSize(shape)
+    // The card's picture eases up to clear it, on frames that can be slow.
+    await page.waitForTimeout(900)
+    out.push({ shape: `${shape.width}x${shape.height}`, ...(await layoutFaults(page, names)) })
+  }
+  await page.setViewportSize(SHAPES[0])
+  await page.waitForTimeout(300)
+  return out
+}
+const describeFaults = (all) =>
+  all
+    .map((a) => `${a.shape}: ${a.faults.length ? a.faults.join(', ') : `${a.measured} clear`}`)
+    .join('; ')
+
+/** Stops the game's frames where they are, and starts them again. */
+const freeze = (page) =>
+  page.evaluate(() => {
+    window.__raf ??= window.requestAnimationFrame.bind(window)
+    window.__held = null
+    window.requestAnimationFrame = (fn) => {
+      window.__held = fn
+      return 0
+    }
+  })
+const thaw = (page) =>
+  page.evaluate(() => {
+    window.requestAnimationFrame = window.__raf
+    if (window.__held) window.__raf(window.__held)
+  })
+
+/** Every demand of the stage being played, in distance order. */
+const stagePlan = (page) =>
+  page.evaluate(async (path) => {
+    const m = await import(path)
+    const course = m.stageCourse(m.STAGES[window.__game.stageNumber() - 1])
+    const events = []
+    for (let i = 0; i < course.obstacleCount; i++) {
+      const o = course.obstacleAt(i)
+      const verb = o.kind === 'arch' ? 'slide' : o.kind === 'barrel' ? 'barrel' : 'jump'
+      events.push({ s: o.s, verb, lane: o.lane })
+    }
+    for (let i = 0; i <= course.chunkAt(course.finish).index; i++) {
+      const ref = course.chunkFrom(i)
+      const fork = course.forkAt(ref)
+      if (fork) events.push({ s: fork.entry, verb: 'fork', lane: fork.open })
+      else if (course.gateAt(ref)) events.push({ s: ref.start, verb: 'gate', lane: 0 })
+    }
+    return events.sort((a, b) => a.s - b.s)
+  }, '/games/tube-runner/stages.ts')
+
+/** The panel as a player reads it, and what the game says beside it. */
+const panelState = (page) =>
+  page.evaluate(() => ({
+    screen: window.__game.screen(),
+    stage: window.__game.stageNumber(),
+    result: window.__game.result(),
+    lives: window.__game.lives(),
+    coins: window.__game.coins(),
+    title: document.querySelector('.tr-panel-title')?.textContent ?? '',
+    body: document.querySelector('.tr-panel-body')?.textContent ?? '',
+    score: document.querySelector('dd.tr-row-score')?.textContent ?? '',
+    best: document.querySelector('dd.tr-row-best')?.textContent ?? '',
+    lit: document.querySelectorAll('.tr-result-stars .tr-star.lit').length,
+    buttons: [...document.querySelectorAll('.tr-actions .tr-btn')]
+      .filter((b) => b.getBoundingClientRect().width > 0)
+      .map((b) => b.textContent),
+    open: [...document.querySelectorAll('.tr-stage')].filter((b) => !b.disabled).map((b) => Number(b.dataset.stage)),
+    save: localStorage.getItem('tube_runner_save'),
+    search: window.location.search,
+  }))
+
+async function stages() {
+  console.log('\n### tube-runner: the stages ###\n')
+  const t = await launchTouch(gameUrl('tube-runner'))
+  const { page, hand } = t
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(1200)
+  const away = await canvasPoint(page, 0.5, 0.25, '#stage canvas')
+
+  /** Taps the middle of the element a selector or a button's label finds. */
+  const tapOn = async (selector, label) => {
+    const at = await page.evaluate(
+      ([s, text]) => {
+        const node = [...document.querySelectorAll(s)].find((n) => !text || n.textContent === text)
+        const r = node?.getBoundingClientRect()
+        return r && r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
+      },
+      [selector, label],
+    )
+    if (!at) throw new Error(`nothing to tap: ${selector} ${label ?? ''}`)
+    await hand.tap(PAD, at.x, at.y)
+    await page.waitForTimeout(300)
+  }
+
+  // ----------------------------------------------------------- the picker
+
+  const fresh = await panelState(page)
+  check(
+    'a new player opens on stage 1, with the other nine locked',
+    fresh.screen === 'title' && fresh.stage === 1 && fresh.open.join() === '1',
+    `stage ${fresh.stage}, open ${fresh.open.join()}`,
+  )
+  await hand.tap(PAD, away.x, away.y)
+  await page.waitForTimeout(300)
+  const tapped = await panelState(page)
+  check('a tap on the road behind the picker starts nothing', tapped.screen === 'title', tapped.screen)
+  await tapOn('.tr-stage[data-stage="2"]')
+  const still = await panelState(page)
+  check(
+    'and a tap on a locked stage does not choose it',
+    still.screen === 'title' && still.stage === 1,
+    `${still.screen}, stage ${still.stage}`,
+  )
+  const pickerFaults = await faultsAtEveryShape(page, PANEL)
+  check(
+    'the picker fits every shape of screen, clear of itself and the runner',
+    pickerFaults.every((a) => a.faults.length === 0 && a.measured === 16),
+    describeFaults(pickerFaults),
+  )
+
+  // -------------------------------------------------- stage 1, to the finish
+
+  await tapOn('.tr-btn-primary')
+  await freeze(page)
+  const startHud = await page.evaluate(() => ({
+    screen: window.__game.screen(),
+    zone: document.querySelector('.tr-route-zone')?.textContent,
+    end: document.querySelector('.tr-route')?.getAttribute('aria-valuemax'),
+    finish: window.__game.finish(),
+  }))
+  check(
+    'Play starts it, and the strip names the stage and runs to its finish',
+    startHud.screen === 'run' &&
+      startHud.zone === 'Stage 1 · The Turbine' &&
+      Number(startHud.end) === startHud.finish,
+    `${startHud.screen}, "${startHud.zone}", to ${startHud.end} of ${startHud.finish}`,
+  )
+  const startFaults = await faultsAtEveryShape(page, RUN_HUD)
+  check(
+    'the run opens with nothing over the runner, at every shape',
+    startFaults.every((a) => a.faults.length === 0 && a.measured >= 7),
+    describeFaults(startFaults),
+  )
+  await thaw(page)
+
+  // Played by the run above that answers every demand, stopped short of the
+  // line so the finish can be measured in view.
+  const plan = await stagePlan(page)
+  await page.evaluate(() => {
+    const g = window.__game
+    window.__raf ??= window.requestAnimationFrame.bind(window)
+    window.__near = new Promise((resolve) => {
+      const tick = () => {
+        if (g.screen() !== 'run' || g.position() >= g.finish() - 9) {
+          window.__held = null
+          window.requestAnimationFrame = (fn) => {
+            window.__held = fn
+            return 0
+          }
+          resolve({ screen: g.screen(), at: g.position(), lives: g.lives() })
+          return
+        }
+        window.__raf(tick)
+      }
+      tick()
+    })
+  })
+  void runToCap(page, { events: plan, stopIndex: Infinity }).catch(() => {})
+  const near = await page.evaluate(() => window.__near)
+  // The longest thing a run says: a life lost at a fork, with its advice.
+  await page.evaluate(() => {
+    document.querySelector('.tr-loss-title').textContent = 'Took the dead branch'
+    const hint = document.querySelector('.tr-loss-hint')
+    hint.hidden = false
+    hint.textContent = 'The open branch is the outside of the bend. The inside one is walled.'
+    document.querySelector('.tr-loss').classList.add('on')
+  })
+  const finishFaults = await faultsAtEveryShape(page, RUN_HUD)
+  check(
+    'nothing covers the finish or the runner as they come to it',
+    near.screen === 'run' && finishFaults.every((a) => a.faults.length === 0 && a.finish && a.measured >= 7),
+    `${near.screen} at ${near.at.toFixed(1)} m; ${describeFaults(finishFaults)}`,
+  )
+
+  // Over the line with Space held down, and the card's button clicked on the
+  // very frame it appears: a jump and a steering tap that came too late.
+  await page.keyboard.down('Space')
+  const crossing = page.evaluate(async () => {
+    const g = window.__game
+    const until = g.clock() + 6
+    while (g.screen() === 'run' && g.clock() < until) await new Promise((r) => window.__raf(r))
+    const at = g.position()
+    document.querySelector('.tr-btn-primary').click()
+    return { screen: g.screen(), at }
+  })
+  await thaw(page)
+  const crossed = await crossing
+  for (let i = 0; i < 4; i++) {
+    await page.waitForTimeout(200)
+    await page.keyboard.down('Space')
+  }
+  await page.keyboard.up('Space')
+  const cleared = await panelState(page)
+  const owed = await page.evaluate(
+    async ([path, run]) => (await import(path)).stageScore(run),
+    ['/games/tube-runner/stages.ts', { coins: cleared.coins, livesLeft: cleared.lives, cleared: true }],
+  )
+  check(
+    'the finish ends the stage and shows it cleared',
+    crossed.at >= startHud.finish && crossed.at < startHud.finish + 3 &&
+      cleared.screen === 'over' && cleared.title === 'Stage 1 cleared',
+    `"${cleared.title}" at ${crossed.at.toFixed(1)} m`,
+  )
+  check(
+    'and neither a held Space nor a tap on its first frame answers the card',
+    crossed.screen === 'over' && cleared.screen === 'over' && cleared.stage === 1,
+    `${cleared.screen}, stage ${cleared.stage}`,
+  )
+  check(
+    "the card's score is the rule's, for the coins and lives the game reports",
+    cleared.coins > 0 && cleared.lives > 0 && cleared.score.replace(',', '') === String(owed),
+    `${cleared.score} on the card, ${owed} for ${cleared.coins} coins and ${cleared.lives} lives`,
+  )
+  const kept = JSON.parse(cleared.save ?? '{}')?.d?.stages?.[0]
+  check(
+    'the score and the stars on the card are the ones saved',
+    kept?.cleared === true && kept.score === owed && kept.stars === cleared.lit && cleared.lit > 0,
+    `${JSON.stringify(kept)}, ${cleared.lit} stars lit`,
+  )
+  await hand.tap(PAD, away.x, away.y)
+  await page.waitForTimeout(300)
+  check(
+    'a tap on the road behind the card starts nothing',
+    (await panelState(page)).screen === 'over',
+  )
+  const cardFaults = await faultsAtEveryShape(page, PANEL)
+  check(
+    'the card fits every shape of screen, clear of itself and the runner',
+    cardFaults.every((a) => a.faults.length === 0 && a.measured === 9),
+    describeFaults(cardFaults),
+  )
+
+  // ------------------------------------------------- stage 2, lost on purpose
+
+  await tapOn('.tr-actions .tr-btn', 'Next stage')
+  const second = await panelState(page)
+  check(
+    'Next stage goes straight into stage 2',
+    second.screen === 'run' && second.stage === 2,
+    `${second.screen}, stage ${second.stage}`,
+  )
+  // On the last life two crashes have been skipped past, which the furthest
+  // metre leaves out. Read once the runner is up and has run 3 m, because the
+  // life goes before the second skip. The closest the strip comes is what
+  // counts: a frame may fall between a move and the strip's redraw.
+  const strip = page.evaluate(async () => {
+    const g = window.__game
+    const route = document.querySelector('.tr-route')
+    const until = g.clock() + 40
+    let gap = Infinity
+    let short = Infinity
+    let last = g.position()
+    let ran = 0
+    while (g.screen() === 'run' && g.clock() < until) {
+      // A skip is one jump of the place, and running is many small ones.
+      const step = g.position() - last
+      last = g.position()
+      if (g.lives() === 1 && step < 1.5) ran += step
+      if (ran > 3) {
+        gap = Math.min(gap, Math.abs(g.position() - Number(route.getAttribute('aria-valuenow'))))
+        short = Math.min(short, g.position() - g.distance())
+      }
+      await new Promise((r) => requestAnimationFrame(r))
+    }
+    return { gap, short }
+  })
+  await waitOver(page, 40)
+  const { gap, short } = await strip
+  check(
+    'after a crash the strip is where the runner is, not the metres run',
+    gap < 1.5 && short > 2 && short < Infinity,
+    `${gap.toFixed(1)} m out, where the metres run are ${short.toFixed(1)} short`,
+  )
+  await page.waitForTimeout(700)
+  const lost = await panelState(page)
+  check(
+    'three crashes end it as not cleared, with what did it and no score',
+    lost.screen === 'over' && lost.result?.cleared === false && lost.body.endsWith('not cleared') &&
+      lost.title !== 'Run over' && !lost.buttons.includes('Next stage') && lost.best === 'none yet',
+    `"${lost.title}", "${lost.body}", best ${lost.best}`,
+  )
+  check('and nothing is written to the save', lost.save === cleared.save, lost.save ?? 'no save')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(300)
+  const again = await panelState(page)
+  check(
+    'Enter on that card tries the stage again',
+    again.screen === 'run' && again.stage === 2,
+    `${again.screen}, stage ${again.stage}`,
+  )
+
+  // ------------------------------------------------ coming back, and Endless
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('#stage canvas')
+  await page.waitForTimeout(900)
+  const back = await panelState(page)
+  check(
+    'coming back opens on stage 2, with stage 3 still locked',
+    back.stage === 2 && back.open.join() === '1,2',
+    `stage ${back.stage}, open ${back.open.join()}`,
+  )
+  await page.keyboard.press('ArrowLeft')
+  const walked = (await panelState(page)).stage
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  const stopped = (await panelState(page)).stage
+  check('the arrows walk the open stages and stop there', walked === 1 && stopped === 2, `${walked}, then ${stopped}`)
+  await page.evaluate(() => {
+    window.addEventListener('keydown', (e) => e.key === 'Escape' && (window.__escHere = e.defaultPrevented))
+  })
+  await page.keyboard.press('Escape')
+  check(
+    'Esc is never cancelled',
+    (await page.evaluate(() => window.__escHere)) === false,
+  )
+  await tapOn('.tr-actions .tr-btn', 'Endless')
+  const endless = await panelState(page)
+  await hand.tap(PAD, away.x, away.y)
+  await page.waitForTimeout(400)
+  const endlessRun = await page.evaluate(() => ({
+    screen: window.__game.screen(),
+    end: String(window.__game.finish()),
+  }))
+  check(
+    'Endless is its own choice: a tap anywhere runs it, and it has no finish',
+    endless.stage === null && endless.search.includes('track=opening') &&
+      endless.buttons.join() === 'Run,Stages' &&
+      endlessRun.screen === 'run' && endlessRun.end === 'Infinity',
+    `${endless.buttons.join(' / ')}, "${endless.search}", ${endlessRun.screen} to ${endlessRun.end}`,
+  )
+
+  // ---------------------------------------------------------- a notched phone
+
+  await page.goto(page.url().replace(/[?&]track=opening/, ''), { waitUntil: 'load' })
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', {
+    insets: { top: 47, bottom: 34, left: 44, right: 44 },
+  })
+  await page.waitForTimeout(900)
+  const inset = await page.evaluate(() => {
+    const box = (s) => document.querySelector(s).getBoundingClientRect()
+    const actions = box('.tr-actions')
+    return {
+      back: [box('.stage3d-back').left, box('.stage3d-back').top],
+      sound: [window.innerWidth - box('.tr-sound').right, box('.tr-sound').top],
+      foot: window.innerHeight - actions.bottom,
+    }
+  })
+  check(
+    'a notch and a home bar push the edge controls in',
+    inset.back[0] >= 56 && inset.back[1] >= 59 && inset.sound[0] >= 56 && inset.sound[1] >= 59 && inset.foot >= 58,
+    JSON.stringify(inset),
+  )
+
+  const passed = finish(t.log)
+  await t.browser.close()
+  return passed
+}
+
+const endlessPassed = await run()
+process.exit((await stages()) && endlessPassed ? 0 : 1)

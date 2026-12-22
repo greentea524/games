@@ -12,9 +12,24 @@
 // one happened, not what the branch was. In a run the saved best sits beside
 // the distance, and reaching it is the one celebration on the panel: a short
 // tint and a chime, keyed off the game's crossing callback.
-import { LIVES, type CrashCause, type TubeGame } from './game'
+//
+// The panel has four faces (#253). A stage has the picker before a run and the
+// result card after it; Endless has the title and the over panel it always
+// had. The card and the picker are answered by their buttons, or by Space and
+// Enter through `confirm`, and never by a tap on the road behind them.
+import { LIVES, type CrashCause, type StageResult, type TubeGame } from './game'
 import { SPEED_CAP, TRACKS, type TrackId } from './course'
 import { ZONES, ZONE_LENGTH, zoneAt, zoneIndexAt } from './zones'
+import { isStageOpen, stageRecord } from './save'
+import { CLEAR_POINTS, COIN_POINTS, LIFE_POINTS, STAGES } from './stages'
+
+/**
+ * How long the result card is up before it can be answered, in ms.
+ *
+ * It arrives while a player is still tapping to steer and pressing Space to
+ * jump, and either would otherwise answer it before it was read.
+ */
+const CARD_GUARD_MS = 450
 
 /** One full five-place route, in metres. */
 const ROUTE_LENGTH = ZONES.length * ZONE_LENGTH
@@ -40,6 +55,15 @@ export interface HudHooks {
   muted(): boolean
   setMuted(muted: boolean): void
   setTrack(id: TrackId): void
+  /** Select a stage, or Endless with null. */
+  setStage(number: number | null): void
+}
+
+export interface Hud {
+  /** What Space and Enter do off a run: the panel's first button. */
+  confirm(): void
+  /** Move the picker's selection by `by` stages. False when it is not up. */
+  step(by: number): boolean
 }
 
 /** The over panel's headline for each way a run can end. */
@@ -69,6 +93,17 @@ const CAUSE_HINT: Partial<Record<CrashCause, string>> = {
 /** "1 coin" / "3 coins", for the best haul and the run's total. */
 const coinsLabel = (count: number): string => `${count} coin${count === 1 ? '' : 's'}`
 
+/** "1,230", the same in every locale, so a score is one string to check. */
+const points = (value: number): string => String(value).replace(/\B(?=(\d{3})+$)/g, ',')
+
+/** Three stars, the first `count` of them lit. The label says the number. */
+function setStars(node: HTMLElement, count: number): void {
+  if (node.childElementCount === 0) {
+    node.append(...Array.from({ length: 3 }, () => el('span', 'tr-star', '★')))
+  }
+  Array.from(node.children).forEach((star, i) => star.classList.toggle('lit', i < count))
+}
+
 /** One coloured segment per place, for the route strip and the map. */
 const zoneSegments = (className: string): HTMLSpanElement[] =>
   ZONES.map((zone) => {
@@ -77,7 +112,7 @@ const zoneSegments = (className: string): HTMLSpanElement[] =>
     return segment
   })
 
-export function createHud(game: TubeGame, hooks: HudHooks): void {
+export function createHud(game: TubeGame, hooks: HudHooks): Hud {
   const overlay = game.stage.overlay
 
   // A soft edge to the frame, screen-space rather than a scene object: it costs
@@ -194,7 +229,8 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   routeTrack.setAttribute('aria-hidden', 'true')
   const routeMarker = el('span', 'tr-route-marker')
   const routeBest = el('span', 'tr-route-best')
-  routeTrack.append(...zoneSegments('tr-route-segment'), routeBest, routeMarker)
+  const routeSegments = zoneSegments('tr-route-segment')
+  routeTrack.append(...routeSegments, routeBest, routeMarker)
   const routeText = el('div', 'tr-route-text')
   const routeZone = el('span', 'tr-route-zone')
   const routeNext = el('span', 'tr-route-next')
@@ -227,7 +263,29 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   const panelHint = el('p', 'tr-panel-hint')
   const panelBtn = el('button', 'tr-btn tr-btn-primary')
   panelBtn.type = 'button'
-  panelBtn.onclick = () => game.press()
+  panelBtn.onclick = (e) => {
+    confirm()
+    if (e.detail > 0) panelBtn.blur()
+  }
+  const button = (className: string, label: string, act: () => void): HTMLButtonElement => {
+    const node = el('button', `tr-btn ${className}`, label)
+    node.type = 'button'
+    node.onclick = (e) => {
+      if (guarded()) return
+      act()
+      // As for the tracks below: a pointer's click must not keep Space.
+      if (e.detail > 0) node.blur()
+    }
+    return node
+  }
+  const retryBtn = button('tr-retry', 'Retry', () => game.press())
+  const stagesBtn = button('tr-to-stages', 'Stages', () => {
+    if (game.stageNumber() === null) hooks.setStage(nextStage())
+    else game.toTitle()
+  })
+  const endlessBtn = button('tr-to-endless', 'Endless', () => hooks.setStage(null))
+  const actions = el('div', 'tr-actions')
+  actions.append(panelBtn, retryBtn, endlessBtn, stagesBtn)
 
   // The track picker. Buttons, not links: a switch keeps the page and the
   // scene, and only re-reads the chosen track's record. `aria-pressed` is the
@@ -252,6 +310,50 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     return { id: track.id, button }
   })
 
+  // The stage picker: ten tiles in two rows of five, a row to a track, so a
+  // column is one zone. A tile selects its stage and the road behind changes
+  // to it; the panel's first button plays it.
+  const picker = el('div', 'tr-stages')
+  const tiles = STAGES.map((stage) => {
+    if (stage.number % 5 === 1) {
+      const label = TRACKS.find((track) => track.id === stage.track)?.label ?? ''
+      const row = el('div', 'tr-stage-row')
+      row.setAttribute('role', 'group')
+      row.setAttribute('aria-label', `${label} track`)
+      picker.append(el('span', 'tr-stage-track', `${label} track`), row)
+    }
+    const node = el('button', 'tr-stage')
+    node.type = 'button'
+    node.dataset.stage = String(stage.number)
+    node.style.setProperty('--zone', ZONES[stage.zone].map)
+    const stars = el('span', 'tr-stars')
+    const lock = el('span', 'tr-lock')
+    node.append(el('span', 'tr-stage-number', String(stage.number)), stars, lock)
+    node.onclick = (e) => {
+      hooks.setStage(stage.number)
+      if (e.detail > 0) node.blur()
+    }
+    picker.lastElementChild?.append(node)
+    return { stage, node, stars, lock }
+  })
+
+  // The result card: the stars, then the score and what it is made of.
+  const card = el('div', 'tr-result')
+  const cardStars = el('div', 'tr-stars tr-result-stars')
+  const cardRows = el('dl', 'tr-result-rows')
+  const cardRow = (className: string, name: string) => {
+    const term = el('dt', className, name)
+    const value = el('dd', className)
+    cardRows.append(term, value)
+    return { term, value }
+  }
+  const rowClear = cardRow('tr-row-clear', 'Stage cleared')
+  const rowCoins = cardRow('tr-row-coins', 'Coins')
+  const rowLives = cardRow('tr-row-lives', 'Lives left')
+  const rowScore = cardRow('tr-row-score', 'Score')
+  const rowBest = cardRow('tr-row-best', 'Best')
+  card.append(cardStars, cardRows)
+
   // The journey map on the title and over panels. The run's marker is shown
   // on the over panel; the best is a tick on both. The labels are the five
   // places with their thresholds, so the map says what lies past the next
@@ -274,7 +376,7 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   const mapNote = el('p', 'tr-map-note')
   map.append(mapTrack, mapLabels, mapNote)
 
-  panel.append(panelTitle, panelBody, map, panelHint, tracks, panelBtn)
+  panel.append(panelTitle, panelBody, picker, card, map, panelHint, tracks, actions)
   overlay.append(panel)
 
   const hint = el(
@@ -286,7 +388,10 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
 
   let flashTimer = 0
   let bannerTimer = 0
-  let shownZone = -1
+  /** The place last announced: a zone in Endless, or a stage. */
+  let shownPlace = ''
+  /** When the result card came up, or -1 while it is down. */
+  let cardAt = -1
   // The game fires this at the crossing, so the flash does not wait for the
   // 120 ms refresh or need a transition flag. The label shares the pill's
   // class rather than being wired separately.
@@ -304,12 +409,55 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     }, 650)
   })
 
+  const guarded = (): boolean => cardAt >= 0 && performance.now() - cardAt < CARD_GUARD_MS
+
+  /** The first stage still to clear, or the last once they all are. */
+  function nextStage(): number {
+    const save = game.progress()
+    const open = STAGES.find((stage) => !stageRecord(save, stage.number).cleared)
+    return (open ?? STAGES[STAGES.length - 1]).number
+  }
+
+  /** What the panel's first button is, on whichever face is up. */
+  function primary(): 'play' | 'next' | 'stages' {
+    const result = game.screen() === 'over' ? game.result() : null
+    if (!result?.cleared) return 'play'
+    return result.number < STAGES.length ? 'next' : 'stages'
+  }
+
+  function confirm(): void {
+    if (game.screen() === 'run' || guarded()) return
+    const action = primary()
+    if (action === 'stages') {
+      game.toTitle()
+      return
+    }
+    if (action === 'next') hooks.setStage((game.stageNumber() ?? 0) + 1)
+    game.press()
+  }
+
+  function step(by: number): boolean {
+    const number = game.stageNumber()
+    if (game.screen() !== 'title' || number === null) return false
+    const to = number + by
+    if (to >= 1 && to <= STAGES.length && isStageOpen(game.progress(), to)) hooks.setStage(to)
+    return true
+  }
+
   function refresh() {
     const screen = game.screen()
-    const travelled = game.distance()
+    const stageNumber = game.stageNumber()
+    const stage = stageNumber === null ? null : STAGES[stageNumber - 1]
+    // A stage is run to a line, so what counts is where the runner is. The
+    // furthest metre leaves out the steps a crash skips, and would come up
+    // short of the finish.
+    const travelled = stage ? Math.min(game.position(), game.finish()) : game.distance()
     const bestDistance = game.best()
-    const place = zoneAt(travelled)
-    const placeIndex = zoneIndexAt(travelled)
+    const placeIndex = stage ? stage.zone : zoneIndexAt(travelled)
+    const place = stage ? ZONES[stage.zone] : zoneAt(travelled)
+    const result = screen === 'over' ? game.result() : null
+    if (!result) cardAt = -1
+    else if (cardAt < 0) cardAt = performance.now()
     sound.textContent = hooks.muted() ? '♪ off' : '♪ on'
     sound.setAttribute('aria-pressed', String(hooks.muted()))
 
@@ -322,7 +470,7 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     // relabelled that often chatters at a screen reader.
     const label = `${left} of ${LIVES} lives left`
     if (lives.getAttribute('aria-label') !== label) lives.setAttribute('aria-label', label)
-    const showBest = screen === 'run' && bestDistance > 0
+    const showBest = screen === 'run' && !stage && bestDistance > 0
     bestLabel.hidden = !showBest
     bestLabel.textContent = showBest ? `best ${bestDistance} m` : ''
     speedo.hidden = screen !== 'run'
@@ -353,24 +501,36 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     // map, so a player can see a record coming before the flash.
     route.hidden = screen !== 'run'
     if (screen === 'run') {
-      routeMarker.style.left = routePercent(travelled)
-      routeBest.hidden = bestDistance <= 0
+      // A stage's strip is one place, from its first metre to its finish.
+      const end = stage ? game.finish() : ROUTE_LENGTH
+      const name = stage ? `Stage ${stage.number} · ${place.name}` : place.name
+      route.classList.toggle('staged', stage !== null)
+      routeSegments.forEach((segment, i) => {
+        segment.style.background = (stage ? place : ZONES[i]).map
+      })
+      routeMarker.style.left = `${(Math.min(travelled, end) / end) * 100}%`
+      routeBest.hidden = stage !== null || bestDistance <= 0
       routeBest.style.left = routePercent(bestDistance)
-      routeZone.textContent = place.name
+      routeZone.textContent = name
       const next = ZONES[(placeIndex + 1) % ZONES.length]
-      routeNext.textContent =
-        travelled >= ROUTE_LENGTH
+      routeNext.textContent = stage
+        ? `finish ${end} m`
+        : travelled >= ROUTE_LENGTH
           ? 'the route loops'
           : `next ${next.name} · ${(placeIndex + 1) * ZONE_LENGTH} m`
-      route.setAttribute('aria-valuenow', String(Math.floor(Math.min(travelled, ROUTE_LENGTH))))
-      route.setAttribute('aria-valuetext', `${place.name}, ${Math.floor(travelled)} metres`)
+      route.setAttribute('aria-valuemax', String(end))
+      route.setAttribute('aria-valuenow', String(Math.floor(Math.min(travelled, end))))
+      route.setAttribute('aria-valuetext', `${name}, ${Math.floor(travelled)} metres`)
 
       // The banner follows the furthest place the run has reached, so a
       // crash placement does not announce the zone it steps into.
-      if (placeIndex !== shownZone) {
-        shownZone = placeIndex
-        bannerName.textContent = ZONES[placeIndex].name
-        bannerPlace.textContent = `Zone ${placeIndex + 1} of ${ZONES.length}`
+      const placeKey = stage ? `stage ${stage.number}` : `zone ${placeIndex}`
+      if (placeKey !== shownPlace) {
+        shownPlace = placeKey
+        bannerName.textContent = place.name
+        bannerPlace.textContent = stage
+          ? `Stage ${stage.number} of ${STAGES.length}`
+          : `Zone ${placeIndex + 1} of ${ZONES.length}`
         banner.classList.remove('on')
         void banner.offsetWidth
         banner.classList.add('on')
@@ -387,7 +547,8 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     // The title and over panels carry the whole journey. The over panel adds
     // the marker at the distance the run reached; the title has no marker,
     // because no run is being shown.
-    if (screen !== 'run') {
+    map.hidden = stage !== null
+    if (screen !== 'run' && !stage) {
       mapBest.hidden = bestDistance <= 0
       mapBest.style.left = routePercent(bestDistance)
       mapMarker.hidden = screen !== 'over'
@@ -407,7 +568,26 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
     for (const { id, button } of trackButtons) {
       button.setAttribute('aria-pressed', String(id === track))
     }
-    if (screen === 'title') {
+    loss.classList.toggle('staged', stage !== null)
+    tracks.hidden = stage !== null
+    picker.hidden = !stage || screen !== 'title'
+    card.hidden = !result
+    retryBtn.hidden = !result?.cleared
+    endlessBtn.hidden = !stage || screen !== 'title'
+    stagesBtn.hidden = stage ? !result || primary() === 'stages' : false
+    if (stage && screen === 'title') {
+      refreshPicker(stage.number)
+      panelTitle.textContent = 'Deck Runner'
+      const record = stageRecord(game.progress(), stage.number)
+      panelBody.textContent =
+        `Stage ${stage.number} · ${place.name}` +
+        (record.cleared ? ` · best ${points(record.score)}` : '')
+      panelHint.hidden = true
+      panelHint.textContent = ''
+      panelBtn.textContent = `Play stage ${stage.number}`
+    } else if (result) {
+      refreshCard(result, place.name)
+    } else if (screen === 'title') {
       panelTitle.textContent = 'Deck Runner'
       const best =
         game.runs() > 0
@@ -434,6 +614,70 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
       panelHint.textContent = advice ?? ''
       panelBtn.textContent = 'Again'
     }
+    game.setClearance(panelShare())
+  }
+
+  function refreshPicker(selected: number): void {
+    const save = game.progress()
+    for (const { stage, node, stars, lock } of tiles) {
+      const record = stageRecord(save, stage.number)
+      const open = isStageOpen(save, stage.number)
+      node.disabled = !open
+      node.setAttribute('aria-pressed', String(stage.number === selected))
+      node.setAttribute(
+        'aria-label',
+        `Stage ${stage.number}, ${ZONES[stage.zone].name}, ` +
+          (open ? `${record.stars} of 3 stars` : 'locked'),
+      )
+      stars.hidden = !open
+      lock.hidden = open
+      setStars(stars, record.stars)
+    }
+  }
+
+  function refreshCard(result: StageResult, zoneName: string): void {
+    const cause = game.cause()
+    panelTitle.textContent = result.cleared
+      ? `Stage ${result.number} cleared`
+      : cause
+        ? CAUSE_TITLE[cause]
+        : 'Run over'
+    panelBody.textContent = result.cleared
+      ? zoneName
+      : `Stage ${result.number} · ${zoneName} · not cleared`
+    cardStars.hidden = !result.cleared
+    setStars(cardStars, result.stars)
+    cardStars.setAttribute('role', 'img')
+    cardStars.setAttribute('aria-label', `${result.stars} of 3 stars`)
+    // A stage that was not cleared scores nothing, so there is no sum to show.
+    for (const { term, value } of [rowClear, rowCoins, rowLives, rowScore]) {
+      term.hidden = !result.cleared
+      value.hidden = !result.cleared
+    }
+    rowClear.value.textContent = points(CLEAR_POINTS)
+    rowCoins.term.textContent = `Coins ${result.coins} of ${result.coinTotal}`
+    rowCoins.value.textContent = points(result.coins * COIN_POINTS)
+    rowLives.term.textContent = `Lives left ${result.livesLeft}`
+    rowLives.value.textContent = points(result.livesLeft * LIFE_POINTS)
+    rowScore.value.textContent = points(result.score)
+    rowBest.term.textContent = result.isRecord ? 'New best' : 'Best'
+    rowBest.value.textContent = result.best > 0 ? points(result.best) : 'none yet'
+    const advice = cause ? CAUSE_HINT[cause] : undefined
+    panelHint.hidden = !advice
+    panelHint.textContent = advice ?? ''
+    const action = primary()
+    panelBtn.textContent =
+      action === 'next' ? 'Next stage' : action === 'stages' ? 'Stages' : 'Retry'
+  }
+
+  /**
+   * How much of the screen's foot the panel takes, for the game to frame the
+   * runner above. None when the panel is a column at the side.
+   */
+  function panelShare(): number {
+    if (panel.hidden || panel.getBoundingClientRect().top <= 0) return 0
+    const height = overlay.clientHeight
+    return height > 0 ? 1 - panelTitle.getBoundingClientRect().top / height : 0
   }
 
   /**
@@ -462,4 +706,5 @@ export function createHud(game: TubeGame, hooks: HudHooks): void {
   // The distance and the hint's one-way hide change without an event.
   window.setInterval(refresh, 120)
   refresh()
+  return { confirm, step }
 }

@@ -1,5 +1,27 @@
 /* Deck Runner's HUD. Real DOM over the canvas — see tube-runner/hud.ts. */
 
+/* What a notch, a rounded corner or a home bar covers. Every control on an edge
+   is placed inside these. `--tr-row` is a second row's height, on a screen too
+   narrow for the score to stand between the way back and the sound, and
+   `--tr-note` drops the messages under the dial there. */
+#stage {
+  --tr-top: env(safe-area-inset-top, 0px);
+  --tr-right: env(safe-area-inset-right, 0px);
+  --tr-bottom: env(safe-area-inset-bottom, 0px);
+  --tr-left: env(safe-area-inset-left, 0px);
+  --tr-row: 0px;
+  --tr-note: 0px;
+}
+@media (max-width: 379px) {
+  #stage { --tr-row: 44px; --tr-note: 62px; }
+}
+/* Above the panel, which reaches the top of the screen when it is a column. */
+.stage3d-back, .tr-sound { z-index: 1; }
+#stage .stage3d-back {
+  top: calc(12px + var(--tr-top));
+  left: calc(12px + var(--tr-left));
+}
+
 /* The tunnel fills the frame and its corners are the part of it with the
    least to say. A vignette pulls the eye to the road without touching the
    contrast where the game is read: it only reaches 0.52 at the very edge, and
@@ -20,7 +42,7 @@
 
 .tr-score {
   position: absolute;
-  top: 12px;
+  top: calc(12px + var(--tr-row) + var(--tr-top));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -91,8 +113,8 @@
    banner, which all sit on the centre. */
 .tr-speedo {
   position: absolute;
-  top: 112px;
-  left: 12px;
+  top: calc(112px + var(--tr-row) + var(--tr-top));
+  left: calc(12px + var(--tr-left));
   width: 88px;
   height: 58px;
   pointer-events: none;
@@ -150,7 +172,7 @@
    edge at the phone's width. */
 .tr-lives {
   position: absolute;
-  top: 56px;
+  top: calc(56px + var(--tr-row) + var(--tr-top));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -175,7 +197,7 @@
    The bar is wider than the score pill so the last place is not a sliver. */
 .tr-route {
   position: absolute;
-  top: 74px;
+  top: calc(74px + var(--tr-row) + var(--tr-top));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -185,6 +207,9 @@
   pointer-events: none;
 }
 .tr-route[hidden] { display: none; }
+/* A stage's strip is one place, so its five pieces join into one bar. */
+.tr-route.staged .tr-route-track { gap: 0; }
+.tr-route.staged .tr-route-segment { border-radius: 0; }
 .tr-route-track {
   position: relative;
   display: flex;
@@ -246,7 +271,7 @@
    removes the fade but keeps the message. */
 .tr-zone-banner {
   position: absolute;
-  top: 112px;
+  top: calc(112px + var(--tr-row) + var(--tr-note) + var(--tr-top));
   left: 50%;
   display: flex;
   flex-direction: column;
@@ -286,7 +311,7 @@
    seconds. */
 .tr-loss {
   position: absolute;
-  top: 164px;
+  top: calc(164px + var(--tr-row) + var(--tr-note) + var(--tr-top));
   left: 50%;
   display: flex;
   flex-direction: column;
@@ -302,6 +327,9 @@
   transform: translate(-50%, -5px);
   transition: opacity 0.3s ease, transform 0.3s ease;
 }
+/* A stage names its place once, at its start, so what took a life can have that
+   row and stay clear of the finish. */
+.tr-loss.staged { top: calc(112px + var(--tr-row) + var(--tr-note) + var(--tr-top)); }
 .tr-loss.on {
   opacity: 1;
   transform: translate(-50%, 0);
@@ -365,8 +393,8 @@
 }
 .tr-sound {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: calc(12px + var(--tr-top));
+  right: calc(12px + var(--tr-right));
   padding: 7px 14px;
   font-size: 0.82rem;
 }
@@ -406,7 +434,7 @@
 .tr-hint {
   position: absolute;
   left: 50%;
-  bottom: 26px;
+  bottom: calc(26px + var(--tr-bottom));
   transform: translateX(-50%);
   margin: 0;
   /* Starting at left: 50% leaves half the screen, so without this the box
@@ -434,12 +462,133 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 22px 20px calc(24px + env(safe-area-inset-bottom));
-  background: linear-gradient(to top, rgba(2, 4, 8, 0.94), rgba(2, 4, 8, 0));
+  padding: 22px calc(20px + var(--tr-right)) calc(24px + var(--tr-bottom))
+    calc(20px + var(--tr-left));
+  background: linear-gradient(to top, rgba(2, 4, 8, 0.94), rgba(2, 4, 8, 0.72) 75%, rgba(2, 4, 8, 0));
   text-align: center;
 }
+@media (max-width: 379px) {
+  .tr-panel {
+    padding-left: calc(12px + var(--tr-left));
+    padding-right: calc(12px + var(--tr-right));
+  }
+}
+
+/* The panel's buttons, the first one first. */
+.tr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+@media (max-width: 379px) {
+  .tr-actions .tr-btn { padding-left: 16px; padding-right: 16px; }
+}
+
+/* The stage picker: a row of five to a track, each tile in its zone's colour.
+   The colour is an edge and a wash, never the text's own ground, so the number
+   and the stars read the same on all five. */
+.tr-stages {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: min(100%, 420px);
+}
+.tr-stage-track {
+  color: #a9bdd4;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: left;
+}
+.tr-stage-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.tr-stage {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  height: 50px;
+  padding: 0;
+  border: 1px solid rgba(206, 224, 245, 0.2);
+  border-bottom: 5px solid var(--zone);
+  border-radius: 10px;
+  background: rgba(8, 14, 24, 0.88);
+  color: #eef5ff;
+  font: inherit;
+  cursor: pointer;
+}
+.tr-stage[aria-pressed="true"] {
+  border-color: #ffcf99;
+  border-bottom-color: var(--zone);
+  background: rgba(70, 44, 16, 0.94);
+  box-shadow: 0 0 0 1px #ffcf99;
+}
+.tr-stage:disabled { color: #8fa6c0; background: rgba(8, 14, 24, 0.7); cursor: default; }
+.tr-stage:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.tr-stage-number { font-size: 1.05rem; font-weight: 700; line-height: 1; }
+.tr-stars { display: inline-flex; gap: 1px; font-size: 0.68rem; line-height: 1; }
+.tr-star { color: rgba(206, 224, 245, 0.32); }
+.tr-star.lit { color: #ffc94d; }
+/* A padlock, drawn, so it needs no font and takes the tile's own colour. */
+.tr-lock {
+  position: relative;
+  width: 10px;
+  height: 7px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.tr-lock::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  bottom: 6px;
+  width: 6px;
+  height: 5px;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-bottom: 0;
+  border-radius: 3px 3px 0 0;
+}
+
+/* The result card: the stars, then what the score is made of. */
+.tr-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, 300px);
+}
+.tr-result-stars { gap: 6px; font-size: 2rem; }
+.tr-result-rows {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 0;
+  width: 100%;
+  margin: 0 0 4px;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+.tr-result-rows dt { color: #b9c9dd; text-align: left; }
+.tr-result-rows dd { margin: 0; text-align: right; font-weight: 600; }
+.tr-result-rows .tr-row-score {
+  padding-top: 5px;
+  border-top: 1px solid rgba(206, 224, 245, 0.25);
+  color: #fff;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+.tr-result-rows .tr-row-best { color: #ffcf99; }
+
 .tr-panel-title { margin: 0; font-size: clamp(1.5rem, 6vw, 2.2rem); font-weight: 700; }
-.tr-panel-body { margin: 0 0 4px; color: #8fa6c0; font-size: 0.9rem; }
+.tr-panel-body { margin: 0 0 4px; color: #c3d2e4; font-size: 0.9rem; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8); }
 
 /* The journey map. The same five places as the route strip, but at panel
    size and with their thresholds, so the title says what the run is heading
@@ -525,6 +674,46 @@
   line-height: 1.35;
 }
 .tr-panel-hint[hidden] { display: none; }
+
+/* On its side, or on a desktop, the panel is a column beside the runner. Along
+   the foot of a wide screen it was over them. */
+@media (orientation: landscape) and (min-width: 700px) {
+  .tr-panel {
+    top: 0;
+    right: auto;
+    justify-content: center;
+    box-sizing: border-box;
+    width: calc(min(44vw, 480px) + var(--tr-left));
+    padding: calc(52px + var(--tr-top)) 24px calc(12px + var(--tr-bottom))
+      calc(20px + var(--tr-left));
+    background: linear-gradient(to right, rgba(2, 4, 8, 0.9) 60%, rgba(2, 4, 8, 0));
+  }
+  .tr-map { width: 100%; }
+}
+@media (orientation: landscape) and (min-width: 700px) and (max-height: 480px) {
+  .tr-panel { gap: 5px; }
+  .tr-panel-title { font-size: 1.4rem; }
+  .tr-panel-body { font-size: 0.82rem; margin: 0; }
+  .tr-stage { height: 46px; }
+  .tr-result { gap: 4px; }
+  .tr-result-stars { font-size: 1.5rem; }
+  .tr-result-rows { font-size: 0.82rem; gap: 2px 0; }
+  .tr-actions .tr-btn { padding: 8px 16px; }
+}
+/* On a phone the longest notice is as wide as the dial leaves it. */
+@media (max-width: 479px) {
+  .tr-loss.staged { top: calc(174px + var(--tr-row) + var(--tr-top)); }
+}
+
+/* Too short for a row between the strip and the road ahead: under the dial. */
+@media (orientation: landscape) and (max-height: 480px) {
+  .tr-loss, .tr-loss.staged {
+    top: calc(176px + var(--tr-top));
+    left: calc(12px + var(--tr-left));
+    transform: translate(0, -5px);
+  }
+  .tr-loss.on { transform: none; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .tr-score { backdrop-filter: none; }

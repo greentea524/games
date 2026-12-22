@@ -52,6 +52,8 @@ export async function pose(page) {
             ? 10
             : 6
 
+    // The card is Endless's opening track, whose schedule the events above are.
+    g.setStage(null)
     g.press()
     let next = 0
     // Two units into the bend: far enough past the entry that the gap and the

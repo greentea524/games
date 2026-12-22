@@ -44,7 +44,7 @@
 import * as THREE from 'three'
 import { DECK_HALF } from './course'
 import { hash01 } from './roadgen'
-import { ZONES, zoneAt, zoneProp, type PropKind } from './zones'
+import { ZONES, zoneProp, type PropKind } from './zones'
 
 /** The tunnel's radius, the same figure `game.ts` builds the walls with. */
 const TUBE_RADIUS = 2.2
@@ -131,7 +131,12 @@ function propGeometry(kind: PropKind): THREE.BufferGeometry {
   }
 }
 
-export function createScenery(scene: THREE.Scene, poseAt: PoseAt): Scenery {
+export function createScenery(
+  scene: THREE.Scene,
+  poseAt: PoseAt,
+  /** Which of `ZONES` the road at `s` is in. A stage is one zone throughout. */
+  zoneIndex: (s: number) => number,
+): Scenery {
   const props: Prop[] = []
   for (let i = 0; i < PROP_COUNT; i++) {
     // The angle is dealt from the prop's absolute slot in `rebuild`, so it
@@ -165,7 +170,7 @@ export function createScenery(scene: THREE.Scene, poseAt: PoseAt): Scenery {
     const counts = new Map<PropKind, number>()
     for (const mesh of meshes.values()) mesh.count = 0
     for (const prop of props) {
-      const kind = zoneAt(prop.s).prop
+      const kind = ZONES[zoneIndex(prop.s)].prop
       const mesh = meshes.get(kind)
       if (!mesh) continue
       const slot = counts.get(kind) ?? 0
