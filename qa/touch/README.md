@@ -83,6 +83,16 @@ assuming.** A context left suspended should be silent, but a brand-new
 
 ### The Phaser five (#142)
 
+**A press goes to whatever screen is up, so wait for the screen.** Lantern
+Keeper's check pressed A 1.5 s after the canvas, and its title comes about
+0.2 s before that. Three full runs failed on "START opens the pause overlay",
+and each passed alone. A pressed early on purpose does the same: it is lost on
+the loading screen, and START then chooses Start Game. `sceneUp` waits for the
+scene. The late title was not caught in the act, but with the loading screen
+made 2 s longer the old check fails and this one passes. The throw that
+followed also ended the suite, so the games after it went unchecked; a game
+that throws now fails a check of its own, and the rest still run.
+
 `sound.mjs` covers them, through the same `checkSound`, which now takes a
 `toggle` and a `label` as well as a selector. What it found about the games
 matters more than the check:

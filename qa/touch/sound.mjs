@@ -125,8 +125,14 @@ async function run(name, drive) {
     await t.page.waitForSelector('canvas')
     await t.page.waitForTimeout(1500)
     const named = (label, pass, note) => check(`${name}: ${label}`, pass, note)
-    await drive(t, named)
-    await effectAlone(t.page, named)
+    // One game that throws fails here, and the games after it still run: a
+    // pause menu that never opened used to end the suite at Lantern Keeper.
+    try {
+      await drive(t, named)
+      await effectAlone(t.page, named)
+    } catch (e) {
+      named('its checks ran to the end', false, String(e?.message ?? e).split('\n')[0])
+    }
   } finally {
     await t.browser.close()
   }
@@ -207,6 +213,17 @@ function honestLabel(page, read) {
   return { label, lies }
 }
 
+/**
+ * Waits until a scene is up, and for two frames of it. A press on the screen
+ * before goes to that screen: Lantern Keeper's title comes about 0.2 s before
+ * a fixed wait of 1.5 s pressed A, and when it came later, A was lost on the
+ * loading screen and START then chose Start Game.
+ */
+async function sceneUp({ page, hand }, key) {
+  await page.waitForFunction((k) => window.__game?.scene?.isActive(k), key, { timeout: 15000 }).catch(() => {})
+  await hand.settle()
+}
+
 const DRIVES = {
   // Windup: START in a level opens its pause scene; SOUND is the second row,
   // reached with the d-pad and taken with A.
@@ -249,12 +266,13 @@ const DRIVES = {
   // Sound is a button on it.
   async 'lantern-keeper'({ page, hand }, named) {
     const c = await controls(page)
+    await sceneUp({ page, hand }, 'menu')
     await hand.tap(ACT, c.A.x, c.A.y, 140)
-    await page.waitForTimeout(2000)
+    await sceneUp({ page, hand }, 'play')
     const START = await centreOf(page, '#btn-start')
     await hand.tap(ACT, START.x, START.y, 140)
-    await page.waitForTimeout(600)
     const button = '#btn-pause-sound'
+    await page.waitForSelector(button, { timeout: 3000 }).catch(() => {})
     named('START opens the pause overlay, with a Sound button', await page.evaluate((b) => !!document.querySelector(b), button))
     const { label, lies } = honestLabel(page, () =>
       page.evaluate((b) => document.querySelector(b)?.textContent.match(/ON|OFF/)?.[0], button),
