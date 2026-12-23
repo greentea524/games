@@ -30,6 +30,7 @@ const UNITS = [
   'voxel-digger/generate_test.ts',
   'anomaly-room/anomaly_test.ts',
   'voxel-digger/walk_test.ts',
+  'voxel-digger/surface_test.ts',
   'voxel-digger/cutaway_test.ts',
   'voxel-digger/yard_test.ts',
   'voxel-digger/faces_test.ts',

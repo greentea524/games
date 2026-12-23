@@ -674,11 +674,11 @@ to play, a keyboard sight and the hub card.
   - **Time the order before changing the build.** The same frames drawn
     with the nearest cubes first took 4.8 ms against 12.5, and farthest
     first 19.8. That settled the cause before anything was built.
-  - **Whole cubes are kept as a control, `setWholeCubes`.** The picture
-    must be theirs: it is, but for a few pixels inside a tunnel. Putting them
-    back rebuilds the faces from scratch. So the check deals and drills
-    afresh before each view, or it holds only the from-scratch build and
-    never the faces drilling kept.
+  - **A control that rebuilds hides what was kept.** Whole cubes were the
+    control for the picture until #217, and putting them back rebuilt the
+    faces from scratch. So that check dealt and drilled afresh before each
+    view, or it held only the from-scratch build and never the faces
+    drilling kept.
   - **A tap is checked against a walk through the grid, not against the
     renderer.** A face's side gives the drill's axis and way in. The hit's
     normal no longer does, because a turned square's normal is in its own
@@ -811,6 +811,29 @@ to play, a keyboard sight and the hub card.
     `figure_test.ts` measures every pose. It was a stick figure in capsules.
   - **The page's checks are `voxel-yard.mjs`,** apart from
     `voxel-digger.mjs`. `QA_SHOTS` names a folder for pictures.
+- **The soil is drawn rounded over the cubes, and is never more than 0.14 of
+  a cube from them (#217).** The digger still walks on cubes. `surface.ts`
+  says where each point of a face goes and `plotmesh.ts` keeps the mesh. Six
+  things from the work:
+  - **Strips along the edges were built too, and lost.** A corner can be any
+    of nine shapes and each needs its own piece. A rule for a point needs
+    none.
+  - **A point's place comes from where it is, never from its face.** That is
+    what keeps cracks out. A flat face has few points, so where it meets a
+    rounded one it takes that one's. The test counts edges no other triangle
+    shares.
+  - **What is not dug must not be asked about as if it were.** The shapes
+    count a buried cache as ground, or a hole beside one would be rounded
+    differently.
+  - **A point inside the ground is not on its surface.** Hidden and sectioned
+    faces near the turf were first pulled up to it, and showed as dark
+    slivers along the string.
+  - **Small triangles cost a desktop more than a phone.** The lawn in full
+    grids took a frame from 9 ms to 17 at ratio 1, where the stage
+    antialiases, and nothing on the phone's screen.
+  - **Gaps at a rim are distances, not drops.** With the boots on the last of
+    a rim, the soil straight below is further than the soil beside them. The
+    first check measured down and failed a surface that was right.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains

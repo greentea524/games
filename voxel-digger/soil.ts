@@ -2,7 +2,7 @@
 // bedrock as an old buried slab, and turf over the top with its cut edge at a
 // hole's rim.
 //
-// The plot is still faces, one instance each in one draw call (#210), and the
+// The plot is faces, in one mesh and one draw call (#210, #217), and the
 // lawn round it is a few boxes. Both are drawn by the shader here, which
 // colours a point by where it is in the world and not by which cube it is
 // on. So no seam is drawn round a cube, and a layer runs on from one cube to
@@ -111,17 +111,23 @@ export interface GroundOptions {
   top: number
   /** Half the plot's width, in cubes: its own turf is inside that. */
   half: number
+  /** For the plot's own mesh (`plotmesh.ts`), whose points say what they are of. The lawn round it is plain soil and turf. */
+  faces?: boolean
 }
 
+let texture: THREE.DataTexture | null = null
+
 /**
- * The ground's material. On an `InstancedMesh` it reads `rockLook`, one per
- * instance: the kind of rock, how strongly the instance's colour is mixed in
- * (a hole's tint), 1 for cracked granite, and 1 for a section, which is
- * drawn as soil whatever the kind. On anything else it is plain soil.
+ * The ground's material. With `faces` it reads `rockLook` at each point: the
+ * kind of rock, how strongly the point's colour is mixed in (a hole's tint),
+ * 1 for cracked granite, and 1 for a section, which is drawn as soil
+ * whatever the kind. Without, it is plain soil.
  */
-export function groundMaterial({ cube, top, half }: GroundOptions): THREE.MeshLambertMaterial {
-  const material = new THREE.MeshLambertMaterial()
-  const pattern = { value: groundTexture() }
+export function groundMaterial({ cube, top, half, faces = false }: GroundOptions): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ vertexColors: faces })
+  // three reads it on any material; its types have it on some.
+  if (faces) (material as THREE.Material & { defines?: Record<string, string> }).defines = { SOIL_FACES: '' }
+  const pattern = { value: (texture ??= groundTexture()) }
   material.onBeforeCompile = (shader) => {
     shader.uniforms.pattern = pattern
     shader.vertexShader = shader.vertexShader
@@ -131,8 +137,9 @@ export function groundMaterial({ cube, top, half }: GroundOptions): THREE.MeshLa
 varying vec3 vCell;
 varying vec3 vOut;
 varying vec4 vLook;
-#ifdef USE_INSTANCING
-attribute vec4 rockLook;
+#ifdef SOIL_FACES
+attribute vec2 rockLook;
+attribute vec3 home;
 #endif`,
       )
       .replace(
@@ -141,10 +148,21 @@ attribute vec4 rockLook;
 vec4 groundAt = vec4(transformed, 1.0);
 vec3 groundOut = normal;
 vLook = vec4(0.0);
-#ifdef USE_INSTANCING
-groundAt = instanceMatrix * groundAt;
-groundOut = mat3(instanceMatrix) * groundOut;
-vLook = rockLook;
+#ifdef SOIL_FACES
+// Coloured by where the point was on its cube, wherever it is drawn (#217).
+groundAt = vec4(home, 1.0);
+// Its side, whether it is a section, whether it is cracked and what it is,
+// in one number: plotmesh.ts packs it.
+float code = rockLook.x;
+float side = floor(code / 16.0);
+code -= side * 16.0;
+float section = floor(code / 8.0);
+code -= section * 8.0;
+float crackedHere = floor(code / 4.0);
+vLook = vec4(code - crackedHere * 4.0, rockLook.y, crackedHere, section);
+float axis = floor(side / 2.0);
+float away = 1.0 - 2.0 * mod(side, 2.0);
+groundOut = away * vec3(axis < 0.5 ? 1.0 : 0.0, axis > 0.5 && axis < 1.5 ? 1.0 : 0.0, axis > 1.5 ? 1.0 : 0.0);
 #endif
 vCell = (modelMatrix * groundAt).xyz / ${num(cube)};
 vOut = groundOut;`,
@@ -226,7 +244,6 @@ vec3 soilHere(vec4 near, vec2 uv, float depth) {
     float worn = texture2D(pattern, vec2(uv.x * 0.5, uv.y * 3.0)).b - 0.5;
     ground = ${vec(ROCK[BEDROCK])} * (0.95 + worn * 0.9 + chip + course * 0.9);
   }
-  // three names an instance's colour USE_COLOR in the fragment shader.
   #ifdef USE_COLOR
   // A hole in its reading's colour. The turf's edge keeps its own.
   float tinted = !level && kind < 0.5 ? smoothstep(0.16, 0.24, depth) : 1.0;

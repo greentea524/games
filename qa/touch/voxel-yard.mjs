@@ -8,7 +8,8 @@
 // The colours, where the digger is stopped, which ground the cutaway takes
 // and that it tells nothing are held headless, in `palette_test.ts`,
 // `yard_test.ts`, `walk_test.ts` and `cutaway_test.ts`. This is what only the
-// page can show. How the game plays in the yard is `voxel-digger.mjs`.
+// page can show. So is the soil drawn under the digger's feet (#217), which
+// is rounded where the cubes it walks on are square. How the game plays in the yard is `voxel-digger.mjs`.
 import { checker, gameUrl, launchTouch } from './driver.mjs'
 
 const { check, finish } = checker()
@@ -153,6 +154,151 @@ const stakes = (page) =>
     })
   })
 
+/**
+ * Walks the digger over the lawn's edge into the pit, across it, and up the
+ * far side onto the lawn, and digs there, reading the soil that is drawn at
+ * its feet and in front of it on every frame. The soil is read off the mesh
+ * the renderer has, in the plot's cells, which are the digger's too.
+ *
+ * `air` is how far the nearest soil is from the digger's soles, `sunk` how far
+ * the soil under its boots comes up past them, and `wall` how far the nearest
+ * is from its front as it climbs, each at worst. The soles are the square the
+ * rules stand on, so at a hole's rim only their edge may be on anything.
+ */
+async function underfoot(page) {
+  await page.evaluate(() => {
+    const g = window.__game
+    const { height: H, size: N } = g.world()
+    let mesh = null
+    const seen = { stood: 0, climbed: 0, air: 0, sunk: 0, wall: 0, low: Infinity, digs: 0 }
+    window.__underfoot = seen
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    /** From a point to a triangle: to its plane if it is over it, or to the nearest of its sides. */
+    const toTriangle = (p, t) => {
+      const [ab, ac, ap] = [sub(t[1], t[0]), sub(t[2], t[0]), sub(p, t[0])]
+      const [d00, d01, d11, d20, d21] = [dot(ab, ab), dot(ab, ac), dot(ac, ac), dot(ap, ab), dot(ap, ac)]
+      const m = d00 * d11 - d01 * d01
+      const v = (d11 * d20 - d01 * d21) / m
+      const w = (d00 * d21 - d01 * d20) / m
+      if (m > 1e-12 && v >= 0 && w >= 0 && v + w <= 1) return Math.hypot(...ap.map((x, i) => x - v * ab[i] - w * ac[i]))
+      return Math.min(...[0, 1, 2].map((i) => {
+        const e = sub(t[(i + 1) % 3], t[i])
+        const q = sub(p, t[i])
+        const k = Math.max(0, Math.min(1, dot(q, e) / (dot(e, e) || 1)))
+        return Math.hypot(...q.map((x, a) => x - k * e[a]))
+      }))
+    }
+    /** The triangles drawn near a point, in the plot's cells. */
+    const about = (x, y, z) => {
+      const p = mesh.geometry.getAttribute('position').array
+      const index = mesh.geometry.getIndex().array
+      const out = []
+      for (let i = 0; i < mesh.geometry.drawRange.count; i += 3) {
+        const k = index[i] * 3
+        if (Math.abs(p[k] - x) > 1.6 || Math.abs(p[k + 1] - y) > 2 || Math.abs(p[k + 2] - z) > 1.6) continue
+        out.push([0, 1, 2].map((j) => [0, 1, 2].map((a) => p[index[i + j] * 3 + a])))
+      }
+      return out
+    }
+    const outside = (x, z) => x < -0.5 || z < -0.5 || x > N - 0.5 || z > N - 0.5
+    const nearest = (points, soil) => {
+      // The lawn round the plot is level, and the digger is on it.
+      if (points.some(([x, y, z]) => outside(x, z) && Math.abs(y - H + 0.5) < 0.01)) return 0
+      return Math.min(...points.flatMap((p) => soil.map((t) => toTriangle(p, t))))
+    }
+    /** How high the soil is under a point, no higher than the digger's knees. */
+    const heightAt = (x, y, z, soil) => {
+      let top = -Infinity
+      for (const [a, b, c] of soil) {
+        const s = [(b[0] - x) * (c[2] - z) - (b[2] - z) * (c[0] - x), (c[0] - x) * (a[2] - z) - (c[2] - z) * (a[0] - x), (a[0] - x) * (b[2] - z) - (a[2] - z) * (b[0] - x)]
+        const all = s[0] + s[1] + s[2]
+        if (Math.abs(all) < 1e-9 || s.some((w) => w * all < 0)) continue
+        const h = (s[0] * a[1] + s[1] * b[1] + s[2] * c[1]) / all
+        if (h < y + 0.45) top = Math.max(top, h)
+      }
+      return top
+    }
+    const square = (by) => [-by, 0, by].flatMap((i) => [-by, 0, by].map((j) => [i, j]))
+    const render = g.stage.render
+    g.stage.render = (scene, camera) => {
+      mesh = scene.getObjectByName('soil')
+      render(scene, camera)
+      const d = g.digger()
+      if (!window.__underfoot) {
+        g.stage.render = render
+        return
+      }
+      const soil = about(d.x, d.y, d.z)
+      if (d.grounded) {
+        seen.stood++
+        seen.low = Math.min(seen.low, d.y)
+        seen.air = Math.max(seen.air, nearest(square(0.3).map(([i, j]) => [d.x + i, d.y, d.z + j]), soil))
+        seen.sunk = Math.max(seen.sunk, ...square(0.12).filter(([i, j]) => !outside(d.x + i, d.z + j)).map(([i, j]) => heightAt(d.x + i + 1e-4, d.y, d.z + j + 1e-4, soil) - d.y))
+      } else if (d.climbing) {
+        // It faces along z, so its front is at a lower z.
+        seen.climbed++
+        seen.wall = Math.max(seen.wall, nearest([0, 0.4, 0.8, 1.2, 1.6].flatMap((up) => [-0.3, 0, 0.3].map((i) => [d.x + i, d.y + up, d.z - 0.3])), soil))
+      }
+    }
+    g.setDigger({ x: 3.5, y: H - 0.5, z: 12, yaw: 0, pitch: -1.1 })
+  })
+  const until = (fn) => page.waitForFunction(fn, null, { timeout: 8000 }).then(() => true, () => false)
+  // Let go over the pit, or it catches the far side and climbs straight out.
+  await page.keyboard.down('KeyW')
+  await until(() => window.__game.digger().z < 9.9)
+  await page.keyboard.up('KeyW')
+  const fell = await until(() => window.__game.digger().grounded && window.__game.digger().y < 4)
+  await page.keyboard.down('KeyW')
+  await page.keyboard.down('Space')
+  await until(() => window.__game.digger().y > 6.4 && window.__game.digger().z < 8.2)
+  await page.keyboard.up('Space')
+  await page.keyboard.up('KeyW')
+  const out = await until(() => window.__game.digger().grounded && window.__game.digger().y > 6.4)
+  await until(() => !!window.__game.aim()?.inReach)
+  const before = await page.evaluate(() => window.__game.digs())
+  await page.keyboard.press('KeyF', { delay: 80 })
+  await until(() => window.__game.digging())
+  await until(() => !window.__game.digging())
+  await frames(page)
+  return page.evaluate(([fell, out, before]) => {
+    const seen = window.__underfoot
+    window.__underfoot = null
+    return { ...seen, fell, out, dug: window.__game.digs() - before }
+  }, [fell, out, before])
+}
+
+/**
+ * The soil as the mesh has it, and as it is when every shape is worked out
+ * again, as one text each whichever slots the faces are in.
+ */
+const soilKept = (page) =>
+  page.evaluate(async () => {
+    const g = window.__game
+    const render = g.stage.render
+    let mesh = null
+    g.stage.render = (scene, camera) => {
+      mesh = scene.getObjectByName('soil')
+      render(scene, camera)
+    }
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    g.stage.render = render
+    const text = () => {
+      const p = mesh.geometry.getAttribute('position').array
+      const index = mesh.geometry.getIndex().array
+      const out = []
+      for (let i = 0; i < mesh.geometry.drawRange.count; i += 3) {
+        out.push([0, 1, 2].flatMap((j) => [0, 1, 2].map((a) => p[index[i + j] * 3 + a].toFixed(4))).join())
+      }
+      return out.sort()
+    }
+    const kept = text()
+    g.setFullSmoothing(false)
+    const afresh = text()
+    const has = new Set(afresh)
+    return { same: kept.length === afresh.length && kept.every((t) => has.has(t)), of: kept.length, stale: kept.filter((t) => !has.has(t)).length }
+  })
+
 const TURNS = [0.35, 1.2, 1.9, 2.8, 3.5, 4.4, 5.1, 6]
 
 console.log('\n### voxel-yard ###\n')
@@ -265,6 +411,27 @@ console.log('\n### voxel-yard ###\n')
     )
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/phone-${name.replaceAll(' ', '-')}.png` })
   }
+
+  // ------------------------------------------------- the soil underfoot
+
+  const near = 0.14
+  const told = (u) => `${u.stood} frames stood and ${u.climbed} climbing: ${u.air.toFixed(3)} over it, ${u.sunk.toFixed(3)} into it, ${u.wall.toFixed(3)} from the wall`
+  await page.evaluate(STAGE, SEED)
+  const soil = await underfoot(page)
+  check(
+    'walking to the pit, down into it, up the far side and digging there, the digger is in all of it',
+    soil.fell && soil.out && soil.dug === 1 && soil.stood > 10 && soil.climbed > 2,
+    `as low as ${soil.low}, ${soil.dug} dug, ${told(soil)}`,
+  )
+  check(`and the soil drawn at its feet, and at its front as it climbs, is within ${near} of a cube of it`, Math.max(soil.air, soil.sunk, soil.wall) <= near + 0.02, told(soil))
+  // Every scoop so far was drawn by the faces round it alone.
+  const upkeep = await soilKept(page)
+  check('kept up a scoop at a time, the soil is what would be drawn afresh', upkeep.same && upkeep.of > 5000, `${upkeep.stale} of ${upkeep.of} triangles out of date`)
+  await page.evaluate(STAGE, SEED)
+  await page.evaluate(() => window.__game.setFullSmoothing(true))
+  const smooth = await underfoot(page)
+  await page.evaluate(() => window.__game.setFullSmoothing(false))
+  check('the control: smoothed all the way, the soil leaves it', Math.max(smooth.air, smooth.sunk, smooth.wall) > near * 1.5, told(smooth))
 
   check('no page or console error', log.length === 0, log.map((l) => l.text).join('; '))
   await browser.close()

@@ -95,6 +95,12 @@ function drillInto(kept: ReturnType<typeof createRockFaces>, drawn: number[], ce
     visibleFaces(whole, { all: true }).length === SIDES * CELLS,
     `${SIDES * CELLS}`,
   )
+  const sunk = visibleFaces({ size, isRock: () => true, against: (side) => side !== 2 })
+  check(
+    'with the lawn’s ground against its sides and bottom, it draws its top alone',
+    sunk.length === size * size && sunk.every((f) => sideOfFace(f) === 2),
+    `${sunk.length} faces`,
+  )
   const corner = 0
   check(
     'a corner cube shows three faces, all on the outside',

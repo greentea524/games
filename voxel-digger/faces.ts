@@ -9,8 +9,11 @@
 // A face can only be seen across open space: the outside, a cube drilled out,
 // or a cache's cells, which are never rock. So the rock is drawn as faces,
 // one instance each, and only those whose neighbour across them is not rock.
-// The nearest surface along any line of sight is always one of those, so the
-// picture and the depth buffer are what whole cubes gave.
+// The nearest surface along any line of sight is always one of those.
+//
+// Since #217 a face is a run of points in one mesh and not an instance
+// (`plotmesh.ts`), and is drawn rounded. Which faces, and in which slots, is
+// still decided here, by the cubes.
 //
 // A face is a number, `cell * 6 + side`, so the slot bookkeeping is
 // `instances.ts`'s, unchanged: a raycast's `instanceId` is a slot, and a slot
@@ -41,14 +44,15 @@ export interface Rock {
   size: number
   height?: number
   isRock(cell: number): boolean
+  /**
+   * Whether other ground lies against the block on a side, so its own faces
+   * there cannot be seen: the lawn round the plot. In the open unless given.
+   */
+  against?(side: number): boolean
 }
 
 export interface FaceOptions {
-  /**
-   * Every side of every rock cell, as whole cubes drew. The touch suite draws
-   * the block this way to hold the picture to the faces' and time the
-   * difference. Nothing in play passes it.
-   */
+  /** Every side of every rock cell, as whole cubes drew: what `faces_test.ts` counts against. */
   all?: boolean
   /**
    * Off, a drill takes out the drilled cubes' faces and never adds the faces
@@ -88,10 +92,10 @@ export function across(size: number, cell: number, side: number, height = size):
 
 const heightOf = (rock: Rock): number => rock.height ?? rock.size
 
-/** Whether a rock cell's side can be seen: nothing across it is rock. */
+/** Whether a rock cell's side can be seen: nothing across it is rock, or other ground. */
 export function exposed(rock: Rock, cell: number, side: number): boolean {
   const next = across(rock.size, cell, side, heightOf(rock))
-  return next < 0 || !rock.isRock(next)
+  return next < 0 ? !rock.against?.(side) : !rock.isRock(next)
 }
 
 /** Every face that should be drawn now, in cell then side order. */

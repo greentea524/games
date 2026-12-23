@@ -10,12 +10,14 @@
 // glows through the soil from every side. When the digs run out, the ones
 // missed are shown where they were, glowing a different colour.
 //
-// The plot is one `InstancedMesh` of faces (#115, #210): only the faces with
-// no rock across them are drawn (`faces.ts`), one instance each, and the map
-// between an instance's slot and its face lives in `instances.ts` where it
-// can be checked without a renderer. Soil, granite and bedrock are drawn in
-// that one mesh, by `soil.ts`'s material: it colours a point by where it is in
-// the ground, so the soil is one ground with no seam round a cube (#216).
+// The plot is one mesh of faces: only the faces with no rock across them are
+// drawn (`faces.ts`, #210), and the map between a face and its slot in the
+// mesh lives in `instances.ts` where it can be checked without a renderer.
+// A face is a small grid of points, rounded where the spade has cut
+// (`surface.ts`, `plotmesh.ts`, #217), over cubes that are what is dug and
+// walked on. Soil, granite and bedrock are drawn in that one mesh, by
+// `soil.ts`'s material: it colours a point by where it is in the ground, so
+// the soil is one ground with no seam round a cube (#216).
 //
 // The rules are in `hunt.ts`, and every round is dealt by `generate.ts`,
 // which keeps only rounds its solver can clear. Nothing here decides anything
@@ -30,7 +32,7 @@
 import * as THREE from 'three'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 import { prefersReducedMotion } from '../shared/motion'
-import { PLOT, cellCount, heightOf as depthOf, key, unkey } from './block'
+import { PLOT, heightOf as depthOf, key, unkey } from './block'
 import {
   SCOOPS,
   createHunt,
@@ -57,7 +59,9 @@ import { groundMaterial } from './soil'
 import { CROWN, FENCE_DEPTH, FENCE_HEIGHT, beyond, fenceSide, plotString, shed as buildShed, tree as buildTree } from './yard'
 import { buildDigger } from './figure'
 import { buildCache } from './models'
-import { SIDES, axisOfSide, cellOfFace, createRockFaces, sideOfFace, signOfSide, type RockFaces } from './faces'
+import { SIDES, axisOfSide, cellOfFace, createRockFaces, faceOf, sideOfFace, signOfSide, type RockFaces } from './faces'
+import { createPlotMesh } from './plotmesh'
+import { LINES, POINTS, gridCorners, groundIn } from './surface'
 import { forwardOf, lineOfSight, type Vec3 } from './head'
 import {
   DUCK_HEIGHT,
@@ -244,10 +248,10 @@ export interface VoxelGame {
   rockFaces(): number
   /** Cuts the ground open in the survey, or leaves it whole: the control for the cutaway. */
   setCutaway(on: boolean): void
+  /** Draws the soil smoothed all the way, with nothing keeping it near the cubes (#217): the control for the soil underfoot. */
+  setFullSmoothing(on: boolean): void
   /** How many of the readings are seen in the survey with no ground between them and the camera. */
   readingsSeen(): { seen: number; of: number }
-  /** Draws the rock as whole cubes again, as before #210: the control for the faces. */
-  setWholeCubes(on: boolean): void
   orbit(dYaw: number, dPitch: number): void
   zoom(factor: number): void
   /** Where a face's middle is drawn, in the view being shown, as a share of the canvas. */
@@ -556,9 +560,14 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   // frame without them.
   clodMesh.name = 'clods'
   scene.add(clodMesh)
-  // The face a dig is aimed at: a soft dark patch on it.
+  // The face a dig is aimed at: a soft dark patch on it, over the same points
+  // as the soil there, or an uneven side would come through it (#217).
+  const patchGeometry = new THREE.BufferGeometry()
+  patchGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(POINTS * 3), 3))
+  patchGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(LINES.flatMap((u) => LINES.flatMap((v) => [u, v])), 2))
+  patchGeometry.setIndex(gridCorners())
   const patch = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.92 * CUBE, 0.92 * CUBE),
+    patchGeometry,
     new THREE.MeshBasicMaterial({
       color: 0x120a04,
       map: patchTexture(),
@@ -570,6 +579,9 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       polygonOffsetUnits: -2,
     }),
   )
+  patch.scale.setScalar(CUBE)
+  toWorld({ x: 0, y: 0, z: 0 }, patch.position)
+  patch.frustumCulled = false
   patch.renderOrder = 3
   patch.name = 'aim-patch'
   patch.visible = false
@@ -580,7 +592,6 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
 
   let hunt: Hunt
   let rockFaces: RockFaces
-  let wholeCubes = false
   let phase: Phase = 'hunting'
   let glowOn = true
   let stopped = false
@@ -589,53 +600,23 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
 
   // --- the rock --------------------------------------------------------------
 
-  // The rock is drawn as faces, only those with no rock across them (#210).
-  // Each face is one instance of a square, turned to its side. Its own
-  // geometry, because it carries the attribute that says what each face is.
-  const rockGeometry = new THREE.PlaneGeometry(CUBE, CUBE)
-  const ROCK_SLOTS = SIDES * cellCount(PLOT)
-  const rockLook = new THREE.InstancedBufferAttribute(new Float32Array(ROCK_SLOTS * 4), 4)
-  rockLook.setUsage(THREE.DynamicDrawUsage)
-  rockGeometry.setAttribute('rockLook', rockLook)
-  const rockMesh = new THREE.InstancedMesh(rockGeometry, ground, ROCK_SLOTS)
-  rockMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  block.add(rockMesh)
-
-  /**
-   * How a square is turned to each side of a cube, read off three's own
-   * `BoxGeometry` so a face's texture lies exactly as the whole cube's did.
-   */
-  const SIDE_TURN: THREE.Matrix4[] = (() => {
-    const box = new THREE.BoxGeometry(CUBE, CUBE, CUBE)
-    const pos = box.getAttribute('position')
-    const uv = box.getAttribute('uv')
-    const normal = box.getAttribute('normal')
-    const index = box.getIndex()!
-    const turns = box.groups.map((group) => {
-      const corners = new Set<number>()
-      for (let i = group.start; i < group.start + group.count; i++) corners.add(index.getX(i))
-      const at = (u: number, v: number) => {
-        const i = [...corners].find((c) => uv.getX(c) === u && uv.getY(c) === v)
-        if (i === undefined) throw new Error('a box face without a corner at uv ' + u + ',' + v)
-        return new THREE.Vector3().fromBufferAttribute(pos, i)
-      }
-      const origin = at(0, 0)
-      const alongU = at(1, 0).sub(origin)
-      const alongV = at(0, 1).sub(origin)
-      const out = new THREE.Vector3().fromBufferAttribute(normal, [...corners][0])
-      const middle = origin.clone().addScaledVector(alongU, 0.5).addScaledVector(alongV, 0.5)
-      // A turn, not a mirror: a mirror would put the square's front inside.
-      if (alongU.clone().cross(alongV).normalize().dot(out) < 0.999) throw new Error('a box face that is a mirror')
-      return new THREE.Matrix4().makeBasis(alongU.normalize(), alongV.normalize(), out).setPosition(middle)
-    })
-    box.dispose()
-    if (turns.length !== SIDES) throw new Error('a box without six faces')
-    return turns
-  })()
+  // The rock is drawn as faces, only those with no rock across them (#210),
+  // each rounded where the spade has cut (#217).
+  //
+  // For its shape, a cache nobody has found is ground, and so is what the
+  // survey cuts away (`surface.ts`).
+  const soil = createPlotMesh(
+    PLOT,
+    groundIn(PLOT, (x, y, z) => !opened(key(PLOT, x, y, z))),
+    groundMaterial({ cube: CUBE, top: TOP, half: N / 2, faces: true }),
+  )
+  soil.mesh.scale.setScalar(CUBE)
+  toWorld({ x: 0, y: 0, z: 0 }, soil.mesh.position)
+  soil.mesh.name = 'soil'
+  block.add(soil.mesh)
 
   const scratch = new THREE.Matrix4()
   const where = new THREE.Vector3()
-  const tint = new THREE.Color()
 
   /**
    * The band of the reading each dug cube gave, by cell (#215): a face that
@@ -661,28 +642,24 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     return cache === undefined ? hunt.removed.has(cell) : hunt.found[cache]
   }
 
-  /** Writes one slot's matrix, tint and look from the face it now draws. */
+  /** Draws in one slot the face it now has. */
   function writeSlot(slot: number, face: number) {
     const cell = cellOfFace(face)
     const kind = hunt.layout.rock[cell]
-    scratch.makeTranslation(centreOf(cell, where)).multiply(SIDE_TURN[sideOfFace(face)])
-    rockMesh.setMatrixAt(slot, scratch)
     // Bedrock stays plain, and so does a hole with nothing in range (palette.ts).
     const band = holeTint && kind !== BEDROCK ? holeBands.get(lookedInto(face)) : undefined
-    const share = band && band !== 'none' ? HOLE_COLOURS.share : 0
-    tint.setHex(band && band !== 'none' ? HOLE_COLOURS.tint[band] : 0xffffff)
-    rockMesh.setColorAt(slot, tint)
-    // The survey's sections say nothing of what is in the ground (cutaway.ts).
-    const section = mode === 'survey' && !faceSeen(PLOT, face, hunt.removed)
-    rockLook.setXYZW(slot, kind, share, hunt.cracked.has(cell) ? 1 : 0, section ? 1 : 0)
+    const tinted = band !== undefined && band !== 'none'
+    soil.write(slot, face, {
+      kind,
+      tint: tinted ? HOLE_COLOURS.tint[band] : 0xffffff,
+      share: tinted ? HOLE_COLOURS.share : 0,
+      cracked: hunt.cracked.has(cell),
+      // The survey's sections say nothing of what is in the ground (cutaway.ts).
+      section: mode === 'survey' && !faceSeen(PLOT, face, hunt.removed),
+    })
   }
 
-  function flagRock() {
-    rockMesh.count = rockFaces.index.count()
-    rockMesh.instanceMatrix.needsUpdate = true
-    if (rockMesh.instanceColor) rockMesh.instanceColor.needsUpdate = true
-    rockLook.needsUpdate = true
-  }
+  const flagRock = () => soil.show(rockFaces.index.count())
 
   function rebuildRock() {
     holeBands = new Map(hunt.readings.map((r) => [r.at, bandOf(r.value)]))
@@ -698,19 +675,25 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
           !hunt.removed.has(cell) &&
           !cut.has(cell) &&
           (!hunt.cacheOf.has(cell) || (mode === 'survey' && phase === 'hunting' && !opened(cell))),
+        // The lawn's ground lies against the plot, but on the sides the survey
+        // takes away and from underneath, which only it can see.
+        against: (side) => {
+          if (axisOfSide(side) === 1) return side === 3 && mode === 'yard'
+          return !(cutOn && cutView?.near[side < 2 ? side : side - 2])
+        },
       },
-      { all: wholeCubes },
     )
     rockFaces.index.live().forEach((face, slot) => writeSlot(slot, face))
     flagRock()
-    rockMesh.computeBoundingSphere()
   }
 
-  /** Rewrites the drawn faces of one cube, whose look changed. */
-  function retint(cell: number) {
-    for (let side = 0; side < SIDES; side++) {
-      const slot = rockFaces.index.slotOf(cell * SIDES + side)
-      if (slot >= 0 && slot < rockFaces.index.count()) writeSlot(slot, cell * SIDES + side)
+  /** Draws the faces of some cubes again, whose look or shape has changed. */
+  function redraw(cells: Iterable<number>) {
+    for (const cell of cells) {
+      for (let side = 0; side < SIDES; side++) {
+        const slot = rockFaces.index.slotOf(faceOf(cell, side))
+        if (slot >= 0) writeSlot(slot, faceOf(cell, side))
+      }
     }
     flagRock()
   }
@@ -735,22 +718,18 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   interface Drawn {
     model: THREE.Group
     glow: THREE.Group
-    /** The box of the cells it fills, never drawn, so a ray anywhere on a found cache's cells lands on the cache. */
-    proxy: THREE.Mesh
   }
   let drawn: Drawn[] = []
-  const proxyMaterial = new THREE.MeshBasicMaterial()
 
   function clearCaches() {
     for (const d of drawn) {
-      block.remove(d.model, d.glow, d.proxy)
+      block.remove(d.model, d.glow)
       d.model.traverse((o) => {
         if (o instanceof THREE.Mesh) {
           o.geometry.dispose()
           ;(o.material as THREE.Material).dispose()
         }
       })
-      d.proxy.geometry.dispose()
     }
     drawn = []
   }
@@ -768,7 +747,6 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
         hi.max(where)
       }
       const centre = lo.clone().add(hi).multiplyScalar(0.5)
-      const size = hi.clone().sub(lo).addScalar(CUBE)
 
       const model = buildCache(cache.kind)
       model.position.copy(centre)
@@ -785,11 +763,8 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
           o.renderOrder = 1
         }
       })
-      const proxy = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), proxyMaterial)
-      proxy.position.copy(centre)
-      proxy.visible = false
-      block.add(model, glow, proxy)
-      drawn.push({ model, glow, proxy })
+      block.add(model, glow)
+      drawn.push({ model, glow })
     }
     showCaches()
   }
@@ -1138,13 +1113,15 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     !!t && t.kind === 'rock' && t.inReach && isDiggable(groundOf(hunt), t.cell)
 
   /**
-   * The first cube of the plot a line from the yard's camera meets, and the
-   * face it goes in by: a walk through the grid, as `walk.ts`'s `sightLine`
-   * is, from wherever the camera is. The lawn stops it.
+   * The first cube of the plot a line from the camera meets, and the face it
+   * goes in by: a walk through the grid, as `walk.ts`'s `sightLine` is, from
+   * wherever the camera is. In the yard the lawn stops it. The soil drawn is
+   * rounded (#217) and the cubes are what is dug, so neither view asks the
+   * renderer what it hit.
    */
-  function walkRay(from: Vec3, dir: Vec3): Face | null {
+  function walkRay(from: Vec3, dir: Vec3, solid: typeof cameraSolid = cameraSolid): Face | null {
     const cell = [Math.round(from.x), Math.round(from.y), Math.round(from.z)]
-    if (cameraSolid(cell[0], cell[1], cell[2])) return null
+    if (solid(cell[0], cell[1], cell[2])) return null
     const d = [dir.x, dir.y, dir.z]
     const p = [from.x + 0.5, from.y + 0.5, from.z + 0.5]
     const step = d.map((v) => (v > 0 ? 1 : v < 0 ? -1 : 0))
@@ -1154,9 +1131,9 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       const axis = (tMax[0] <= tMax[1] && tMax[0] <= tMax[2] ? 0 : tMax[1] <= tMax[2] ? 1 : 2) as 0 | 1 | 2
       cell[axis] += step[axis]
       tMax[axis] += tDelta[axis]
-      const onShed = shed.visible && cell[1] >= H && cell[1] < H + SHED.high && propAt(N, cell[0], cell[2]) === 'shed'
-      if (!onShed && !cameraSolid(cell[0], cell[1], cell[2])) {
-        if (cell[1] > H + 60 || Math.abs(cell[0]) > 200 || Math.abs(cell[2]) > 200) return null
+      const onShed = mode === 'yard' && shed.visible && cell[1] >= H && cell[1] < H + SHED.high && propAt(N, cell[0], cell[2]) === 'shed'
+      if (!onShed && !solid(cell[0], cell[1], cell[2])) {
+        if (Math.abs(cell[1]) > H + 60 || Math.abs(cell[0]) > 200 || Math.abs(cell[2]) > 200) return null
         continue
       }
       if (cell[1] >= H) return null
@@ -1177,30 +1154,29 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     return walkRay(toCells(yardCamera.position), { x: d.x, y: d.y, z: d.z })
   }
 
-  /** The cube under a point of the survey's picture, through the renderer: the rock, and the found caches. */
+  /**
+   * Is this cube there in the survey: the plot's own, not dug and not cut
+   * away? The lawn round it is seen past, and so, once the round is over, is
+   * a cache that was missed, which is drawn as the hole it lies in.
+   */
+  const surveySolid = (x: number, y: number, z: number): boolean => {
+    if (x < 0 || y < 0 || z < 0 || x >= N || y >= H || z >= N) return false
+    const cell = key(PLOT, x, y, z)
+    if (hunt.removed.has(cell) || cut.has(cell)) return false
+    return phase === 'hunting' || !hunt.cacheOf.has(cell) || opened(cell)
+  }
+
+  /** The cube under a point of the survey's picture: the rock, and the found caches. */
   function surveyRay(nx: number, ny: number): Target | null {
     point.set(nx * 2 - 1, -(ny * 2 - 1))
     raycaster.setFromCamera(point, camera)
-    const targets: THREE.Object3D[] = [rockMesh]
-    drawn.forEach((d, i) => {
-      if (hunt.found[i]) targets.push(d.proxy)
-    })
-    const hit = raycaster.intersectObjects(targets, false)[0]
-    if (!hit) return null
-    if (hit.object === rockMesh) {
-      if (hit.instanceId === undefined) return null
-      // `instanceId` is a slot, which only means a face through the index.
-      const face = rockFaces.index.cellOf(hit.instanceId)
-      if (face < 0) return null
-      const side = sideOfFace(face)
-      return { cell: cellOfFace(face), kind: 'rock', axis: axisOfSide(side), dir: signOfSide(side) > 0 ? -1 : 1, inReach: false }
-    }
-    const n = hit.face?.normal ?? new THREE.Vector3(0, 1, 0)
-    const ax = [Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)]
-    const axis = ax.indexOf(Math.max(...ax)) as Axis
-    const dir: Dir = [n.x, n.y, n.z][axis] > 0 ? -1 : 1
-    const cache = drawn.findIndex((d) => d.proxy === hit.object)
-    return { cell: hunt.layout.caches[cache].cells[0], kind: 'cache', axis, dir, inReach: false }
+    const d = raycaster.ray.direction
+    const face = walkRay(toCells(camera.position), { x: d.x, y: d.y, z: d.z }, surveySolid)
+    if (!face) return null
+    const cell = key(PLOT, face.x, face.y, face.z)
+    const cache = hunt.cacheOf.get(cell)
+    const found = cache !== undefined && hunt.found[cache]
+    return { cell: found ? hunt.layout.caches[cache].cells[0] : cell, kind: found ? 'cache' : 'rock', axis: face.axis, dir: face.dir, inReach: false }
   }
 
   // --- the yard's camera ---------------------------------------------------------
@@ -1358,18 +1334,26 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     d.applied = true
     // The clods are the ground they come from: soil by its depth, or stone.
     const colour = hunt.layout.rock[d.cell] === GRANITE ? ROCK[GRANITE] : soilAt(H - 0.5 - unkey(PLOT, d.cell).y)
-    const foundBefore = hunt.found.filter(Boolean).length
+    const foundEach = [...hunt.found]
+    const foundBefore = foundEach.filter(Boolean).length
     const result = scoop(hunt, d.cell)
     if (!result) return
     // Before the faces are drawn: the ones the scoop uncovers look into it.
     if (result.reading) holeBands.set(result.reading.at, bandOf(result.reading.value))
     if (result.cracked) {
-      retint(d.cell)
+      redraw([d.cell])
       playCrackGranite()
     } else {
-      // A scoop touches a few slots however big the plot is: that is the point of the swap.
+      // A scoop touches a few slots however big the plot is: that is the
+      // point of the swap. The ground round it is another shape now, and
+      // round a cache it finds.
+      const open = [d.cell]
+      hunt.layout.caches.forEach((c, i) => {
+        if (hunt.found[i] && !foundEach[i]) open.push(...c.cells)
+      })
+      const round = soil.changed(open)
       for (const slot of rockFaces.drill([d.cell])) writeSlot(slot, rockFaces.index.cellOf(slot))
-      flagRock()
+      redraw(round)
       if (!d.reduced) throwClods(unkey(PLOT, d.cell), colour)
       playDigSoil()
     }
@@ -1483,8 +1467,6 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     })
   }
 
-  const outward = new THREE.Vector3()
-  const facing = new THREE.Vector3(0, 0, 1)
 
   /** The soft patch on the face the digger's look marks: soil in reach. Nothing while a scoop is under way. */
   function showPatch() {
@@ -1493,12 +1475,9 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       patch.visible = false
       return
     }
-    const { x, y, z } = unkey(PLOT, t.cell)
-    const at = [x, y, z]
-    at[t.axis] -= t.dir * 0.5
-    toWorld({ x: at[0], y: at[1], z: at[2] }, patch.position)
-    outward.set(0, 0, 0).setComponent(t.axis, -t.dir)
-    patch.quaternion.setFromUnitVectors(facing, outward)
+    const places = patchGeometry.getAttribute('position') as THREE.BufferAttribute
+    places.copyArray(soil.shapeOf(faceOf(t.cell, t.axis * 2 + (t.dir > 0 ? 1 : 0))))
+    places.needsUpdate = true
     patch.visible = true
   }
 
@@ -1538,6 +1517,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   function load() {
     const { layout } = generateLayout(seed, PLOT)
     hunt = createHunt(layout)
+    soil.forget()
     phase = 'hunting'
     miner = createMiner(startPlace())
     figureYaw = START_YAW
@@ -1665,6 +1645,10 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       rebuildRock()
       markersDirty = true
     },
+    setFullSmoothing(on) {
+      soil.reshape(on ? { round: 0.5, most: Infinity } : undefined)
+      rebuildRock()
+    },
     readingsSeen: () => ({ seen: markers.filter(seenInSurvey).length, of: markers.length }),
     setFraming(withYard) {
       FRAMED = withYard ? FRAMED_YARD : FRAMED_PLOT
@@ -1673,10 +1657,6 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     },
     dugCells: () => hunt.dug,
     rockFaces: () => rockFaces.index.count(),
-    setWholeCubes(on) {
-      wholeCubes = on
-      rebuildRock()
-    },
     orbit(dYaw, dPitch) {
       yaw += dYaw
       // Clamped short of the poles, where `lookAt` has no way to choose a roll.

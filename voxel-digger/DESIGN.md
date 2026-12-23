@@ -580,7 +580,9 @@ Checked by:
   from the other three views 3 at most. `probe` gives the cube and face
   that a walk through the grid from the camera meets first, at a grid of 961
   points. The control leaves out the faces drilling uncovered, and the
-  picture into the tunnel then differs at 1.3 million pixels.
+  picture into the tunnel then differs at 1.3 million pixels. The picture
+  stopped being whole cubes' in #217, which measures how far it is from
+  them instead.
 
 ### Tickets
 
@@ -1216,6 +1218,80 @@ rounded strips along the cut edges of #210's faces. The digger still walks
 on cubes, so the surface drawn stays within a set distance of the cubes it
 collides with, or it would seem to stand on air. That distance check takes
 the place of #210's "the picture is whole cubes'".
+
+**Two ways, measured.**
+
+- **Strips.** Each face pulled in from its sharp edges, a quarter round laid
+  along them, a fillet along each inside edge, and a piece for a corner. It
+  drew in about the same time as the faces alone. But a corner can be any of
+  nine shapes, over eight solver's rounds with 134 corners in each, and every
+  shape needs its own piece. Built with the edges and only the plainest
+  corner, every hole had a notch at each of its corners, and its edges were
+  ruled straight.
+- **A mesh.** Each face is a grid of nine points by nine, and one rule says
+  where any point goes. It covers every corner alike, can be uneven, and is
+  what is kept.
+
+**What was built.**
+
+- **`surface.ts` moves a point to where the box round it is half ground,**
+  0.24 of a cube each way. That is nowhere on a flat side, into the ground at
+  an edge, and out of it in a corner. A few waves then make it uneven, by up
+  to 0.06, and at the turf only sideways, so the lawn stays level and a rim
+  wanders.
+- **Nothing is drawn more than 0.14 of a cube from the cubes.** The yard's
+  camera keeps 0.22 off them and its near plane reaches 0.07, so the soil
+  cannot come through the picture. `surface_test.ts` measures every triangle
+  over the solver's rounds, 0.126 at most in the yard and 0.140 in a cut, and
+  the full smoothing, its control, is out by 0.33. #210's check held the
+  picture to whole cubes' pixel by pixel. The picture is no longer theirs on
+  purpose, and what mattered in it was that a player sees the cubes that are
+  there, which is this distance.
+- **Where a point goes depends on where it is and not on its face,** so
+  faces that meet move their shared edge alike. A flat face, which most are,
+  is a fan with its full points only on an edge a rounded face meets. The
+  test finds no edge that is not shared, and with the fan's extra points left
+  out finds 1,809.
+- **A cache still buried counts as ground,** and so does what the survey
+  cuts away. An edge rounded otherwise beside a cache would give it away. A
+  section is a flat slice through rounded holes.
+- **Colour goes by where a point was on its cube,** so the turf goes over
+  the rim with the ground it grows on. The patch that marks the aimed face
+  lies on the same points as the soil.
+- **By the string the plot stays level with the lawn,** which is flat boxes.
+  A rim sinking there showed the lawn's square side as a dark wedge.
+- **The survey's pick is a walk through the grid too.** It asked the
+  renderer what it hit, which is the rounded soil now.
+- **The touch suite walks the digger down into a pit, up the far side and
+  into a dig,** and reads the mesh at its feet and its front each frame: at
+  most 0.095 from it, and 0.27 with the full smoothing.
+
+**What it costs.** Shaping is on the CPU, when something is dug. The first
+version took half a second over a cut and doubled a desktop's frame. Three
+things brought it back: faces with nothing dug beside them are not worked
+out, the plot's sides that lie against the lawn's ground are not drawn (786
+faces became 257), and flat faces are fans. Now a scoop takes 3.4 ms, where
+it took 1.3; the survey opens in 27, where it took 15, and turning it on to
+another cut takes 6, as it did.
+
+**Frame times**, timed back to back with #216's on the same laptop (Intel
+UHD), median and 90th percentile in ms; every view ran at 60 Hz:
+
+| | phone, before | phone | desktop, before | desktop |
+|---|---|---|---|---|
+| survey, the cutaway | 5.0, 8.0 | 4.8, 7.8 | 5.5, 6.2 | 5.7, 6.4 |
+| as it opens | 8.9, 12.2 | 8.4, 12.1 | 8.6, 9.2 | 9.2, 11.1 |
+| across the plot | 8.4, 11.8 | 8.4, 9.1 | 8.9, 9.4 | 10.8, 13.1 |
+| from the lawn | 9.1, 12.9 | 8.0, 8.6 | 9.2, 9.6 | 10.1, 11.0 |
+| down the shaft | 7.2, 10.1 | 8.7, 13.0 | 8.4, 8.9 | 10.6, 12.9 |
+| in the pit, down | 7.4, 10.2 | 7.7, 8.0 | 8.2, 8.6 | 11.0, 12.2 |
+| in the pit, out | 9.2, 14.6 | 8.3, 11.3 | 8.2, 8.7 | 9.6, 10.3 |
+
+On SwiftShader the same version timed twice was out by half, so the two were
+opened together and drew turn about, ten frames of each view. The medians
+are level in the survey and over the lawn, 70 ms against 67 and 351 against
+350 on the phone's screen, and up to a fifth more down a pit, 367 against
+325 and 377 against 326.
 
 ### Tickets
 
