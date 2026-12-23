@@ -137,6 +137,8 @@ interface FakeRenderer {
   width: number
   height: number
   renderCalls: number
+  /** How many draws there had been at each call of `compile`. */
+  compiledAt: number[]
   clearCalls: number
   disposed: boolean
   setClearColor(_color: number, _alpha?: number): void
@@ -155,6 +157,7 @@ function makeFakeRenderer(): FakeRenderer {
     width: 0,
     height: 0,
     renderCalls: 0,
+    compiledAt: [],
     clearCalls: 0,
     disposed: false,
     setClearColor() {
@@ -169,6 +172,9 @@ function makeFakeRenderer(): FakeRenderer {
     },
     render() {
       this.renderCalls += 1
+    },
+    compile() {
+      this.compiledAt.push(this.renderCalls)
     },
     getContext() {
       return {
@@ -759,6 +765,43 @@ function setupFakeEnv(opts: { playables: boolean; inEnv?: boolean }): FakeEnv {
         (fakeRenderer.domElement.listeners.get('webglcontextlost')?.size ?? 0) === 0 &&
         (fakeRenderer.domElement.listeners.get('webglcontextrestored')?.size ?? 0) === 0,
     )
+  } finally {
+    env.restore()
+  }
+}
+
+// --- 2b. Every shader is started before the first draw, and only then ---------
+
+for (const startPaused of [false, true]) {
+  const env = setupFakeEnv({ playables: true })
+  try {
+    const fakeRenderer = makeFakeRenderer()
+    const stage = createStage3D({
+      parent: makeElement(390, 844) as unknown as HTMLElement,
+      renderer: fakeRenderer as unknown as THREE.WebGLRenderer,
+    })
+    const draw = () =>
+      stage.render({} as THREE.Scene, makePerspectiveCamera() as unknown as THREE.Camera)
+    const beforeAny = fakeRenderer.compiledAt.length
+    if (startPaused) {
+      env.firePause()
+      draw()
+    }
+    const whilePaused = fakeRenderer.compiledAt.length + fakeRenderer.renderCalls
+    if (startPaused) env.fireResume()
+    draw()
+    draw()
+    check(
+      startPaused
+        ? 'a stage paused before its first frame starts them when it resumes'
+        : 'every shader is started once, before the first draw',
+      beforeAny === 0 &&
+        whilePaused === 0 &&
+        fakeRenderer.compiledAt.join() === '0' &&
+        fakeRenderer.renderCalls === (startPaused ? 3 : 2),
+      `compile after ${fakeRenderer.compiledAt.join(',') || 'no'} draws, of ${fakeRenderer.renderCalls}`,
+    )
+    stage.dispose()
   } finally {
     env.restore()
   }

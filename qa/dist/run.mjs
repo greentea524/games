@@ -170,6 +170,44 @@ const origin = new URL(server.url).origin
   )
 }
 
+/**
+ * The games drawn on the shared three.js stage, read from their imports.
+ *
+ * Each must start every shader before it draws anything. A frame that compiles
+ * one, waits for it and goes on to the next held Minigolf's start up by a
+ * second. `shared/stage3d.ts` does it at the first `render`, and a game
+ * that drew past the stage, or a renderer that stopped, would go back to one at
+ * a time with every other check green. The shadow map's own shaders are left
+ * out: three makes those as it draws the shadows, whatever it was asked for.
+ */
+const onStage = hub.filter((g) => {
+  const game = `${ROOT}${g}/game.ts`
+  return existsSync(game) && /from '\.\.\/shared\/stage3d'/.test(readFileSync(game, 'utf8'))
+})
+check('the games on the 3D stage were found', onStage.length >= 7, onStage.join(' '))
+
+const countShaders = () => {
+  const GL = WebGL2RenderingContext.prototype
+  const seen = (window.__shaders = { made: 0, beforeDraw: null })
+  const shadow = new WeakSet()
+  const wrap = (name, note) => {
+    const was = GL[name]
+    GL[name] = function (...args) {
+      note(...args)
+      return was.apply(this, args)
+    }
+  }
+  const depth = new WeakSet()
+  wrap('shaderSource', (shader, source) => {
+    if (source.includes('#define SHADER_TYPE MeshDepthMaterial')) depth.add(shader)
+  })
+  wrap('attachShader', (program, shader) => depth.has(shader) && shadow.add(program))
+  wrap('linkProgram', (program) => shadow.has(program) || seen.made++)
+  for (const draw of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
+    wrap(draw, () => (seen.beforeDraw ??= seen.made))
+  }
+}
+
 for (const page of ['', ...hub]) {
   const label = page === '' ? 'the hub' : page
   const tab = await context.newPage()
@@ -196,6 +234,8 @@ for (const page of ['', ...hub]) {
     trouble.push(`${res.status()} ${res.url().slice(origin.length)}`)
   })
 
+  if (onStage.includes(page)) await tab.addInitScript(countShaders)
+
   const response = await tab.goto(`${server.url}${page ? page + '/' : ''}`, {
     waitUntil: 'load',
   })
@@ -214,6 +254,14 @@ for (const page of ['', ...hub]) {
     rendered,
     rendered ? 'present' : 'nothing rendered — the page loaded and the app did not start',
   )
+  if (onStage.includes(page)) {
+    const seen = await tab.evaluate(() => window.__shaders)
+    check(
+      'and starts every shader before it draws anything',
+      seen.made > 2 && seen.beforeDraw === seen.made,
+      `${seen.beforeDraw} of ${seen.made} before the first draw`,
+    )
+  }
   check(
     `and asks for nothing it does not get`,
     trouble.length === 0,

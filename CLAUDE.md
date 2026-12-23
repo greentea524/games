@@ -143,6 +143,24 @@ is `shared/stage3d_test.ts` — it was called `lighting_test.ts` until #139, whi
 falsely implied the unrelated `shared/lighting.ts` was covered). The factor is
 right for the diffuse response of every lit material three ships.
 
+**The 3D stage starts every shader at its first `render`.** Drawing compiles
+one, waits for it and goes on to the next, and that was most of the start of
+every game on it: 1.0 s of Minigolf's 1.4, 0.65 of Deck Runner's 1.1.
+`renderer.compile` starts them together and the driver works side by side. The
+pictures are the same to the pixel. Minigolf opens in 1.0 s now, and what is
+left is mostly the driver compiling 17 shaders. Three things from the work:
+
+- **At the first render, not as a game is made.** Potion Sort opens a saved
+  level by building its flasks again, which throws the liquid's program away.
+  Called before the loop, it made 16 of 18 and waited for the other two.
+- **The shadow map's shaders cannot be started early.** three makes them as it
+  draws the shadows, so the first of them waits for the whole queue. Its long
+  wait in a trace is everyone else's.
+- **`qa:dist` counts them on the real pages,** and fails on the five games that
+  drew one at a time. `shared/pausable_test.ts` holds the stage's two ways to
+  draw, because a game paused before its first frame draws by the other one.
+  `countShaders` in `qa/playables/harness.mjs` holds the two YouTube builds.
+
 **The 3D stage antialiases only below a pixel ratio of 2, and keeps no
 frame.** Deck Runner's performance review measured its frame on an
 integrated GPU at about 3 ms of GPU time and 2.5 ms of CPU, so no game was
@@ -1402,13 +1420,10 @@ worked out from today's code would agree with itself.
   by touch alone (#244).** The game's frames are stopped while a gesture is made,
   so it checks that a drag is read and not how fast this machine sends one.
   `PLAYABLES.md` names the evidence for each of YouTube's requirements.
-- **Every shader is started before the first frame, by `renderer.compile`.**
-  Drawing compiles one, waits for it and goes on to the next: 0.65 s of a 1.1 s
-  start for 14 of them. Started together the driver works side by side, and the
-  wait is 0.13 s. The picture is the same to the pixel. Two traps in timing it:
-  a browser that has just opened spends 1.4 s starting its graphics, which was
-  first put down to the game, and a reload has its shaders cached. Time a first
-  load in a browser that has already drawn something else.
+- **Two traps in timing a start.** A browser that has just opened spends 1.4 s
+  starting its graphics, which was first put down to the game, and a reload has
+  its shaders cached. Time a first load in a browser that has already drawn
+  something else.
 
 **Deck Runner's runner is a jointed figure in `runner.ts`, held to the rule's
 box.** It was capsules in three shades of mint with straight limbs. The figure
@@ -1609,15 +1624,6 @@ textures over three tours of the chapters. Both go red, on one bench for every
 chapter and on painting afresh at every change. `shared/stage3d_test.ts` now scans
 every three.js module beside a file that imports the stage. `scenery.ts`
 imports three and not the stage, so a light built there was never checked.
-
-**Potion Sort starts every shader at its first frame, not as the game is
-made.** Compiled one at a time by the first draw, they were 0.63 s of a 0.87 s
-start; it is 0.46 now, with the same picture to the pixel, and the first pour
-no longer stops to make two more. Deck Runner calls `renderer.compile` before
-its loop. Here a saved level builds its flasks again in between, which throws
-the liquid's program away, so an early call makes 16 of 18 and waits for two.
-`countShaders` in `qa/playables/harness.mjs` holds both games to it, and Potion
-Sort's check opens on a saved level for that reason.
 
 **Potion Sort's liquid sloshes on a spring, and bubbles ride its skin.**
 `slosh.ts` is pure: each flask's surface is a plane whose slope is a damped

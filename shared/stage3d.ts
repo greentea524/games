@@ -182,6 +182,7 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
   let paused =
     typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__ ? isPaused() : false
   let needsRedraw = false
+  let shadersStarted = false
   let loopFrame: ((dt: number, now: number) => void) | null = null
   let rafId: number | null = null
   let lastFrameTime: number | null = null
@@ -215,11 +216,26 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
     }
   }
 
+  /**
+   * Every shader is started here, before the first frame asks for one. Drawing
+   * compiles them one at a time and waits for each; started together, the
+   * driver works on them side by side. It is at the first frame and not when a
+   * game is made, because opening a saved level can build a scene again in
+   * between, and a program nothing uses any more is thrown away.
+   */
+  function draw(scene: THREE.Scene, camera: THREE.Camera): void {
+    if (!shadersStarted) {
+      shadersStarted = true
+      renderer.compile(scene, camera)
+    }
+    renderer.render(scene, camera)
+  }
+
   function resumeRendering(): void {
     if (disposed || paused || contextLost) return
     if (needsRedraw && last) {
       needsRedraw = false
-      renderer.render(last.scene, last.camera)
+      draw(last.scene, last.camera)
     }
     if (loopFrame && rafId === null) {
       lastFrameTime = null
@@ -328,7 +344,7 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
         return
       }
       needsRedraw = false
-      renderer.render(scene, camera)
+      draw(scene, camera)
     },
     loop(frame) {
       stopLoopRaf()

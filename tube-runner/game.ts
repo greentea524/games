@@ -2723,10 +2723,6 @@ export function createGame(
   dressIn(saved.outfit)
 
   showTitle()
-  // Every shader is started here, before the first frame asks for one. Drawing
-  // compiles them one at a time and waits for each; started together, the
-  // driver works on them side by side, and the first frame comes sooner.
-  stage.renderer.compile(scene, camera)
   stage.loop(frame)
 
   return {
