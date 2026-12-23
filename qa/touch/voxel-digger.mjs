@@ -1873,10 +1873,15 @@ async function desktop() {
   check('with a mouse, the yard says a click looks round, and shows no stick, Jump or Dig', hints.look && !hints.hands)
 
   // The click that takes the lock digs nothing, even with a face marked
-  // under the cursor.
+  // under the cursor. It is held until the lock comes, as a hand holds it: a
+  // press let go at once is over before the lock, and passed with the guard
+  // taken out.
   const c0 = await state(page)
-  await page.mouse.click(640, 400)
-  await page.waitForTimeout(250)
+  await page.mouse.move(640, 400)
+  await page.mouse.down()
+  await page.waitForFunction(() => document.pointerLockElement, null, { timeout: 4000 }).catch(() => {})
+  await page.mouse.up()
+  await noDig(page)
   const c1 = await state(page)
   check(
     'a click on the yard takes the pointer, and digs nothing',
@@ -1906,10 +1911,13 @@ async function desktop() {
   check('and turning spends nothing', y2.charges === c0.charges)
 
   // One click digs the face marked, and only it. A click where the mouse
-  // already is: moving it first is a movement under the lock.
-  await page.evaluate((LAWN) => window.__game.setDigger({ x: 9, y: LAWN, z: 9, yaw: 0.35, pitch: -0.95 }), LAWN)
+  // already is: moving it first is a movement under the lock. The digger
+  // stands where the place the cursor froze at, the middle of the screen, is
+  // over another cube the spade reaches: over the marked one, a dig at the
+  // cursor passed for a dig at the mark.
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 9, y: LAWN, z: 9, yaw: 0.8, pitch: -1.2 }), LAWN)
   await frames(page)
-  const marked = await page.evaluate(() => window.__game.aim())
+  const [marked, frozen] = await page.evaluate(() => [window.__game.aim(), window.__game.probe(0.5, 0.5)])
   const k0 = await state(page)
   await page.mouse.down()
   await page.mouse.up()
@@ -1917,9 +1925,9 @@ async function desktop() {
   const k1 = await state(page)
   const lastDug = await page.evaluate(() => window.__game.dugCells().at(-1))
   check(
-    'one click under the lock digs exactly the face marked',
-    !!marked?.inReach && k1.charges === k0.charges - 1 && k1.dug === k0.dug + 1 && lastDug === marked.cell,
-    `${marked?.cell} marked, ${lastDug} dug, ${k0.charges} -> ${k1.charges} digs`,
+    'one click under the lock digs exactly the face marked, and not where the cursor froze',
+    !!marked?.inReach && !!frozen?.inReach && frozen.cell !== marked.cell && k1.charges === k0.charges - 1 && k1.dug === k0.dug + 1 && lastDug === marked.cell,
+    `${marked?.cell} marked, ${frozen?.cell} under the cursor, ${lastDug} dug, ${k0.charges} -> ${k1.charges} digs`,
   )
 
   // H, V and the round's end each let the pointer go.
@@ -2038,23 +2046,28 @@ async function desktop() {
   check('Space jumps', top > LAWN + 0.4, `feet up to ${top.toFixed(2)}`)
   await page.waitForFunction(() => window.__game.digger().grounded, null, { timeout: 3000 }).catch(() => {})
 
-  // F digs the face marked; held, it digs once, not once a repeat.
-  await page.evaluate((LAWN) => window.__game.setDigger({ x: 9, y: LAWN, z: 9, yaw: 0.35, pitch: -0.95 }), LAWN)
+  // F digs the face marked; held, it digs once, not once a repeat. The
+  // repeats that matter come after the dig, with another face in reach: during
+  // it nothing can dig, and repeats sent only then passed with the guard gone.
+  await page.evaluate((LAWN) => window.__game.setDigger({ x: 9, y: LAWN, z: 9, yaw: 0.35, pitch: -1.4 }), LAWN)
   await frames(page)
   const fAim = await page.evaluate(() => window.__game.aim())
   const f0 = await state(page)
   await page.keyboard.down('KeyF')
   await page.keyboard.down('KeyF')
-  await page.keyboard.down('KeyF')
   await dug(page, f0.charges)
-  await page.waitForTimeout(700)
+  await frames(page)
+  const fNext = await page.evaluate(() => window.__game.aim())
+  await page.keyboard.down('KeyF')
+  await page.keyboard.down('KeyF')
+  await noDig(page)
   await page.keyboard.up('KeyF')
   const f1 = await state(page)
   const fDug = await page.evaluate(() => window.__game.dugCells().at(-1))
   check(
     'F digs the face marked, and held it digs once',
-    f1.charges === f0.charges - 1 && fDug === fAim?.cell,
-    `${f0.charges} -> ${f1.charges} digs, ${fDug} dug where ${fAim?.cell} was marked`,
+    !!fNext?.inReach && f1.charges === f0.charges - 1 && fDug === fAim?.cell,
+    `${f0.charges} -> ${f1.charges} digs, ${fDug} dug where ${fAim?.cell} was marked, ${fNext?.cell} in reach after it`,
   )
 
   // A whole round on the keys to its end card: F digs, and the last dig is
