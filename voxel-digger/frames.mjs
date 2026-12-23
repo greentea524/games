@@ -1,5 +1,5 @@
 // How long Deep Signal takes to draw a frame, from the survey and from the
-// yard (#206, #212, #215).
+// yard (#206, #212, #215, #216).
 //
 //   QA_URL=http://localhost:5173/games/ node voxel-digger/frames.mjs
 //

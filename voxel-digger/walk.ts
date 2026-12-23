@@ -44,6 +44,23 @@ export const YARD = 4
 /** How high the yard's air reaches over the lawn before the world's edge: out of a jump's reach. */
 export const SKY = 4
 
+/**
+ * What stands on the yard's lawn (#216), as whole cells solid to the digger:
+ * a shed in one far corner and a tree's trunk in the other. A corner of the
+ * lawn is the one part of it no digging is done from. Each reaches the sky,
+ * as the fence does, because nothing in the yard is climbed but the ground.
+ */
+export const SHED = { lo: [-4, -4], hi: [-2, -2], high: 3 } as const
+/** The trunk's cell, given how many cubes across the plot is. */
+export const trunkOf = (size: number): { x: number; z: number } => ({ x: size + 1, z: -3 })
+
+/** Which prop, if any, stands on this column of the lawn. */
+export function propAt(size: number, x: number, z: number): 'shed' | 'tree' | null {
+  if (x >= SHED.lo[0] && x <= SHED.hi[0] && z >= SHED.lo[1] && z <= SHED.hi[1]) return 'shed'
+  const t = trunkOf(size)
+  return x === t.x && z === t.z ? 'tree' : null
+}
+
 /** Half the body's width, in cubes. Narrower than a cube, so it passes a hole one cube wide. */
 export const HALF_WIDTH = 0.3
 /** The body's height standing, in cubes: under two cubes, so it walks under the block. */
@@ -175,6 +192,8 @@ export interface WalkOptions {
   duck?: boolean
   /** Whether a miner put clinging holds on. Off is the control for clinging (#212). */
   cling?: boolean
+  /** Whether the yard's fence, shed and tree are climbed, as they were: the control for #216. */
+  climbFence?: boolean
 }
 
 export interface WalkStep {
@@ -280,7 +299,8 @@ export function boundsOf(space: Space): { lo: [number, number, number]; hi: [num
 /**
  * Is this cell solid: rock in the block, or the ground, a wall or the ceiling
  * outside it? Everything but the stilts. In the yard, the lawn round the
- * plot is solid up to the plot's top, and the air over it is open.
+ * plot is solid up to the plot's top, and the air over it is open but for
+ * the shed and the tree (#216).
  */
 export function cellSolid(space: Space, x: number, y: number, z: number): boolean {
   const n = space.size
@@ -288,7 +308,7 @@ export function cellSolid(space: Space, x: number, y: number, z: number): boolea
   if (x >= 0 && y >= 0 && z >= 0 && x < n && y < h && z < n) return space.solid(x, y, z)
   const { lo, hi } = boundsOf(space)
   if (x < lo[0] || y < lo[1] || z < lo[2] || x > hi[0] || y > hi[1] || z > hi[2]) return true
-  return !!space.yard && y < h
+  return !!space.yard && (y < h || propAt(n, x, z) !== null)
 }
 
 /** The four stilts, on the block's vertical edges from the ground to its underside. */
@@ -561,8 +581,11 @@ function stepOnce(m: Miner, input: WalkInput, h: number, space: Space, options: 
     }
   }
 
-  // Up and down.
-  m.climbing = pushing && options.climb !== false
+  // Up and down. In the yard only the ground is climbed: standing on the
+  // lawn, what is pushed into is the fence, the shed or the tree, and the
+  // digger went up them, the fence's height or no (#216).
+  const climbs = !space.yard || options.climbFence || m.y < heightIn(space) - 0.5 - EPS
+  m.climbing = pushing && climbs && options.climb !== false
   if (m.climbing) {
     m.vy = CLIMB_SPEED
   } else {

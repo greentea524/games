@@ -137,7 +137,7 @@ const GAME_SECTIONS: GameSection[] = [
         image: thumbVoxelDigger,
         href: `${import.meta.env.BASE_URL}voxel-digger/`,
         description:
-          "Three caches are buried in a block of rock, and you have twelve drill charges. Every drill reads how far the nearest one is: turn the block, line the readings up and dig the treasure out.",
+          "Three caches are buried in the backyard, and you have a spade and forty digs. Every dig reads how far the nearest one is: line the readings up and dig the treasure out.",
       },
       {
         title: "Anomaly Room",

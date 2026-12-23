@@ -14,16 +14,34 @@ export const BACKGROUND = 0x0d1016
  * way (`game.ts`), and drawn through a texture that differs by kind, so the
  * colour is not the only thing telling them apart.
  *
- * Soil is the darker brown it is because a lighter one sat too near the hot
- * reading's red, and granite a cool grey because a pink one sat near the
- * warm reading's amber. Bedrock is nearly the background: it is the rock
- * nothing goes through, and it reads as a hole in the block.
+ * Soil is the topsoil of `SOIL_LAYERS`, which every rule holds beside it.
+ * Granite is a cool grey because a pink one sat near the warm reading's
+ * amber. Bedrock is nearly the background: it is the rock nothing goes
+ * through. It went a shade darker for the soil's layers (#216), to leave
+ * room for a dark topsoil between it and the subsoil.
  */
 export const ROCK: Record<Rock, number> = {
-  [SOIL]: 0x6e4a2e,
+  [SOIL]: 0x5b3b25,
   [GRANITE]: 0x8f9196,
-  [BEDROCK]: 0x262b35,
+  [BEDROCK]: 0x1c222e,
 }
+
+/**
+ * The soil's three layers, from the top (#216): a dark topsoil, an ochre
+ * subsoil and a grey clay. There is little room for them. A lighter brown
+ * sits near the hot reading's red and a darker one near bedrock, so they
+ * differ in hue as much as in brightness, and `soil.ts` gives each its own
+ * grain. A red clay was as clear of the red reading's marker, and was
+ * dropped because a hole tinted hot sat in soil already half way to it.
+ */
+export const SOIL_LAYERS: readonly { name: string; colour: number; from: number }[] = [
+  { name: 'topsoil', colour: 0x5b3b25, from: 0 },
+  { name: 'subsoil', colour: 0x6e552c, from: 1.5 },
+  { name: 'clay', colour: 0x6a5a4c, from: 4 },
+]
+
+/** The soil's colour `depth` cubes under the lawn's top. The drawn edge between two layers wanders a little either side. */
+export const soilAt = (depth: number): number => [...SOIL_LAYERS].reverse().find((l) => depth >= l.from)?.colour ?? SOIL_LAYERS[0].colour
 
 export type Band = 'hot' | 'warm' | 'cool' | 'none'
 
@@ -91,12 +109,33 @@ export const CACHE: Record<CacheKind, { body: number; trim: number }> = {
 export const GLOW = { found: 0xffe066, missed: 0xff5ad2, opacity: 0.6 }
 
 /**
- * The yard round the plot (#215): the lawn the plot is sunk in. Its soil is
- * the plot's own, seen in the side of a pit dug to the plot's edge, so it
- * takes `ROCK`'s soil. The lawn is told from soil and granite, the rock a
- * spade goes through, by as much as they are told from each other.
+ * The yard round the plot (#215, #216): the lawn the plot is sunk in, the
+ * plot's own turf, a little paler, and the turf's cut edge at a hole's rim.
+ * The turf is told from the soil and granite a spade goes through by as
+ * much as those are told from each other, and its edge from the topsoil,
+ * the one soil it meets.
  */
-export const YARD_COLOURS = { lawn: 0x4f8a32, turfEdge: 0x3c5a26 }
+export const YARD_COLOURS = { lawn: 0x4f8a32, plot: 0x5b9238, turfEdge: 0x44702b }
+
+/** What stands in the yard, and what is past it (#216). None of it is dug, or read by. */
+export const PROPS = {
+  sky: 0x9cc3d9,
+  field: 0x47762f,
+  hedge: 0x3f6b31,
+  fence: 0xcbb994,
+  post: 0xb39f79,
+  shed: 0x6d8475,
+  shedTrim: 0xd9d2bd,
+  roof: 0x4b5058,
+  door: 0x566a5e,
+  trunk: 0x6a4d35,
+  leaf: 0x3f7431,
+  leafLight: 0x55893b,
+  string: 0xf2ead2,
+}
+
+/** A garden stake's wood (#216): a pale ash, clear of every soil, the turf and the stones it stands in. */
+export const STAKE = 0xead9ae
 
 /**
  * The digger (#215): lilac overalls, a straw hat, a pale shirt, dark boots,

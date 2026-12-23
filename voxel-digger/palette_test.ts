@@ -8,8 +8,8 @@
 // palette and on a staged colour that breaks it: a rule that cannot fail
 // holds nothing.
 import { contrast, distance, mix } from '../shared/colour'
-import { BEDROCK, GRANITE, SOIL, type Rock } from './hunt'
-import { CACHE, DIGGER, GLOW, HOLE, READING, ROCK, YARD_COLOURS, bandOf, readingLabel, type Band } from './palette'
+import { BEDROCK, GRANITE, SOIL } from './hunt'
+import { CACHE, DIGGER, GLOW, HOLE, READING, ROCK, SOIL_LAYERS, STAKE, YARD_COLOURS, bandOf, readingLabel, soilAt, type Band } from './palette'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -30,17 +30,29 @@ const ROCKS_APART = 15
 const BANDS_APART = 20
 const INK_CONTRAST = 4.5
 
-const rocks: [string, Rock][] = [
-  ['soil', SOIL],
-  ['granite', GRANITE],
-  ['bedrock', BEDROCK],
-]
+/** Two colours of ground that run into each other, told apart where they meet: twice what an eye can just tell. */
+const LAYERS_APART = 4
+
+/**
+ * Everything a cube of the plot can be drawn as: each layer of the soil
+ * (#216), granite and bedrock. A rule about "every rock" is about all five.
+ */
+type Ground = Record<string, number>
+const GROUND: Ground = {
+  ...Object.fromEntries(SOIL_LAYERS.map((l) => [l.name, l.colour])),
+  granite: ROCK[GRANITE],
+  bedrock: ROCK[BEDROCK],
+}
+const SOILS = SOIL_LAYERS.map((l) => l.name)
+const rocks = Object.keys(GROUND)
+/** What a spade goes through: all of it but bedrock. */
+const DUG = rocks.filter((n) => n !== 'bedrock')
 
 /** The nearest any rock comes to a colour, and which. */
-const nearestRock = (colour: number, palette: Record<Rock, number> = ROCK) => {
+const nearestRock = (colour: number, palette: Ground = GROUND) => {
   let best = { name: '', d: Infinity }
-  for (const [name, rock] of rocks) {
-    const d = distance(colour, palette[rock])
+  for (const name of rocks) {
+    const d = distance(colour, palette[name])
     if (d < best.d) best = { name, d }
   }
   return best
@@ -49,20 +61,38 @@ const nearestRock = (colour: number, palette: Record<Rock, number> = ROCK) => {
 // --- the rock ----------------------------------------------------------------------
 
 {
-  const pairs = (palette: Record<Rock, number>) => {
+  // Two layers of soil dig alike, so they need only be seen to differ. Any
+  // other two do not.
+  const pairs = (palette: Ground) => {
     let least = Infinity
     for (let i = 0; i < rocks.length; i++) {
-      for (let j = i + 1; j < rocks.length; j++) least = Math.min(least, distance(palette[rocks[i][1]], palette[rocks[j][1]]))
+      for (let j = i + 1; j < rocks.length; j++) {
+        if (SOILS.includes(rocks[i]) && SOILS.includes(rocks[j])) continue
+        least = Math.min(least, distance(palette[rocks[i]], palette[rocks[j]]))
+      }
     }
     return least
   }
   check(
-    'the three rocks are told apart, so a vein can be planned around',
-    pairs(ROCK) >= ROCKS_APART,
-    `nearest pair ${pairs(ROCK).toFixed(1)}`,
+    'granite and bedrock are told from each other and from every layer of soil, so a vein can be planned around',
+    pairs(GROUND) >= ROCKS_APART,
+    `nearest pair ${pairs(GROUND).toFixed(1)}`,
   )
+  const layers = (names: number[]) => Math.min(...names.slice(1).map((c, i) => distance(c, names[i])))
+  const soils = SOIL_LAYERS.map((l) => l.colour)
+  check(
+    'and each layer of soil from the one under it, so a pit’s wall reads as a cut through layers',
+    layers(soils) >= LAYERS_APART,
+    `nearest ${layers(soils).toFixed(1)}`,
+  )
+  check('and one soil a little darker for each layer fails', layers([0x6e552c, 0x6a522a, 0x665028]) < LAYERS_APART)
+  check(
+    'the depths the layers start at go down, and a depth finds its own',
+    SOIL_LAYERS[0].from === 0 && SOIL_LAYERS.every((l, i) => i === 0 || l.from > SOIL_LAYERS[i - 1].from) && SOIL_LAYERS.every((l) => soilAt(l.from + 0.01) === l.colour),
+  )
+  check('and the soil a clod is thrown in is the topsoil, before any depth is asked', ROCK[SOIL] === SOIL_LAYERS[0].colour)
   // The control: granite as a brown stone a shade off the soil.
-  const control = { ...ROCK, [GRANITE]: 0x7a5636 }
+  const control = { ...GROUND, granite: 0x7a5636 }
   check('and a granite near the soil’s colour fails', pairs(control) < ROCKS_APART, `${pairs(control).toFixed(1)}`)
 }
 
@@ -87,7 +117,7 @@ const nearestRock = (colour: number, palette: Record<Rock, number> = ROCK) => {
     worst.d >= CLEAR_OF_ROCK,
     `nearest is ${worst.band} to ${worst.name}, ${worst.d.toFixed(1)}`,
   )
-  const grey = nearestRock(0xa8a6a4, { ...ROCK, [GRANITE]: 0x9c9a98 })
+  const grey = nearestRock(0xa8a6a4, { ...GROUND, granite: 0x9c9a98 })
   check('and a grey blank on a grey granite fails', grey.d < CLEAR_OF_ROCK, `${grey.d.toFixed(1)}`)
 
   let least = { pair: '', d: Infinity }
@@ -138,7 +168,7 @@ const nearestRock = (colour: number, palette: Record<Rock, number> = ROCK) => {
 {
   const shows = (glow: number, opacity: number) =>
     rocks
-      .map(([name, rock]) => ({ name, d: distance(mix(ROCK[rock], glow, opacity), ROCK[rock]) }))
+      .map((name) => ({ name, d: distance(mix(GROUND[name], glow, opacity), GROUND[name]) }))
       .sort((a, b) => a.d - b.d)[0]
   for (const [name, colour] of [
     ['found', GLOW.found],
@@ -149,8 +179,8 @@ const nearestRock = (colour: number, palette: Record<Rock, number> = ROCK) => {
   }
   const faint = shows(GLOW.found, 0.12)
   check('and a glow at an eighth opacity fails', faint.d < GLOW_SHOWS, `on ${faint.name}, ${faint.d.toFixed(1)}`)
-  const apart = rocks.map(([, rock]) =>
-    distance(mix(ROCK[rock], GLOW.found, GLOW.opacity), mix(ROCK[rock], GLOW.missed, GLOW.opacity)),
+  const apart = rocks.map((name) =>
+    distance(mix(GROUND[name], GLOW.found, GLOW.opacity), mix(GROUND[name], GLOW.missed, GLOW.opacity)),
   )
   check(
     'and a found cache’s glow is told from a missed one’s on every rock',
@@ -162,24 +192,28 @@ const nearestRock = (colour: number, palette: Record<Rock, number> = ROCK) => {
 // --- the yard and the digger (#215) -----------------------------------------------
 
 {
-  const scooped: [string, Rock][] = rocks.filter(([, r]) => r !== BEDROCK)
-  const lawnFrom = (lawn: number) => Math.min(...scooped.map(([, r]) => distance(lawn, ROCK[r])))
+  const lawnFrom = (lawn: number) => Math.min(...DUG.map((name) => distance(lawn, GROUND[name])))
+  const turfs = Object.values(YARD_COLOURS)
   check(
-    'the lawn is told from the rock a spade goes through, as the rocks are from each other',
-    lawnFrom(YARD_COLOURS.lawn) >= ROCKS_APART,
-    `nearest ${lawnFrom(YARD_COLOURS.lawn).toFixed(1)}`,
+    'the lawn and the plot’s turf are told from the ground a spade goes through, as the rocks are from each other',
+    Math.min(lawnFrom(YARD_COLOURS.lawn), lawnFrom(YARD_COLOURS.plot)) >= ROCKS_APART,
+    `${lawnFrom(YARD_COLOURS.lawn).toFixed(1)}, ${lawnFrom(YARD_COLOURS.plot).toFixed(1)}`,
   )
+  // The turf's cut edge is only ever drawn over topsoil.
+  const edgeFrom = (edge: number) => distance(edge, GROUND.topsoil)
+  check('and the turf’s cut edge from the topsoil under it', edgeFrom(YARD_COLOURS.turfEdge) >= ROCKS_APART, edgeFrom(YARD_COLOURS.turfEdge).toFixed(1))
+  check('and #215’s darker edge fails', edgeFrom(0x3c5a26) < ROCKS_APART, edgeFrom(0x3c5a26).toFixed(1))
   check('and a lawn in the soil’s brown fails', lawnFrom(0x5e4630) < ROCKS_APART, `${lawnFrom(0x5e4630).toFixed(1)}`)
 
   const caches = Object.values(CACHE).flatMap((c) => [c.body, c.trim])
   const marks = [...Object.values(READING).map((r) => r.fill), GLOW.found, GLOW.missed]
   const overallsFrom = (colour: number) => ({
-    ground: Math.min(nearestRock(colour).d, distance(colour, YARD_COLOURS.lawn), ...caches.map((c) => distance(colour, c))),
+    ground: Math.min(nearestRock(colour).d, ...turfs.map((t) => distance(colour, t)), ...caches.map((c) => distance(colour, c))),
     marks: Math.min(...marks.map((m) => distance(colour, m))),
   })
   const worn = overallsFrom(DIGGER.overalls)
   check(
-    'the digger’s overalls stand clear of every rock, the lawn and every cache',
+    'the digger’s overalls stand clear of every layer, granite, bedrock, the turf and every cache',
     worn.ground >= CLEAR_OF_ROCK,
     `nearest ${worn.ground.toFixed(1)} of ${CLEAR_OF_ROCK.toFixed(1)}`,
   )
@@ -194,6 +228,28 @@ const nearestRock = (colour: number, palette: Record<Rock, number> = ROCK) => {
   check('control: orange overalls sit on the warm reading', orange.marks < ROCKS_APART, `${orange.marks.toFixed(1)}`)
 }
 
+// --- the stakes (#216) ----------------------------------------------------------
+//
+// In the survey a reading is a flag on a garden stake. The flag is the
+// reading's marker, held above; what is new is that it flies over turf, and
+// its stake stands in whatever the hole is cut in.
+
+{
+  const stands = [...rocks.map((n) => GROUND[n]), ...Object.values(YARD_COLOURS)]
+  const from = (colour: number) => Math.min(...stands.map((s) => distance(colour, s)))
+  check('a stake stands clear of every layer, granite, bedrock and the turf', from(STAKE) >= CLEAR_OF_ROCK, `nearest ${from(STAKE).toFixed(1)} of ${CLEAR_OF_ROCK.toFixed(1)}`)
+  check('and one of the spade handle’s brown fails', from(DIGGER.handle) < CLEAR_OF_ROCK, `${from(DIGGER.handle).toFixed(1)}`)
+  const turfs = Object.values(YARD_COLOURS)
+  const flags = Object.entries(READING).map(([band, r]) => ({ band, d: Math.min(...turfs.map((t) => distance(r.fill, t))) })).sort((a, b) => a.d - b.d)
+  check('and every flag stands clear of the turf it flies over', flags[0].d >= CLEAR_OF_ROCK, `nearest ${flags[0].band}, ${flags[0].d.toFixed(1)}`)
+  const leaf = Math.min(...turfs.map((t) => distance(0x3aa648, t)))
+  check('and a green flag fails', leaf < CLEAR_OF_ROCK, `${leaf.toFixed(1)}`)
+  // The bars a hole's colour is told by on every rock hold beside the turf at its rim too.
+  const rims = Object.values(HOLE.tint).flatMap((t) => DUG.map((n) => mix(GROUND[n], t, HOLE.share)))
+  const rim = Math.min(...rims.flatMap((h) => turfs.map((t) => distance(h, t))))
+  check('a hole’s colour stands clear of the turf at its rim', rim >= CLEAR_OF_ROCK, `nearest ${rim.toFixed(1)}`)
+}
+
 // --- a hole in its reading's colour (#215) -----------------------------------------
 //
 // A dug hole's soil and granite are tinted toward its band, and that is all
@@ -204,23 +260,23 @@ const nearestRock = (colour: number, palette: Record<Rock, number> = ROCK) => {
 
 {
   type Tints = typeof HOLE.tint
-  const dug: [string, Rock][] = rocks.filter(([, r]) => r !== BEDROCK)
+  const dug = DUG
   const bandsOf = (tints: Tints) => Object.entries(tints) as [string, number][]
   const marks: [string, number][] = [
     ...Object.entries(CACHE).flatMap(([kind, c]) => [[`${kind} body`, c.body], [`${kind} trim`, c.trim]] as [string, number][]),
-    ...rocks.flatMap(([name, rock]) => [
-      [`found glow on ${name}`, mix(ROCK[rock], GLOW.found, GLOW.opacity)] as [string, number],
-      [`missed glow on ${name}`, mix(ROCK[rock], GLOW.missed, GLOW.opacity)] as [string, number],
+    ...rocks.flatMap((name) => [
+      [`found glow on ${name}`, mix(GROUND[name], GLOW.found, GLOW.opacity)] as [string, number],
+      [`missed glow on ${name}`, mix(GROUND[name], GLOW.missed, GLOW.opacity)] as [string, number],
     ]),
   ]
   const measure = (tints: Tints, share: number) => {
     let shows = { d: Infinity, at: '' }
     let apart = { d: Infinity, at: '' }
     let clear = { d: Infinity, at: '' }
-    for (const [rockName, rock] of dug) {
-      const holes = bandsOf(tints).map(([band, colour]) => [band, mix(ROCK[rock], colour, share)] as const)
+    for (const rockName of dug) {
+      const holes = bandsOf(tints).map(([band, colour]) => [band, mix(GROUND[rockName], colour, share)] as const)
       for (const [band, hole] of holes) {
-        const d = distance(hole, ROCK[rock])
+        const d = distance(hole, GROUND[rockName])
         if (d < shows.d) shows = { d, at: `${band} on ${rockName}` }
         for (const [mark, colour] of marks) {
           const m = distance(hole, colour)
@@ -266,7 +322,7 @@ const nearestRock = (colour: number, palette: Record<Rock, number> = ROCK) => {
 }
 
 console.log(
-  `\n  rock: ${rocks.map(([n, r]) => `${n} ${hex(ROCK[r])}`).join(', ')}; ` +
+  `\n  rock: ${rocks.map((n) => `${n} ${hex(GROUND[n])}`).join(', ')}; ` +
     `floors: clear of rock ${CLEAR_OF_ROCK.toFixed(1)}, glow ${GLOW_SHOWS.toFixed(1)}`,
 )
 

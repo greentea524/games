@@ -58,13 +58,13 @@ export const HOW_TO_PLAY: { heading: string; lines: string[] }[] = [
   {
     heading: 'The readings',
     lines: [
-      `Each dig reads how many cubes the spot is from the nearest cache not yet found, and its hole takes the colour: red 1–2, orange 3–4, blue 5–6, and plain for nothing within ${READING_RANGE}. The number shows for a moment and stays at the top; V shows them all. Line readings up to pin a cache down.`,
+      `Each dig reads how many cubes the spot is from the nearest cache not yet found, and its hole takes the colour: red 1–2, orange 3–4, blue 5–6, and plain for nothing within ${READING_RANGE}. The number shows for a moment and stays at the top; V shows them all, on stakes. Line readings up to pin a cache down.`,
     ],
   },
   {
     heading: 'The rock and the score',
     lines: [
-      'Brown soil digs freely. Grey granite cracks on one dig and comes out on the next. Striped bedrock cannot be dug.',
+      'Soil digs freely. Grey granite stones crack on one dig and come out on the next. Dark bedrock cannot be dug.',
       `Each cache scores its value. Find all three and every dig left adds ${SCOOP_BONUS}.`,
     ],
   },
@@ -72,7 +72,7 @@ export const HOW_TO_PLAY: { heading: string; lines: string[] }[] = [
     heading: 'Controls',
     lines: [
       'Touch: left thumb walks, right thumb turns, tap or Dig digs. Mouse: click to look round, click to dig, Esc lets go. Keys: WASD walks, arrows turn, Space jumps, F digs.',
-      'V shows the plot from outside, to read it: drag, pinch or scroll to turn and zoom.',
+      'V shows the plot cut open, to read it: drag, pinch or scroll to turn and zoom.',
     ],
   },
 ]

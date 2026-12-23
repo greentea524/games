@@ -1,4 +1,4 @@
-// How Deep Signal wants to be photographed (#124, #205, #215).
+// How Deep Signal wants to be photographed (#124, #205, #215, #216).
 //
 // The yard, part played: the digger on the lawn beside its holes, each in its
 // reading's colour. A blue hole read 6. Beside it, an orange 4 runs into the
@@ -44,7 +44,9 @@ export async function pose(page) {
     if (read !== '6 4 3 2 -' || !g.found()[2]) {
       throw new Error(`the pose read ${read} and did not find the gem: seed ${seed} has changed`)
     }
-    g.setDigger({ x: 6, y: H - 0.5, z: 7.4, yaw: 0.35, pitch: -1.12 })
+    // Back from the holes and looking up a little, so the shed, the fence
+    // and the tree are in the picture behind them.
+    g.setDigger({ x: 6.7, y: H - 0.5, z: 8.6, yaw: 0.12, pitch: -0.52 })
   }, SEED)
   // The last number goes after its moment; then the camera has settled.
   await page.waitForFunction(

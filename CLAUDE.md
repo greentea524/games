@@ -784,6 +784,29 @@ to play, a keyboard sight and the hub card.
   - **A found cache's glow can be all behind the lawn's edge.** From a low
     angle the gem's glow was one pixel. The check takes the most over its
     four angles, about 200 elsewhere.
+- **The yard is drawn as ground, and the survey is cut open (#216).**
+  `soil.ts` colours a point by where it is, so no seam is drawn round a cube
+  and a pit's wall is a cut through layers. The survey takes away the ground
+  in front of each pit (`cutaway.ts`) and stands a garden stake at each
+  reading; the yard has no stakes, at the player's choice. Six things from
+  the work:
+  - **A cutaway can tell the player what is buried.** It goes through ground
+    nobody has dug. A section is drawn as soil by its depth, whatever is in
+    it, and a buried cache is not a hole. The check draws two rounds a player
+    cannot tell apart and requires the same faces. It failed at first,
+    because the ground behind a found cache was counted as seen.
+  - **Cut toward the eye from each pit, not one way for all.** The camera is
+    near enough to look into two pits from different ways round.
+  - **A new wall is climbed unless something says not.** The digger went
+    three cubes up the air at the lawn's edge, and #215 shipped it. Only
+    ground under the lawn's top is climbed now.
+  - **What blocks the view is hidden, not made solid to the camera.** Solid,
+    the shed pushed the camera into the digger's back.
+  - **An instance's colour is `USE_COLOR` in three's fragment shader,** and
+    `USE_INSTANCING_COLOR` only in the vertex one. The holes lost their
+    colours and nothing failed to compile.
+  - **The page's checks are `voxel-yard.mjs`,** apart from
+    `voxel-digger.mjs`. `QA_SHOTS` names a folder for pictures.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains

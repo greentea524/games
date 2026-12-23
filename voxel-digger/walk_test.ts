@@ -87,14 +87,17 @@ function inSolid(m: Miner, space: Space): boolean {
 /**
  * Is this cell of the yard solid (#214)? From the yard's plan, not from
  * `walk.ts`: the plot's cubes not dug, the lawn round it to the plot's top,
- * nothing under the plot's floor or over the sky, and the fence `YARD` out.
+ * nothing under the plot's floor or over the sky, the fence `YARD` out, and
+ * on the lawn the shed, three cubes square in the corner of least x and z,
+ * and the tree's trunk near the corner of most x and least z (#216).
  */
 function yardSolid(space: Space, x: number, y: number, z: number): boolean {
   const h = depthOf(PLOT)
   if (x >= 0 && z >= 0 && x < size && z < size && y >= 0 && y < h) return space.solid(x, y, z)
   if (x < -YARD || z < -YARD || x > size - 1 + YARD || z > size - 1 + YARD) return true
   if (y < 0 || y > h - 1 + SKY) return true
-  return y < h
+  if (y < h) return true
+  return (x >= -4 && x <= -2 && z >= -4 && z <= -2) || (x === 14 && z === -3)
 }
 
 /** Is the digger's body in anything solid in the yard? */
@@ -1043,6 +1046,39 @@ function digRound(seed: number, rate: number, options?: WalkOptions) {
     reaches += t.reaches
   }
   check('the control: a digger that cannot climb does not reach some of the same cubes', reaches < scoops, `${reaches} of ${scoops} in ${CONTROL_ROUNDS} rounds`)
+}
+
+{
+  // The yard's edges (#216). A digger on the lawn walked into the fence, the
+  // shed or the tree stops at it with its feet on the grass. The control is
+  // the climbing rule as it was, which took it up all three.
+  const space: Space = { size, height: depthOf(PLOT), yard: true, solid: () => true }
+  const LAWN = depthOf(PLOT) - 0.5
+  const pushes: [string, number, number, number][] = [
+    ['the fence', 6, 15.5, Math.PI],
+    ['the shed', -3, 0.5, 0],
+    ['the tree', 14, 0, 0],
+  ]
+  const push = (options: WalkOptions) =>
+    pushes.map(([name, x, z, yaw]) => {
+      const m = createMiner({ x, y: LAWN, z, yaw })
+      let highest = m.y
+      let inside = 0
+      for (let i = 0; i < 120; i++) {
+        walk(m, { forward: 1, strafe: 0, jump: false }, 1 / 60, space, options)
+        highest = Math.max(highest, m.y)
+        if (inSolid(m, space)) inside++
+      }
+      return { name, up: highest - LAWN, moved: Math.hypot(m.x - x, m.z - z), inside }
+    })
+  const held = push({})
+  check(
+    'pushed into the fence, the shed or the tree for two seconds, the digger walks up to it and stays on the grass',
+    held.every((p) => p.up < 1e-6 && p.inside === 0 && p.moved > 0.3 && p.moved < 4),
+    held.map((p) => `${p.name} ${p.moved.toFixed(2)} along, ${p.up.toFixed(2)} up`).join('; '),
+  )
+  const climbed = push({ climbFence: true })
+  check('the control: as climbing was, it goes up all three', climbed.every((p) => p.up > 1), climbed.map((p) => `${p.name} ${p.up.toFixed(2)} up`).join('; '))
 }
 
 {

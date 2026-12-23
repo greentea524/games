@@ -28,6 +28,7 @@ const SUITES = [
   './grid.mjs',
   './tower-stacker.mjs',
   './tube-crash.mjs',
+  './voxel-yard.mjs',
   './sound.mjs',
   './clicks.mjs',
   './hints.mjs',

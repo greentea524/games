@@ -160,6 +160,9 @@ Daily board. Not in the first four tickets.
 | `frames.mjs` | Frame times outside the block, inside it and in the cavern, with a GPU and without (#206, #210, #212) |
 | `faces.ts`, `faces_test.ts` | Which faces of the rock are drawn, kept as drills uncover them; the check that every drill leaves the faces in view (#210) |
 | `walk.ts`, `walk_test.ts` | The miner walking, jumping, climbing, crawling and clinging, and where descend puts it; the checks that every face the solver drills is walked to and seen, and gone in at (#211, #212) |
+| `soil.ts` | The ground's material: layers, stones, slab and turf, coloured by place (#216) |
+| `yard.ts`, `yard_test.ts` | The fence, shed, tree, string and what is past them; the check that they are drawn where the digger is stopped (#216) |
+| `cutaway.ts`, `cutaway_test.ts` | What the survey leaves out; the checks that every reading shows and that the cut tells nothing (#216) |
 
 `fly.ts` and `fly_test.ts`, the drill head's flying, went in #212 with the
 head they flew; their lessons are under "Flying" below. The game moved onto
@@ -1116,14 +1119,71 @@ SwiftShader is not measured.
   an old buried slab, and the turf's cut edge shows at a hole's rim.
 - **The survey is a cutaway:** the yard from outside, with the plot's near
   sides cut open, so every pit and every reading shows in section.
-- **How a reading looks is open again.** The plan was a garden stake with
-  a flag in the reading's colour and its number. #215 took the numbers off
-  the yard at the player's asking, and the hole's colour carries the band,
-  so a stake over every hole would put back what was asked away. Decide it
-  with the player before building it.
+- **A reading is a garden stake in the survey only.** The plan was a stake
+  over every hole. #215 took the numbers off the yard at the player's
+  asking, so the player was asked: digging stays clean, with the hole's
+  colour, and the survey's circles became stakes.
 - **Colours stay rules.** `palette_test.ts` holds every reading, cache,
   stake and the digger clear of every layer, by the floors the shipped
   game set.
+
+**What was built.**
+
+- **The ground is coloured by place, not by cube.** `soil.ts` is one
+  material for the plot's faces and for the lawn's ground round it. The plot
+  is still one draw. A layer's edge wanders with where it is over the ground,
+  so it meets itself round a pit's corner. The per-cube shade is gone. The
+  touch suite measures how much darker the line between two cubes of turf is
+  than their middles, 0.2%, with the edges between two stones, 33%, as the
+  control.
+- **The plot is turfed, inside a string on pegs** with a knot at every cube,
+  since the grid that helped a player count cubes is gone. Its turf is a shade
+  paler than the lawn's.
+- **Three soils fit only just.** A soil has to stand 19.5 from the hot
+  reading's red and 15 from bedrock, which leaves a narrow band of browns. So
+  bedrock went a shade darker, and the layers differ in hue: a dark topsoil,
+  an ochre subsoil and a grey clay, 4 apart where they meet.
+- **The fence, the shed and the tree are solid, and not climbed.** Pushed
+  into the edge of the lawn, #215's digger climbed three cubes up the air
+  over it. Only ground under the lawn's top is climbed now.
+- **What stands between the camera and the digger is not drawn:** a side of
+  the fence the camera has backed over, and the shed or the tree when the
+  line between them goes through it. Making them solid to the camera instead
+  brought it in on the digger's back.
+- **The cutaway is a wedge in front of each pit,** opening toward the eye as
+  seen from that pit, from its floor up, as far out as a line of sight stays
+  underground. A side of the yard goes when the camera is out past the plot's
+  edge on it. Cutting every pit for the one way the view faces left 2% of
+  readings behind soil, because the camera stands near. `cutaway_test.ts`
+  holds it at none of 25,920 lines from random orbits, and three more sets of
+  rounds were tried while its widths were chosen.
+- **The cut tells the player nothing.** A section goes through ground nobody
+  has dug, so it is drawn as soil by its depth and never as granite or
+  bedrock, and a buried cache is ground like the rest. #215's survey drew the
+  plot's sides with the veins in them. Two rounds a player cannot tell apart
+  must be drawn the same, and drawn as what they are they are not.
+- **The digger keeps the ground it stands on,** or it stood on air. A stake
+  behind that one column is faded.
+- **The survey opens from over the lawn,** however low the yard's camera was,
+  and frames the yard by the rings its corners turn on, so an orbit level
+  round it does not move the camera in or out.
+
+**Frame times**, timed back to back with #215's on the same laptop (Intel
+UHD), median and 90th percentile in ms; every view ran at 60 Hz:
+
+| | phone, before | phone | desktop, before | desktop |
+|---|---|---|---|---|
+| survey, the cutaway | 4.5, 6.0 | 4.9, 8.3 | 5.7, 7.7 | 5.8, 6.2 |
+| as it opens | 5.7, 6.4 | 8.4, 10.4 | 7.2, 8.6 | 8.6, 9.3 |
+| across the plot | 5.7, 6.1 | 8.3, 10.3 | 6.5, 7.6 | 9.3, 10.0 |
+| from the lawn | 6.4, 7.0 | 9.0, 9.5 | 7.0, 7.6 | 9.2, 9.5 |
+| down the shaft | 6.2, 6.8 | 7.6, 8.3 | 7.2, 7.7 | 8.2, 8.9 |
+| in the pit, down | 5.5, 6.2 | 7.7, 8.0 | 7.3, 7.7 | 9.0, 9.4 |
+| in the pit, out | 5.5, 6.5 | 8.1, 8.4 | 7.2, 7.8 | 8.5, 9.0 |
+
+The yard fills the screen where the background was, and its ground reads its
+pattern two to four times a point. On SwiftShader at phone size a few frames
+of each view drew in 150 to 230 ms, about what they did before.
 
 ### Holes that look dug (#217)
 
