@@ -55,7 +55,8 @@ import { BACKGROUND, GLOW, HOLE as HOLE_COLOURS, PROPS, READING, ROCK, STAKE, ba
 import { LOOKS_AT, YARD_SIDES, cutCells, cutViewOf, faceSeen, sameView, type CutView } from './cutaway'
 import { groundMaterial } from './soil'
 import { CROWN, FENCE_DEPTH, FENCE_HEIGHT, beyond, fenceSide, plotString, shed as buildShed, tree as buildTree } from './yard'
-import { buildCache, buildDigger } from './models'
+import { buildDigger } from './figure'
+import { buildCache } from './models'
 import { SIDES, axisOfSide, cellOfFace, createRockFaces, sideOfFace, signOfSide, type RockFaces } from './faces'
 import { forwardOf, lineOfSight, type Vec3 } from './head'
 import {
@@ -95,7 +96,7 @@ import {
   springTo,
   type Spring,
 } from './camera'
-import { DIG_LIFT, DIG_TIME, DIP_LIFT, DIP_TIME, REST, applyStance, digPose, swingOf, type SpadePose } from './pose'
+import { DIG_LIFT, DIG_TIME, DIP_LIFT, DIP_TIME, REST, SQUAT_HEIGHT, applyStance, digPose, swingOf, type SpadePose } from './pose'
 import {
   playCacheFound,
   playCrackGranite,
@@ -522,12 +523,12 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   // a wall, so the camera is never seen inside the hat. Its materials are
   // drawn as transparent always, at full opacity until then: switching the
   // flag would compile a second program the first time it fades.
-  const figureMaterials: THREE.Material[] = []
+  const figureMaterials = new Set<THREE.Material>()
   figure.traverse((o) => {
     if (o instanceof THREE.Mesh) {
       const m = o.material as THREE.Material
       m.transparent = true
-      figureMaterials.push(m)
+      figureMaterials.add(m)
     }
   })
   /** The camera's distance at which the digger starts to fade, and the faintest it gets. */
@@ -1436,6 +1437,10 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     return d
   }
 
+  /** How far the figure is into a squat, and into a jump, 0 to 1. */
+  let squat = 0
+  let aloft = 0
+
   /** Puts the figure where the digger is, facing where it looks or what it digs, and poses it. */
   function poseFigure(dt: number) {
     const feet = feetNow()
@@ -1449,7 +1454,13 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     const most = 14 * dt
     figureYaw += Math.abs(turn) <= most || dt === 0 ? turn : Math.sign(turn) * most
     figure.rotation.set(0, figureYaw, 0)
-    figure.scale.set(CUBE, (CUBE * (miner.ducked ? DUCK_HEIGHT : STAND_HEIGHT)) / STAND_HEIGHT, CUBE)
+    // Down at once, or the hat would be in the ceiling; up over a moment.
+    squat = miner.ducked ? 1 : dt === 0 ? 0 : Math.max(0, squat - dt / 0.12)
+    const off = !miner.grounded && !miner.climbing ? 1 : 0
+    aloft = dt === 0 ? off : aloft + Math.max(-dt / 0.1, Math.min(dt / 0.1, off - aloft))
+    // A squat is still taller than a crawlway, and is drawn that much shorter.
+    const tall = 1 + (DUCK_HEIGHT / SQUAT_HEIGHT - 1) * squat
+    figure.scale.set(CUBE, CUBE * tall, CUBE)
     const speed = Math.hypot(miner.vx, miner.vz)
     stride += speed * dt * 3.4
     if (digState) {
@@ -1459,16 +1470,16 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       const dz = digState.at.z - feet.z
       const c = Math.cos(figureYaw)
       const s = Math.sin(figureYaw)
-      spadeNow = digPose({ x: dx * c - dz * s, y: dy, z: dx * s + dz * c }, digState.t, digState.reduced)
+      spadeNow = digPose({ x: dx * c - dz * s, y: dy / tall, z: dx * s + dz * c }, digState.t, digState.reduced)
     } else {
       spadeNow = REST
     }
     applyStance(figure, {
       stride,
       step: Math.min(1, speed / 3),
-      aloft: !miner.grounded && !miner.climbing,
+      aloft,
+      squat,
       spade: spadeNow,
-      twoHands: digState !== null,
     })
   }
 

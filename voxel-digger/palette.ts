@@ -147,11 +147,17 @@ export const STAKE = 0xead9ae
  */
 export const DIGGER = {
   overalls: 0xe8b0f8,
+  /** Pockets, patches and the waistband: the overalls' own lilac, in shade. */
+  seam: 0xc48bd9,
   shirt: 0xeef1f5,
   skin: 0xe2b48c,
   hat: 0xe3c77a,
-  band: 0x7a3e2a,
-  boots: 0x22262c,
+  band: 0x9a4630,
+  boots: 0x2b3440,
+  sole: 0x59636f,
+  hair: 0x3d271a,
+  gloves: 0xb8713a,
+  brass: 0xe0b04a,
   handle: 0x9a6a3a,
   blade: 0xb8c0c8,
 }

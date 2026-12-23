@@ -49,6 +49,7 @@ const UNITS = [
   'shared/stage3d_test.ts',
   'anomaly-room/player_test.ts',
   'voxel-digger/models_test.ts',
+  'voxel-digger/figure_test.ts',
   'minigolf/save_test.ts',
   'voxel-digger/save_test.ts',
   'voxel-digger/palette_test.ts',

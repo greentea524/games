@@ -10,12 +10,13 @@
 // origin, facing −z, +x to its right): where the grip is and where the
 // blade's tip is. Keyframes are blended with an ease, and the spade is then
 // put back to its own length along the line between them, so it never
-// stretches. The arms point from the shoulders to the hands and stretch a
-// little to reach them, as drawn characters do.
+// stretches. The arms and legs bend at the elbow and knee to put the hands on
+// the spade and the feet on the ground, and the body leans and the knees give
+// so that they reach.
 //
 // No DOM here, so `pose_test.ts` runs it under tsx.
 import * as THREE from 'three'
-import { ARM_LENGTH, HIPS, SHOULDERS, SPADE_LENGTH } from './models'
+import { ANKLE, FOREARM, HIP_X, NECK, SHIN, SHOULDER, SPADE_LENGTH, STAND, THIGH, UPPER_ARM, WAIST, type Piece } from './figure'
 
 export interface P3 {
   x: number
@@ -44,10 +45,10 @@ const len = (a: P3): number => Math.hypot(a.x, a.y, a.z)
 const lerp = (a: P3, b: P3, t: number): P3 => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t })
 const ease = (t: number): number => t * t * (3 - 2 * t)
 
-/** At rest: held upright in front of the right hip, inside the walking box. */
+/** At rest: carried upright at the right side, clear of the legs, inside the walking box. */
 export const REST: SpadePose = {
-  grip: { x: 0.13, y: 1.12, z: -0.2 },
-  tip: { x: 0.13, y: 1.12 - SPADE_LENGTH, z: -0.2 },
+  grip: { x: 0.236, y: 1.12, z: -0.14 },
+  tip: { x: 0.236, y: 1.12 - SPADE_LENGTH, z: -0.14 },
 }
 
 /** Where the arms push the spade from: the middle of the chest. */
@@ -61,11 +62,15 @@ const CHEST: P3 = { x: 0.05, y: 1.1, z: -0.05 }
 export function thrustPose(target: P3): SpadePose {
   let p = target
   if (Math.hypot(p.x, p.z) < 0.32 && p.y < 0.4) p = { x: p.x, y: p.y, z: Math.min(p.z, -0.32) }
-  const d = sub(p, CHEST)
+  // A face nearer than the spade is long has the grip drawn back past the
+  // body, so the shaft goes by the right side and not through the chest.
+  const past = Math.max(0, Math.min(1, (SPADE_LENGTH - len(sub(p, CHEST))) / 0.3))
+  const from = { ...CHEST, x: CHEST.x + 0.2 * past }
+  const d = sub(p, from)
   const far = Math.max(1e-6, len(d))
   const dir = { x: d.x / far, y: d.y / far, z: d.z / far }
-  const back = Math.max(-0.65, Math.min(0.6, far - SPADE_LENGTH))
-  const grip = add(CHEST, dir, back)
+  const back = Math.max(-0.47, Math.min(0.6, far - SPADE_LENGTH))
+  const grip = add(from, dir, back)
   return { grip, tip: add(grip, dir, SPADE_LENGTH) }
 }
 
@@ -79,8 +84,8 @@ export function leverPose(thrust: SpadePose): SpadePose {
 /** The toss: lifted out and swung up to the right, the soil thrown off the blade. */
 export function tossPose(thrust: SpadePose): SpadePose {
   return {
-    grip: add(REST.grip, { x: 0.02, y: 0.12, z: -0.05 }),
-    tip: add(thrust.tip, { x: 0.38, y: 0.6, z: 0.1 }),
+    grip: { x: 0.12, y: 0.98, z: -0.2 },
+    tip: add(thrust.tip, { x: 0.34, y: 0.6, z: 0.05 }),
   }
 }
 
@@ -131,53 +136,153 @@ export interface Stance {
   stride: number
   /** How far the legs swing, 0 standing to 1 at a walk. */
   step: number
-  /** Off the ground. */
-  aloft: boolean
+  /** Off the ground, 0 to 1. */
+  aloft: number
+  /** Squatting, 0 to 1. A squat is `SQUAT_HEIGHT` high. */
+  squat: number
   spade: SpadePose
-  /** The left hand on the shaft, as in a dig; otherwise it hangs. */
-  twoHands: boolean
+}
+
+/** How high the figure is squatting, the hat's crown included. */
+export const SQUAT_HEIGHT = 1.18
+
+/** How far a swing has to be before both hands are on the spade and the body is behind it. */
+const COMMITTED = 0.3
+/** Where the hands are on the spade, down from its grip: the right one carrying it, and the left one digging. */
+const CARRIED_AT = 0.27
+const LEFT_AT = 0.26
+/** How far down the shaft the left hand may slide, to where the shoulder is nearest it. */
+const SLIDES = [0.13, 0.56] as const
+
+const V = (p: P3) => new THREE.Vector3(p.x, p.y, p.z)
+const basis = new THREE.Matrix4()
+
+/** Hangs a piece from one point toward another down its own −y, its front (−z) as near `front` as that leaves. */
+function hang(piece: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3, front: THREE.Vector3, length: number): void {
+  const up = from.clone().sub(to)
+  const far = up.length()
+  up.normalize()
+  const side = up.clone().cross(front.clone().negate()).normalize()
+  basis.makeBasis(side, up, side.clone().cross(up))
+  piece.position.copy(from)
+  piece.quaternion.setFromRotationMatrix(basis)
+  piece.scale.set(1, far / length, 1)
+}
+
+/**
+ * A limb of two pieces from a joint to where its end has to be, bent toward
+ * `pole`. Returns how many times its own length it was stretched to get
+ * there: 1 when it reaches.
+ */
+function reach(upper: THREE.Object3D, lower: THREE.Object3D, joint: THREE.Vector3, end: THREE.Vector3, pole: THREE.Vector3, a: number, b: number, front: THREE.Vector3): number {
+  const line = end.clone().sub(joint)
+  const far = Math.max(1e-4, line.length())
+  const stretch = Math.max(1, far / ((a + b) * 0.999))
+  const [la, lb] = [a * stretch, b * stretch]
+  const along = Math.max(-la, Math.min(la, (la * la - lb * lb + far * far) / (2 * far)))
+  line.divideScalar(far)
+  const out = pole.clone().addScaledVector(line, -pole.dot(line)).normalize()
+  const bend = joint.clone().addScaledVector(line, along).addScaledVector(out, Math.sqrt(Math.max(0, la * la - along * along)))
+  hang(upper, joint, bend, front, a)
+  hang(lower, bend, end, front, b)
+  return stretch
+}
+
+const FRONT = new THREE.Vector3(0, 0, -1)
+const mix = (a: number, b: number, t: number): number => a + (b - a) * t
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v))
+
+/** Poses the digger. Returns how far its most stretched limb had to stretch, 1 when they all reach. */
+export function applyStance(figure: THREE.Object3D, stance: Stance): number {
+  const piece = (name: Piece) => figure.getObjectByName(name)!
+  const { stride, step, aloft, squat } = stance
+  const { grip, tip } = stance.spade
+  /** 0 carrying the spade, 1 digging with it. */
+  const digging = ease(clamp(swingOf(stance.spade) / COMMITTED, 0, 1))
+  const down = (k: number): P3 => lerp(grip, tip, k / Math.max(1e-6, len(sub(tip, grip))))
+  const right = down(CARRIED_AT * (1 - digging))
+  const held = down(LEFT_AT)
+
+  // The body goes to its work: over a low dig, bent at the waist and the knees.
+  const work = lerp(grip, held, 0.6)
+  const lean = mix(0.03 + 0.1 * step + 0.1 * aloft, clamp((1.02 - work.y) * 1.15 + (-work.z - 0.2) * 1.1, -0.12, 1.2), digging)
+  const give = digging * clamp((0.95 - work.y) * 0.42, 0, 0.27)
+  const walking = step * (1 - aloft) * (1 - digging)
+  const hips = new THREE.Vector3(
+    0,
+    mix(STAND - 0.012 - 0.035 * walking + 0.014 * walking * Math.cos(stride * 2) - give, 0.29, squat),
+    mix(0.02 + give * 0.5, 0.09, squat),
+  )
+  const pelvis = piece('pelvis')
+  pelvis.position.copy(hips)
+  pelvis.rotation.set(-lean * 0.35, -0.12 * walking * Math.cos(stride), 0)
+
+  const chest = piece('chest')
+  const bent = mix(lean, Math.max(lean, 0.42), squat)
+  // Leaning turns the shoulders a little toward the hand that is further out.
+  const twist = 0.14 * walking * Math.cos(stride) + digging * clamp((grip.z - held.z) * -0.6, -0.35, 0.1)
+  chest.rotation.set(-bent, twist, 0, 'YXZ')
+  chest.position.set(0, WAIST * Math.cos(bent * 0.35), -WAIST * Math.sin(bent * 0.35)).add(hips)
+
+  const head = piece('head')
+  const at = (x: number, y: number) => new THREE.Vector3(x, y, 0).applyEuler(chest.rotation).add(chest.position)
+  head.position.copy(at(0, NECK))
+  // The head stays up, but looks down at what is dug.
+  head.rotation.set(-bent * mix(0.4, 0.25, squat), twist * 0.3, 0, 'YXZ')
+
+  let most = 1
+  for (const i of [0, 1] as const) {
+    const side = i === 0 ? -1 : 1
+    // A foot goes back along the ground under the body, then swings through.
+    const p = stride + i * Math.PI
+    const swing = Math.max(0, -Math.sin(p)) * walking
+    const foot = new THREE.Vector3(
+      side * mix(HIP_X + 0.012, 0.135, Math.max(squat, digging)),
+      ANKLE + 0.13 * swing,
+      -0.19 * Math.cos(p) * walking + digging * (i === 0 ? -0.13 : 0.12),
+    )
+    let toe = 0.35 * swing * Math.cos(p) - 0.5 * Math.max(0, Math.cos(p + Math.PI)) * swing
+    if (aloft > 0) {
+      foot.lerp(new THREE.Vector3(side * 0.1, i === 0 ? 0.36 : 0.24, i === 0 ? -0.14 : 0.16), aloft)
+      toe = mix(toe, i === 0 ? -0.15 : -0.6, aloft)
+    }
+    const boot = piece(`boot-${i}`)
+    boot.position.copy(foot)
+    boot.rotation.set(toe, -side * 0.14, 0, 'YXZ')
+    const hip = new THREE.Vector3(side * HIP_X, -0.01, 0).applyEuler(pelvis.rotation).add(hips)
+    const knees = new THREE.Vector3(side * mix(0.12, 0.55, squat), 0, -1)
+    most = Math.max(most, reach(piece(`thigh-${i}`), piece(`shin-${i}`), hip, foot, knees, THIGH, SHIN, FRONT))
+  }
+
+  for (const i of [0, 1] as const) {
+    const side = i === 0 ? -1 : 1
+    const shoulder = at(side * SHOULDER.x, SHOULDER.y)
+    let hand = V(right)
+    if (i === 0) {
+      // Free, the left arm swings against the left leg, and goes out in a jump.
+      const free = new THREE.Vector3(
+        -0.236 - 0.12 * aloft,
+        mix(0.74 + 0.05 * walking * Math.abs(Math.cos(stride)) + 0.22 * aloft, 0.42, squat),
+        0.2 * Math.cos(stride) * walking - 0.05 - 0.14 * squat,
+      )
+      const shaft = V(sub(tip, grip)).normalize()
+      const near = clamp(shoulder.clone().sub(V(grip)).dot(shaft), ...SLIDES)
+      hand = free.lerp(V(grip).addScaledVector(shaft, near), digging)
+    }
+    const elbow = new THREE.Vector3(side * mix(0.08, 0.8, digging), mix(-0.3, -0.5, digging), 1)
+    most = Math.max(most, reach(piece(`upper-${i}`), piece(`fore-${i}`), shoulder, hand, elbow, UPPER_ARM, FOREARM, FRONT))
+    const glove = piece(`hand-${i}`)
+    glove.position.copy(hand)
+    glove.quaternion.copy(piece(`fore-${i}`).quaternion)
+  }
+
+  const spade = piece('spade')
+  spade.position.copy(V(grip))
+  // Carried, the blade is turned edge on, so it clears the leg beside it.
+  spade.quaternion
+    .setFromUnitVectors(DOWN, V(sub(tip, grip)).normalize())
+    .multiply(new THREE.Quaternion().setFromAxisAngle(DOWN, (Math.PI / 2) * (1 - digging)))
+  return most
 }
 
 const DOWN = new THREE.Vector3(0, -1, 0)
-const scratch = new THREE.Vector3()
-
-/** Turns a joint's −y toward a point, stretched to reach it within reason. */
-function pointAt(joint: THREE.Object3D, at: P3, length: number) {
-  scratch.set(at.x - joint.position.x, at.y - joint.position.y, at.z - joint.position.z)
-  const far = scratch.length()
-  if (far < 1e-6) return
-  joint.quaternion.setFromUnitVectors(DOWN, scratch.divideScalar(far))
-  joint.scale.set(1, Math.max(0.55, Math.min(1.45, far / length)), 1)
-}
-
-/** Poses the digger's joints, as `buildDigger` names them. */
-export function applyStance(figure: THREE.Object3D, stance: Stance): void {
-  const swing = stance.aloft ? 0 : Math.sin(stance.stride) * 0.55 * stance.step
-  HIPS.forEach((_, i) => {
-    const leg = figure.getObjectByName(`leg-${i}`)
-    if (!leg) return
-    leg.rotation.set(stance.aloft ? -0.35 : i === 0 ? swing : -swing, 0, 0)
-  })
-  const spade = figure.getObjectByName('spade')
-  const { grip, tip } = stance.spade
-  if (spade) {
-    spade.position.set(grip.x, grip.y, grip.z)
-    scratch.set(tip.x - grip.x, tip.y - grip.y, tip.z - grip.z).normalize()
-    spade.quaternion.setFromUnitVectors(DOWN, scratch)
-  }
-  const shaft = len(sub(tip, grip))
-  const left: P3 = stance.twoHands
-    ? lerp(grip, tip, 0.38 / Math.max(shaft, 1e-6))
-    : {
-        x: SHOULDERS[0][0] - 0.02,
-        y: SHOULDERS[0][1] - ARM_LENGTH,
-        z: SHOULDERS[0][2] + Math.sin(stance.stride) * 0.12 * stance.step,
-      }
-  const hands: P3[] = [left, grip]
-  SHOULDERS.forEach((_, i) => {
-    const arm = figure.getObjectByName(`arm-${i}`)
-    const hand = figure.getObjectByName(`hand-${i}`)
-    if (arm) pointAt(arm, hands[i], ARM_LENGTH)
-    if (hand) hand.position.set(hands[i].x, hands[i].y, hands[i].z)
-  })
-}

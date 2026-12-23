@@ -788,7 +788,7 @@ to play, a keyboard sight and the hub card.
   `soil.ts` colours a point by where it is, so no seam is drawn round a cube
   and a pit's wall is a cut through layers. The survey takes away the ground
   in front of each pit (`cutaway.ts`) and stands a garden stake at each
-  reading; the yard has no stakes, at the player's choice. Six things from
+  reading; the yard has no stakes, at the player's choice. Seven things from
   the work:
   - **A cutaway can tell the player what is buried.** It goes through ground
     nobody has dug. A section is drawn as soil by its depth, whatever is in
@@ -805,6 +805,10 @@ to play, a keyboard sight and the hub card.
   - **An instance's colour is `USE_COLOR` in three's fragment shader,** and
     `USE_INSTANCING_COLOR` only in the vertex one. The holes lost their
     colours and nothing failed to compile.
+  - **The digger is posed by where its hands and feet have to be**
+    (`figure.ts`, `pose.ts`), and its joints follow. What can go wrong then
+    is a limb stretched to reach, which a picture from behind does not show;
+    `figure_test.ts` measures every pose. It was a stick figure in capsules.
   - **The page's checks are `voxel-yard.mjs`,** apart from
     `voxel-digger.mjs`. `QA_SHOTS` names a folder for pictures.
 

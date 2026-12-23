@@ -150,7 +150,7 @@ Daily board. Not in the first four tickets.
 | `generate.ts` | Seeded deals, reachability, and `generateLayout`, which keeps only fair deals |
 | `hunt_test.ts`, `solve_test.ts`, `generate_test.ts` | One each |
 | `palette.ts` | Every colour the hunt is read by: rock, reading bands, caches, glow; and the ground, stilts, cavern and miner (#212) |
-| `models.ts` | The three cache models, built inside the cells they fill, and the miner inside its box (#212) |
+| `models.ts` | The three cache models, built inside the cells they fill |
 | `palette_test.ts`, `models_test.ts` | The colours held to rules; the models held inside their cells |
 | `save.ts`, `save_test.ts` | The best in treasure, its unit, and the shipped save as the control |
 | `hud.ts` | The status, the end card, How to play, and recording a round as it ends |
@@ -160,6 +160,7 @@ Daily board. Not in the first four tickets.
 | `frames.mjs` | Frame times outside the block, inside it and in the cavern, with a GPU and without (#206, #210, #212) |
 | `faces.ts`, `faces_test.ts` | Which faces of the rock are drawn, kept as drills uncover them; the check that every drill leaves the faces in view (#210) |
 | `walk.ts`, `walk_test.ts` | The miner walking, jumping, climbing, crawling and clinging, and where descend puts it; the checks that every face the solver drills is walked to and seen, and gone in at (#211, #212) |
+| `figure.ts`, `figure_test.ts` | The digger's body and spade, in pieces with joints; the checks of every pose, vertex by vertex |
 | `soil.ts` | The ground's material: layers, stones, slab and turf, coloured by place (#216) |
 | `yard.ts`, `yard_test.ts` | The fence, shed, tree, string and what is past them; the check that they are drawn where the digger is stopped (#216) |
 | `cutaway.ts`, `cutaway_test.ts` | What the survey leaves out; the checks that every reading shows and that the cut tells nothing (#216) |
@@ -1184,6 +1185,27 @@ UHD), median and 90th percentile in ms; every view ran at 60 Hz:
 The yard fills the screen where the background was, and its ground reads its
 pattern two to four times a point. On SwiftShader at phone size a few frames
 of each view drew in 150 to 230 ms, about what they did before.
+
+### The digger's body
+
+#215's digger was capsules, each leg and arm one straight piece, and the
+player called it a stick figure. `figure.ts` has knees, elbows, ankles, a
+waist and a neck, and clothes drawn for the camera behind it: dungarees with
+crossed straps, rolled sleeves, gloves, wellingtons, and hair under the hat.
+The rules' box, 0.6 by 1.7, is unchanged, so nothing about the walk is.
+
+- **A pose is where the hands and feet have to be,** and the joints are
+  worked out from that. So a boot is on the ground and a hand on the shaft by
+  construction, and the thing left to check is that a limb is not stretched
+  to get there: at most 1.09 times, over every dig in reach.
+- **The body goes to its work.** It leans and its knees give by how low the
+  hands are, and the left hand slides along the shaft to where the shoulder
+  is nearest. Without that the arms fell short by up to 1.6 times.
+- **The spade is carried at the side, its blade edge on.** In front, where
+  #215 had it, a bending knee went through it.
+- **In a crawlway it squats.** It was the standing figure squashed to half
+  its height. A squat is 1.18 cubes high and is drawn at 0.76 of that.
+- **One material and one mesh a piece,** 16 in all.
 
 ### Holes that look dug (#217)
 
