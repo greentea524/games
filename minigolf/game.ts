@@ -143,6 +143,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
         }
       }
     },
+    drawOnChange: true,
   })
   const scene = new THREE.Scene()
   scene.background = new THREE.Color(TERRAINS.parkland.horizon)
@@ -542,6 +543,16 @@ export function createGame(parent: HTMLElement): MinigolfGame {
     camera.updateMatrixWorld()
   }
 
+  /**
+   * An easing only gets nearer, and drew a hole at rest for seconds more. This
+   * near it is there: under a thousandth of a pixel, in units or in radians.
+   */
+  const ARRIVED = 1e-6
+  const ease = (at: THREE.Vector3, to: THREE.Vector3, t: number) => {
+    at.lerp(to, t)
+    if (at.distanceTo(to) < ARRIVED) at.copy(to)
+  }
+
   function updateCamera(dt: number, snap = false) {
     const immediate = snap || prefersReducedMotion()
 
@@ -575,6 +586,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
           // stopped, settle cleanly behind the ball facing the cup.
           const yawRate = phase === 'rolling' ? 1.8 : 4.5
           camYaw = lerpAngle(camYaw, targetYaw, 1 - Math.exp(-yawRate * dt))
+          if (Math.abs(lerpAngle(camYaw, targetYaw, 1) - camYaw) < ARRIVED) camYaw = targetYaw
         }
 
         const fx = Math.sin(camYaw)
@@ -596,8 +608,8 @@ export function createGame(parent: HTMLElement): MinigolfGame {
     } else {
       const posRate = phase === 'rolling' ? 4.8 : 5.5
       const lookRate = phase === 'rolling' ? 7.0 : 6.5
-      camPos.lerp(desiredPos, 1 - Math.exp(-posRate * dt))
-      camLook.lerp(desiredLook, 1 - Math.exp(-lookRate * dt))
+      ease(camPos, desiredPos, 1 - Math.exp(-posRate * dt))
+      ease(camLook, desiredLook, 1 - Math.exp(-lookRate * dt))
     }
 
     applyCamera()
@@ -751,6 +763,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
       prefersReducedMotion(),
     )
     updateCamera(dt)
+    scenery.showClouds(camera)
 
     stage.render(scene, camera)
     requestAnimationFrame(frame)

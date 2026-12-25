@@ -49,6 +49,7 @@ const UNITS = [
   'windup/hud_test.ts',
   'potion-sort/slosh_test.ts',
   'shared/stage3d_test.ts',
+  'shared/stillness_test.ts',
   'anomaly-room/player_test.ts',
   'voxel-digger/models_test.ts',
   'voxel-digger/figure_test.ts',
