@@ -92,7 +92,7 @@ export class BootScene extends Phaser.Scene {
       const el = document.createElement('canvas')
       el.width = w
       el.height = h
-      const ctx = el.getContext('2d')
+      const ctx = el.getContext('2d', { willReadFrequently: true })
       if (!ctx) return
       draw((x, y, rw, rh, colour) => {
         ctx.fillStyle = `#${colour.toString(16).padStart(6, '0')}`
@@ -133,7 +133,7 @@ export class BootScene extends Phaser.Scene {
       const el = document.createElement('canvas')
       el.width = w
       el.height = h
-      const ctx = el.getContext('2d')
+      const ctx = el.getContext('2d', { willReadFrequently: true })
       if (!ctx) return
       draw(ctx)
       this.textures.addCanvas(key, el)

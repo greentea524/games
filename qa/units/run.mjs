@@ -123,6 +123,7 @@ const UNITS = [
   'shared/darkness_test.ts',
   'tube-runner/bend_test.ts',
   'shared/dpad_test.ts',
+  'shared/phaserStart_test.ts',
 ]
 
 // Files that take a part, `2/4`, and do that share of their work. A file is

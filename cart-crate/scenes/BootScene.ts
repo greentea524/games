@@ -35,7 +35,7 @@ export class BootScene extends Phaser.Scene {
       const canvas = document.createElement('canvas')
       canvas.width = width
       canvas.height = height
-      const ctx = canvas.getContext('2d')
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
       if (!ctx) return
       draw((x, y, w, h, colour) => {
         ctx.fillStyle = `#${colour.toString(16).padStart(6, '0')}`
@@ -75,7 +75,7 @@ export class BootScene extends Phaser.Scene {
         if (this.textures.exists(key)) continue
         const canvas = document.createElement('canvas')
         canvas.width = canvas.height = SPRITE_PX
-        const ctx = canvas.getContext('2d')
+        const ctx = canvas.getContext('2d', { willReadFrequently: true })
         if (!ctx) continue
         pixels(name, mode).forEach((row, y) =>
           row.forEach((colour, x) => {

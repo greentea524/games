@@ -10,6 +10,7 @@ import { ensureCtx, isMuted, music, setMuted, sfx } from './audio'
 import { setupDpad } from '../shared/dpad'
 import { setupButtons } from '../shared/buttons'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
+import { PHASER_START } from '../shared/phaserStart'
 import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/shell.css'
 import './shell.css'
@@ -61,6 +62,7 @@ function createGame() {
     height: GBC_HEIGHT,
     zoom: placeShell().scale,
     pixelArt: true,
+    ...PHASER_START,
     backgroundColor: '#0f1a12',
     physics: {
       default: 'arcade',

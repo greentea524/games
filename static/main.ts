@@ -9,6 +9,7 @@ import { GameState } from './state'
 import { setupDpad } from '../shared/dpad'
 import { setupButtons } from '../shared/buttons'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
+import { PHASER_START } from '../shared/phaserStart'
 import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/shell.css'
 
@@ -47,6 +48,7 @@ function createGame() {
     height: GBC_HEIGHT,
     zoom: integerZoom(),
     pixelArt: true,
+    ...PHASER_START,
     backgroundColor: '#0f380f',
     // Phaser's `inputWindowEvents` default adds window-level touch handlers so
     // it can track pointers that begin outside the canvas. Every game here
