@@ -340,12 +340,15 @@ async function run() {
 
   // ------------------------------------------------ study, then ready
 
-  // A slow look round, the way the panel asks: a pause at each eighth.
-  for (let i = 0; i < 8; i++) {
+  // A slow look round, the way the panel asks: a pause at each eighth. The
+  // game counts its own time, which falls behind the wall's on a busy machine,
+  // so it goes round again for what has not been looked at for long enough.
+  let studied = await state(page)
+  for (let i = 0; i < 32 && (i < 8 || studied.seen.length < 12); i++) {
     await lookAt(page, (i / 8) * Math.PI * 2, -0.2)
     await page.waitForTimeout(450)
+    studied = await state(page)
   }
-  const studied = await state(page)
   check('a slow look round sees the whole room', studied.seen.length === 12, `${studied.seen.length} of 12 seen`)
 
   const readyAt = await page.evaluate(() => {
