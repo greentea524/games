@@ -322,7 +322,7 @@ export class BootScene extends Phaser.Scene {
       const canvas = document.createElement('canvas')
       canvas.width = grid[0].length
       canvas.height = grid.length
-      const ctx = canvas.getContext('2d')
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
       if (!ctx) continue
       grid.forEach((row, y) =>
         row.forEach((colour, x) => {
@@ -344,7 +344,7 @@ export class BootScene extends Phaser.Scene {
       const canvas = document.createElement('canvas')
       canvas.width = prop.w * TILE_PX
       canvas.height = prop.h * TILE_PX
-      const ctx = canvas.getContext('2d')
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
       if (!ctx) continue
       prop.draw((x, y, w, h, colour) => {
         ctx.fillStyle = `#${colour.toString(16).padStart(6, '0')}`
@@ -366,7 +366,7 @@ export class BootScene extends Phaser.Scene {
     const canvas = document.createElement('canvas')
     canvas.width = FRAME_COUNT * TILE_PX
     canvas.height = TILE_PX
-    const ctx = canvas.getContext('2d')
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
     if (!ctx) return
     drawTileset((x, y, w, h, colour) => {
       ctx.fillStyle = `#${colour.toString(16).padStart(6, '0')}`

@@ -123,6 +123,7 @@ const UNITS = [
   'shared/darkness_test.ts',
   'tube-runner/bend_test.ts',
   'shared/dpad_test.ts',
+  'shared/phaserStart_test.ts',
 ]
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
