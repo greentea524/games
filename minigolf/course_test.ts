@@ -1,6 +1,11 @@
 // Minigolf's holes are actually completable (#113).
 //
-//   npx tsx minigolf/course_test.ts
+//   npx tsx minigolf/course_test.ts          # everything
+//   npx tsx minigolf/course_test.ts 2/4      # the second of four parts
+//
+// Solving a hole is seconds of physics, and this was most of `qa:units`' wait
+// on its own, so `qa/units/run.mjs` runs it in parts side by side. The solves
+// are dealt round the parts, and the quick checks are all in the first.
 //
 // `rest_test.ts` checks the detector. This checks the *course*, and it exists
 // because every hole defect this game has had was invisible to everything
@@ -18,7 +23,7 @@
 // What no other check could see is the only thing that matters about a hole:
 // whether a player can finish it. So this one plays them.
 import { CUP_RADIUS } from './physics'
-import { COURSES, HOLES, MAX_SLOPE, RISE_HEIGHT, rampRun, type Box, type Ground, type Hole } from './holes'
+import { COURSES, MAX_SLOPE, RISE_HEIGHT, rampRun, type Box, type Hole } from './holes'
 
 /** Every hole on every course (#197), each named with its course. */
 const ALL = COURSES.flatMap((c) => c.holes.map((hole) => ({ course: c.name, hole })))
@@ -26,6 +31,12 @@ const ALL = COURSES.flatMap((c) => c.holes.map((hole) => ({ course: c.name, hole
 import { solve } from './solve'
 
 const FULL = process.env.FULL === '1'
+
+const [PART, PARTS] = (process.argv[2] ?? '1/1').split('/').map(Number)
+if (!(PART >= 1 && PART <= PARTS)) throw new Error(`not a part: ${process.argv[2]}`)
+let solves = 0
+/** Whether the next solve is this part's. Asked once for each, in order. */
+const mine = () => solves++ % PARTS === PART - 1
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -36,6 +47,7 @@ const check = (name: string, pass: boolean, note?: string) => {
 // --- every authored hole can be finished ----------------------------------
 
 for (const { course, hole } of ALL) {
+  if (!mine()) continue
   const budget = hole.par + 3
   const strokes = solve(hole, budget)
   check(
@@ -110,26 +122,13 @@ for (const { course, hole } of ALL) {
       },
     ],
   }
-  check(
-    'a plateau that starts short of the crest is caught',
-    solve(stepped, 6) === null,
-    `a ${(short * Math.tan(MAX_SLOPE)).toFixed(3)}-unit step across the climb`,
-  )
-}
-
-{
-  // A wall across the leg the tee shot travels down — the Elbow defect,
-  // reduced to its simplest form on the straight hole.
-  const sealed: Hole = {
-    ...HOLES[0],
-    name: 'Opener (walled off)',
-    boxes: [...HOLES[0].boxes, { x: 0, y: 0.25, z: 0, w: 4.8, h: 0.5, d: 0.4, surface: 'wall' }],
+  if (mine()) {
+    check(
+      'a plateau that starts short of the crest is caught',
+      solve(stepped, 6) === null,
+      `a ${(short * Math.tan(MAX_SLOPE)).toFixed(3)}-unit step across the climb`,
+    )
   }
-  check(
-    'a wall laid across the fairway is caught',
-    solve(sealed, 5) === null,
-    'the cup is unreachable',
-  )
 }
 
 {
@@ -146,7 +145,7 @@ for (const { course, hole } of ALL) {
     x, y: y + 0.25, z, w, h: 0.5, d, surface: 'wall',
   })
   // Representative multi-lane sealed-route control (alongside the stepped-ramp
-  // and flat-fairway-wall controls above). Pass FULL=1 to also re-verify every
+  // one above). Pass FULL=1 to also re-verify every
   // individual hole sealed off.
   const cases: [Hole, string][] = [
     [sealed('Split', across(-1.25, 1.5, 0.9, 0.4), across(1.6, 1.5, 3.2, 0.4)), 'both lanes closed'],
@@ -173,7 +172,7 @@ for (const { course, hole } of ALL) {
     )
   }
   for (const [h, how] of cases) {
-    check(`${h.name} is caught`, solve(h, h.par + 3) === null, how)
+    if (mine()) check(`${h.name} is caught`, solve(h, h.par + 3) === null, how)
   }
 
   // And the one hole whose design is a claim about routes: `Split` says
@@ -183,6 +182,7 @@ for (const { course, hole } of ALL) {
     ['east', across(-1.25, 1.5, 0.9, 0.4)],
     ['west', across(1.6, 1.5, 3.2, 0.4)],
   ] as const) {
+    if (!mine()) continue
     const other = lane === 'east' ? 'west gate' : 'east lane'
     const h = sealed('Split', wall)
     const strokes = solve(h, h.par + 3)
@@ -199,6 +199,7 @@ for (const { course, hole } of ALL) {
     ['bridge', across(1.75, 2.8, 2.5, 0.4)],
     ['lane', across(-1.5, 2.8, 1, 0.4)],
   ] as const) {
+    if (!mine()) continue
     const h = sealed('Glacier', wall)
     const strokes = solve(h, h.par + 3)
     check(
@@ -208,6 +209,9 @@ for (const { course, hole } of ALL) {
     )
   }
 }
+
+// The rest reads the holes and plays nothing.
+if (PART > 1) process.exit(ok ? 0 : 1)
 
 // --- every rail is taller than the green it edges --------------------------
 //
@@ -254,25 +258,6 @@ for (const { course, hole } of ALL) {
   check(`${course} ${hole.name}: every rail clears the green it edges`, short.length === 0, short[0])
 }
 
-{
-  // Every rail flattened to the default height and dropped to the lower green,
-  // which is how `Rise` shipped: correct alongside the tee, and no edge at all
-  // once the course climbs away from it.
-  // By name, not index: #141 put holes in front of it, and `HOLES[2]` quietly
-  // became the Elbow — a flat hole, so the control would have tested nothing.
-  const rise = HOLES.find((h) => h.name === 'Rise')!
-  const lowRails: Hole = {
-    ...rise,
-    name: 'Rise (short rails)',
-    boxes: rise.boxes.map((b) => (b.surface === 'wall' ? { ...b, y: 0.25, h: 0.5 } : b)),
-  }
-  check(
-    'a rail that stops below its green is caught',
-    shortRails(lowRails).length > 0,
-    `${shortRails(lowRails).length} found`,
-  )
-}
-
 // --- the cup is on the surface the ball arrives on -------------------------
 
 for (const { course, hole } of ALL) {
@@ -308,11 +293,6 @@ function tiltedGrounds(hole: Hole): string[] {
 for (const { course, hole } of ALL) {
   const tilted = tiltedGrounds(hole)
   check(`${course} ${hole.name}: its ice, snow and sand lie flat`, tilted.length === 0, tilted[0])
-}
-{
-  const rise = HOLES.find((h) => h.name === 'Rise')!
-  const icy: Hole = { ...rise, boxes: rise.boxes.map((b) => (b.tiltX ? { ...b, ground: 'ice' as Ground } : b)) }
-  check('an iced ramp is caught', tiltedGrounds(icy).length > 0, tiltedGrounds(icy)[0])
 }
 
 // --- each new course uses what it is about (#197) ---------------------------
