@@ -679,6 +679,7 @@ export async function launchPlayables({
   })
 
   const page = await context.newPage()
+  page.setDefaultNavigationTimeout(120_000)
   page.on('pageerror', (err) => log.pageErrors.push(err.message))
   page.on('console', (msg) => {
     if (msg.type() === 'error' && !msg.text().startsWith('Failed to load resource')) {
@@ -834,7 +835,7 @@ export async function launchPlayables({
      * Waits until the Web Audio render clock has actually advanced by at least
      * `advanceSec` (avoiding cold OS audio-thread startup races on Windows).
      */
-    async waitForRender(advanceSec = 0.25, timeoutMs = 2500) {
+    async waitForRender(advanceSec = 0.25, timeoutMs = 10_000) {
       const start = (await audio.peak()).maxTime ?? 0
       const deadline = Date.now() + timeoutMs
       while (Date.now() < deadline) {
@@ -1112,7 +1113,7 @@ export async function runGenericPlayablesSuite({
       // Interact to ensure audio is running before pause checks.
       await s1.audio.reset()
       await doInteract(s1)
-      const prePauseAudio = await s1.audio.waitForRender(0.3, 2500)
+      const prePauseAudio = await s1.audio.waitForRender(0.3)
       check(
         'audio is audible before pause checks',
         !prePauseAudio.missing && prePauseAudio.peak >= AUDIBLE,
@@ -1189,8 +1190,13 @@ export async function runGenericPlayablesSuite({
       await s1.audio.reset()
       await s1.sdk.fireResume()
       await s1.page.waitForTimeout(450)
+      // A busy machine starts its audio again later than it starts its frames.
+      let resumeAudio = await s1.audio.peak()
+      for (let i = 0; i < 50 && !resumeAudio.states.includes('running'); i++) {
+        await s1.page.waitForTimeout(100)
+        resumeAudio = await s1.audio.peak()
+      }
       const resumeProbes = await s1.probes.snapshot()
-      const resumeAudio = await s1.audio.peak()
       check(
         'onResume restarts frame loop and resumes AudioContext',
         resumeProbes.rafFires > 0 && resumeAudio.states.some((st) => st === 'running'),
@@ -1356,8 +1362,9 @@ export async function runGenericPlayablesSuite({
       // took 640 ms to start here; a context created in the click starts at
       // once. A context that is never resumed never advances, so the
       // `no_muted_unlock` fixture still fails, and silence is now measured
-      // over audio actually rendered.
-      const mutedStartAudio = await s3.audio.waitForRender(0.25, 2500)
+      // over audio actually rendered. The limit is only for a context that
+      // never starts: at 2.5 s, one run in four on a busy machine missed it.
+      const mutedStartAudio = await s3.audio.waitForRender(0.25, 10_000)
       check(
         'starting with YouTube muted stays silent on first interaction while unlocking AudioContext',
         mutedStartAudio.peak < AUDIBLE &&
@@ -1368,7 +1375,7 @@ export async function runGenericPlayablesSuite({
 
       await s3.audio.reset()
       await s3.sdk.setAudioEnabled(true)
-      const unmutedAudio = await s3.audio.waitForRender(0.3, 2500)
+      const unmutedAudio = await s3.audio.waitForRender(0.3)
       check(
         'after muted start + one interaction, onAudioEnabledChange(true) produces sound without another click',
         unmutedAudio.peak >= AUDIBLE,
