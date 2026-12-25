@@ -34,8 +34,13 @@ const BROWSER_PATHS = [
 
 export function browserLaunchOptions() {
   const found = BROWSER_PATHS.find((p) => fs.existsSync(p))
-  if (found) return { executablePath: found }
-  return { channel: 'chrome' } // last resort: a system Chrome install
+  // Sound runs against a clock and not the sound device, which has to be woken,
+  // is shared, and can fail. Six browsers at once waited 2.5 to 5.7 s for their
+  // first sound from the device, and 0.5 to 1 s without it. What a game plays
+  // is measured inside the page either way, and nobody has to listen to it.
+  const args = ['--disable-audio-output']
+  if (found) return { executablePath: found, args }
+  return { channel: 'chrome', args } // last resort: a system Chrome install
 }
 
 /** Polls `url` until it answers, the deadline passes or `alive` says to stop. */
