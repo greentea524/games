@@ -19,7 +19,7 @@
 // the backyard has no limit now: the player digs until all three caches are
 // found, or gives up. The forty stayed as `PAR`, which a clear is scored
 // against.
-import { BLOCK, cellCount, heightOf, inside, key, neighbours, onSurface, unkey, type Block } from './block'
+import { BLOCK, cellCount, inside, key, neighbours, onSurface, perShape, topOf, unkey, type Block } from './block'
 
 /** Drill charges a round starts with. One tap spends one. */
 export const CHARGES = 12
@@ -353,29 +353,44 @@ export function drillCells(
 // --- the round -----------------------------------------------------------------
 
 /** Every cell's coordinates, packed: the solver measures distances by the million. */
-const COORDS = new Map<string, Int16Array>()
-function coords(b: Block): Int16Array {
-  const id = `${b.size}x${heightOf(b)}`
-  let table = COORDS.get(id)
-  if (!table) {
-    const total = cellCount(b)
-    table = new Int16Array(total * 3)
-    for (let k = 0; k < total; k++) {
-      const c = unkey(b, k)
-      table[k * 3] = c.x
-      table[k * 3 + 1] = c.y
-      table[k * 3 + 2] = c.z
-    }
-    COORDS.set(id, table)
+const coords = perShape((b) => {
+  const total = cellCount(b)
+  const table = new Int16Array(total * 3)
+  for (let k = 0; k < total; k++) {
+    const c = unkey(b, k)
+    table[k * 3] = c.x
+    table[k * 3 + 1] = c.y
+    table[k * 3 + 2] = c.z
   }
   return table
-}
+})
 
 export const manhattan = (b: Block, p: number, q: number): number => {
   const c = coords(b)
   const i = p * 3
   const j = q * 3
   return Math.abs(c[i] - c[j]) + Math.abs(c[i + 1] - c[j + 1]) + Math.abs(c[i + 2] - c[j + 2])
+}
+
+/**
+ * Every cell within `d` of `at`, as `manhattan` measures it, in runs of keys
+ * that follow each other: `visit(lo, hi)` for each run, both ends in it.
+ */
+export function runsWithin(b: Block, at: number, d: number, visit: (lo: number, hi: number) => void): void {
+  const { x, y, z } = unkey(b, at)
+  const last = b.size - 1
+  const top = topOf(b)
+  for (let i = Math.max(0, x - d); i <= Math.min(last, x + d); i++) {
+    const left = d - Math.abs(i - x)
+    const lowest = Math.max(0, y - left)
+    // The key of the run's row, at z = 0.
+    let row = key(b, i, lowest, 0)
+    for (let j = lowest; j <= Math.min(top, y + left); j++) {
+      const over = left - Math.abs(j - y)
+      visit(row + Math.max(0, z - over), row + Math.min(last, z + over))
+      row += b.size
+    }
+  }
 }
 
 /** The distance from `at` to the nearest cell of an unfound cache, or null past range. */

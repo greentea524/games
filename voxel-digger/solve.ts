@@ -17,8 +17,9 @@
 // on, only ever from where the digger can stand and reach (`walk.ts`).
 //
 //   npx tsx voxel-digger/solve_test.ts
-import { cellCount, heightOf, onSurface, inside, key, neighbours, topOf, unkey } from './block'
+import { heightOf, inside, key, neighbours, surfaceOf, topOf, unkey, type Block } from './block'
 import {
+  BEDROCK,
   DRILL_DEPTH,
   GRANITE,
   READING_RANGE,
@@ -27,8 +28,8 @@ import {
   drillCells,
   isDiggable,
   isOver,
-  isVisible,
   manhattan,
+  runsWithin,
   score,
   scoop,
   tap,
@@ -91,40 +92,56 @@ function explained(view: View, r: Reading): boolean {
 }
 
 /**
- * The cells that could still hold part of a buried cache, each weighted by
- * how many unexplained readings point exactly at it.
+ * Which cells are in sight, 1 for each: what `isVisible` says of every cell,
+ * marked once from the cubes dug out rather than asked cell by cell.
+ */
+function inSight(view: View): Uint8Array {
+  const sight = surfaceOf(view.block).slice()
+  for (const k of view.removed) for (const n of neighbours(view.block, k)) sight[n] = 1
+  for (const k of view.removed) sight[k] = 0
+  return sight
+}
+
+/**
+ * How many unexplained readings point exactly at each cell that could still
+ * hold part of a buried cache, and -1 for each that could not.
  *
  * A cell is ruled out when it has been seen, is part of a found cache, is on
  * the surface (the rules bury caches below it), or is nearer a reading's
  * point than the reading said: a reading of 5 means no buried cache was
  * within 4, and nothing found since changes that.
  */
-export function candidates(view: View): Map<number, number> {
+function weigh(view: View, sight: Uint8Array): Int16Array {
   const b = view.block
-  const foundSet = new Set<number>()
-  for (const cells of view.foundCells) if (cells) for (const k of cells) foundSet.add(k)
-  const open = view.readings.filter((r) => r.value !== null && !explained(view, r))
-  const out = new Map<number, number>()
-  const total = cellCount(b)
-  // What is in sight, marked once from the cubes dug out: the cells beside
-  // them. Cells on the surface are left out below anyway.
-  const beside = new Uint8Array(total)
-  for (const k of view.removed) for (const n of neighbours(b, k)) beside[n] = 1
-  for (let k = 0; k < total; k++) {
-    if (beside[k] || onSurface(b, k) || view.removed.has(k) || foundSet.has(k)) continue
-    let ruledOut = false
-    for (const r of view.readings) {
-      const d = manhattan(b, r.at, k)
-      if (r.value === null ? d <= READING_RANGE : d < r.value) {
-        ruledOut = true
-        break
-      }
-    }
-    if (ruledOut) continue
-    let weight = 0
-    for (const r of open) if (manhattan(b, r.at, k) === r.value) weight++
-    out.set(k, weight)
+  const weight = new Int16Array(sight.length)
+  for (let k = 0; k < sight.length; k++) if (sight[k]) weight[k] = -1
+  for (const k of view.removed) weight[k] = -1
+  for (const cells of view.foundCells) if (cells) for (const k of cells) weight[k] = -1
+  for (const r of view.readings) {
+    runsWithin(b, r.at, r.value === null ? READING_RANGE : r.value - 1, (lo, hi) => {
+      for (let k = lo; k <= hi; k++) weight[k] = -1
+    })
   }
+  for (const r of view.readings) {
+    if (r.value === null || explained(view, r)) continue
+    // Only the ends of a run can be exactly that far away.
+    const points = (k: number) => {
+      if (weight[k] >= 0 && manhattan(b, r.at, k) === r.value) weight[k]++
+    }
+    runsWithin(b, r.at, r.value, (lo, hi) => {
+      points(lo)
+      if (hi !== lo) points(hi)
+    })
+  }
+  return weight
+}
+
+/** The cells `weigh` leaves in question, in order, each with its weight. */
+export function candidates(view: View): Map<number, number> {
+  const out = new Map<number, number>()
+  weigh(view, inSight(view)).forEach((w, k) => {
+    if (w >= 0) out.set(k, w)
+  })
   return out
 }
 
@@ -338,8 +355,15 @@ export const deaf: Policy = (view) => planTap({ ...view, readings: [] })
 
 // --- the scoop (#214) ----------------------------------------------------------------
 
+/**
+ * Whether each cube asked about could be dug from somewhere the digger can
+ * stand, remembered between the scoops of one round. It holds only answers
+ * worked out from a `View`, and a plan made without it is the same plan.
+ */
+export type ReachMemory = Map<number, boolean>
+
 /** Chooses the next cube to scoop from what a player can see. */
-export type ScoopPolicy = (view: View) => number | null
+export type ScoopPolicy = (view: View, reach?: ReachMemory) => number | null
 
 /**
  * Plays a backyard round with a policy, through the game's own `scoop`. The
@@ -349,9 +373,11 @@ export type ScoopPolicy = (view: View) => number | null
 export function playScoops(layout: Layout, policy: ScoopPolicy = planScoop, options: HuntOptions = {}): Solution {
   const hunt = createHunt(layout, { limited: true, ...options })
   const start = hunt.charges
+  const reach: ReachMemory = new Map()
   while (!isOver(hunt)) {
-    const k = policy(viewOf(hunt))
+    const k = policy(viewOf(hunt), reach)
     if (k === null || !scoop(hunt, k)) break
+    forgetRound(layout.block, reach, k)
   }
   return {
     cleared: hunt.found.every(Boolean),
@@ -359,6 +385,19 @@ export function playScoops(layout: Layout, policy: ScoopPolicy = planScoop, opti
     taps: start - hunt.charges,
     score: score(hunt),
     hunt,
+  }
+}
+
+/**
+ * Forgets what was in reach round a cube just struck. `standsToDig` looks at
+ * no cell more than one across from the cube it is asked about, so digging
+ * `k` changes nothing outside the three by three columns round it.
+ */
+function forgetRound(b: Block, reach: ReachMemory, k: number): void {
+  const c = unkey(b, k)
+  for (const cube of reach.keys()) {
+    const { x, z } = unkey(b, cube)
+    if (Math.abs(x - c.x) <= 1 && Math.abs(z - c.z) <= 1) reach.delete(cube)
   }
 }
 
@@ -374,33 +413,45 @@ export function spaceOf(view: View): Space {
  * standing on it. One lower down is in reach if some cell the digger can
  * stand in reaches one of its open faces (`standsToDig`).
  */
-export function reachableScoops(view: View, space: Space = spaceOf(view)): number[] {
+export function reachableScoops(
+  view: View,
+  sight = inSight(view),
+  costs = scoopCosts(view, sight),
+  reach: ReachMemory = new Map(),
+): number[] {
   const b = view.block
-  const g = believedGround(view)
+  const space = spaceOf(view)
   const top = topOf(b)
   const out: number[] = []
-  const total = cellCount(b)
-  for (let k = 0; k < total; k++) {
-    if (!isDiggable(g, k)) continue
-    const c = unkey(b, k)
-    if (c.y === top || standsToDig(space, c.x, c.y, c.z).length > 0) out.push(k)
+  for (let k = 0; k < sight.length; k++) {
+    if (!sight[k] || costs[k] === Infinity) continue
+    let can = reach.get(k)
+    if (can === undefined) {
+      const c = unkey(b, k)
+      can = c.y === top || standsToDig(space, c.x, c.y, c.z, 1).length > 0
+      reach.set(k, can)
+    }
+    if (can) out.push(k)
   }
   return out
 }
 
 /**
  * Scoops it takes to dig each cube out, as believed: granite two, one if
- * already cracked, and never for bedrock or a found cache. Worked out once a
- * plan: asking the ground cube by cube looks up what is in sight each time.
+ * already cracked, and never for bedrock, a found cache or a cube already dug
+ * out. Rock out of sight is believed to be soil, as in `believedGround`, so
+ * only what is in sight is asked about.
  */
-function scoopCosts(view: View, g: Ground): Float64Array {
-  const total = cellCount(view.block)
-  const costs = new Float64Array(total)
-  for (let k = 0; k < total; k++) {
-    if (g.removed.has(k)) costs[k] = 0
-    else if (g.solid(k)) costs[k] = Infinity
-    else costs[k] = g.rock(k) === GRANITE && !view.cracked.has(k) ? 2 : 1
+function scoopCosts(view: View, sight: Uint8Array): Float64Array {
+  const costs = new Float64Array(sight.length).fill(1)
+  for (let k = 0; k < sight.length; k++) {
+    if (!sight[k]) continue
+    const rock = view.seen(k)
+    if (rock === BEDROCK) costs[k] = Infinity
+    else if (rock === GRANITE && !view.cracked.has(k)) costs[k] = 2
   }
+  for (const cells of view.foundCells) if (cells) for (const k of cells) costs[k] = Infinity
+  for (const k of view.removed) costs[k] = Infinity
   return costs
 }
 
@@ -410,12 +461,18 @@ function scoopCosts(view: View, g: Ground): Float64Array {
  * first scoop of the cheapest run. Runs are planned on the ground as
  * believed, so a run may later turn out longer; the solver plans again after
  * every scoop.
+ *
+ * It looks no further than `least`: the fewest scoops that dig out one of
+ * the cubes marked in `wanted`, or Infinity when no run does.
  */
-function scoopRuns(view: View, g: Ground, costs: Float64Array, sources: number[]): { dist: Float64Array; via: Int32Array } {
-  const b = view.block
-  const total = cellCount(b)
-  const dist = new Float64Array(total).fill(Infinity)
-  const via = new Int32Array(total).fill(-1)
+function scoopRuns(
+  b: Block,
+  costs: Float64Array,
+  sources: number[],
+  wanted: Uint8Array,
+): { least: number; dist: Float64Array; via: Int32Array } {
+  const dist = new Float64Array(costs.length).fill(Infinity)
+  const via = new Int32Array(costs.length).fill(-1)
   const buckets: number[][] = []
   const push = (k: number, d: number) => (buckets[d] ??= []).push(k)
   for (const k of sources) {
@@ -426,10 +483,11 @@ function scoopRuns(view: View, g: Ground, costs: Float64Array, sources: number[]
     }
   }
   for (let d = 0; d < buckets.length; d++) {
-    for (const c of buckets[d] ?? []) {
+    const bucket = buckets[d] ?? []
+    if (bucket.some((c) => wanted[c] && dist[c] === d)) return { least: d, dist, via }
+    for (const c of bucket) {
       if (dist[c] !== d) continue
       for (const n of neighbours(b, c)) {
-        if (g.removed.has(n)) continue
         const nd = d + costs[n]
         if (nd < dist[n]) {
           dist[n] = nd
@@ -439,7 +497,7 @@ function scoopRuns(view: View, g: Ground, costs: Float64Array, sources: number[]
       }
     }
   }
-  return { dist, via }
+  return { least: Infinity, dist, via }
 }
 
 /**
@@ -456,67 +514,61 @@ function scoopRuns(view: View, g: Ground, costs: Float64Array, sources: number[]
  *
  * Only ever a cube in reach of somewhere the digger can stand.
  */
-export function planScoop(view: View): number | null {
+export function planScoop(view: View, reach?: ReachMemory): number | null {
   const b = view.block
-  const g = believedGround(view)
-  const cells = candidates(view)
-  if (cells.size === 0) return null
-  const sources = reachableScoops(view)
+  const sight = inSight(view)
+  const weight = weigh(view, sight)
+  let top = -1
+  for (const w of weight) if (w > top) top = w
+  if (top === -1) return null
+  const costs = scoopCosts(view, sight)
+  const sources = reachableScoops(view, sight, costs, reach)
   if (sources.length === 0) return null
-  const costs = scoopCosts(view, g)
-  const { dist, via } = scoopRuns(view, g, costs, sources)
-  const firstOf = (k: number) => {
-    while (via[k] !== -1) k = via[k]
-    return k
-  }
-  /** The cube whose scoop brings `t` into sight most cheaply, and what the run to it costs. */
-  const revealer = (t: number): { cell: number; cost: number } | null => {
-    if (isVisible(b, g.removed, t)) return null
-    let best: { cell: number; cost: number } | null = null
-    for (const n of neighbours(b, t)) {
-      if (dist[n] < (best?.cost ?? Infinity)) best = { cell: n, cost: dist[n] }
+
+  /**
+   * The first scoop toward the cells that weigh `want`: of the runs that
+   * bring one into sight in the fewest scoops, the one whose last scoop has
+   * the most weight beside it. Null when no run does.
+   */
+  const headFor = (want: number): number | null => {
+    const wanted = new Uint8Array(weight.length)
+    for (let k = 0; k < weight.length; k++) if (weight[k] === want) for (const n of neighbours(b, k)) wanted[n] = 1
+    const { least, dist, via } = scoopRuns(b, costs, sources, wanted)
+    if (least === Infinity) return null
+    let best = -1
+    let bestCover = -1
+    for (let k = 0; k < weight.length; k++) {
+      if (weight[k] !== want) continue
+      const last = neighbours(b, k).find((n) => dist[n] === least)
+      if (last === undefined) continue
+      let cover = 0
+      for (const n of neighbours(b, last)) if (weight[n] > 0) cover += weight[n]
+      if (cover > bestCover) {
+        bestCover = cover
+        best = last
+      }
     }
+    while (via[best] !== -1) best = via[best]
     return best
   }
-  const coverOf = (n: number) => {
-    let cover = 0
-    for (const m of neighbours(b, n)) cover += cells.get(m) ?? 0
-    return cover
-  }
 
-  let top = 0
-  for (const w of cells.values()) top = Math.max(top, w)
   for (let want = top; want > 0; want--) {
-    let best: { cell: number; cost: number; cover: number } | null = null
-    for (const [k, w] of cells) {
-      if (w !== want) continue
-      const r = revealer(k)
-      if (!r) continue
-      const cover = coverOf(r.cell)
-      if (!best || r.cost < best.cost || (r.cost === best.cost && cover > best.cover)) best = { ...r, cover }
-    }
-    if (best) return firstOf(best.cell)
+    const first = headFor(want)
+    if (first !== null) return first
   }
 
-  // Every cell in question against every cube in reach: packed, as the
-  // detector-off control asks it of the whole plot on every scoop.
-  const packed = new Int16Array(cells.size * 3)
-  let i = 0
-  for (const k of cells.keys()) {
-    const c = unkey(b, k)
-    packed[i++] = c.x
-    packed[i++] = c.y
-    packed[i++] = c.z
-  }
+  // How many cells in question come before each key, so a run of them is
+  // counted by its two ends.
+  const before = new Int16Array(sight.length + 1)
+  for (let k = 0; k < sight.length; k++) before[k + 1] = before[k] + (weight[k] >= 0 ? 1 : 0)
   let listen: number | null = null
   let bestValue = 0
   for (const s of sources) {
-    const c = unkey(b, s)
-    let reach = 0
-    for (let j = 0; j < packed.length; j += 3) {
-      if (Math.abs(packed[j] - c.x) + Math.abs(packed[j + 1] - c.y) + Math.abs(packed[j + 2] - c.z) <= READING_RANGE) reach++
-    }
-    const value = reach / costs[s]
+    let covered = 0
+    runsWithin(b, s, READING_RANGE, (lo, hi) => {
+      covered += before[hi + 1] - before[lo]
+    })
+    const value = covered / costs[s]
     if (value > bestValue) {
       bestValue = value
       listen = s
@@ -525,12 +577,8 @@ export function planScoop(view: View): number | null {
   if (listen !== null) return listen
 
   // Nothing a scoop in reach can hear: head for the nearest cell in question.
-  let nearest: { cell: number; cost: number } | null = null
-  for (const k of cells.keys()) {
-    const r = revealer(k)
-    if (r && r.cost < (nearest?.cost ?? Infinity)) nearest = r
-  }
-  return nearest ? firstOf(nearest.cell) : null
+  // None that weighs anything can be brought into sight, or it was chased.
+  return headFor(0)
 }
 
 /**
@@ -554,4 +602,4 @@ export function blindShafts(columns: readonly (readonly [number, number])[]): Sc
 }
 
 /** The same reasoning as `planScoop`, with the detector switched off. */
-export const deafScoop: ScoopPolicy = (view) => planScoop({ ...view, readings: [] })
+export const deafScoop: ScoopPolicy = (view, reach) => planScoop({ ...view, readings: [] }, reach)
