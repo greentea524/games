@@ -42,6 +42,7 @@ const UNITS = [
   'minigolf/cup_test.ts',
   'voxel-digger/head_test.ts',
   'voxel-digger/hunt_test.ts',
+  'voxel-digger/plan_test.ts',
   'potion-sort/puzzle_test.ts',
   'tube-runner/jump_test.ts',
   'minigolf/terrain_test.ts',

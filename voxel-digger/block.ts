@@ -90,15 +90,35 @@ const STEPS = [
   [0, 0, -1],
 ]
 
-/** The six face neighbours of a cell that are still inside the block. */
-export function neighbours(b: Block, k: number): number[] {
-  const { x, y, z } = unkey(b, k)
-  const out: number[] = []
-  for (const [dx, dy, dz] of STEPS) {
-    if (inside(b, x + dx, y + dy, z + dz)) out.push(key(b, x + dx, y + dy, z + dz))
+/**
+ * Something worked out from a block's shape alone: its size, its height and
+ * whether it is sunk. The solver asks for these by the million, so each is
+ * worked out once and kept by the shape itself, not by the block or the
+ * round: it is right for any block of that shape and never out of date.
+ */
+export function perShape<T>(work: (b: Block) => T): (b: Block) => T {
+  const kept = new Map<number, T>()
+  return (b) => {
+    const shape = (b.size * 1024 + heightOf(b)) * 2 + (b.sunk ? 1 : 0)
+    let made = kept.get(shape)
+    if (made === undefined) kept.set(shape, (made = work(b)))
+    return made
   }
-  return out
 }
+
+const besideCells = perShape((b): readonly (readonly number[])[] =>
+  allCells(b).map((k) => {
+    const { x, y, z } = unkey(b, k)
+    const out: number[] = []
+    for (const [dx, dy, dz] of STEPS) {
+      if (inside(b, x + dx, y + dy, z + dz)) out.push(key(b, x + dx, y + dy, z + dz))
+    }
+    return out
+  }),
+)
+
+/** The six face neighbours of a cell that are still inside the block. */
+export const neighbours = (b: Block, k: number): readonly number[] => besideCells(b)[k]
 
 /**
  * True when a cell touches the air on at least one face: any outside face of
@@ -110,3 +130,8 @@ export function onSurface(b: Block, k: number): boolean {
   const last = b.size - 1
   return x === 0 || y === 0 || z === 0 || x === last || y === topOf(b) || z === last
 }
+
+/** 1 for each cell on the surface, by key. */
+export const surfaceOf = perShape(
+  (b): Readonly<Uint8Array> => Uint8Array.from(allCells(b), (k) => (onSurface(b, k) ? 1 : 0)),
+)
