@@ -10,6 +10,7 @@
     "playables:zip": "node scripts/playables-zip.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
+    "qa": "node qa/all.mjs",
     "qa:static": "node static/qa/run.mjs",
     "qa:touch": "node qa/touch/run.mjs",
     "qa:contrast": "node qa/contrast/run.mjs",
