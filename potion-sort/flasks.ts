@@ -203,7 +203,8 @@ export interface FlaskAssets {
   readonly ringGeo: THREE.RingGeometry
   readonly hitGeo: THREE.CylinderGeometry
   readonly glassHitGeo: THREE.CylinderGeometry
-  readonly glassMat: THREE.MeshPhongMaterial
+  /** The glass's inner faces, then its outer ones: the order they are drawn. */
+  readonly glassMats: readonly THREE.MeshPhongMaterial[]
   readonly glassRimMat: THREE.MeshPhongMaterial
   readonly glintMat: THREE.MeshBasicMaterial
   readonly corkMat: THREE.MeshLambertMaterial
@@ -292,15 +293,23 @@ export function createFlaskAssets(): FlaskAssets {
   )
   glassHitGeo.translate(0, FLASK_HEIGHT / 2, 0)
 
-  const glassMat = new THREE.MeshPhongMaterial({
-    color: 0xdceeff,
-    transparent: true,
-    opacity: 0.22,
-    shininess: 110,
-    specular: 0xffffff,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  })
+  // Two one-sided materials, not one `DoubleSide`. three draws a transparent
+  // double-sided material as these same two passes, but marks it changed
+  // before each, so it worked out every flask's program and uniforms afresh
+  // twice a part, every frame. `forceSinglePass` would stop that and lose the
+  // order, inner faces first. `flasks_test.ts` holds this.
+  const glassMats = [THREE.BackSide, THREE.FrontSide].map(
+    (side) =>
+      new THREE.MeshPhongMaterial({
+        color: 0xdceeff,
+        transparent: true,
+        opacity: 0.22,
+        shininess: 110,
+        specular: 0xffffff,
+        depthWrite: false,
+        side,
+      }),
+  )
 
   const glassRimMat = new THREE.MeshPhongMaterial({
     color: 0xeaf4ff,
@@ -359,7 +368,7 @@ export function createFlaskAssets(): FlaskAssets {
     ringGeo,
     hitGeo,
     glassHitGeo,
-    glassMat,
+    glassMats,
     glassRimMat,
     glintMat,
     corkMat,
@@ -381,7 +390,7 @@ export function createFlaskAssets(): FlaskAssets {
       ringGeo.dispose()
       hitGeo.dispose()
       glassHitGeo.dispose()
-      glassMat.dispose()
+      for (const mat of glassMats) mat.dispose()
       glassRimMat.dispose()
       glintMat.dispose()
       corkMat.dispose()
@@ -455,14 +464,15 @@ export function createFlaskRig(index: number, assets: FlaskAssets): FlaskRig {
   meniscusMesh.visible = false
   bodyGroup.add(meniscusMesh)
 
-  // Glass added after opaque liquids for clean transparent sorting.
-  const glassBase = new THREE.Mesh(assets.glassBaseGeo, assets.glassMat)
-  glassBase.renderOrder = 2
-  bodyGroup.add(glassBase)
-
-  const glassWall = new THREE.Mesh(assets.glassWallGeo, assets.glassMat)
-  glassWall.renderOrder = 2
-  bodyGroup.add(glassWall)
+  // Glass added after opaque liquids for clean transparent sorting. The two
+  // meshes of a part stand at one depth, where three draws the older first.
+  for (const geometry of [assets.glassBaseGeo, assets.glassWallGeo]) {
+    for (const material of assets.glassMats) {
+      const glass = new THREE.Mesh(geometry, material)
+      glass.renderOrder = 2
+      bodyGroup.add(glass)
+    }
+  }
 
   const glassRim = new THREE.Mesh(assets.glassRimGeo, assets.glassRimMat)
   glassRim.position.y = FLASK_HEIGHT
@@ -666,12 +676,12 @@ export function createPourEffects(assets: FlaskAssets): PourEffectsRig {
 
   const rippleGeo = new THREE.RingGeometry(0.08, 0.24, 24)
   rippleGeo.rotateX(-Math.PI / 2)
+  // One-sided: the ring lies flat and faces up, and the camera is above it.
   const rippleMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
     opacity: 0,
     depthWrite: false,
-    side: THREE.DoubleSide,
   })
   const rippleMesh = new THREE.Mesh(rippleGeo, rippleMat)
   rippleMesh.visible = false
