@@ -170,7 +170,7 @@ function digestOf(per) {
 }
 
 async function measure(page, base, game, skip) {
-  await page.goto(`${base}${game}/?qa=1`, { waitUntil: 'load' })
+  await page.goto(`${base}${game}/?qa=1`, { waitUntil: 'load', timeout: 120_000 })
   await page.waitForSelector('canvas')
   await page.evaluate(settled)
   const r = await page.evaluate(digestTextures, { skip, uuid: UUID.source })

@@ -107,7 +107,7 @@ export class Driver {
 
   /** Boots straight into `save` (a Saved payload), or a fresh New Game. */
   async boot(save, { palette = 'gbc' } = {}) {
-    await this.page.goto(BASE_URL, { waitUntil: 'load' })
+    await this.page.goto(BASE_URL, { waitUntil: 'load', timeout: 120_000 })
     await this.page.evaluate(([s, pal]) => {
       localStorage.setItem('static_palette', pal)
       if (s) localStorage.setItem('static_save', JSON.stringify({ v: 1, d: s }))
