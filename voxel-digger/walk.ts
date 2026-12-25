@@ -878,9 +878,16 @@ export function openFacesOf(space: Space, x: number, y: number, z: number): Face
  * faces: open, over something solid, and reaching the face from there. The
  * digger can get to any of them: every cube dug was dug beside one already
  * open, so all of it is joined to the air, and a digger falls into a pit and
- * climbs out of one. `walk_test.ts` walks there to prove it.
+ * climbs out of one. `walk_test.ts` walks there to prove it. It stops once
+ * it has found `most` of them, for a caller who only asks if there is one.
  */
-export function standsToDig(space: Space, x: number, y: number, z: number): { cell: [number, number, number]; face: Face }[] {
+export function standsToDig(
+  space: Space,
+  x: number,
+  y: number,
+  z: number,
+  most = Infinity,
+): { cell: [number, number, number]; face: Face }[] {
   const faces = openFacesOf(space, x, y, z)
   const out: { cell: [number, number, number]; face: Face }[] = []
   if (faces.length === 0) return out
@@ -895,6 +902,7 @@ export function standsToDig(space: Space, x: number, y: number, z: number): { ce
         for (const face of faces) {
           if (reachesFrom(space, sx, sy, sz, face)) {
             out.push({ cell: [sx, sy, sz], face })
+            if (out.length >= most) return out
             break
           }
         }
