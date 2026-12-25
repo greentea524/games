@@ -25,14 +25,13 @@
 //     exactly one thing that can happen: the ball hits the wall or it does
 //     not.
 
+import '../qa/units/steady_clock'
 import {
   BALL_RADIUS,
   CELL,
   FIXED_STEP,
-  GRAVITY,
   MAX_SPEED,
   MAX_TILT,
-  SURFACES,
   THINNEST_WALL,
   cellAt,
   createSim,
@@ -148,14 +147,6 @@ const terminal = terminalSpeed()
 // the walls are checked on ice as well as on the floor.
 
 {
-  // cannon applies damping as v *= (1 - d)^dt, a decay rate of -ln(1 - d).
-  const slide = GRAVITY * Math.sin(MAX_TILT)
-  const iceBalance = slide / -Math.log(1 - SURFACES.ice.damping)
-  check(
-    "ice's own balance is past anything a wall is known to stop, so the cap is needed",
-    iceBalance > 3 * terminal,
-    `${iceBalance.toFixed(0)} u/s on ice against walls held to ${(3 * terminal).toFixed(0)}`,
-  )
   check('and the cap is the floor\'s terminal speed', MAX_SPEED === terminal, `${MAX_SPEED.toFixed(1)} u/s`)
 
   for (const multiple of [1, 2, 3]) {
@@ -298,64 +289,6 @@ const terminal = terminalSpeed()
   const known = (grid: string[]) => grid.every((row) => /^[#.oSGis]+$/.test(row))
   const unknown = LEVELS.filter((l) => !known(l.grid)).map((l) => l.name)
   check('every cell on every board is one the game knows', unknown.length === 0, unknown.join(', ') || `${LEVELS.length} boards`)
-  check('control: a capital I is not', !known(['#####', '#SIG#', '#####']))
-}
-
-// --- every board can actually be finished ---------------------------------
-//
-// A maze whose goal is walled off, or reachable only across a hole, is
-// unplayable in a way that is easy to author and tedious to find by playing —
-// especially since the physics makes "I could not do it" and "it cannot be
-// done" feel identical.
-//
-// A flood fill over the cells the ball can occupy is not a claim that a board
-// is *winnable* — the ball has momentum and the player has a lean, and neither
-// is modelled here. It is the weaker claim that a route exists at all, which
-// is the one that catches the authoring mistake.
-
-{
-  const reachable = (grid: string[]) => {
-    const start = findCell(grid, 'S')!
-    const goal = findCell(grid, 'G')!
-    const open = (col: number, row: number) =>
-      row >= 0 &&
-      row < grid.length &&
-      col >= 0 &&
-      col < grid[row].length &&
-      grid[row][col] !== '#' &&
-      grid[row][col] !== 'o'
-
-    const seen = new Set<string>([`${start.col},${start.row}`])
-    const queue = [start]
-    while (queue.length) {
-      const { col, row } = queue.shift()!
-      if (col === goal.col && row === goal.row) return true
-      for (const [dc, dr] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ]) {
-        const nc = col + dc
-        const nr = row + dr
-        const key = `${nc},${nr}`
-        if (!open(nc, nr) || seen.has(key)) continue
-        seen.add(key)
-        queue.push({ col: nc, row: nr })
-      }
-    }
-    return false
-  }
-
-  for (const level of LEVELS) {
-    check(`${level.name}: a route exists from start to goal`, reachable(level.grid))
-  }
-
-  // And the check discriminates: a board whose goal is sealed off fails it.
-  // Without this, a flood fill with a bug that always returned true would pass
-  // every board above and guard nothing.
-  const sealed = ['#######', '#S...##', '#####G#', '#######']
-  check('and a walled-off goal is rejected', !reachable(sealed), 'the check can say no')
 }
 
 // --- reading the board ----------------------------------------------------

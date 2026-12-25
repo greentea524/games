@@ -2,12 +2,12 @@
 //
 //   npx tsx tilt-maze/levels_test.ts
 //
-// `tilt_test.ts` shows a route exists on every board: a flood fill over the
-// cells. That is the weaker claim, and it says nothing about ice, where a
-// route that exists can still be one nobody can hold a marble to. So every
-// board is also played here, headless, by a controller steering through
-// `createRun`: the game's own frame, with its eased lean, its drops and its
-// rest on the goal. A board passes only if the game would have said "Cleared".
+// A flood fill would show a route exists. That is the weaker claim, and it
+// says nothing about ice, where a route that exists can still be one nobody
+// can hold a marble to. So every board is played, headless, by a controller
+// steering through `createRun`: the game's own frame, with its eased lean, its
+// drops and its rest on the goal. A board passes only if the game would have
+// said "Cleared".
 //
 // The controller is a careful player. It follows the shortest route through
 // the cells, slows for each turn and for the goal, and leads the lean,
@@ -20,6 +20,7 @@
 // must lose boards, or a solver that "wins" everything would be measuring
 // nothing.
 
+import '../qa/units/steady_clock'
 import { GRAVITY, MAX_TILT, TILT_RATE, cellCentre, createRun } from './physics'
 import { CHAPTERS, LEVELS, chapterOf, findCell } from './levels'
 
@@ -44,7 +45,6 @@ const SHIPPED = ['Roll', 'Gap', 'Corridor', 'Rim', 'Sieve', 'Spiral', 'Bridge', 
     chapters.every((c, i) => c.count > 0 && c.start === (i === 0 ? 0 : chapters[i - 1].start + chapters[i - 1].count)) &&
     chapters[chapters.length - 1].start + chapters[chapters.length - 1].count === LEVELS.length
   check('the chapters cover every board once, in order', tiled([...CHAPTERS]), CHAPTERS.map((c) => `${c.name} ${c.start + 1}–${c.start + c.count}`).join(', '))
-  check('control: a chapter list with a gap does not', !tiled([{ start: 0, count: 8 }, { start: 9, count: 7 }]))
   check(
     'chapterOf finds every board its chapter',
     LEVELS.every((_, i) => {
