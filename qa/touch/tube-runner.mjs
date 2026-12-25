@@ -2133,6 +2133,11 @@ async function run() {
       : 'no fork frame was captured',
   )
 
+  // The first arch after the cap hurdle: a timed slide, the cap's answer to
+  // the slow arch the swipe check took. The page is told of it before the
+  // hurdle: told after, a busy machine had run past the arch.
+  const capArch = plan.find((e) => e.verb === 'slide' && e.s > capDistance)
+  const capSliding = slideAt(page, capArch.s - 4)
   const capAfter = await waitPast(page, capDistance + 1.5, 3)
   check(
     'and a jump timed at the cap clears the next hurdle',
@@ -2141,11 +2146,7 @@ async function run() {
       `hurdle ${capDistance}, speed ${capAfter.speed.toFixed(2)} u/s`,
   )
 
-  // The first arch after the cap hurdle: a timed slide, the cap's answer to
-  // the slow arch the swipe check took.
-  const capArch = plan.find((e) => e.verb === 'slide' && e.s > capDistance)
-  await waitTo(page, capArch.s - 6, 8)
-  const capSlide = await slideAt(page, capArch.s - 4)
+  const capSlide = await capSliding
   const capArchPass = await waitPast(page, capArch.s + 3, 4)
   check(
     'and a slide timed at the cap clears the next arch',
