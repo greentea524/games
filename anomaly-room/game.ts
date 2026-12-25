@@ -182,7 +182,7 @@ const COLOURS = {
 }
 
 export function createGame(parent: HTMLElement, seed = Date.now()): AnomalyGame {
-  const stage = createStage3D({ parent, background: COLOURS.background })
+  const stage = createStage3D({ parent, background: COLOURS.background, drawOnChange: true })
   // Shadows are off by default and are not a flourish here: a moved object
   // that takes its shadow with it is the second cue, and on a small change it
   // is the one the eye actually catches. Soft, because a hard-edged 1024px map

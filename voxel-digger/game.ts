@@ -339,7 +339,7 @@ const CLODS = 5
 const CLOD_GRAVITY = 12
 
 export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame {
-  const stage = createStage3D({ parent, background: BACKGROUND })
+  const stage = createStage3D({ parent, background: BACKGROUND, drawOnChange: true })
   const scene = new THREE.Scene()
   const sky = new THREE.Color(BACKGROUND)
   scene.background = sky
@@ -1604,6 +1604,9 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   }
 
 
+  /** The shape the patch has: a face's own points, which are other ones once the face changes. */
+  let patchShape: Float32Array | null = null
+
   /** The soft patch on the face the digger's look marks: soil in reach. Nothing while a scoop is under way. */
   function showPatch() {
     const t = mode === 'yard' && phase === 'hunting' && !digState ? targetOf(aimFace()) : null
@@ -1611,9 +1614,15 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       patch.visible = false
       return
     }
-    const places = patchGeometry.getAttribute('position') as THREE.BufferAttribute
-    places.copyArray(soil.shapeOf(faceOf(t.cell, t.axis * 2 + (t.dir > 0 ? 1 : 0))))
-    places.needsUpdate = true
+    const shape = soil.shapeOf(faceOf(t.cell, t.axis * 2 + (t.dir > 0 ? 1 : 0)))
+    // Only when it is another shape: sent again every frame, it had the stage
+    // draw a digger standing still sixty times a second.
+    if (shape !== patchShape) {
+      patchShape = shape
+      const places = patchGeometry.getAttribute('position') as THREE.BufferAttribute
+      places.copyArray(shape)
+      places.needsUpdate = true
+    }
     patch.material.opacity = eyes ? PATCH_NEAR : PATCH
     patch.visible = true
   }

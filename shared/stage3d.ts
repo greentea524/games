@@ -20,6 +20,7 @@
 import * as THREE from 'three'
 import { isPaused, onPauseChange } from './pausable'
 import { logError } from './playables'
+import { createStillness } from './stillness'
 
 /** Maximum frame delta passed to `stage.loop` callbacks (seconds). */
 const MAX_FRAME_DT = 0.05
@@ -97,6 +98,19 @@ export interface Stage3DOptions {
   background?: number
   /** Called after a resize, with the new CSS size. */
   onResize?: (width: number, height: number) => void
+  /**
+   * Leaves out the draw in `render` when the picture would be the one already
+   * on screen. Off unless asked for.
+   *
+   * For a game that waits for its player: one where something is always
+   * moving pays for the looking and never gets a frame back. Tilt Maze is one:
+   * its ball rolls on, and with this it drew fewer frames on a slow phone. The
+   * loop runs as before, and nothing has to be told that something moved: `stillness.ts`
+   * reads the scene. It must draw once a frame, to the screen, and have no
+   * video and nothing drawn into a texture, which only the once-a-second draw
+   * would show changing.
+   */
+  drawOnChange?: boolean
   /** Optional pre-built renderer (used by headless unit tests). */
   renderer?: THREE.WebGLRenderer
 }
@@ -123,6 +137,7 @@ export interface Stage3D {
    * symptom — everything subtly stretched — is easy to look at without seeing.
    */
   track(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera): void
+  /** Draws a frame, or with `drawOnChange` keeps the one on screen when this would be it again. */
   render(scene: THREE.Scene, camera: THREE.Camera): void
   /**
    * Runs the stage's single `requestAnimationFrame` chain (#234), passing frame
@@ -144,7 +159,7 @@ export interface Stage3D {
 }
 
 export function createStage3D(options: Stage3DOptions): Stage3D {
-  const { parent, background = 0x0b0f14, onResize } = options
+  const { parent, background = 0x0b0f14, onResize, drawOnChange = false } = options
 
   // No `preserveDrawingBuffer`. It was here so the QA suites could read a
   // frame after the fact, and it made every player pay for that with a copy
@@ -193,6 +208,14 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
   }
   if (paused) syncPauseDom()
 
+  const stillness = drawOnChange ? createStillness(renderer) : null
+  /** Has the next frame drawn, whatever it is. A browser may have let go of the picture of a page it put away. */
+  const drawNext = () => stillness?.forget()
+  if (stillness) {
+    document.addEventListener('visibilitychange', drawNext)
+    window.addEventListener('pageshow', drawNext)
+  }
+
   function stopLoopRaf(): void {
     if (rafId !== null) {
       cancelAnimationFrame(rafId)
@@ -236,6 +259,7 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
     if (needsRedraw && last) {
       needsRedraw = false
       draw(last.scene, last.camera)
+      drawNext()
     }
     if (loopFrame && rafId === null) {
       lastFrameTime = null
@@ -252,6 +276,8 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
     if (w === width && h === height) return
     width = w
     height = h
+    // A canvas given a size is blank until it is drawn on.
+    drawNext()
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO))
     renderer.setSize(w, h, false)
@@ -343,6 +369,7 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
         needsRedraw = true
         return
       }
+      if (stillness && !stillness.mustDraw(scene, camera)) return
       needsRedraw = false
       draw(scene, camera)
     },
@@ -367,6 +394,8 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
       // stands now. Every game renders once a frame, to the screen, through
       // `render`; one that drew several passes would need more than this.
       if (last) renderer.render(last.scene, last.camera)
+      // A check may have staged what it read, and it is on screen now.
+      drawNext()
       const gl = renderer.getContext()
       const w = gl.drawingBufferWidth
       const h = gl.drawingBufferHeight
@@ -382,6 +411,10 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
       unPauseChange()
       canvas.removeEventListener('webglcontextlost', onContextLost)
       canvas.removeEventListener('webglcontextrestored', onContextRestored)
+      if (stillness) {
+        document.removeEventListener('visibilitychange', drawNext)
+        window.removeEventListener('pageshow', drawNext)
+      }
       if (paused) {
         paused = false
         syncPauseDom()

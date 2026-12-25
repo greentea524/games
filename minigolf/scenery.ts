@@ -151,6 +151,8 @@ interface CloudPuff {
 export interface SceneryController {
   rebuild(hole: Hole, holeIndex: number, terrain: Terrain): void
   update(dt: number, reducedMotion: boolean): void
+  /** Draws the clouds if one is in the picture. Called once the frame's camera is placed. */
+  showClouds(camera: THREE.Camera): void
   /** The falling snow, for checks: how many flakes, and the first one's place. */
   snow(): { flakes: number; first: { x: number; y: number; z: number } | null }
   dispose(): void
@@ -252,6 +254,8 @@ export function createScenery(scene: THREE.Scene): SceneryController {
   let cloudMesh: THREE.InstancedMesh | null = null
   let cloudPuffs: CloudPuff[] = []
   let cloudLimit = 78
+  /** Whether the clouds have drifted since their mesh was last written. */
+  let cloudsMoved = false
 
   const dummy = new THREE.Object3D()
   const tmpColor = new THREE.Color()
@@ -818,6 +822,32 @@ export function createScenery(scene: THREE.Scene): SceneryController {
       cloudMesh.setMatrixAt(i, dummy.matrix)
     }
     cloudMesh.instanceMatrix.needsUpdate = true
+    cloudsMoved = false
+  }
+
+  const cloudEye = new THREE.Matrix4()
+  const cloudView = new THREE.Frustum()
+  const cloudBall = new THREE.Sphere()
+
+  /**
+   * Draws the clouds when one of them is in the picture, once the frame's
+   * camera is where it will be. They drift all the time and the camera mostly
+   * looks down at the green, so a hole was drawn sixty times a second for
+   * clouds nobody could see. Counted down to none and not hidden: the mesh
+   * is always there for the stage to start its shader with the others.
+   */
+  function showClouds(camera: THREE.Camera) {
+    if (!cloudMesh) return
+    camera.updateMatrixWorld()
+    cloudView.setFromProjectionMatrix(cloudEye.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+    const seen = cloudPuffs.some((c) => {
+      // A puff is a ball of radius 1, stretched.
+      cloudBall.center.set(c.x, c.y, c.z)
+      cloudBall.radius = Math.max(c.sx, c.sy, c.sz)
+      return cloudView.intersectsSphere(cloudBall)
+    })
+    cloudMesh.count = seen ? cloudPuffs.length : 0
+    if (seen && cloudsMoved) writeClouds()
   }
 
   function update(dt: number, reducedMotion: boolean) {
@@ -841,7 +871,7 @@ export function createScenery(scene: THREE.Scene): SceneryController {
       c.x += c.speed * dt
       if (c.x > maxX) c.x = minX
     }
-    writeClouds()
+    cloudsMoved = true
   }
 
   function dispose() {
@@ -859,6 +889,7 @@ export function createScenery(scene: THREE.Scene): SceneryController {
   return {
     rebuild,
     update,
+    showClouds,
     snow: () => ({
       flakes: snowfall.visible ? FLAKES : 0,
       first: snowfall.visible ? { x: flakePos[0], y: flakePos[1], z: flakePos[2] } : null,
