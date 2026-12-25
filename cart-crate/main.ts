@@ -9,6 +9,7 @@ import { UIScene } from './scenes/UIScene'
 import { setupDpad } from '../shared/dpad'
 import { setupButtons } from '../shared/buttons'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
+import { PHASER_START } from '../shared/phaserStart'
 import { preventZoomGestures } from '../shared/noZoom'
 
 const config: Phaser.Types.Core.GameConfig = {
@@ -17,6 +18,7 @@ const config: Phaser.Types.Core.GameConfig = {
   width: GBC_WIDTH,
   height: GBC_HEIGHT,
   pixelArt: true,
+  ...PHASER_START,
   scale: {
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.CENTER_BOTH,

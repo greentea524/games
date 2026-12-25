@@ -9,6 +9,7 @@ import { PauseScene } from './scenes/PauseScene'
 import { setupDpad } from '../shared/dpad'
 import { setupButtons } from '../shared/buttons'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
+import { PHASER_START } from '../shared/phaserStart'
 import { isMuted, music, sfx } from './audio'
 import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/shell.css'
@@ -19,6 +20,7 @@ const config: Phaser.Types.Core.GameConfig = {
   width: GBC_WIDTH,
   height: GBC_HEIGHT,
   pixelArt: true,
+  ...PHASER_START,
   physics: {
     default: 'arcade',
     arcade: {

@@ -29,7 +29,7 @@ export class BootScene extends Phaser.Scene {
       if (this.textures.exists(key)) continue
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = SPRITE_PX
-      const ctx = canvas.getContext('2d')
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
       if (!ctx) continue
       pixels(name, mode).forEach((row, y) =>
         row.forEach((colour, x) => {
@@ -111,7 +111,7 @@ export class BootScene extends Phaser.Scene {
       const canvas = document.createElement('canvas')
       canvas.width = TILE_PX * FRAME.count
       canvas.height = TILE_PX
-      const ctx = canvas.getContext('2d')
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
       if (!ctx) continue
       drawTileset(ctx, palette, dmg)
       const texture = this.textures.addCanvas(key, canvas)
@@ -129,7 +129,9 @@ export class BootScene extends Phaser.Scene {
     const size = TILE * 7
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = size
-    const ctx = canvas.getContext('2d')
+    // Not asked for here (see `phaserStart.ts`): the browser draws a gradient
+    // on the CPU a shade differently, and this one shows in play.
+    const ctx = canvas.getContext('2d', { willReadFrequently: false })
     if (!ctx) return
     const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
     g.addColorStop(0, 'rgba(255,255,255,1)')

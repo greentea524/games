@@ -17,7 +17,7 @@ export function enlargeTexture(scene: Phaser.Scene, key: string): void {
   const copy = document.createElement('canvas')
   copy.width = width
   copy.height = height
-  const ctx = copy.getContext('2d')
+  const ctx = copy.getContext('2d', { willReadFrequently: true })
   if (!ctx) return
   ctx.imageSmoothingEnabled = false
   ctx.drawImage(source, 0, 0, width, height)
