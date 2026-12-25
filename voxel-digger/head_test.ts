@@ -14,12 +14,14 @@ import {
   HEAD_NEAR,
   HEAD_RADIUS,
   depthInside,
+  eyeFov,
   lineOfSight,
   nearCornerDistance,
   outsideShare,
   type Vec3,
 } from './head'
 import { mulberry32 } from './generate'
+import { MOST } from './surface'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -54,6 +56,31 @@ check(
   "and it is the corner that counts: a plane at 0.29 passes by its middle and not by its corners",
   0.29 <= HEAD_RADIUS && nearCornerDistance(0.29, HEAD_FOV, 1) > HEAD_RADIUS,
   `corner at 0.29: ${nearCornerDistance(0.29, HEAD_FOV, 1).toFixed(3)}`,
+)
+
+// The digger's own eyes (#215's yard). The same plane, a field of view that
+// opens on an upright screen, and soil drawn up to `MOST` nearer than the cube
+// it is on.
+const NEAREST = HEAD_RADIUS - MOST
+const eyes = ASPECTS.map((a) => nearCornerDistance(HEAD_NEAR, eyeFov(a), a))
+check(
+  "through the digger's eyes the near plane is short of the nearest soil there can be, at every screen shape",
+  eyes.every((d) => d < NEAREST),
+  `furthest corner ${Math.max(...eyes).toFixed(3)} of ${NEAREST.toFixed(2)}`,
+)
+check(
+  'the control: a near plane at 0.15 is into it at every shape',
+  ASPECTS.every((a) => nearCornerDistance(0.15, eyeFov(a), a) > NEAREST),
+)
+const across = (a: number) => (2 * Math.atan(Math.tan((eyeFov(a) * Math.PI) / 360) * a) * 180) / Math.PI
+check(
+  'the eyes see 70 degrees up and down on a wide screen, and at least 44 across on a phone held upright',
+  eyeFov(16 / 9) === HEAD_FOV && eyeFov(1) === HEAD_FOV && across(390 / 844) > 44 && across(360 / 800) > 43,
+  `${eyeFov(390 / 844).toFixed(0)} by ${across(390 / 844).toFixed(0)} on a phone`,
+)
+check(
+  'the control: at 70 a phone sees 36 across',
+  (2 * Math.atan(Math.tan((HEAD_FOV * Math.PI) / 360) * (390 / 844)) * 180) / Math.PI < 37,
 )
 
 // ## Line of sight

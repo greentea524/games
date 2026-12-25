@@ -900,6 +900,64 @@ const GAMES = [
     },
   },
   {
+    // Through Deep Signal's digger's own eyes the spade in its hands rides a
+    // little with each step. The view itself never does. Under the preference
+    // the spade is held still, over the same walk; and a scoop is still seen,
+    // as a short dip toward the face and back.
+    game: 'voxel-digger',
+    what: 'in first person the spade rides with each step',
+    async measure({ page }) {
+      await page.waitForSelector('#stage canvas')
+      await page.waitForTimeout(1200)
+      const out = await page.evaluate(async () => {
+        const g = window.__game
+        const frame = () => new Promise((r) => requestAnimationFrame(r))
+        g.restart(7)
+        g.setEyes(true)
+        g.setDigger({ x: 6, y: g.world().height - 0.5, z: 13, yaw: 0, pitch: -0.4 })
+        for (let i = 0; i < 4; i++) await frame()
+        const from = g.digger()
+        const high = g.camera().y
+        let sway = 0
+        let nod = 0
+        const t0 = performance.now()
+        while (performance.now() - t0 < 1200) {
+          g.steer({ forward: 1, strafe: 0, jump: false })
+          await frame()
+          sway = Math.max(sway, g.motionSample().held)
+          nod = Math.max(nod, Math.abs(g.camera().y - high))
+        }
+        g.steer({ forward: 0, strafe: 0, jump: false })
+        const to = g.digger()
+        g.setDigger({ x: 9, y: g.world().height - 0.5, z: 9, yaw: 0.35, pitch: -0.95 })
+        await frame()
+        await frame()
+        let swing = 0
+        if (g.dig()) while (g.digging()) {
+          await frame()
+          swing = Math.max(swing, g.motionSample().held)
+        }
+        return { sway, nod, swing, walked: Math.hypot(to.x - from.x, to.z - from.z), digs: g.digs() }
+      })
+      return {
+        value: out.sway,
+        note: `the spade up to ${out.sway.toFixed(3)} from where it is carried over ${out.walked.toFixed(1)} cubes`,
+        busy: out.walked,
+        ...out,
+      }
+    },
+    also(moving, still) {
+      return [
+        ['voxel-digger: the view does not nod, either way', moving.nod < 1e-6 && still.nod < 1e-6, `${moving.nod.toFixed(4)} and ${still.nod.toFixed(4)}`],
+        [
+          'voxel-digger: and in first person a scoop is a short dip under the preference, not the full swing',
+          moving.digs === 1 && still.digs === 1 && still.swing > 0.05 && still.swing < moving.swing * 0.6,
+          `${still.swing.toFixed(2)} against ${moving.swing.toFixed(2)}`,
+        ],
+      ]
+    },
+  },
+  {
     // Anomaly Room's first-person walking head-bob is decorative motion: under
     // the preference the player walks the exact same distance with a level
     // camera. Distance walked is the denominator so a player that never moved
@@ -936,7 +994,15 @@ const server = await startDevServer({ port: process.env.QA_PORT ?? '5178' })
 
 console.log('\n### reduced motion ###\n')
 
-for (const entry of GAMES) {
+// `npm run qa:motion -- voxel-digger` runs that game's pairs alone.
+const only = process.argv.slice(2)
+const unknown = only.filter((name) => !GAMES.some((g) => g.game === name))
+if (unknown.length) {
+  console.error(`no motion pair for ${unknown.join(', ')}`)
+  process.exit(2)
+}
+
+for (const entry of only.length ? GAMES.filter((g) => only.includes(g.game)) : GAMES) {
   const run = async (reducedMotion) => {
     const t = await launchTouch(gameUrl(entry.game), reducedMotion ? { reducedMotion } : {})
     try {

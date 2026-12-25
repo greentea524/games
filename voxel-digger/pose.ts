@@ -14,7 +14,9 @@
 // the spade and the feet on the ground, and the body leans and the knees give
 // so that they reach.
 //
-// No DOM here, so `pose_test.ts` runs it under tsx.
+// The same scoop from the digger's own eyes is `hands.ts`.
+//
+// No DOM here, so `figure_test.ts` runs it under tsx.
 import * as THREE from 'three'
 import { ANKLE, FOREARM, HIP_X, NECK, SHIN, SHOULDER, SPADE_LENGTH, STAND, THIGH, UPPER_ARM, WAIST, type Piece } from './figure'
 
@@ -108,7 +110,12 @@ export function digPose(target: P3, t: number, reduced: boolean): SpadePose {
         [0.4, tossPose(thrust)],
         [DIG_TIME, REST],
       ]
-  if (t <= 0) return REST
+  return along(keys, t)
+}
+
+/** Where the spade is `t` seconds along a run of keyframes: at the first before it, and the last after. */
+export function along(keys: readonly (readonly [number, SpadePose])[], t: number): SpadePose {
+  if (t <= keys[0][0]) return keys[0][1]
   for (let i = 1; i < keys.length; i++) {
     const [t1, b] = keys[i]
     if (t > t1) continue
@@ -116,7 +123,7 @@ export function digPose(target: P3, t: number, reduced: boolean): SpadePose {
     const k = ease((t - t0) / (t1 - t0))
     return fit({ grip: lerp(a.grip, b.grip, k), tip: lerp(a.tip, b.tip, k) })
   }
-  return REST
+  return keys[keys.length - 1][1]
 }
 
 /** A spade put back to its own length along the line from its grip toward its tip. */
@@ -158,7 +165,7 @@ const V = (p: P3) => new THREE.Vector3(p.x, p.y, p.z)
 const basis = new THREE.Matrix4()
 
 /** Hangs a piece from one point toward another down its own −y, its front (−z) as near `front` as that leaves. */
-function hang(piece: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3, front: THREE.Vector3, length: number): void {
+export function hang(piece: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3, front: THREE.Vector3, length: number): void {
   const up = from.clone().sub(to)
   const far = up.length()
   up.normalize()
@@ -174,7 +181,7 @@ function hang(piece: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3, fro
  * `pole`. Returns how many times its own length it was stretched to get
  * there: 1 when it reaches.
  */
-function reach(upper: THREE.Object3D, lower: THREE.Object3D, joint: THREE.Vector3, end: THREE.Vector3, pole: THREE.Vector3, a: number, b: number, front: THREE.Vector3): number {
+export function reach(upper: THREE.Object3D, lower: THREE.Object3D, joint: THREE.Vector3, end: THREE.Vector3, pole: THREE.Vector3, a: number, b: number, front: THREE.Vector3): number {
   const line = end.clone().sub(joint)
   const far = Math.max(1e-4, line.length())
   const stretch = Math.max(1, far / ((a + b) * 0.999))

@@ -1,9 +1,9 @@
 // Deep Signal's detector hunt: the rules (#202).
 //
-// Three caches are buried in a block of ground. The player has a fixed number
-// of drill charges, and every drill reports how far its end is from the
-// nearest cache not yet found. The design is in `DESIGN.md`; this file is the
-// rules alone, with no rendering, so `hunt_test.ts` can hold every one.
+// Three caches are buried in a block of ground, and every dig reports how far
+// it is from the nearest cache not yet found. The design is in `DESIGN.md`;
+// this file is the rules alone, with no rendering, so `hunt_test.ts` can hold
+// every one.
 //
 // The rules a player can see and the ones they cannot are kept apart on
 // purpose. `Hunt` is the whole truth. `View` is what a player knows: what has
@@ -13,8 +13,12 @@
 //
 // #214 added the scoop beside the drill, for the backyard: one cube a scoop,
 // dug from the lawn or beside a cube already dug, in a plot whose sides and
-// underside are underground. The game plays the drill until #215 moves it
-// over.
+// underside are underground. The game has played the scoop since #215.
+//
+// The drill had a fixed number of charges, and the scoop had forty. A round in
+// the backyard has no limit now: the player digs until all three caches are
+// found, or gives up. The forty stayed as `PAR`, which a clear is scored
+// against.
 import { BLOCK, cellCount, heightOf, inside, key, neighbours, onSurface, unkey, type Block } from './block'
 
 /** Drill charges a round starts with. One tap spends one. */
@@ -40,17 +44,19 @@ export const CLEAR_BONUS = 10
 export const BRUSH = 1
 
 /**
- * Scoops a backyard round starts with (#214). A scoop is one cube, so a round
- * has many more of them than it had drills, and how many is measured by
- * `solve_test.ts`: enough that a player who reads the detector clears about
- * nine raw deals in ten, as #202's drill did.
+ * The scoops a clear is scored against. It was the most a round could spend
+ * (#214), and is no limit now: digging on past it costs nothing but the bonus.
+ *
+ * How many is still measured by `solve_test.ts`: a player who reads the
+ * detector clears about nine raw deals in ten in this many, and one who digs
+ * blind almost none. So finishing under it is what the readings are worth.
  */
-export const SCOOPS = 40
+export const PAR = 40
 
 /**
- * Added for each scoop left when all three caches are found. The drill's 10 a
- * charge over 12 charges, spread over the scoops, so a clear with a quarter
- * of the round in hand is worth about what it was.
+ * Added for each scoop under `PAR` when all three caches are found. The
+ * drill's 10 a charge over 12 charges, spread over the scoops, so a clear in
+ * three quarters of them is worth about what it was.
  */
 export const SCOOP_BONUS = 3
 
@@ -131,7 +137,12 @@ export interface Hunt {
   /** The cells dug out, in order. */
   dug: number[]
   found: boolean[]
+  /** What is left of the charges, or of `PAR`; in a round with no limit it goes on below zero. */
   charges: number
+  /** Whether the round is over when the charges are gone. */
+  limited: boolean
+  /** The player gave the round up. */
+  gaveUp: boolean
   /** How deep a column bites: `DRILL_DEPTH`, unless a check stages another drill. */
   depth: number
   /** Added for each charge left on a clear: `CLEAR_BONUS`, or `SCOOP_BONUS` for scoops. */
@@ -143,17 +154,20 @@ export interface Hunt {
 
 export interface HuntOptions {
   charges?: number
+  limited?: boolean
   depth?: number
   bonus?: number
 }
 
 /**
- * A round on a layout. On a plot (#214) it starts with `SCOOPS` and their
- * bonus; on a block in the open, with the drill's charges.
+ * A round on a layout. On a plot (#214) it is scored against `PAR` and has no
+ * limit; on a block in the open it has the drill's charges and no more. The
+ * solver's rounds on a plot are limited (`playScoops`), which is what makes a
+ * rate of clearing them mean anything.
  */
 export function createHunt(layout: Layout, options: HuntOptions = {}): Hunt {
   const sunk = !!layout.block.sunk
-  const { charges = sunk ? SCOOPS : CHARGES, depth = DRILL_DEPTH, bonus = sunk ? SCOOP_BONUS : CLEAR_BONUS } = options
+  const { charges = sunk ? PAR : CHARGES, limited = !sunk, depth = DRILL_DEPTH, bonus = sunk ? SCOOP_BONUS : CLEAR_BONUS } = options
   const cacheOf = new Map<number, number>()
   layout.caches.forEach((cache, i) => cache.cells.forEach((k) => cacheOf.set(k, i)))
   return {
@@ -163,6 +177,8 @@ export function createHunt(layout: Layout, options: HuntOptions = {}): Hunt {
     dug: [],
     found: layout.caches.map(() => false),
     charges,
+    limited,
+    gaveUp: false,
     depth,
     bonus,
     cracked: new Set(),
@@ -373,7 +389,19 @@ export function readingAt(hunt: Hunt, at: number): number | null {
   return best <= READING_RANGE ? best : null
 }
 
-export const isOver = (hunt: Hunt): boolean => hunt.charges <= 0 || hunt.found.every(Boolean)
+export const isOver = (hunt: Hunt): boolean =>
+  hunt.gaveUp || (hunt.limited && hunt.charges <= 0) || hunt.found.every(Boolean)
+
+/**
+ * Ends a round with caches still buried. With no limit on the digging it is
+ * the only way out of a round but clearing it. The caches found keep their
+ * score; there is no bonus. False when the round was over already.
+ */
+export function giveUp(hunt: Hunt): boolean {
+  if (isOver(hunt)) return false
+  hunt.gaveUp = true
+  return true
+}
 
 export interface TapResult extends Drill {
   reading: Reading
@@ -425,7 +453,7 @@ export interface ScoopResult {
 }
 
 /**
- * Spends a charge on one scoop (#214): the cube `target`, from whichever of
+ * Makes one scoop (#214), and counts it: the cube `target`, from whichever of
  * its open faces the spade reached it by.
  *
  * A cube can be scooped when it is in sight and can be dug: on the lawn's
@@ -433,7 +461,7 @@ export interface ScoopResult {
  * plot the sides and underside are underground, so nothing is dug from them.
  * Granite takes two scoops: the first cracks it and takes nothing, so reads
  * nothing; the second takes it. Every cube taken is read from, after any
- * cache it uncovered is found, as a drill's end was. Null, and nothing spent,
+ * cache it uncovered is found, as a drill's end was. Null, and nothing counted,
  * when the round is over or the cube cannot be scooped.
  *
  * Where the digger stands is not a rule here. The spade's reach is the
@@ -469,7 +497,7 @@ export function scoop(hunt: Hunt, target: number): ScoopResult | null {
 export interface Tally {
   /** The value of the caches found. */
   treasure: number
-  /** The round's bonus for each charge left, when all three were found; else 0. */
+  /** The round's bonus for each charge left, or scoop under `PAR`, when all three were found; else 0. */
   bonus: number
   total: number
 }
@@ -479,7 +507,7 @@ export function tally(hunt: Hunt): Tally {
   hunt.layout.caches.forEach((cache, i) => {
     if (hunt.found[i]) treasure += specOf(cache.kind).value
   })
-  const bonus = hunt.found.every(Boolean) ? hunt.bonus * hunt.charges : 0
+  const bonus = hunt.found.every(Boolean) ? hunt.bonus * Math.max(0, hunt.charges) : 0
   return { treasure, bonus, total: treasure + bonus }
 }
 

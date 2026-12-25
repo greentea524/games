@@ -49,6 +49,8 @@ const KEYS = [
   { phrase: /\bWASD\b/, name: 'WASD', codes: ['KeyW', 'KeyA', 'KeyS', 'KeyD'] },
   // Before V, which leaves Deep Signal's yard, where F digs (#215).
   { phrase: /\bF digs\b/, name: 'F', codes: ['KeyF'] },
+  // Before V too: in the survey there is no digger to look out of.
+  { phrase: /\bC for first person\b/i, name: 'C', codes: ['KeyC'] },
   { phrase: /\bV to switch view\b/i, name: 'V', codes: ['KeyV'] },
   { phrase: /\bSpace(bar)?\b/, name: 'Space', codes: ['Space'] },
   { phrase: /\bEnter\b/, name: 'Enter', codes: ['Enter'] },

@@ -17,8 +17,8 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.vd-charges { color: #9db2c8; }
-.vd-charges b { color: #e8eff6; font-size: 1rem; }
+.vd-digs { color: #9db2c8; }
+.vd-digs b { color: #e8eff6; font-size: 1rem; }
 .vd-score { font-weight: 700; color: #ffe066; }
 /* The latest reading, in its band's colours (#215). */
 .vd-last { display: inline-flex; align-items: center; gap: 6px; color: #9db2c8; }
@@ -78,6 +78,10 @@
   cursor: pointer;
 }
 .vd-btn:disabled { opacity: 0.4; cursor: default; }
+/* Give up, in the survey: over the lawn's green as well as the dark round it. */
+.vd-give-up { padding: 7px 16px; background: rgba(10, 14, 20, 0.8); font-size: 0.85rem; }
+.vd-give-up:hover, .vd-give-up:focus-visible { border-color: rgba(224, 161, 60, 0.7); }
+.vd-give-up[hidden] { display: none; }
 .vd-btn-primary { background: #e0a13c; border-color: #e0a13c; color: #201603; }
 .vd-btn-primary:hover, .vd-btn-primary:focus-visible { background: #f2c46a; }
 
@@ -85,10 +89,16 @@
    block. The card centres when it fits and scrolls from its top when it does
    not: centring an overflowing card cut its title off above the screen
    (Minigolf). */
-.vd-help-btn, .vd-view-btn, .vd-sound-btn {
+.vd-side {
   position: absolute;
   top: 52px;
   left: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.vd-help-btn, .vd-view-btn, .vd-eyes-btn, .vd-sound-btn {
   padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid rgba(214, 226, 240, 0.2);
@@ -102,14 +112,26 @@
 }
 .vd-help-btn:hover, .vd-help-btn:focus-visible,
 .vd-view-btn:hover, .vd-view-btn:focus-visible,
+.vd-eyes-btn:hover, .vd-eyes-btn:focus-visible,
 .vd-sound-btn:hover, .vd-sound-btn:focus-visible {
   color: #fff;
   border-color: rgba(224, 161, 60, 0.7);
 }
-/* The view switch (#208), under How to play. */
-.vd-view-btn { top: 88px; }
-.vd-view-btn[hidden] { display: none; }
-.vd-sound-btn { top: 124px; }
+.vd-view-btn[hidden], .vd-eyes-btn[hidden] { display: none; }
+/* First person: where a dig is aimed. A soft dot, pale with a dark edge, so it
+   is seen on turf, soil and sky and hides nothing of the spot it marks. */
+.vd-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: rgba(255, 250, 235, 0.85);
+  box-shadow: 0 0 0 1.5px rgba(20, 12, 6, 0.5);
+}
+.vd-dot[hidden] { display: none; }
 .vd-help {
   position: absolute;
   inset: 0;
@@ -232,7 +254,7 @@
 }
 
 /* On a phone the pill would run over the way back. It keeps right of it and
-   takes rows: the charges and score, then the chips, then the reading. */
+   takes rows: the digs and score, then the chips, then the reading. */
 @media (max-width: 480px) {
   .vd-status {
     left: auto;
@@ -253,11 +275,17 @@
 
 .vd-hint {
   margin: 0;
-  max-width: min(92vw, 460px);
+  /* On a panel of its own: through the digger's eyes a pale sleeve passes
+     under it, and words with only a shadow behind them went with it. */
+  max-width: min(92vw, 560px);
+  box-sizing: border-box;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: rgba(10, 14, 20, 0.66);
   text-align: center;
+  text-wrap: balance;
   font-size: 0.82rem;
-  color: #9db2c8;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+  color: #c3d0dd;
 }
 
 /* The end of a round. A card, not a curtain, because what it points at is
@@ -353,7 +381,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vd-status, .vd-panel, .vd-help, .vd-help-btn, .vd-view-btn, .vd-sound-btn, .vd-stick, .vd-stick-rest { backdrop-filter: none; }
+  .vd-status, .vd-panel, .vd-help, .vd-help-btn, .vd-view-btn, .vd-eyes-btn, .vd-sound-btn, .vd-stick, .vd-stick-rest { backdrop-filter: none; }
 }
 
 /* The digger's hands on a touch screen (#213, #215). The stick is drawn

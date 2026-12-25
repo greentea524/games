@@ -1,13 +1,13 @@
 // Deep Signal's HUD (#115, #118, #204, #205, #215), as DOM over the canvas.
 //
-// Along the top: the digs left out of the round's forty, a chip for each
-// cache that lights when it is found, and the score so far. Every round buries
+// Along the top: the digs made, a chip for each cache that lights when it is
+// found, and the score so far. Every round buries
 // one of each kind, so the chips say which is still down there, and that is
 // worth knowing: the gem is always near the middle, and a reading measures
 // only to the caches not yet found.
 //
-// At the end of a round a card lists each cache found or missed, the bonus
-// for digs left when all three were found, the score and the best. The
+// At the end of a round a card lists each cache found or missed, the digs a
+// clear took and its bonus for those under par, the score and the best. The
 // caches missed glow in the plot where they were, so the card must not cover
 // any of it: it stands at the foot of an upright screen and at the right of a
 // wide one, and the game frames the plot in the space it leaves.
@@ -15,13 +15,19 @@
 // Under the way back, How to play (#205): the readings, the rock, the digs
 // and the score, by touch and by keyboard. H opens it too.
 //
+// The yard is played from behind the digger or through its eyes, and a button
+// says which it would change to. Through its eyes a small dot marks the middle
+// of the picture, which is where a dig is aimed.
+//
 // In the yard (#213, #215), on a touch screen, a Jump and a Dig button at the
-// right thumb, and with a mouse, a line saying a click looks round.
+// right thumb, and with a mouse, a line saying a click looks round. In the
+// survey, Give up: a round has no limit on its digs, so this is the way out of
+// one a player is stuck in.
 //
 // The round is recorded here, once, as it ends; the save is `save.ts`.
 // The reading markers are drawn by `game.ts`, which knows where each hole is.
 import type { VoxelGame } from './game'
-import { CACHE_SPECS, READING_RANGE, SCOOPS, SCOOP_BONUS, type CacheKind } from './hunt'
+import { CACHE_SPECS, PAR, READING_RANGE, SCOOP_BONUS, type CacheKind } from './hunt'
 import { CACHE, READING, bandOf, css, readingLabel } from './palette'
 import { loadDiggerSave, recordRound, type Recorded } from './save'
 
@@ -38,7 +44,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 /**
  * How to play, as headed sections (#205). The numbers are the rules' own, so
- * a retuned charge count or cache value cannot leave this saying the old one.
+ * a retuned par or cache value cannot leave this saying the old one.
  */
 export const HOW_TO_PLAY: { heading: string; lines: string[] }[] = [
   {
@@ -46,7 +52,7 @@ export const HOW_TO_PLAY: { heading: string; lines: string[] }[] = [
     lines: [
       `Three caches are buried in the plot: ${CACHE_SPECS.map((s) => `a ${s.name.toLowerCase()} worth ${s.value}`)
         .join(', ')
-        .replace(/, (?=[^,]*$)/, ' and ')}. The gem is always near the middle. You have ${SCOOPS} digs.`,
+        .replace(/, (?=[^,]*$)/, ' and ')}. The gem is always near the middle. Dig as much as you like: the round ends when all three are found.`,
     ],
   },
   {
@@ -58,21 +64,21 @@ export const HOW_TO_PLAY: { heading: string; lines: string[] }[] = [
   {
     heading: 'The readings',
     lines: [
-      `Each dig reads how many cubes the spot is from the nearest cache not yet found, and its hole takes the colour: red 1–2, orange 3–4, blue 5–6, and plain for nothing within ${READING_RANGE}. The number shows for a moment and stays at the top; V shows them all, on stakes. Line readings up to pin a cache down.`,
+      `Each dig reads how many cubes the spot is from the nearest cache not yet found, and its hole takes the colour: red 1–2, orange 3–4, blue 5–6, and plain for nothing within ${READING_RANGE}. The number shows for a moment and stays at the top; V shows the latest on stakes. Line readings up to pin a cache down.`,
     ],
   },
   {
     heading: 'The rock and the score',
     lines: [
       'Soil digs freely. Grey granite stones crack on one dig and come out on the next. Dark bedrock cannot be dug.',
-      `Each cache scores its value. Find all three and every dig left adds ${SCOOP_BONUS}.`,
+      `Each cache scores its value. Find all three in under ${PAR} digs and each one under adds ${SCOOP_BONUS}. Stuck? Give up, in the survey, shows what is left.`,
     ],
   },
   {
     heading: 'Controls',
     lines: [
       'Touch: left thumb walks, right thumb turns, tap or Dig digs. Mouse: click to look round, click to dig, Esc lets go. Keys: WASD walks, arrows turn, Space jumps, F digs.',
-      'V shows the plot cut open, to read it: drag, pinch or scroll to turn and zoom.',
+      'C plays it in first person, or from behind again. V shows the plot cut open, to read it: drag, pinch or scroll to turn and zoom.',
     ],
   },
 ]
@@ -87,6 +93,8 @@ export interface Hud {
 export interface HudActions {
   /** To the survey, or back to the yard (#215). */
   toggleView(): void
+  /** Between the digger's own eyes and the camera behind it, in the yard. */
+  toggleEyes(): void
   /** The Jump button pressed or let go of, in the yard (#213). */
   jump(down: boolean): void
   /** The Dig button, at the marked face (#215). */
@@ -115,6 +123,12 @@ function stat(label: string): { box: HTMLElement; value: HTMLElement; tag: HTMLE
   return { box, value, tag }
 }
 
+/** The first round's hint. C goes to the view the player is not in, and the hint says which. */
+const hintText = (eyes: boolean): string =>
+  `Dig the dark spot: each dig reads how far the nearest treasure is. WASD walks, the arrow keys turn, F digs. ${
+    eyes ? 'C to look from behind' : 'C for first person'
+  }, V to switch view, H for how to play.`
+
 export function createHud(game: VoxelGame, actions: HudActions): Hud {
   const overlay = game.stage.overlay
 
@@ -130,7 +144,11 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   helpBtn.type = 'button'
   helpBtn.title = 'How to play (H)'
   helpBtn.setAttribute('aria-expanded', 'false')
-  overlay.append(helpBtn)
+  // The buttons down the side, in a column, so one that is not offered leaves
+  // no gap where it was.
+  const side = el('div', 'vd-side')
+  side.append(helpBtn)
+  overlay.append(side)
 
   const help = el('div', 'vd-help')
   help.dataset.interactive = ''
@@ -199,7 +217,7 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
 
   const viewBtn = el('button', 'vd-view-btn')
   viewBtn.type = 'button'
-  overlay.append(viewBtn)
+  side.append(viewBtn)
   viewBtn.onclick = (e) => {
     actions.toggleView()
     if (e.detail > 0) viewBtn.blur()
@@ -212,6 +230,29 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     viewBtn.hidden = game.phase() !== 'hunting'
   }
 
+  const eyesBtn = el('button', 'vd-eyes-btn')
+  eyesBtn.type = 'button'
+  side.append(eyesBtn)
+  eyesBtn.onclick = (e) => {
+    actions.toggleEyes()
+    if (e.detail > 0) eyesBtn.blur()
+  }
+  // The middle of the picture, in first person. Under the readings, which are
+  // in the overlay already: the next one is made just above it (#205).
+  const dot = el('div', 'vd-dot')
+  dot.setAttribute('aria-hidden', 'true')
+  overlay.prepend(dot)
+  function drawEyes() {
+    const playing = game.mode() === 'yard' && game.phase() === 'hunting'
+    const eyes = game.eyes()
+    eyesBtn.textContent = eyes ? 'From behind' : 'First person'
+    eyesBtn.title = eyes ? 'Play from behind the digger (C)' : 'Play through the digger’s eyes (C)'
+    eyesBtn.setAttribute('aria-pressed', String(eyes))
+    eyesBtn.hidden = !playing
+    dot.hidden = !(playing && eyes)
+    hint.textContent = hintText(eyes)
+  }
+
   const soundBtn = el('button', 'vd-sound-btn')
   soundBtn.type = 'button'
   soundBtn.title = 'Toggle sound (M)'
@@ -220,7 +261,7 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     drawSound()
     if (e.detail > 0) soundBtn.blur()
   }
-  overlay.append(soundBtn)
+  side.append(soundBtn)
   function drawSound() {
     soundBtn.textContent = actions.muted() ? '♪ off' : '♪ on'
     soundBtn.setAttribute('aria-pressed', String(actions.muted()))
@@ -229,9 +270,10 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   // ------------------------------------------------------------ the status
 
   const status = el('div', 'vd-status')
-  const chargeLabel = el('span', 'vd-charges')
-  const chargeCount = el('b', '')
-  chargeLabel.append(chargeCount, `/${SCOOPS} digs`)
+  const digLabel = el('span', 'vd-digs')
+  const digCount = el('b', '')
+  const digWord = el('span', '')
+  digLabel.append(digCount, digWord)
   const scoreLabel = el('span', 'vd-score')
   const chips = el('span', 'vd-chips')
   chips.setAttribute('role', 'group')
@@ -242,7 +284,7 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   const lastValue = el('b', '')
   lastLabel.append('Reading', lastValue)
   lastLabel.hidden = true
-  status.append(chargeLabel, lastLabel, chips, scoreLabel)
+  status.append(digLabel, lastLabel, chips, scoreLabel)
   overlay.append(status)
 
   // The kinds are the same every round, but read from the game rather than
@@ -311,13 +353,35 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   const hint = el(
     'p',
     'vd-hint',
-    'Dig the dark spot: each dig reads how far the nearest treasure is. WASD walks, the arrow keys turn, F digs. V to switch view, H for how to play.',
+    hintText(game.eyes()),
   )
   // With a mouse in the yard: a click looks round, and Esc lets go (#213).
   const lookHint = el('p', 'vd-look-hint', 'Click to look round with the mouse · Esc lets go')
   // The hands stand in the foot's column, above the hint, so a hint that wraps
   // to three lines on a phone pushes them up rather than running under them.
-  foot.append(hands, hint, lookHint)
+
+  // The way out of a round with caches still buried: there is no running out
+  // of digs. In the survey, where nothing else is pressed, and asked twice,
+  // because it cannot be taken back.
+  const giveUpBtn = el('button', 'vd-btn vd-give-up')
+  giveUpBtn.type = 'button'
+  let asked = false
+  function drawGiveUp() {
+    const offered = game.mode() === 'survey' && game.phase() === 'hunting' && game.digs() > 0
+    if (!offered) asked = false
+    giveUpBtn.hidden = !offered
+    giveUpBtn.textContent = asked ? 'End the round?' : 'Give up'
+    giveUpBtn.title = 'End the round, and see where the rest was'
+  }
+  giveUpBtn.onclick = (e) => {
+    if (asked) game.giveUp()
+    else {
+      asked = true
+      drawGiveUp()
+    }
+    if (e.detail > 0) giveUpBtn.blur()
+  }
+  foot.append(hands, giveUpBtn, hint, lookHint)
   overlay.append(foot)
   const fine = window.matchMedia('(pointer: fine)').matches
   function drawHands() {
@@ -374,7 +438,7 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     const found = game.found()
     const cleared = found.every(Boolean)
     const { bonus, total } = game.tally()
-    panelTitle.textContent = cleared ? 'All three found' : 'Out of digs'
+    panelTitle.textContent = cleared ? 'All three found' : 'Round ended'
 
     const rows = game.caches().map(({ kind, name, value }, i) => {
       const row = el('li', found[i] ? 'vd-row vd-row-found' : 'vd-row vd-row-missed')
@@ -388,12 +452,12 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
       )
       return row
     })
-    if (bonus > 0) {
-      const left = game.charges()
+    if (cleared) {
+      const digs = game.digs()
       const row = el('li', 'vd-row vd-row-bonus')
       row.append(
-        el('span', 'vd-row-name', left === 1 ? '1 dig left' : `${left} digs left`),
-        el('span', 'vd-row-value', `+${bonus}`),
+        el('span', 'vd-row-name', digs < PAR ? `${digs} digs, ${PAR - digs} under ${PAR}` : `${digs} digs`),
+        el('span', 'vd-row-value', bonus > 0 ? `+${bonus}` : 'no bonus'),
       )
       rows.push(row)
     }
@@ -419,12 +483,12 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     wasOver = over
 
     buildChips()
-    const charges = game.charges()
+    const digs = game.digs()
     const found = game.found()
     const count = found.filter(Boolean).length
     const { treasure, total } = game.tally()
-    chargeCount.textContent = String(charges)
-    chargeLabel.setAttribute('aria-label', `${charges} of ${SCOOPS} digs left`)
+    digCount.textContent = String(digs)
+    digWord.textContent = digs === 1 ? ' dig' : ' digs'
     chipEls.forEach((chip, i) => chip.classList.toggle('is-found', found[i]))
     chips.setAttribute('aria-label', `${count} of ${found.length} found, worth ${treasure}`)
     scoreLabel.textContent = `Score ${total}`
@@ -442,13 +506,15 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     }
     // Spent, it keeps its room: the Jump and Dig buttons stand on it, and a
     // thumb on Dig must not find it gone a hint's height down after the first.
-    hint.classList.toggle('is-spent', game.digs() > 0)
+    hint.classList.toggle('is-spent', digs > 0)
 
     panel.hidden = !over
     foot.hidden = over
     drawView()
+    drawEyes()
     drawSound()
     drawHands()
+    drawGiveUp()
     if (over) showEnd()
     clearForPanel()
   }
