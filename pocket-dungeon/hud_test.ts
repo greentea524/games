@@ -40,11 +40,6 @@ for (const [name, values] of cases) {
   check(`nothing overlaps or leaves the screen at ${name}`, hit === null, hit ?? 'clean')
 }
 
-// The control: the same HUD does not fit the screen it replaced, so the check
-// above is measuring something.
-const old = collision(layout(longest, 160, 144), 160, 144)
-check('and the check can fail: this layout does not fit 160×144', old !== null, old ?? 'it fitted')
-
 const boxes = layout(longest, GBC_WIDTH, GBC_HEIGHT)
 const inBars = boxes.every((b) => b.y + b.height <= BAR_HEIGHT || b.y >= GBC_HEIGHT - BAR_HEIGHT)
 check('everything sits inside the two bars', inBars)

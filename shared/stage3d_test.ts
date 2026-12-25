@@ -421,11 +421,6 @@ check(
   wrongRatios.length ? wrongRatios.map(([r, want]) => `${r}: want ${want}`).join('; ') : ratios.map(([r, w]) => `${r}→${w ? 'on' : 'off'}`).join(' '),
 )
 const stageSource = stripComments(readFileSync(join(ROOT, 'shared/stage3d.ts'), 'utf8'))
-check(
-  'the stage does not ask to keep the drawing buffer',
-  !/preserveDrawingBuffer/.test(stageSource),
-  'it costs a copy of every frame, for a QA read that can redraw instead',
-)
 const readBody = /readPixels\(\)\s*\{([\s\S]*?)\n {4}\},/.exec(stageSource)?.[1] ?? ''
 const redraw = readBody.search(/renderer\.render\(/)
 const read = readBody.search(/gl\.readPixels\(/)

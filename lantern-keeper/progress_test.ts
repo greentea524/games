@@ -52,9 +52,5 @@ check('and the run is not over', back.runOver === false && fresh.runOver === fal
 check('and the game is still finished, for the hub', back.completed === true)
 check('and there is a run to continue', hasProgress())
 
-// Control: the old New Game cleared the save, and the badge with it.
-store.delete(KEY)
-check('control: clearing the save, as New Game did, loses the finish', loadProgress().completed === false)
-
 console.log(ok ? '\nALL PASSED' : '\nFAILURES')
 process.exit(ok ? 0 : 1)

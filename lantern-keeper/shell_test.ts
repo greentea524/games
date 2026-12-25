@@ -133,30 +133,5 @@ check('and not at 9:32, where it was cut off', !shellLayout(225, 800, 3).title)
   check('the picture keeps the game\'s shape', Math.abs(l.picture.w / l.picture.h - GAME_W / GAME_H) < 1e-9)
 }
 
-// --- control: the old shell, which this replaced
-//
-// The picture took the screen less a fixed 250 (desktop) or 380 (phone), and
-// the rest followed in a column at the sizes `shared/shell.css` gives them:
-// 20 of padding, the title and its 15, the frame and its 20, the row of pad
-// and buttons with 10 round it and 15 under, and SELECT and START 25 lower.
-// The row is 400 at most, and the pad, the gap and the rotated buttons need
-// 290 of it. These are the failures the audit photographed.
-function oldShell(w: number, h: number, dpr: number, desktop: boolean): string | null {
-  const zoom = Math.max(1, Math.min(Math.floor(((w - 40) * dpr) / GAME_W), Math.floor(((h - (desktop ? 250 : 380)) * dpr) / GAME_H))) / dpr
-  const top = desktop ? 10 : 20
-  const frameH = GAME_H * zoom + 30
-  const rowTop = top + 14 + (desktop ? 5 : 15) + frameH + (desktop ? 10 : 20)
-  const rowBottom = rowTop + 170
-  const sysBottom = desktop ? rowBottom : rowBottom + 15 + 25 + 32
-  if (Math.max(rowBottom, sysBottom) > h) return `the controls end at ${Math.max(rowBottom, sysBottom).toFixed(0)}, past ${h}`
-  if (Math.min(w - 20, 400) < 290) return `the row needs 290 and has ${w - 20}`
-  return null
-}
-for (const [w, h, desktop] of [[844, 390, false], [1600, 450, true], [225, 800, false]] as const) {
-  const f = oldShell(w, h, desktop ? 1 : 3, desktop)
-  check(`and the check can fail: the old shell at ${w}x${h}`, f !== null, f ?? 'it fitted')
-}
-check('and the old shell fitted an upright phone, as the audit found', oldShell(390, 844, 3, false) === null)
-
 console.log(failed ? `\n${failed} FAILED` : '\nALL SHELL CHECKS PASS')
 process.exit(failed ? 1 : 0)

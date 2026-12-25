@@ -6,7 +6,7 @@
 // the two curves to their shape and checks the one new way a crash can reach
 // a demand: the skid moves the runner on before the get-up, so it must stay
 // short of the next one.
-import { ALT, BEAT, OPENING, SPEED_CAP, createCourse, speedAt, timeToDistance } from './course'
+import { ALT, BEAT, OPENING, createCourse, speedAt, timeToDistance } from './course'
 import { CRASH_STOP_TIME, RELAUNCH_TIME, relaunchShare, skidShare } from './pace'
 
 let ok = true
@@ -140,28 +140,6 @@ for (const [name, track] of [
     `${name}: and the build back keeps a beat to the next demand`,
     !quick,
     quick || `${leastBuild.toFixed(2)} s at the least, against ${BEAT} s`,
-  )
-  // A control: a build twice the course pace would cover the tightest gap in
-  // under the time at the pace, so the measure above can fail.
-  check(
-    `control: a build faster than the course would shorten ${name}'s tightest gap`,
-    timeToCover(shortest.gap, shortest.from, () => 2) < shortest.atPace,
-    `${shortest.gap.toFixed(2)} u: ${timeToCover(shortest.gap, shortest.from, () => 2).toFixed(2)} s against ` +
-      `${shortest.atPace.toFixed(2)} s`,
-  )
-}
-
-// A control: a beat at the cap is 11.2 u, and a stop four times longer would
-// overrun it. Without that, the check above would pass for a road that never
-// checked the stop at all.
-{
-  const beat = SPEED_CAP * 0.8
-  const now = SPEED_CAP * skidDistanceAtOne
-  const longer = SPEED_CAP * integral(() => 1, CRASH_STOP_TIME * 4)
-  check(
-    'control: a four-times longer stop would overrun a beat of road',
-    now < beat && longer > beat,
-    `${now.toFixed(2)} u now, ${longer.toFixed(2)} u if the stop was longer, beat ${beat.toFixed(1)} u`,
   )
 }
 

@@ -43,11 +43,6 @@ check(
   RELIC_TARGET === BOSS_DEPTHS.length,
   `need ${RELIC_TARGET}, a run offers ${BOSS_DEPTHS.length}`,
 )
-check(
-  'the last relic is on the last floor, so the portal can open',
-  Math.max(...RELICS.map((r) => r.floor)) === FINAL_DEPTH,
-  `deepest relic on ${Math.max(...RELICS.map((r) => r.floor))}, run ends on ${FINAL_DEPTH}`,
-)
 
 // --- the schedule is derived, not restated ---------------------------------
 

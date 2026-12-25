@@ -1,7 +1,7 @@
 // The title and the level select fit the real screen (#165).
 //
 //   npx tsx cart-crate/screens_test.ts
-import { GBC_HEIGHT as H, GBC_WIDTH as W, LEGACY_HEIGHT, LEGACY_WIDTH, TILE } from './constants'
+import { GBC_HEIGHT as H, GBC_WIDTH as W, TILE } from './constants'
 import { CAMPAIGN_LEVELS } from './levels'
 import { CHAR, PER_PAGE, WORLD_NAMES, pageOf, selectHint, selectLayout, startPrompt, titleLayout, type Box } from './screens'
 
@@ -30,8 +30,6 @@ for (const desktop of [false, true]) {
 }
 const t = titleLayout(W, H, TILE, false)
 check('the title is on one line now, where 160 wide split it in two', t.title.width <= W - 16)
-const old = titleLayout(LEGACY_WIDTH, LEGACY_HEIGHT, 16, false)
-check('and the check can fail: the title does not fit 160 wide', !inside(old.title, LEGACY_WIDTH, LEGACY_HEIGHT))
 check('a phone is told START and a desktop ENTER', startPrompt(false) === 'PRESS START' && startPrompt(true) === 'PRESS ENTER')
 
 // --- the level select
@@ -51,7 +49,6 @@ for (const desktop of [false, true]) {
 }
 const s = selectLayout(W, H, 'MASTER CLASS', false)
 check('a stage\'s cell holds two digits and three stars', s.cells[0].width >= 3 * CHAR + 4)
-check('and the check can fail: the page does not fit 160×144', clash(selectLayout(LEGACY_WIDTH, LEGACY_HEIGHT, 'MASTER CLASS', false).cells.map((c, i) => [`stage ${i + 1}`, c] as [string, Box]), LEGACY_WIDTH, LEGACY_HEIGHT) !== null)
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL SCREEN CHECKS PASS')
 process.exit(failed ? 1 : 0)

@@ -15,8 +15,6 @@ import {
   LIQUID_BASE_Y,
   LIQUID_INNER_RADIUS,
   MAX_SLOPE,
-  SLOSH_DAMPING,
-  SLOSH_GRAVITY,
   SLOSH_OMEGA,
   bubblePosition,
   createBubbles,
@@ -147,25 +145,6 @@ const peak = (trace: { sx: number }[]) => Math.max(...trace.map((p) => Math.abs(
     return peak(tr.filter((q) => q.t >= 3)) < ref * 0.05
   })
   check('and settles at every one of them', settled)
-
-  // Control: the same spring kicked by a velocity measured per frame rather
-  // than per second, the slip that makes a game's feel follow its frame rate.
-  // Scaled to agree with the real one at 60 frames a second.
-  const perFrame = (s: SloshState & { lastV?: number }, dt: number, x: number) => {
-    const v = (x - s.px) * 60
-    if (s.seeded) s.vx -= ((SLOSH_OMEGA * SLOSH_OMEGA) / SLOSH_GRAVITY) * (v - (s.lastV ?? 0)) * dt * 60
-    s.seeded = true
-    s.px = x
-    s.lastV = v
-    const w2 = SLOSH_OMEGA * SLOSH_OMEGA
-    s.vx += (-w2 * s.sx - 2 * SLOSH_DAMPING * SLOSH_OMEGA * s.vx) * dt
-    s.sx += s.vx * dt
-  }
-  const slipRef = peak(run(motion, 60, 3, perFrame))
-  const slipWorst = Math.max(
-    ...[240, 30, 20, 12].map((fps) => Math.abs(peak(run(motion, fps, 3, perFrame)) - slipRef) / slipRef),
-  )
-  check('  control: a kick measured per frame is not', slipWorst >= 0.15, `${(slipWorst * 100).toFixed(0)}% off`)
 }
 
 // --- colours never cross ------------------------------------------------------
@@ -215,8 +194,6 @@ const thinnest = (m: number) => {
     displacedY({ sx: MAX_SLOPE, sz: 0 }, LIQUID_INNER_RADIUS, fullTop, 0) < FLASK_HEIGHT,
     `top edge ${displacedY({ sx: MAX_SLOPE, sz: 0 }, LIQUID_INNER_RADIUS, fullTop, 0).toFixed(3)} under the rim at ${FLASK_HEIGHT}`,
   )
-  const loose = (1.05 * LAYER_HEIGHT) / LIQUID_INNER_RADIUS
-  check('  control: a lean past one layer over the radius closes the bottom wedge', thinnest(loose) <= 0)
 }
 
 // --- bubbles ------------------------------------------------------------------

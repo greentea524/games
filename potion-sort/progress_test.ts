@@ -129,14 +129,5 @@ check(
   )
 }
 
-{
-  // Control: the rule before #199, an exact key match, resets the finisher.
-  const exactOnly = (key: unknown) => (key === LEVELS_KEY ? LEVELS.length : 0)
-  check(
-    'control: matching the key exactly would send an old finisher back to Level 1',
-    exactOnly(oldKey) === 0,
-  )
-}
-
 console.log(ok ? '\nALL POTION SORT PROGRESS CHECKS PASS\n' : '\nPOTION SORT PROGRESS CHECKS FAILED\n')
 process.exit(ok ? 0 : 1)

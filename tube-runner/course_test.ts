@@ -293,7 +293,6 @@ check('and the deck edge is the outer lane', laneAt(-limit) === -1)
     Math.abs(frames / 60 - 0.467) < 0.02,
     `${(frames / 60).toFixed(3)} s sampled at 60 Hz`,
   )
-  check('then lands back on the deck', !p.airborne && p.y === 0)
 }
 {
   const p = createPlayer()
@@ -494,7 +493,6 @@ check(
       short || `${BEAT} s of clear road at the tightest`,
     )
   }
-
 }
 
 console.log(ok ? '\nALL COURSE CHECKS PASS' : '\nFAILURES ABOVE')

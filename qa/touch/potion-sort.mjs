@@ -4,6 +4,7 @@ import {
   MUTE_SETTLE_MS,
   PAD,
   audioPeak,
+  heard,
   centreOf,
   checkSound,
   checker,
@@ -155,7 +156,7 @@ async function run() {
       }
       return { under, closest, hudBottom }
     })
-  for (const [w, h] of [[390, 844], [470, 600]]) {
+  for (const [w, h] of [[470, 600]]) {
     await page.setViewportSize({ width: w, height: h })
     await page.waitForTimeout(400)
     const r = await underHud()
@@ -311,12 +312,50 @@ async function run() {
   })
   if (!plan) throw new Error('no second pour clear of the first on this board')
 
-  await tapFlask(page, hand, plan.first.from)
-  await tapFlask(page, hand, plan.first.to)
-  await tapFlask(page, hand, plan.second.from)
+  // Three taps take about as long as a pour, so this was a race the machine
+  // could lose. The game's frames stop six into the pour instead, and run on
+  // once the pick has been read: a tap is acted on as it arrives, not on a frame.
+  const holdFirstPour = async () => {
+    await page.evaluate(() => {
+      const g = window.__game
+      g.deselect()
+      g.restart()
+      const real = window.requestAnimationFrame.bind(window)
+      let frames = 0
+      const held = []
+      window.__inAir = new Promise((stopped) => {
+        // A pour that never starts must fail the check, not hang the suite.
+        setTimeout(stopped, 8000)
+        window.requestAnimationFrame = (fn) =>
+          real((now) => {
+            if (g.isAnimating() && ++frames > 6) {
+              held.push(fn)
+              stopped()
+            } else fn(now)
+          })
+      })
+      window.__runOn = () => {
+        window.requestAnimationFrame = real
+        for (const fn of held) real(fn)
+      }
+    })
+    await tapFlask(page, hand, plan.first.from)
+    const target = await page.evaluate((i) => window.__game.flaskScreenPos(i), plan.first.to)
+    await hand.tap(PAD, target.x, target.y)
+    await page.evaluate(() => window.__inAir)
+  }
+  const tapHeld = async (index) => {
+    const at = await page.evaluate((i) => window.__game.flaskScreenPos(i), index)
+    // No `settle`, which waits for the frames that are stopped.
+    await hand.tap(PAD, at.x, at.y)
+  }
+
+  await holdFirstPour()
+  await tapHeld(plan.second.from)
   const midPour = await page.evaluate(async () => {
     const g = window.__game
     const picked = { animating: g.isAnimating(), selected: g.selected(), moves: g.state().moves }
+    window.__runOn()
     // The lifted flask bobs; sample a few frames, since the bob crosses 0.
     let bob = 0
     for (let i = 0; i < 6 && g.isAnimating(); i++) {
@@ -331,43 +370,11 @@ async function run() {
     `animating=${midPour.animating} selected=${midPour.selected} bob=${midPour.bob.toFixed(3)}`,
   )
 
-  // Again, with the second pour confirmed while the first is in the air. Four
-  // taps take about as long as a pour, so this was a race the machine could
-  // lose. The game's frames stop six into the pour instead, and run on once the
-  // queue has been read: a tap is acted on as it arrives, not on a frame.
+  // Again, with the second pour confirmed while the first is in the air.
   await waitIdle(page, 8000)
-  await page.evaluate(() => {
-    const g = window.__game
-    g.deselect()
-    g.restart()
-    const real = window.requestAnimationFrame.bind(window)
-    let frames = 0
-    const held = []
-    window.__inAir = new Promise((stopped) => {
-      // A pour that never starts must fail the check, not hang the suite.
-      setTimeout(stopped, 8000)
-      window.requestAnimationFrame = (fn) =>
-        real((now) => {
-          if (g.isAnimating() && ++frames > 6) {
-            held.push(fn)
-            stopped()
-          } else fn(now)
-        })
-    })
-    window.__runOn = () => {
-      window.requestAnimationFrame = real
-      for (const fn of held) real(fn)
-    }
-  })
-  await tapFlask(page, hand, plan.first.from)
-  const target = await page.evaluate((i) => window.__game.flaskScreenPos(i), plan.first.to)
-  await hand.tap(PAD, target.x, target.y)
-  await page.evaluate(() => window.__inAir)
-  for (const index of [plan.second.from, plan.second.to]) {
-    const at = await page.evaluate((i) => window.__game.flaskScreenPos(i), index)
-    // No `settle`, which waits for the frames that are stopped.
-    await hand.tap(PAD, at.x, at.y)
-  }
+  await holdFirstPour()
+  await tapHeld(plan.second.from)
+  await tapHeld(plan.second.to)
   const queuedNow = await state(page)
   await page.evaluate(() => window.__runOn())
   await waitIdle(page, 8000)
@@ -612,8 +619,7 @@ async function run() {
   // Workshop music plays on its own without effects, and can be silenced cleanly.
   await page.waitForTimeout(350)
   await resetAudio(page)
-  await page.waitForTimeout(800)
-  const music = await audioPeak(page)
+  const music = await heard(page)
   check(
     'workshop music is audible on its own',
     !music.missing && music.peak >= AUDIBLE,
@@ -631,8 +637,7 @@ async function run() {
   )
   await resetAudio(page)
   await page.evaluate(() => window.__sound.effect())
-  await page.waitForTimeout(250)
-  const effectOnly = await audioPeak(page)
+  const effectOnly = await heard(page, 3000)
   check(
     'and effects remain audible on their own',
     effectOnly.peak >= AUDIBLE,

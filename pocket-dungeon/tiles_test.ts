@@ -17,7 +17,6 @@ import {
   drawTileset,
   floorFrame,
   isSolid,
-  paletteFrom,
   wallFrame,
   type Painter,
   type TilePalette,
@@ -151,9 +150,6 @@ const luma = (c: number) => 0.2126 * ((c >> 16) & 255) + 0.7152 * ((c >> 8) & 25
     Object.values(all).every(darker),
     Object.entries(all).map(([k, p]) => `${k} ${luma(p.cap).toFixed(0)} < ${luma(p.floor).toFixed(0)}`).join(', '),
   )
-  const firstTry = { ...paletteFrom(0x56634a, 0x5e5c4e) }
-  firstTry.cap = 0x6a6858
-  check('and the first palette, whose rim was lighter, is caught', !darker(firstTry))
   check(
     'on the green screen too, where a rim in a floor tone vanished',
     luma(DMG.cap) < luma(DMG.floorDark),

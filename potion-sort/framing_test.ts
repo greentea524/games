@@ -110,24 +110,6 @@ const MIN_TAP = 44
     pitches.every((p) => p.px >= MIN_TAP),
     pitches.map((p) => `${p.label} ${p.px.toFixed(0)}`).join(', '),
   )
-
-  // Control: fourteen flasks, rows of seven, are too tight on the small phone.
-  const crowded = tapPitch(14, 360, 640)
-  check(
-    `control: rows of seven fall under ${MIN_TAP} px on a 360×640 phone`,
-    crowded < MIN_TAP,
-    `${crowded.toFixed(1)} px`,
-  )
-}
-
-{
-  // Control: a fixed distance of 7 crops wider racks on portrait phone.
-  const cropped = COUNTS.filter((c) => !fits(c, 7, 390, 844))
-  check(
-    'control: a naive fixed distance crops flasks on portrait phone',
-    cropped.length > 0,
-    `${cropped.length} of ${COUNTS.length} counts cropped (${cropped.join(', ')})`,
-  )
 }
 
 {
@@ -172,16 +154,6 @@ const MIN_TAP = 44
     'two-row back flasks align in front-row horizontal gaps (>= 0.49 slot pitch)',
     worstGap >= FLASK_SPACING_X * 0.49,
     `min horizontal offset ${worstGap.toFixed(3)} vs half-pitch ${(FLASK_SPACING_X * 0.5).toFixed(3)}`,
-  )
-
-  // Control: an unstaggered equal-row 8-flask layout lines back directly behind front.
-  const unstaggered = {
-    back: [0, 1, 2, 3].map((c) => (c - 1.5) * FLASK_SPACING_X),
-    front: [0, 1, 2, 3].map((c) => (c - 1.5) * FLASK_SPACING_X),
-  }
-  check(
-    'control: unstaggered equal rows have zero horizontal gap offset',
-    minOffsetFor(unstaggered) === 0,
   )
 }
 

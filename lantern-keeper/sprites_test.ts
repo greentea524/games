@@ -82,8 +82,6 @@ const onEdge = (px: (number | null)[][]) => {
 }
 const edged = outlined.filter((n) => onEdge(pixels(n)))
 check('no outlined sprite is drawn up to the top or sides of its picture', edged.length === 0, edged.join(', '))
-// The control: the keeper as first drawn, with the pack in the first column.
-check('and the check can fail: a picture one pixel over is', onEdge(pixels('player_idle').map((row) => row.slice(1))))
 
 // --- the sign and the tree
 const board = sign('DANGER')

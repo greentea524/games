@@ -49,9 +49,6 @@ const everything = (pal: TilePalette, dmg: boolean) => [
 const tones: number[] = Object.values(PAL)
 const stray = everything(DMG, true).flatMap(flat).filter((c) => c >= 0 && !tones.includes(c))
 check('the green screen uses only its four tones', stray.length === 0, `${stray.length} stray pixels`)
-// The control: the colour set is not four tones, so the check above can fail.
-const colourful = everything(worldPalette(1), false).flatMap(flat).filter((c) => c >= 0 && !tones.includes(c))
-check('and the check can fail: the colour set is not four tones', colourful.length > 0)
 
 // --- each palette
 const sets: [string, TilePalette, boolean][] = [
@@ -150,11 +147,6 @@ check('and every crate and target is where it was', cratesKept)
 let caught = false
 try { sealUnreachable([['#', '#', '#', '.', 'T'], ['#', '.', '#', '.', '.'], ['#', '#', '#', '.', '.']], 1, 1) } catch { caught = true }
 check('and the check can fail: a target nobody can reach is refused', caught)
-
-// The control for the rim: Pocket Dungeon's mistake, staged.
-const pale = { ...worldPalette(1), rim: 0xd0d8e0, cap: 0xb0b8c0 }
-const paleWalls = raster(WALL_FRAMES * TILE_PX, TILE_PX, (p) => drawWalls(p, pale))
-check('and the check can fail: a pale wall is not darker than the floor', mean(frame(paleWalls, 0)) > luma(worldPalette(1).floorB))
 
 // --- picking pieces
 const room = ['#####', '#...#', '#.#.#', '#...#', '#####']

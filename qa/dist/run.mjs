@@ -238,6 +238,7 @@ for (const page of ['', ...hub]) {
 
   const response = await tab.goto(`${server.url}${page ? page + '/' : ''}`, {
     waitUntil: 'load',
+    timeout: 120_000,
   })
   check(`${label} answers 200`, response?.status() === 200, `${response?.status()}`)
 

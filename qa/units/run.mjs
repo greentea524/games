@@ -127,6 +127,11 @@ const UNITS = [
   'shared/phaserStart_test.ts',
 ]
 
+// Files that take a part, `2/4`, and do that share of their work. A file is
+// worth splitting when it outlasts all the others put together: the run can
+// never be shorter than its longest process.
+const PARTS = { 'minigolf/course_test.ts': 4 }
+
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const require = createRequire(import.meta.url)
 const tsxPackage = require.resolve('tsx/package.json')
@@ -148,7 +153,9 @@ if (unknown.length) {
   console.error(`not in the list in qa/units/run.mjs: ${unknown.join(', ')}`)
   process.exit(2)
 }
-const files = picked.length ? UNITS.filter((f) => picked.includes(f)) : UNITS
+const files = (picked.length ? UNITS.filter((f) => picked.includes(f)) : UNITS).flatMap((f) =>
+  Array.from({ length: PARTS[f] ?? 1 }, (_, i) => (PARTS[f] ? `${f} ${i + 1}/${PARTS[f]}` : f)),
+)
 
 const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`
 
@@ -156,7 +163,7 @@ function run(file) {
   return new Promise((resolve) => {
     const started = Date.now()
     const out = []
-    const child = spawn(process.execPath, [TSX, file], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, [TSX, ...file.split(' ')], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] })
     child.stdout.on('data', (b) => out.push(b))
     child.stderr.on('data', (b) => out.push(b))
     child.on('error', (err) => out.push(Buffer.from(`could not start: ${err.message}\n`)))
@@ -186,7 +193,7 @@ const busy = results.reduce((sum, r) => sum + r.ms, 0)
 const failed = results.filter((r) => !r.ok)
 console.log(`\n${'━'.repeat(72)}`)
 console.log(
-  `${results.length - failed.length} of ${results.length} files passed in ${seconds(wall)}, ` +
+  `${results.length - failed.length} of ${results.length} runs passed in ${seconds(wall)}, ` +
     `${Math.min(jobs, files.length)} at a time (${seconds(busy)} of tests)`,
 )
 for (const r of failed) {

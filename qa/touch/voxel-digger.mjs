@@ -41,6 +41,7 @@ import {
   MUTE_SETTLE_MS,
   PAD,
   audioPeak,
+  heard,
   checkSound,
   checker,
   gameUrl,
@@ -1872,8 +1873,7 @@ async function phone() {
 
   await page.waitForTimeout(350)
   await resetAudio(page)
-  await page.waitForTimeout(950)
-  const music = await audioPeak(page)
+  const music = await heard(page)
   check(
     'subterranean ambient music is audible on its own',
     !music.missing && music.peak >= AUDIBLE,
@@ -1891,8 +1891,7 @@ async function phone() {
   )
   await resetAudio(page)
   await page.evaluate(() => window.__sound.effect())
-  await page.waitForTimeout(300)
-  const effectOnly = await audioPeak(page)
+  const effectOnly = await heard(page, 3000)
   check(
     'and detector effects remain audible on their own',
     effectOnly.peak >= AUDIBLE,

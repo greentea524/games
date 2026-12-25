@@ -132,36 +132,5 @@ for (const [label, progress, current] of cases) {
   )
 }
 
-// ---------------------------------------------------------------- controls
-
-{
-  // The off-by-one a lock rule invites: locking the level the player is on.
-  const progress = clearedThrough(20)
-  const tabs = levelSelect(progress, 20).map((tab) => ({
-    ...tab,
-    tiles: tab.tiles.map((t) => ({ ...t, locked: t.index >= progress.reached })),
-  }))
-  check(
-    'control: locking the reached level is caught',
-    problems(tabs, progress, 20).some((p) => p.startsWith('L21 locked')),
-  )
-}
-
-{
-  // A tab that counts its cleared levels from the wrong place.
-  const progress = clearedThrough(20)
-  const tabs = levelSelect(progress, 20).map((tab) => ({ ...tab, cleared: tab.index === 1 ? 20 : tab.cleared }))
-  check('control: a wrong cleared count is caught', problems(tabs, progress, 20).length > 0)
-}
-
-{
-  // A chapter boundary off by one drops a level from the dialog.
-  const progress = clearedThrough(20)
-  const tabs = levelSelect(progress, 20).map((tab) =>
-    tab.index === 1 ? { ...tab, tiles: tab.tiles.slice(1), total: tab.total - 1 } : tab,
-  )
-  check('control: a level missing from every tab is caught', problems(tabs, progress, 20).length > 0)
-}
-
 console.log(ok ? '\nALL POTION SORT LEVEL SELECT CHECKS PASS\n' : '\nPOTION SORT LEVEL SELECT CHECKS FAILED\n')
 process.exit(ok ? 0 : 1)

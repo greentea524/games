@@ -563,6 +563,9 @@ const GAMES = [
     what: 'a crate docking jolts the camera',
     advance: 2,
     async measure({ page }) {
+      await page.waitForFunction(() => window.__game.scene.getScene('board')?.scene.isActive(), null, {
+        timeout: 15_000,
+      })
       await page.waitForTimeout(900)
       let peak = 0
       let docked = 0
@@ -573,9 +576,11 @@ const GAMES = [
           scene.tryMovePlayer(1, 0)
           let most = 0
           // The jolt is fired when the crate's 140 ms slide ends, so the
-          // window covers the tween and the 110 ms shake behind it.
+          // window covers the tween and the 110 ms shake behind it. Thirty
+          // frames as well: on a busy machine half a second can be four, and
+          // the next move is refused while this one is still sliding.
           const end = performance.now() + 500
-          while (performance.now() < end) {
+          for (let frame = 0; frame < 30 || performance.now() < end; frame++) {
             await new Promise((r) => requestAnimationFrame(r))
             const shake = scene.cameras.main.shakeEffect
             if (shake.isRunning) most = Math.max(most, shake.intensity.x)
@@ -1002,7 +1007,13 @@ if (unknown.length) {
   process.exit(2)
 }
 
-for (const entry of only.length ? GAMES.filter((g) => only.includes(g.game)) : GAMES) {
+const games = only.length ? GAMES.filter((g) => only.includes(g.game)) : GAMES
+
+// Two games at a time. A pair's own two runs stay one after the other, so both
+// halves meet the same machine, and the results are told in the list's order.
+const AT_ONCE = Number(process.env.QA_JOBS ?? 2)
+
+async function pair(entry) {
   const run = async (reducedMotion) => {
     const t = await launchTouch(gameUrl(entry.game), reducedMotion ? { reducedMotion } : {})
     try {
@@ -1027,6 +1038,19 @@ for (const entry of only.length ? GAMES.filter((g) => only.includes(g.game)) : G
 
   const moving = await run(undefined)
   const still = await run('reduce')
+  return { moving, still }
+}
+
+const pairs = []
+const queue = games.map((_, i) => i)
+await Promise.all(
+  Array.from({ length: AT_ONCE }, async () => {
+    for (let i = queue.shift(); i !== undefined; i = queue.shift()) pairs[i] = await pair(games[i])
+  }),
+)
+
+for (const [i, entry] of games.entries()) {
+  const { moving, still } = pairs[i]
 
   check(
     `${entry.game}: ${entry.what}`,

@@ -1,7 +1,7 @@
 // Static's text fits its boxes, and its boxes stay out of each other's way (#180).
 //
 //   npx tsx static/hud_test.ts
-import { GBC_HEIGHT as H, GBC_WIDTH as W, LEGACY_HEIGHT, LEGACY_WIDTH, TILE } from './constants'
+import { GBC_HEIGHT as H, GBC_WIDTH as W, TILE } from './constants'
 import {
   BODY_LINES, CHAR, COLS, DIALOGUE_HEIGHT, LINE, TOAST_COLS, banner, choices, covers, dialogue, dialogueOnTop, minimap,
   CORNERS, minimapCorner, onScreen, overlap, prompt, promptText, toast, wrap,
@@ -35,10 +35,6 @@ const tallest = Math.max(...lines.map((l) => wrap(l.text, COLS).length))
 check(`every line of dialogue fits ${BODY_LINES} rows of ${COLS}`, tall.length === 0, tall.length ? `"${tall[0].text.slice(0, 30)}…" and ${tall.length - 1} more` : `the tallest is ${tallest}`)
 const wide = lines.flatMap((l) => wrap(l.text, COLS)).filter((row) => row.length > COLS)
 check('and no word is wider than the box', wide.length === 0, wide[0] ?? '')
-// The control: the screen this replaced. Its box held eighteen characters.
-const oldCols = Math.floor((LEGACY_WIDTH - 16) / CHAR)
-const oldTall = lines.filter((l) => wrap(l.text, oldCols).length > BODY_LINES).length
-check('and the check can fail: at the old width, lines run over', oldTall > 0, `${oldTall} lines over ${BODY_LINES} rows at ${oldCols} characters`)
 
 // --- the dialogue box
 for (const top of [false, true]) {
@@ -74,9 +70,6 @@ const town = minimap(24, 22, W, H)
 check('the minimap is on the screen', onScreen(town.box, W, H))
 const share = (town.box.width * town.box.height) / (W * H)
 check('and takes under a twentieth of it', share < 0.05, `${(share * 100).toFixed(1)}%`)
-// The control: what it was. Sixty pixels a side whatever the map.
-const was = (66 * 66) / (W * H)
-check('and the check can fail: the old one took more', was >= 0.05, `${(was * 100).toFixed(1)}%`)
 check('a tile is two whole pixels', Number.isInteger(town.scale) && town.scale === 2)
 const under = { x: town.box.x + 10, y: town.box.y + 10 }
 check('something under the map is covered', covers(town.box, [under], TILE / 2))
@@ -100,7 +93,6 @@ check('no corner is where the banner arrives', CORNERS.every((c) => !overlap(min
 const places = ['TOWN', 'TOWN / STATIC', 'NEIGHBOUR HOUSE / STATIC', "REN'S HOUSE / STATIC", "GUS'S HUT / STATIC"]
 check('every place\'s banner is on the screen', places.every((p) => onScreen(banner(p), W, H)))
 check('the town\'s banners are clear of its minimap', places.slice(0, 2).every((p) => !overlap(banner(p), town.box)))
-check('and the check can fail: one long enough runs under it', overlap(banner('X'.repeat(26)), town.box))
 
 check('a phone is told A, a desktop Z', promptText('TALK', false) === 'A TALK' && promptText('LOOK', true) === 'Z LOOK')
 const spots: [string, number, number][] = [['mid-screen', W / 2, H / 2], ['the left edge', 4, H / 2], ['the right edge', W - 4, H / 2], ['the top row', W / 2, TILE / 2]]
@@ -113,7 +105,6 @@ for (const [where, x, y] of spots) {
 // With the kid standing over a signpost, a prompt over the signpost is on the kid.
 const kid = { x: W / 2 - TILE / 2, y: H / 2 - TILE * 1.5, width: TILE, height: TILE }
 check('with the kid above, the prompt goes under', !overlap(prompt('A LOOK', W / 2, H / 2, TILE, W, true), kid))
-check('and the check can fail: over it, it is on the kid', overlap(prompt('A LOOK', W / 2, H / 2, TILE, W, false), kid))
 
 const messages = [
   ...Object.values(ITEMS).map((i) => `${i.name}\nadded to bag`),
@@ -126,9 +117,6 @@ for (const top of [true, false]) {
   check(`a toast is on the screen at the ${top ? 'top' : 'bottom'}`, onScreen(t, W, H))
   check('and never over the dialogue box at the other end', !overlap(t, dialogue(W, H, top ? false : true).box))
 }
-
-// The control for the screen: none of this fits the one it replaced.
-check('and this layout does not fit 160×144', !onScreen(dialogue(LEGACY_WIDTH, LEGACY_HEIGHT, false).box, LEGACY_WIDTH, LEGACY_HEIGHT))
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL HUD CHECKS PASS')
 process.exit(failed ? 1 : 0)

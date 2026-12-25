@@ -61,14 +61,5 @@ check('the diagonal is 15 degrees either side of the corner', DIAGONAL_HALF_ANGL
 // The neutral square stays neutral, diagonals or not.
 check('the middle is neutral', directionsAt(75, 75, pad, true).length === 0 && directionsAt(80, 70, pad, true).length === 0)
 
-// Control: the whole corner cell as a diagonal would take a drifting thumb.
-const wide = (x: number, y: number): number => {
-  const nx = (x - 75) / 75
-  const ny = (y - 75) / 75
-  return Math.abs(nx) >= 1 / 3 && Math.abs(ny) >= 1 / 3 ? 2 : 1
-}
-const p25 = at(25, 0.9)
-check('control: a diagonal as wide as the corner cell takes a thumb 25 degrees up', wide(p25.x, p25.y) === 2)
-
 console.log(ok ? '\nALL PASSED' : '\nFAILURES')
 process.exit(ok ? 0 : 1)

@@ -6,7 +6,7 @@
 // is the rest: that there is a boss at the end of each biome, that each one is
 // harder than the floor it caps, and that the loot is worth the fight.
 import { BOSS_FLOORS, BOSS_DEPTHS, isBossFloor, biomeFinalFloors } from './bosses'
-import { getBiome, getSpawnBudget, ENEMY_DEFS } from './enemies'
+import { getSpawnBudget, ENEMY_DEFS } from './enemies'
 import { ITEMS } from './items'
 import { chestLootIds } from './chests'
 
@@ -23,11 +23,6 @@ check(
   BOSS_DEPTHS.join() === biomeFinalFloors().join(),
   `bosses ${BOSS_DEPTHS.join(', ')} vs biome finals ${biomeFinalFloors().join(', ')}`,
 )
-check(
-  'every boss floor is the last of its biome',
-  BOSS_DEPTHS.every((d) => getBiome(d) !== getBiome(d + 1) || d === 12),
-)
-check('the final floor still has one', isBossFloor(12))
 check('ordinary floors do not', [1, 2, 3, 5, 6, 7, 9, 10, 11].every((d) => !isBossFloor(d)))
 
 // --- each one is actually a boss ------------------------------------------

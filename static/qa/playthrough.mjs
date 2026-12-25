@@ -46,9 +46,15 @@ const flag = async (f) => (await d.save())?.flags?.[f] === true
 const items = async () => (await d.save())?.inventory ?? []
 const here = async () => (await d.scene()).mapKey
 
+/** Waits up to ten seconds for `ok`, and then as long as a crossing takes. */
+const arrived = async (ok, settle) => {
+  for (let i = 0; i < 40 && !(await ok()); i++) await d.page.waitForTimeout(250)
+  await d.page.waitForTimeout(settle)
+}
+
 const goThroughDoor = async (tx, ty, expect) => {
   await d.walkTo(tx, ty)
-  await d.page.waitForTimeout(1400)
+  await arrived(async () => (await here()) === expect, 1400)
   need(
     (await here()) === expect,
     `door at (${tx},${ty}) did not lead to ${expect}, got ${await here()}`,
@@ -90,7 +96,7 @@ const waitForBeat = async (flagName) => {
 const crossAtTV = async (expectWorld) => {
   await goThroughDoor(6, 8, 'house')
   await d.interactWith(7, 1)
-  await d.page.waitForTimeout(1700)
+  await arrived(async () => (await d.save()).world === expectWorld, 1700)
   const sv = await d.save()
   need(sv.world === expectWorld, `world is ${sv.world}, expected ${expectWorld}`)
   return sv
@@ -217,7 +223,7 @@ await step('the calling points home', () => waitForBeat('ch5_started'))
 await step('the TV opens the core', async () => {
   await goThroughDoor(6, 8, 'house')
   await d.interactWith(7, 1)
-  await d.page.waitForTimeout(1900)
+  await arrived(async () => (await here()) === 'core', 1900)
   need((await here()) === 'core', `expected core, got ${await here()}`)
   return 'core'
 })
@@ -372,7 +378,7 @@ await step('crossing over turns the photo whole and the ledger unstruck', async 
   sv.world = 'normal'
   await d.boot({ ...sv, mapKey: 'house', tx: 5, ty: 6 })
   await d.interactWith(7, 1) // the TV
-  await d.page.waitForTimeout(1700)
+  await arrived(async () => (await d.save()).world === 'static', 1700)
   const after = await d.save()
   need(after.world === 'static', `world is ${after.world}`)
   need(after.inventory.includes('photo_intact'), `photo did not mend: ${after.inventory}`)

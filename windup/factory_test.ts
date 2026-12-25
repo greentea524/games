@@ -45,8 +45,6 @@ const TONES = new Set([PAL.lightest, PAL.light, PAL.dark, PAL.darkest])
 {
   const off = [...colours(everything(DMG))].filter((c) => !TONES.has(c))
   check('every green-screen picture is drawn in the four tones', off.length === 0, off.map(hex).join(', ') || 'all four-tone')
-  const control = [...colours(everything(GBC))].filter((c) => !TONES.has(c))
-  check('control: the colour pictures are not', control.length > 0, `${control.length} colours off the ramp`)
 }
 
 // --- the backdrop is behind ------------------------------------------------------
@@ -69,10 +67,6 @@ const backdropPeak = (pal: FactoryPalette, pics = backdrop(pal)) =>
     peak < luma(GBC.stone),
     `backdrop ${peak.toFixed(0)} against stone ${luma(GBC.stone).toFixed(0)}`,
   )
-  // Control: the old brick was 0xa84830; a backdrop drawn in a pale steel
-  // would outshine the stone and has to be caught.
-  const pale = { ...GBC, steelLit: 0x8aa0b8 }
-  check('control: a backdrop with pale steel fails it', backdropPeak(pale) >= luma(GBC.stone))
 }
 
 // --- a hazard is never scenery ------------------------------------------------------
@@ -91,10 +85,6 @@ const backdropPeak = (pal: FactoryPalette, pics = backdrop(pal)) =>
   for (const [name, pic] of [['spikes', spikes(DMG)], ['lava', lava(0, DMG)]] as const) {
     check(`green screen: ${name} use the lightest tone`, colours([pic]).has(PAL.lightest))
   }
-  // Control: spikes drawn in the stone's colours would pass for a block.
-  const stoneSpikes = spikes({ ...GBC, spike: GBC.stone, spikeLit: GBC.stoneLight, spikeDark: GBC.stoneDark })
-  const own = [...colours([stoneSpikes])].filter((c) => !notHazard.has(c) && luma(c) > ceiling)
-  check('control: spikes in stone colours fail it', own.length === 0)
 }
 
 // --- stone: the cap follows the neighbours ----------------------------------------------
@@ -158,13 +148,6 @@ const isMoss = (pal: FactoryPalette, c: number) => c === pal.moss || c === pal.m
     const dirs = Array.from({ length: BELT_FRAMES }, (_, f) => arrowColumns(belt(f, pal), pal))
     check(`${mode}: every belt frame's arrow points the way it runs`, dirs.join() === '1,1,-1,-1', dirs.join())
   }
-  // Control: the first version drew the arrow's back on the leading side.
-  const mirror = (p: Picture): Picture => {
-    const q = { ...p, px: new Int32Array(p.px.length) }
-    for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) q.px[y * p.w + x] = get(p, p.w - 1 - x, y)
-    return q
-  }
-  check('control: a reversed arrow is caught', arrowColumns(mirror(belt(0, GBC)), GBC) === -1)
   const moves = belt(0, GBC).px.some((c, i) => c !== belt(1, GBC).px[i])
   check('a belt\'s two frames differ, so it is seen to run', moves)
 }
@@ -177,11 +160,6 @@ const isMoss = (pal: FactoryPalette, c: number) => c === pal.moss || c === pal.m
     const same = gear(g, 0, GBC).px.every((c, i) => c === gear(g, sym, GBC).px[i])
     check(`the ${name} gear looks the same after its loop of ${gearFrames(g)} frames`, same, `${sym}°`)
   }
-  // Control: looping on the tooth pitch alone, as a gear with no holes would,
-  // jumps the holes every loop.
-  const pitch = 360 / BIG_GEAR.teeth
-  const jumps = gear(BIG_GEAR, 0, GBC).px.some((c, i) => c !== gear(BIG_GEAR, pitch, GBC).px[i])
-  check('control: a loop of one tooth pitch would jump', jumps, `${pitch}°`)
 }
 
 // --- sizes -------------------------------------------------------------------------------

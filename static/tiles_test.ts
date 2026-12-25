@@ -39,7 +39,6 @@ const colour = raster(VILLAGE)
 const green = raster(DMG_VILLAGE)
 const tones: number[] = Object.values(PAL)
 check('the green screen uses only its four tones', green.flat().every((c) => c < 0 || tones.includes(c)))
-check('and the check can fail: the colour set is not four tones', colour.flat().some((c) => c >= 0 && !tones.includes(c)))
 
 // A picture drawn in a neighbour's frame is a picture in the wrong place.
 const OVER = [FRAME.canopyTop, FRAME.deadTop, FRAME.chimney]

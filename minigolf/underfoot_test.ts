@@ -179,14 +179,6 @@ for (const t of Object.values(TERRAINS)) {
   const failures = colourRule(t)
   check(`${t.name}: the clippings show on its turf`, failures.length === 0, failures[0] ?? clippingColours(t).map((c) => '#' + c.toString(16)).join(' '))
 }
-check(
-  'and clippings the colour of the turf\'s light stripe are caught',
-  colourRule(TERRAINS.parkland, [rgb(TERRAINS.parkland.turf.light)]).length > 0,
-)
-check(
-  'and clippings the colour of the blades\' shadow are caught',
-  colourRule(TERRAINS.parkland, [0x124224]).length > 0,
-)
 
 console.log(ok ? '\nALL MINIGOLF CLIPPINGS CHECKS PASS' : '\nFAILURES ABOVE')
 process.exit(ok ? 0 : 1)

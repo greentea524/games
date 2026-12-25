@@ -78,10 +78,6 @@ for (const biome of biomes) {
   check(`${biome}: and the light is brighter than moss`, L(WARM_GLOW.colour) > L(pal.mossLight))
   check(`${biome}: the gloom is dark, and not black`, pal.gloom !== 0 && L(pal.gloom) < L(pal.far))
 }
-// The control for the order: the first forest palette had its near leaves
-// lighter than the far trunks, and they read as part of the ground.
-const wrong = { ...BIOMES.forest, near: BIOMES.forest.midLit }
-check('and the check can fail: near leaves as light as the middle distance', !(luminance(wrong.near) < luminance(wrong.far)))
 
 check('frames: sixteen pieces, twice', FRAME_COUNT === 32 && frameFor(ALL, 0) === 15 && frameFor(0, 1) === 16 && frameFor(5, 3) === frameFor(5, 1))
 const grid = ['.#.', '###', '.#.']

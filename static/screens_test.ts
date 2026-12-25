@@ -30,10 +30,7 @@ for (const labels of [['New Game'], ['Continue', 'New Game']]) {
   const hit = clash(named(labels))
   check(`the title with ${labels.length} option${labels.length > 1 ? 's' : ''}: nothing overlaps or leaves the screen`, hit === null, hit ?? 'clean')
 }
-// The control: the sprites over the words is what the old title did.
 const t = titleLayout(W, ['New Game'], TILE, ENTITY_ROWS)
-const lifted: [string, Box][] = [['the subtitle', t.subtitle], ['the kid', { ...t.kid, y: t.subtitle.y - 4 }]]
-check('and the check can fail: a figure moved up is over the subtitle', clash(lifted) !== null)
 check('the subtitle did not fit the old screen, and does this one', SUBTITLE.length * CHAR > LEGACY_WIDTH && SUBTITLE.length * CHAR <= W - 16)
 const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height
 check('both figures are on the lawn, and apart', inside(t.kid, t.stage) && inside(t.entity, t.stage) && !overlap(t.kid, t.entity))
@@ -58,7 +55,6 @@ const tones: number[] = Object.values(PAL)
 check('the title is four tones on the green screen', Object.values(TITLE_THEME.dmg).every((c) => tones.includes(c)))
 check('and so is each ending', Object.values(ENDING_THEME.dmg).every((e) => tones.includes(e.background) && tones.includes(e.text)))
 check('and the tally after it', Object.values(summaryPalette('dmg')).every((c) => tones.includes(c)) && !Object.values(summaryPalette('gbc')).every((c) => tones.includes(c)))
-check('and the check can fail: the colour title is not', !Object.values(TITLE_THEME.gbc).every((c) => tones.includes(c)))
 for (const mode of ['gbc', 'dmg'] as const) {
   const th = TITLE_THEME[mode]
   // The entity is dark and the kid's outline is: the lawn must not be.

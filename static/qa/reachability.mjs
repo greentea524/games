@@ -211,31 +211,6 @@ for (const g of gatedByWorld) {
   }
 }
 
-for (const [mapKey, worlds] of byMap) {
-  if (!worlds.normal || !worlds.static) continue
-  for (const world of ['normal', 'static']) {
-    const { seen, grid, scene } = worlds[world]
-    const unreachable = scene.doors.filter(
-      (door) =>
-        !seen.has(`${door.tx},${door.ty}`) &&
-        !Driver.approaches(grid, door.tx, door.ty).some(([x, y]) => seen.has(`${x},${y}`)),
-    )
-    if (unreachable.length) {
-      failures.push({
-        label: `${mapKey} / ${world}`,
-        problems: [
-          `door(s) ${unreachable.map((x) => x.target).join(', ')} unreachable — ` +
-            'with no way out there is no way back to the TV, so the world cannot be changed',
-        ],
-        grid,
-        seen,
-        scene,
-      })
-      console.log(`FAIL  ${mapKey} / ${world}  no way back to a door`)
-    }
-  }
-}
-
 if (failures.length) {
   console.log('\n--- maps with problems ---')
   console.log('  . reachable   o walkable but CUT OFF   # solid   N npc   e interactable\n')

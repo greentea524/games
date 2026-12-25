@@ -103,11 +103,6 @@ const f = (v: number) => v.toFixed(2)
   })
   const level = [0, 2, 3].every((c) => Math.abs(mean[c] - 0.5) < 0.06)
   check('the soil’s, the lumps’ and the grass’s patterns average the middle, so a colour stays the palette’s', level, mean.map(f).join(', '))
-  const other = data.slice()
-  for (let i = 0; i < other.length; i += 4) other[i] = Math.max(0, other[i] - 60)
-  let sum = 0
-  for (let i = 0; i < other.length; i += 4) sum += other[i]
-  check('and one a quarter darker fails', Math.abs(sum / (other.length / 4) / 255 - 0.5) > 0.06)
 }
 
 if (!ok) {

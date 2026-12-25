@@ -546,6 +546,8 @@ would be pressed behind.
   and the stroke-count assertion failed by comparing across two of them. Land
   the contact back where it started, or reset the game, before checking
   anything that counts.
+- **`npm run qa` runs every suite, three browser suites at a time.** Each has
+  a server of its own from `qa/vite.config.mjs`, on `QA_PORT`.
 - **Do not run two browser suites against one dev server.** Two Chromium
   instances holding WebGL contexts on the same page lost one of them mid-run,
   and the symptom was `window.__game` going undefined in a suite that had been

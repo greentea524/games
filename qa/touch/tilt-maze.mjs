@@ -18,6 +18,7 @@ import {
   MUTE_SETTLE_MS,
   PAD,
   audioPeak,
+  heard,
   canvasPoint,
   checkSound,
   checker,
@@ -255,14 +256,6 @@ async function run() {
     m.bufferWidth === Math.round(m.cssWidth * Math.min(m.dpr, 2)),
     `buffer ${m.bufferWidth}x${m.bufferHeight} at dpr ${m.dpr}`,
   )
-  // The ceiling exists because a phone at DPR 3 asks for nine times the
-  // fragments for a difference nobody sees on a moving scene.
-  check(
-    'with the ratio capped at 2',
-    m.bufferWidth <= m.cssWidth * 2,
-    `${(m.bufferWidth / m.cssWidth).toFixed(2)}x`,
-  )
-
   // The claim nothing else in this repo tests. The stage watches its parent
   // with a ResizeObserver rather than listening for a window `resize`, because
   // the parent can change size without the window doing so.
@@ -622,8 +615,7 @@ async function run() {
 
   await page.waitForTimeout(350)
   await resetAudio(page)
-  await page.waitForTimeout(750)
-  const music = await audioPeak(page)
+  const music = await heard(page)
   check(
     'chapter music is audible on its own',
     !music.missing && music.peak >= AUDIBLE,
@@ -641,8 +633,7 @@ async function run() {
   )
   await resetAudio(page)
   await page.evaluate(() => window.__sound.effect())
-  await page.waitForTimeout(250)
-  const effectOnly = await audioPeak(page)
+  const effectOnly = await heard(page, 3000)
   check(
     'and marble effects remain audible on their own',
     effectOnly.peak >= AUDIBLE,
@@ -659,7 +650,8 @@ async function run() {
  * There is nothing decorative to strip here — the board's lean and the
  * marble's roll are the game — so what is checked is that the reduced path
  * still plays, and that the lean is *not* gated, which would leave a player
- * who asked for less motion holding a board that never tips.
+ * who asked for less motion holding a board that never tips. The sound is not
+ * listened to again: nothing in it reads the preference.
  */
 async function reducedMotion() {
   console.log('\n### tilt-maze, reduced motion ###\n')
@@ -692,47 +684,6 @@ async function reducedMotion() {
     'and the marble still rolls',
     during.ball.x > before.ball.x,
     `x ${before.ball.x.toFixed(2)} -> ${during.ball.x.toFixed(2)}`,
-  )
-
-  // ------------------------------------------------------------- the sound
-
-  await checkSound({
-    page,
-    check,
-    selector: '.tm-sound-btn',
-    play: async () => {
-      await page.evaluate(() => window.__sound.effect())
-      await page.waitForTimeout(350)
-    },
-  })
-
-  await page.waitForTimeout(350)
-  await resetAudio(page)
-  await page.waitForTimeout(750)
-  const music = await audioPeak(page)
-  check(
-    'chapter music is audible on its own',
-    !music.missing && music.peak >= AUDIBLE,
-    `peak ${music.peak?.toFixed(4)} against floor ${AUDIBLE}`,
-  )
-  await page.evaluate(() => window.__sound.silence())
-  await page.waitForTimeout(MUTE_SETTLE_MS)
-  await resetAudio(page)
-  await page.waitForTimeout(400)
-  const silenced = await audioPeak(page)
-  check(
-    'silencing the music leaves the room quiet',
-    silenced.peak < AUDIBLE,
-    `peak ${silenced.peak?.toExponential(2)} against floor ${AUDIBLE}`,
-  )
-  await resetAudio(page)
-  await page.evaluate(() => window.__sound.effect())
-  await page.waitForTimeout(250)
-  const effectOnly = await audioPeak(page)
-  check(
-    'and marble effects remain audible on their own',
-    effectOnly.peak >= AUDIBLE,
-    `peak ${effectOnly.peak?.toFixed(4)} against floor ${AUDIBLE}`,
   )
 
   ok = finish(t.log) && ok

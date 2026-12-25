@@ -64,7 +64,6 @@ for (const [name, t] of themed) {
     `worst is ${worst[0]} at ${contrast(worst[1], WELL).toFixed(1)}:1, the bar ${holeBar.toFixed(1)}:1`,
   )
 }
-check('control: a floor in the well\'s own dark does not', contrast(0x1a1d24, WELL) < holeBar)
 
 // --- the marble stays a marble --------------------------------------------
 
@@ -80,8 +79,6 @@ for (const [name, t] of themed) {
     `nearest is ${worst[0]} at ${distance(worst[1], BALL).toFixed(1)}, the bar ${ballBar.toFixed(1)}`,
   )
 }
-check('control: the golden tiles first asked for are not', distance(0xe0b24a, BALL) < ballBar, distance(0xe0b24a, BALL).toFixed(1))
-check('control: nor is pale sand', distance(0xf2ead8, BALL) < ballBar, distance(0xf2ead8, BALL).toFixed(1))
 
 // --- the surfaces are told apart ------------------------------------------
 
@@ -109,7 +106,6 @@ for (const [name, t] of withSurfaces) {
     [distance(b.floor, b.floorAlt), distance(b.ice, b.iceAlt), distance(b.snow, b.snowAlt)].every((d) => d > 1 && d < apart),
   )
 }
-check('control: the Workshop\'s two checker tones are not two surfaces', checker < apart)
 
 // --- walls stand out from what they stand on ------------------------------
 
@@ -130,10 +126,6 @@ for (const [name, t] of withSurfaces) {
 }
 const share = covered(dusting())
 check('the Alpine dusting covers some of a wall top and not most of it', share > 0.15 && share < 0.5, `${(share * 100).toFixed(0)}%`)
-check(
-  'control: solid snow caps, as first drawn, make a wall top read as a drift',
-  distance(wallTopSeen({ ...TERRAINS.alpine.board, capPattern: 'solid' }), TERRAINS.alpine.board.snow) < wallBar,
-)
 check('caps stand in from open floor', CAP_INSET > 0.05 && CAP_INSET < 0.35, `${CAP_INSET} of a cell`)
 
 // --- what the ticket asked each chapter for --------------------------------

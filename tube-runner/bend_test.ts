@@ -19,7 +19,6 @@ import {
   requestLane,
   BENDS,
   BEND_GATE_LENGTH,
-  BEND_RADIUS,
   LANE_RATE,
   LANE_TIME,
   LAYOUT,
@@ -198,24 +197,6 @@ check(
     return gateBlocks(bend, outside) && !middle && !inside
   }),
   bends.map((b) => `${b.side < 0 ? 'L' : 'R'}:${b.outside}`).join(' '),
-)
-
-// ------------------------------------------------------------- the control
-
-// DESIGN.md's control: a 60 degree bend with its gate 3 u after the entry.
-// The gate is already round the corner (10.7 degrees off the approach) and
-// the player is only 3 u from it, which no speed can cross in a lane's time.
-const controlFace = 3 / BEND_RADIUS
-const controlMargin = Math.min(...SPEEDS.map((v) => 3 / v - (LANE_TIME + REACTION)))
-check(
-  'control: a 60 degree bend with the gate 3 u after entry no longer faces the approach',
-  controlFace > FACE_LIMIT,
-  `${(controlFace / DEG).toFixed(2)} deg against ${(FACE_LIMIT / DEG).toFixed(0)}`,
-)
-check(
-  'and the same gate is too close to reach from the entry at every speed',
-  controlMargin < 0,
-  `tightest ${(3 / SPEED_CAP).toFixed(2)} s at 14 against ${(LANE_TIME + REACTION).toFixed(2)} s`,
 )
 
 // ------------------------------------------------------------- the play-out

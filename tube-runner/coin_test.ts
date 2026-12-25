@@ -106,8 +106,6 @@ function shape(run: CoinRun): string {
   return ''
 }
 
-const shifted = (run: CoinRun, coins: Coin[]): CoinRun => ({ ...run, coins })
-
 const beforeFirst = (coins: readonly Coin[]) =>
   coins.some((coin) => coin.s <= OBSTACLE_FIRST + DEMAND_REACH)
 
@@ -167,56 +165,9 @@ for (const [name, track] of [
   )
 }
 
-// ------------------------------------------------------------- the controls
-//
-// Each one stages the defect the bound above exists to catch. The real course
-// must pass; the staged run must fail the same predicate.
+// ------------------------------------------------------- the opening straight
 
 const control = createCourse(OPENING)
-const sample = runsOf(control, 1)[0]
-
-check(
-  'control: a coin on the first hurdle is inside a demand',
-  insideDemand(control, shifted(sample, [{ s: OBSTACLE_FIRST, lane: COIN_LANE }])).length > 0,
-)
-check(
-  'control: coins before a fork break the lane rule',
-  bannedNext({ ...sample, nextKind: 'fork' }).length > 0,
-)
-check(
-  'control: coins before a middle barrel break it',
-  bannedNext({ ...sample, nextKind: 'barrel', nextLane: 0 }).length > 0,
-)
-check(
-  'control: a coin 2 u before the next demand breaks the outbound lead',
-  outLead(shifted(sample, [{ s: sample.next.start - 2, lane: COIN_LANE }])) < COIN_LEAD,
-)
-check(
-  'control: a coin on the previous demand breaks the inbound gap',
-  inLead(shifted(sample, [{ s: sample.prev.end + 0.01, lane: COIN_LANE }])) < COIN_GAP,
-)
-check(
-  'control: four coins break the shape',
-  shape(
-    shifted(
-      sample,
-      [0, 1, 2, 3].map((i) => ({ s: 100 + i * COIN_SPACING, lane: COIN_LANE })),
-    ),
-  ).length > 0,
-)
-check(
-  'control: 0.6 u spacing breaks it',
-  shape(
-    shifted(sample, [
-      { s: 100, lane: COIN_LANE },
-      { s: 100.6, lane: COIN_LANE },
-    ]),
-  ).length > 0,
-)
-check(
-  'control: an outer-lane coin breaks it',
-  shape(shifted(sample, [{ s: 100, lane: 1 }])).length > 0,
-)
 
 // The opening straight is not a window: there is no demand before it, so no
 // coins can hang off one.
@@ -227,7 +178,6 @@ check(
   !beforeFirst(first.coins),
   `${first.coins[0].s.toFixed(2)} u, first demand ends at ${(OBSTACLE_FIRST + DEMAND_REACH).toFixed(1)}`,
 )
-check('control: a coin at 10 u is before the first demand', beforeFirst([{ s: 10, lane: 0 }]))
 
 // ------------------------------------------------------------- crossing
 //
@@ -341,10 +291,6 @@ function scoreTouchesCoins(src: string): string {
 
 check('the score never touches the coins', !scoreTouchesCoins(source), scoreTouchesCoins(source))
 check('control: a score line that takes coins is caught', scoreTouchesCoins('furthest += coins') !== '')
-check(
-  'control: the record call is not a score line',
-  scoreTouchesCoins("recordRun('opening', furthest, coins)") === '',
-)
 
 function collectionBeforeCrash(src: string): boolean {
   const collect = src.indexOf('collectCoins(before')

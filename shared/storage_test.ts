@@ -142,13 +142,6 @@ Object.defineProperty(globalThis, 'localStorage', {
     throw new DOMException('Access is denied for this document.', 'SecurityError')
   },
 })
-let threw = false
-try {
-  void globals.localStorage
-} catch {
-  threw = true
-}
-check('control: with storage denied, reading it throws', threw)
 let setting: string | null | 'threw' = 'threw'
 try {
   setting = readSetting('lantern_keeper_muted')

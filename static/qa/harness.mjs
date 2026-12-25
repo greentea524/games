@@ -46,8 +46,9 @@ const BROWSER_PATHS = [
 
 function launchOptions(headless) {
   const found = BROWSER_PATHS.find((p) => fs.existsSync(p))
-  if (found) return { executablePath: found, headless }
-  return { channel: 'chrome', headless } // last resort: a system Chrome install
+  const args = ['--disable-audio-output'] // see `qa/harness.mjs`
+  if (found) return { executablePath: found, headless, args }
+  return { channel: 'chrome', headless, args } // last resort: a system Chrome install
 }
 
 export class Driver {
@@ -107,7 +108,7 @@ export class Driver {
 
   /** Boots straight into `save` (a Saved payload), or a fresh New Game. */
   async boot(save, { palette = 'gbc' } = {}) {
-    await this.page.goto(BASE_URL, { waitUntil: 'load' })
+    await this.page.goto(BASE_URL, { waitUntil: 'load', timeout: 120_000 })
     await this.page.evaluate(([s, pal]) => {
       localStorage.setItem('static_palette', pal)
       if (s) localStorage.setItem('static_save', JSON.stringify({ v: 1, d: s }))
@@ -378,6 +379,9 @@ export class Driver {
   async pressZ() {
     await this.page.keyboard.down('KeyZ')
     await this.page.waitForTimeout(140)
+    // And two frames: the game reads its keys once a frame, and a press that
+    // falls between two on a busy machine is never seen.
+    await this.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
     await this.page.keyboard.up('KeyZ')
     await this.page.waitForTimeout(200)
   }
@@ -385,6 +389,10 @@ export class Driver {
   /**
    * Walks to whatever is on (tx,ty), turns to face it and interacts.
    * Returns the speaker name, or null if no dialogue opened.
+   *
+   * The television opens none: it crosses over. A press that did that is the
+   * last one. Going on to the next side used it again once the crossing was
+   * done, and came straight back.
    */
   async interactWith(tx, ty, { grid = null } = {}) {
     const g = grid ?? (await this.grid())
@@ -392,9 +400,12 @@ export class Driver {
     for (const [ax, ay, dir] of spots) {
       if (!(await this.walkTo(ax, ay, { grid: g }))) continue
       await this.face(dir)
+      const place = async () => `${(await this.scene()).mapKey} ${(await this.save())?.world}`
+      const before = await place()
       await this.pressZ()
       const s = await this.scene()
       if (s.dialogue) return s.speaker
+      if (s.transitioning || (await place()) !== before) return null
     }
     return null
   }

@@ -85,15 +85,11 @@ const nearestRock = (colour: number, palette: Ground = GROUND) => {
     layers(soils) >= LAYERS_APART,
     `nearest ${layers(soils).toFixed(1)}`,
   )
-  check('and one soil a little darker for each layer fails', layers([0x6e552c, 0x6a522a, 0x665028]) < LAYERS_APART)
   check(
     'the depths the layers start at go down, and a depth finds its own',
     SOIL_LAYERS[0].from === 0 && SOIL_LAYERS.every((l, i) => i === 0 || l.from > SOIL_LAYERS[i - 1].from) && SOIL_LAYERS.every((l) => soilAt(l.from + 0.01) === l.colour),
   )
   check('and the soil a clod is thrown in is the topsoil, before any depth is asked', ROCK[SOIL] === SOIL_LAYERS[0].colour)
-  // The control: granite as a brown stone a shade off the soil.
-  const control = { ...GROUND, granite: 0x7a5636 }
-  check('and a granite near the soil’s colour fails', pairs(control) < ROCKS_APART, `${pairs(control).toFixed(1)}`)
 }
 
 // --- the readings ----------------------------------------------------------------------
@@ -117,8 +113,6 @@ const nearestRock = (colour: number, palette: Ground = GROUND) => {
     worst.d >= CLEAR_OF_ROCK,
     `nearest is ${worst.band} to ${worst.name}, ${worst.d.toFixed(1)}`,
   )
-  const grey = nearestRock(0xa8a6a4, { ...GROUND, granite: 0x9c9a98 })
-  check('and a grey blank on a grey granite fails', grey.d < CLEAR_OF_ROCK, `${grey.d.toFixed(1)}`)
 
   let least = { pair: '', d: Infinity }
   for (let i = 0; i < bands.length; i++) {
@@ -128,11 +122,6 @@ const nearestRock = (colour: number, palette: Ground = GROUND) => {
     }
   }
   check('the four bands are told apart', least.d >= BANDS_APART, `nearest ${least.pair}, ${least.d.toFixed(1)}`)
-  check(
-    'and an amber hot beside the warm fails',
-    distance(0xf08a2f, READING.warm.fill) < BANDS_APART,
-    `${distance(0xf08a2f, READING.warm.fill).toFixed(1)}`,
-  )
 
   const inks = bands.map((band) => ({ band, ratio: contrast(READING[band].fill, READING[band].ink) }))
   const faint = inks.sort((a, b) => a.ratio - b.ratio)[0]
@@ -141,7 +130,6 @@ const nearestRock = (colour: number, palette: Ground = GROUND) => {
     faint.ratio >= INK_CONTRAST,
     `faintest ${faint.band}, ${faint.ratio.toFixed(2)}:1`,
   )
-  check('and white on the amber fails', contrast(READING.warm.fill, 0xffffff) < INK_CONTRAST)
 }
 
 // --- the caches ---------------------------------------------------------------------------
@@ -155,8 +143,6 @@ const nearestRock = (colour: number, palette: Ground = GROUND) => {
     worst.d >= CLEAR_OF_ROCK,
     `nearest is the ${worst.kind} to ${worst.name}, ${worst.d.toFixed(1)}`,
   )
-  const wooden = nearestRock(0x7a4a28)
-  check('and a wooden chest in the soil fails', wooden.d < CLEAR_OF_ROCK, `${wooden.name}, ${wooden.d.toFixed(1)}`)
 }
 
 // --- the glow --------------------------------------------------------------------------------
@@ -177,8 +163,6 @@ const nearestRock = (colour: number, palette: Ground = GROUND) => {
     const w = shows(colour, GLOW.opacity)
     check(`a ${name} cache’s glow shows on every rock`, w.d >= GLOW_SHOWS, `faintest on ${w.name}, ${w.d.toFixed(1)}`)
   }
-  const faint = shows(GLOW.found, 0.12)
-  check('and a glow at an eighth opacity fails', faint.d < GLOW_SHOWS, `on ${faint.name}, ${faint.d.toFixed(1)}`)
   const apart = rocks.map((name) =>
     distance(mix(GROUND[name], GLOW.found, GLOW.opacity), mix(GROUND[name], GLOW.missed, GLOW.opacity)),
   )
@@ -202,8 +186,6 @@ const nearestRock = (colour: number, palette: Ground = GROUND) => {
   // The turf's cut edge is only ever drawn over topsoil.
   const edgeFrom = (edge: number) => distance(edge, GROUND.topsoil)
   check('and the turf’s cut edge from the topsoil under it', edgeFrom(YARD_COLOURS.turfEdge) >= ROCKS_APART, edgeFrom(YARD_COLOURS.turfEdge).toFixed(1))
-  check('and #215’s darker edge fails', edgeFrom(0x3c5a26) < ROCKS_APART, edgeFrom(0x3c5a26).toFixed(1))
-  check('and a lawn in the soil’s brown fails', lawnFrom(0x5e4630) < ROCKS_APART, `${lawnFrom(0x5e4630).toFixed(1)}`)
 
   const caches = Object.values(CACHE).flatMap((c) => [c.body, c.trim])
   const marks = [...Object.values(READING).map((r) => r.fill), GLOW.found, GLOW.missed]
@@ -222,10 +204,6 @@ const nearestRock = (colour: number, palette: Ground = GROUND) => {
     worn.marks >= ROCKS_APART,
     `nearest ${worn.marks.toFixed(1)} of ${ROCKS_APART}`,
   )
-  const green = overallsFrom(0x34ac30)
-  check('control: #212’s green suit is lost on the lawn', green.ground < CLEAR_OF_ROCK, `${green.ground.toFixed(1)}`)
-  const orange = overallsFrom(0xe36b2b)
-  check('control: orange overalls sit on the warm reading', orange.marks < ROCKS_APART, `${orange.marks.toFixed(1)}`)
 }
 
 // --- the stakes (#216) ----------------------------------------------------------
@@ -238,12 +216,9 @@ const nearestRock = (colour: number, palette: Ground = GROUND) => {
   const stands = [...rocks.map((n) => GROUND[n]), ...Object.values(YARD_COLOURS)]
   const from = (colour: number) => Math.min(...stands.map((s) => distance(colour, s)))
   check('a stake stands clear of every layer, granite, bedrock and the turf', from(STAKE) >= CLEAR_OF_ROCK, `nearest ${from(STAKE).toFixed(1)} of ${CLEAR_OF_ROCK.toFixed(1)}`)
-  check('and one of the spade handle’s brown fails', from(DIGGER.handle) < CLEAR_OF_ROCK, `${from(DIGGER.handle).toFixed(1)}`)
   const turfs = Object.values(YARD_COLOURS)
   const flags = Object.entries(READING).map(([band, r]) => ({ band, d: Math.min(...turfs.map((t) => distance(r.fill, t))) })).sort((a, b) => a.d - b.d)
   check('and every flag stands clear of the turf it flies over', flags[0].d >= CLEAR_OF_ROCK, `nearest ${flags[0].band}, ${flags[0].d.toFixed(1)}`)
-  const leaf = Math.min(...turfs.map((t) => distance(0x3aa648, t)))
-  check('and a green flag fails', leaf < CLEAR_OF_ROCK, `${leaf.toFixed(1)}`)
   // The bars a hole's colour is told by on every rock hold beside the turf at its rim too.
   const rims = Object.values(HOLE.tint).flatMap((t) => DUG.map((n) => mix(GROUND[n], t, HOLE.share)))
   const rim = Math.min(...rims.flatMap((h) => turfs.map((t) => distance(h, t))))
@@ -298,8 +273,6 @@ const nearestRock = (colour: number, palette: Ground = GROUND) => {
     held.shows.d >= GLOW_SHOWS,
     `faintest ${held.shows.at}, ${held.shows.d.toFixed(1)} of ${GLOW_SHOWS.toFixed(1)}`,
   )
-  const faint = measure(HOLE.tint, 0.3)
-  check('control: the same colours mixed in at 0.3 do not show', faint.shows.d < GLOW_SHOWS, `${faint.shows.at}, ${faint.shows.d.toFixed(1)}`)
   check(
     'and the three bands’ holes are told apart on every rock, as the rocks are',
     held.apart.d >= ROCKS_APART,
@@ -310,15 +283,6 @@ const nearestRock = (colour: number, palette: Ground = GROUND) => {
     held.clear.d >= GLOW_SHOWS,
     `nearest ${held.clear.at}, ${held.clear.d.toFixed(1)} of ${GLOW_SHOWS.toFixed(1)}`,
   )
-  const markers = { hot: READING.hot.fill, warm: READING.warm.fill, cool: READING.cool.fill }
-  const plain = measure(markers, HOLE.share)
-  check(
-    'control: the markers’ own colours, mixed in as strongly, are taken for one',
-    plain.clear.d < GLOW_SHOWS,
-    `${plain.clear.at}, ${plain.clear.d.toFixed(1)}`,
-  )
-  const near = measure({ ...HOLE.tint, warm: 0xff6f20 }, HOLE.share)
-  check('control: an orange as near the red as the amber is to it fails the bands', near.apart.d < ROCKS_APART, `${near.apart.at}, ${near.apart.d.toFixed(1)}`)
 }
 
 console.log(

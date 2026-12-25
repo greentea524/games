@@ -280,17 +280,5 @@ const moverAt = (top: Block, axis: Axis, offset: number): Block =>
   check('and never shorter than the tower needs', short.length === 0)
 }
 
-{
-  // The rule that used to be in force, put back: hold the height and let the
-  // width follow the aspect. It is the obvious thing to do, it is what the
-  // shared stage's `track` does, and on a phone it crops the slide.
-  const holdHeight = (w: number, h: number) => HALF_HEIGHT * (w / h)
-  check(
-    'holding the height alone is caught',
-    holdHeight(390, 844) < neededHalfWidth(),
-    `a 390x844 phone would show ${holdHeight(390, 844).toFixed(2)} against ${neededHalfWidth().toFixed(2)} needed`,
-  )
-}
-
 console.log(ok ? '\nALL TOWER STACKER CHECKS PASS' : '\nFAILURES ABOVE')
 process.exit(ok ? 0 : 1)

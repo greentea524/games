@@ -155,11 +155,18 @@ async function player(servers, mode, initialData, frameSize = PORTRAIT) {
       window.requestAnimationFrame = window.__raf
       if (window.__held) window.__raf(window.__held)
     })
-  /** Whether what a gesture asks for is seen to happen, within a second. */
+  /**
+   * Lets the frames go, and says whether what a gesture asks for is seen to
+   * happen within a second. In one call: a jump can be over before a second
+   * call reaches the page.
+   */
   const seen = (what, lane) =>
     frame.evaluate(
       async ([verb, to]) => {
         const g = window.__game
+        window.requestAnimationFrame = window.__raf
+        if (window.__held) window.__raf(window.__held)
+        window.__held = null
         const end = g.clock() + 1
         const did = () =>
           verb === 'jump' ? g.height() > 0.1 : verb === 'slide' ? g.sliding() : g.lane() === to
@@ -195,10 +202,12 @@ async function player(servers, mode, initialData, frameSize = PORTRAIT) {
           }
         }
       }
-      await letGo()
-      if (!held.running) break
       const verb = e.verb === 'jump' || e.verb === 'slide' ? e.verb : 'lane'
-      if (verb === 'lane' && to === held.lane) continue
+      if (!held.running || (verb === 'lane' && to === held.lane)) {
+        await letGo()
+        if (!held.running) break
+        continue
+      }
       if (await seen(verb, to)) done[verb]++
       else done.missed.push(`${verb} at ${e.s.toFixed(0)}`)
     }
@@ -359,7 +368,6 @@ export async function runGamePlayablesChecks({ dir, quiet = false, sessions = SE
       await p.press('.tr-btn-primary', 0)
       await p.holdAt(0)
       await p.gestures.right()
-      await p.letGo()
       const out = await p.seen('lane', 1)
       const before = await p.read()
       const began = Date.now()
@@ -377,7 +385,6 @@ export async function runGamePlayablesChecks({ dir, quiet = false, sessions = SE
       )
       await p.holdAt(0)
       await p.hit(now.w * 0.25, now.h * 0.6)
-      await p.letGo()
       const turned = await p.read()
       const back = await p.seen('lane', 0)
       const course = createCourse(ALT)

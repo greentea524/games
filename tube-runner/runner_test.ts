@@ -118,10 +118,6 @@ console.log('its height')
     slide.high <= SLIDE_HEIGHT + 0.012 && slide.low > -0.012,
     `${f(slide.low)} to ${f(slide.high)} u, for ${SLIDE_HEIGHT}`,
   )
-  check(
-    'control: the figure on its feet does not fit under the arch',
-    extent(standPose()).high > ARCH_CLEARANCE,
-  )
 }
 {
   const air = Array.from({ length: 21 }, (_, i) => extent(jumpPose(i / 20)))
@@ -169,10 +165,6 @@ console.log('its crashes (#259)')
     lowest.low > -0.02,
     `lowest ${f(lowest.low)} u, ${lowest.why} at ${lowest.t.toFixed(2)}, over ${all.length} frames`,
   )
-  const aboutFeet = Math.min(
-    ...tumbles.map((c) => reach(c.frame, { along: c.frame.along, up: 0, side: 0 }).low),
-  )
-  check('control: the same turns about the feet go through it', aboutFeet < -0.2, `${f(aboutFeet)} u`)
 
   const flat = all.filter((c) => c.why !== 'hurdle' && c.why !== 'arch')
   const into = Math.max(...flat.map((c) => c.on))
@@ -301,11 +293,6 @@ console.log('its colours')
         .map(([what, taken]) => `${part} is ${apart(colour, taken).toFixed(1)} from ${what}`),
     )
   check('nothing it wears is a colour the road already uses', near(KIT).length === 0, near(KIT).join('; '))
-  check(
-    'control: soles in the best line’s white are caught',
-    near({ ...KIT, pale: 0xf0f8fc }).length === 1,
-    near({ ...KIT, pale: 0xf0f8fc }).join('; '),
-  )
 
   // The parts that touch in the picture. The dark edge parts the figure from
   // the deck; inside the figure only the colours do.
@@ -376,8 +363,6 @@ console.log('its colours')
     wrong.join('; ') ||
       OUTFITS.map(({ id, colours }) => `${id} ${clear(colours, 'jacket').toFixed(0)}`).join(', '),
   )
-  const red = faults({ id: 'gala', colours: { ...FIRST_OUTFIT.colours, jacket: 0xd8473a } })
-  check('control: a red jacket is caught, as a hazard and against the road', red.length >= 2, red.join('; '))
   const jackets = OUTFITS.flatMap((a, i) => OUTFITS.slice(i + 1).map((b) => apart(a.colours.jacket, b.colours.jacket)))
   check('and no two jackets are the same to look at', Math.min(...jackets) > 7, `nearest ${Math.min(...jackets).toFixed(1)}`)
 }

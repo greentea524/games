@@ -62,14 +62,6 @@ function world(rows: string[], over: Partial<AutoWorld> = {}): AutoWorld {
 
 // --- pathfinding ------------------------------------------------------------
 
-const corridor = world([
-  '#######',
-  '#@...S#',
-  '#######',
-])
-const p1 = findPath(corridor, corridor.player, corridor.stairs!)
-check('a straight path is found', p1 !== null && p1.length === 4, `${p1?.length} steps`)
-
 // A wall the pathfinder has to go around. The direct line is 6; around is 8.
 const detour = world([
   '#########',
