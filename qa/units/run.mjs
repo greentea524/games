@@ -94,6 +94,7 @@ const UNITS = [
   'lantern-keeper/stages_test.ts',
   'lantern-keeper/progress_test.ts',
   'potion-sort/bench_test.ts',
+  'potion-sort/flasks_test.ts',
   'pocket-dungeon/equipment_test.ts',
   'pocket-dungeon/bosses_test.ts',
   'pocket-dungeon/relics_test.ts',
