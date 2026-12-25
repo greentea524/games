@@ -682,7 +682,10 @@ export async function launchPlayables({
   page.setDefaultNavigationTimeout(120_000)
   page.on('pageerror', (err) => log.pageErrors.push(err.message))
   page.on('console', (msg) => {
-    if (msg.type() === 'error' && !msg.text().startsWith('Failed to load resource')) {
+    // Chrome's own audio thread giving up on a busy machine is not the game's
+    // error. A game left silent by it still fails the checks that listen.
+    const chromeAudio = msg.text().startsWith('The AudioContext encountered an error from the audio device')
+    if (msg.type() === 'error' && !chromeAudio && !msg.text().startsWith('Failed to load resource')) {
       log.consoleErrors.push(msg.text())
     }
   })
@@ -1144,7 +1147,16 @@ export async function runGenericPlayablesSuite({
       await s1.probes.resetCounters()
       await s1.audio.reset()
 
-      const beforePausePng = await s1.frameEl.screenshot()
+      // The last frame drawn can reach the screen a while after it was drawn, so
+      // the second starts from a picture that has stopped changing by itself.
+      let beforePausePng = await s1.frameEl.screenshot()
+      for (let i = 0; i < 10; i++) {
+        await s1.page.waitForTimeout(100)
+        const next = await s1.frameEl.screenshot()
+        const still = Buffer.compare(beforePausePng, next) === 0
+        beforePausePng = next
+        if (still) break
+      }
 
       // Try to break pause via visibilitychange, onAudioEnabledChange(true), and HUD click.
       await s1.probes.fireVisibility(true)
