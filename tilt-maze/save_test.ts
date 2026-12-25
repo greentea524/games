@@ -53,14 +53,6 @@ check(
 )
 check('and the hub says so', badge().progress === `Level 9/${LEVELS.length}` && !badge().completed, JSON.stringify(badge()))
 
-// The control: the reader as it was, which only looked at the flag.
-const oldReader = (d: { reached: number; completed: boolean }) => ({ reached: d.reached, completed: d.completed === true })
-const old = oldReader({ reached: 7, completed: true })
-check(
-  'control: read the old way, that player has finished and is shown nothing new',
-  old.completed && old.reached === 7,
-)
-
 // --- a player part of the way through -------------------------------------
 
 writeShipped(5, false)

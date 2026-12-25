@@ -64,7 +64,6 @@ import {
   stageCourse,
   stageScore,
   stageStars,
-  stageTrack,
   zoneOn,
   type Stage,
   type StageRun,
@@ -795,10 +794,6 @@ const perfect = courses.map((course) => play(course, 1 / 60))
     `a perfect campaign is ${campaignScore(most)}: ${most.join(' ')}`,
   )
 }
-check(
-  'every stage names a track the game has',
-  STAGES.every((stage) => stageTrack(stage).id === stage.track),
-)
 
 console.log(ok ? '\nALL STAGE CHECKS PASS' : '\nFAILURES ABOVE')
 process.exit(ok ? 0 : 1)

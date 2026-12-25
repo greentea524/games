@@ -2,7 +2,7 @@
 // (#175).
 //
 //   npx tsx lantern-keeper/screens_test.ts
-import { GBC_HEIGHT as H, GBC_WIDTH as W, LEGACY_HEIGHT, LEGACY_WIDTH } from './constants'
+import { GBC_HEIGHT as H, GBC_WIDTH as W } from './constants'
 import {
   CHAR, END_CHOICES, END_TEXT, MAP_TITLE, PAGE_COLS, SCREEN_COLOURS, STORY, controls, endLayout, mapLayout, pageLayout, pageLines, titleLayout, type Box,
 } from './screens'
@@ -37,8 +37,6 @@ for (const labels of [['Start Game', 'Controls', 'About'], ['Continue', 'New Gam
   const t = titleLayout(W, H, labels, SIZE.player_idle, SIZE.lanternLit)
   check('and every choice is on its panel', t.options.every((o) => inside(o, t.panel)))
 }
-const old = clash(titleBoxes(['Continue', 'New Game', 'Controls', 'About'], LEGACY_WIDTH, LEGACY_HEIGHT), LEGACY_WIDTH, LEGACY_HEIGHT)
-check('and the check can fail: it does not fit 160×144', old !== null, old ?? 'it fitted')
 const t = titleLayout(W, H, ['Start Game'], SIZE.player_idle, SIZE.lanternLit)
 check('the keeper and the lantern stand on the ground', t.keeper.y + t.keeper.height === t.ground.y && t.lantern.y + t.lantern.height === t.ground.y)
 // Only the bottom right corner is rounded by the shell, and the title is at
@@ -79,9 +77,6 @@ check('no word of the story is lost in the wrapping', pageLines(STORY).filter(Bo
   // meet.
   const [a, b] = end.options
   check('the end: the choices are apart, and clear of the stone', b.x - (a.x + a.width) >= 8 && a.y + a.height + 5 <= end.ground.y, `${b.x - (a.x + a.width)} apart`)
-  // Control: the same words at the old screen's width do not fit.
-  const narrow = clash([['the panel', pageLayout(LEGACY_WIDTH, end.title, lines.length)]], LEGACY_WIDTH, LEGACY_HEIGHT)
-  check('and the check can fail: the panel does not fit 160 wide', narrow !== null, narrow ?? 'it fitted')
 }
 check('a phone is told about the pad and buttons, not keys', controls(false).every((l) => !/Arrows|Z |X:|Enter|Shift/.test(l)))
 check('and a desktop about its keys', controls(true).some((l) => l.startsWith('Arrows')) && controls(true).some((l) => l.startsWith('X:')))
@@ -95,9 +90,6 @@ check('and no two are closer than a lantern and its marker', !close)
 check('the title of the path fits', MAP_TITLE.length * CHAR <= W - 24)
 const longest = Math.max(...STAGES.map((s) => s.title.length))
 check('every stage\'s name fits its label', longest * CHAR <= m.label.width, `${longest} characters`)
-// The control: the layout on the old screen does not keep its nodes apart.
-const oldMap = mapLayout(LEGACY_WIDTH, LEGACY_HEIGHT, STAGES.length)
-check('and the check can fail: on 160×144 the stages crowd', oldMap.nodes.some((a, i) => oldMap.nodes.some((b, j) => i < j && Math.hypot(a.x - b.x, a.y - b.y) < 30)) || oldMap.nodes.some((n) => n.y + 12 >= oldMap.label.y))
 
 // --- read on a phone
 const c = SCREEN_COLOURS

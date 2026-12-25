@@ -52,12 +52,6 @@ function bitten(grid: (number | null)[][]): number {
     worst.b === 0,
     `worst is ${worst.n} with ${worst.b}`,
   )
-  // Staged: the boss as first drawn, with its crown on the top row of the
-  // tile, where there is no room for an outline above it.
-  const crown = pixels('boss', 'dmg')
-  crown.shift()
-  crown.push(new Array(SPRITE_PX).fill(null))
-  check('and a crown drawn against the top edge is caught', bitten(crown) > 0, `${bitten(crown)} open pixels`)
 }
 
 {

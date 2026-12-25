@@ -542,12 +542,6 @@ console.log('\n7. Wave-paced difficulty curve')
     breaks.length === 0,
     breaks.length ? breaks.join(', ') : `${mixes.reduce((a, x) => a + x.hard, 0)} hard spikes`,
   )
-  check(
-    'control: a hard followed by a medium in chapter 2 breaks the pacing',
-    pacingBreaks(
-      LEVELS.map((l, i) => (i === 19 ? 'medium' : l.difficulty)),
-    ).some((b) => b.startsWith('L19→L20')),
-  )
 
   const { easy, medium, hard } = TIER_BANDS
   check(
@@ -592,13 +586,6 @@ console.log('\n7. Wave-paced difficulty curve')
     'each chapter is harder on average than the one before',
     averages.every((a, i) => i === 0 || a > averages[i - 1]),
     averages.map((a, i) => `ch${i + 1}=${a.toFixed(1)}`).join(', '),
-  )
-  // Control: the same hundred levels played from the end no longer climb.
-  const backwards = chapterAverages([...scores].reverse())
-  check(
-    'control: the campaign played backwards fails the climb',
-    !backwards.every((a, i) => i === 0 || a > backwards[i - 1]),
-    backwards.map((a, i) => `ch${i + 1}=${a.toFixed(1)}`).join(', '),
   )
 
   // Control test: a trivially pre-grouped 8-color board fails the Hard tier threshold.

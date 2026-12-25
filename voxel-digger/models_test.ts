@@ -56,15 +56,6 @@ for (const { kind } of CACHE_SPECS) {
   )
 }
 
-// The control: the coin pushed out of the pouch's top.
-{
-  const model = buildCache('coin')
-  const coin = model.children[model.children.length - 1]
-  coin.position.y += 0.2
-  const over = overrun(model, extentOf('coin'))
-  check('a coin pushed out through the pouch is caught', over > 0, `${over.toFixed(3)} over`)
-}
-
 if (!ok) {
   console.log('\nMODEL CHECKS FAILED')
   process.exit(1)

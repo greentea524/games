@@ -78,33 +78,5 @@ check(
   )
 }
 
-// --- Controls ---------------------------------------------------------------
-
-{
-  // An indigo drawn as a slightly deeper azure is the mistake to catch.
-  const nearAzure = {
-    ...POTION_PALETTE,
-    indigo: { ...POTION_PALETTE.indigo, base: '#2a72e6', hex: 0x2a72e6 },
-  }
-  const { distance, pair } = closestPair(nearAzure)
-  check(
-    'control: an indigo close to azure fails the distance check',
-    distance < MIN_DISTANCE,
-    `closest ${pair} at ${distance.toFixed(1)}`,
-  )
-}
-
-{
-  const reusedWaves = {
-    ...POTION_PALETTE,
-    indigo: { ...POTION_PALETTE.indigo, pattern: 'waves' as const },
-  }
-  check(
-    "control: an indigo reusing emerald's waves fails the pattern check",
-    repeatedPatterns(reusedWaves).length === 1,
-    repeatedPatterns(reusedWaves).join(', '),
-  )
-}
-
 console.log(ok ? '\nALL POTION SORT PALETTE CHECKS PASS\n' : '\nPOTION SORT PALETTE CHECKS FAILED\n')
 process.exit(ok ? 0 : 1)

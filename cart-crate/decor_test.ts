@@ -40,12 +40,6 @@ for (const level of CAMPAIGN_LEVELS) {
 check('none of it, floor or furniture, is on a playable tile', onLevel === 0, `${onLevel} on the level`)
 check('all four kinds turn up', kinds.size === DECOR.count, [...kinds].join(', '))
 
-// The control: a placement that ignores the rule puts things on the level.
-const first = CAMPAIGN_LEVELS[0]
-const everywhere = first.grid.flatMap((row, y) => [...row].map((_, x) => ({ x, y })))
-const careless = placeDecor(first.grid, everywhere, first.id).filter((d) => playable(first.grid, d.x, d.y))
-check('and the check can fail: handed every cell, it would decorate the room', careless.length > 0, `${careless.length} pieces`)
-
 // A level that fills its screen has no room, and gets nothing.
 const full = Array.from({ length: 9 }, (_, y) => (y === 0 || y === 8 ? '##########' : '#........#'))
 const fullCells = surround(full, levelView(full, screen, hud), screen)

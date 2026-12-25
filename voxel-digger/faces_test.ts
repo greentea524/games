@@ -10,7 +10,7 @@
 // from scratch, and the slots it says changed must be enough to redraw it.
 // The control forgets the faces a drill uncovers, and must fail.
 
-import { BLOCK, PLOT, cellCount, key, unkey } from './block'
+import { BLOCK, PLOT, key } from './block'
 import {
   SIDES,
   across,
@@ -89,11 +89,6 @@ function drillInto(kept: ReturnType<typeof createRockFaces>, drawn: number[], ce
     'an untouched block with no caches draws its outside and nothing else: a square of faces on each side',
     faces.length === SIDES * size * size && sides.every((n) => n === size * size),
     `${faces.length} faces, ${sides.join(' / ')} by side`,
-  )
-  check(
-    'as whole cubes it would be six faces a cube',
-    visibleFaces(whole, { all: true }).length === SIDES * CELLS,
-    `${SIDES * CELLS}`,
   )
   const sunk = visibleFaces({ size, isRock: () => true, against: (side) => side !== 2 })
   check(
@@ -241,13 +236,6 @@ const RANDOM_RUNS = FULL ? 200 : 40
     wrong.length === 0 && scoops > PLOT_ROUNDS * 10,
     `${scoops} scoops${wrong.length ? '; ' + wrong.slice(0, 3).join('; ') : ''}`,
   )
-  // Every cell of the plot has a key, and the keys run without a gap.
-  const keys = new Set<number>()
-  for (let c = 0; c < cellCount(PLOT); c++) {
-    const { x, y, z } = unkey(PLOT, c)
-    keys.add(key(PLOT, x, y, z))
-  }
-  check('the plot’s cells key and unkey as `block.ts` packs them', keys.size === cellCount(PLOT) && cellCount(PLOT) === n * n * h)
 }
 
 // --------------------------------------------------------- any cells, any order

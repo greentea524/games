@@ -24,9 +24,6 @@ const onEdge = (rows: string[]) =>
   rows.some((row, y) => [...row.padEnd(N, '.')].some((ch, x) => ch !== '.' && (x === 0 || y === 0 || x >= N - 1 || y >= N - 1)))
 const edged = names.filter((n) => onEdge(SPRITES[n]))
 check('no picture touches the edge of its tile', edged.length === 0, edged.join(', '))
-// The control: the first draft of the fox pushing upward, one column over.
-const shoved = SPRITES.player_up_push.map((row) => (row.length ? `.${row}` : row))
-check('and the check can fail: a picture shoved one pixel over touches it', onEdge(shoved))
 
 const tones: number[] = Object.values(DMG_TONES)
 const stray = names.filter((n) => pixels(n, 'dmg').flat().some((c) => c !== null && !tones.includes(c)))

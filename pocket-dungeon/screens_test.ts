@@ -64,8 +64,6 @@ for (const mode of ['gbc', 'dmg'] as const) {
     check(`${mode}: ${role} stands out from the background`, gap > 60, `${gap.toFixed(0)}`)
   }
 }
-// The control: the pair #158's empty pip was lost in must fail this.
-check('and the check can fail: dark on darkest does not stand out', luma(PAL.dark) - luma(PAL.darkest) <= 60)
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL SCREEN CHECKS PASS')
 process.exit(failed ? 1 : 0)

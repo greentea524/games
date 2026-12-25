@@ -8,8 +8,6 @@
 import { BLOCK, PLOT, allCells, cellCount, heightOf, key, onSurface, unkey, type Block } from './block'
 import {
   BEDROCK,
-  CHARGES,
-  CLEAR_BONUS,
   DRILL_DEPTH,
   GRANITE,
   READING_RANGE,
@@ -17,12 +15,9 @@ import {
   SCOOP_BONUS,
   blankLayout,
   createHunt,
-  drillCells,
   groundOf,
   isDiggable,
   isOver,
-  isVisible,
-  openFaces,
   score,
   scoop,
   specOf,
@@ -34,7 +29,7 @@ import {
   type Layout,
 } from './hunt'
 import * as hunt from './hunt'
-import { dealLayout, mixSeed } from './generate'
+import { } from './generate'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -46,10 +41,6 @@ const b = BLOCK
 const last = b.size - 1
 const mid = last / 2
 const at = (x: number, y: number, z: number) => key(b, x, y, z)
-const where = (k: number) => {
-  const c = unkey(b, k)
-  return `(${c.x},${c.y},${c.z})`
-}
 
 /**
  * A layout with the given rock and caches; everything else soil. With no
@@ -67,12 +58,9 @@ function layoutWith(opts: {
   return { ...layout, caches: (opts.caches ?? [{ kind: 'gem', cells: [at(1, 1, 1)] }]) as Cache[] }
 }
 
-const quiet = () => layoutWith({})
-
 // Every drill below goes in from the top face, straight down the middle.
 const TOP = at(mid, last, mid)
 const down = (h: Hunt, target = TOP) => tap(h, target, 1, -1)
-const centreColumn = (cells: number[]) => cells.filter((k) => unkey(b, k).x === mid && unkey(b, k).z === mid)
 
 // --- what can be dug ------------------------------------------------------------
 
@@ -87,166 +75,6 @@ const centreColumn = (cells: number[]) => cells.filter((k) => unkey(b, k).x === 
     `${diggable} cells`,
   )
   check('bedrock and a cache are never tappable', !isDiggable(g, at(5, 5, 5)) && !isDiggable(g, at(3, 3, 3)))
-}
-
-// --- the drill -----------------------------------------------------------------
-
-{
-  const h = createHunt(quiet())
-  const r = down(h)!
-  const centre = centreColumn(r.cells)
-  check(
-    `a tap takes a 3×3 core, ${DRILL_DEPTH} deep`,
-    r.cells.length === 9 * DRILL_DEPTH,
-    `${r.cells.length} cubes`,
-  )
-  check(
-    'and the reading is taken at the bottom of the tapped cube’s own column',
-    r.end === at(mid, last - DRILL_DEPTH + 1, mid) && centre.at(-1) === r.end,
-    where(r.end),
-  )
-  // The old drill went clean through. Staged, it takes the whole column:
-  // the depth is what makes a deep cache cost charges.
-  const through = drillCells(groundOf(createHunt(quiet())), TOP, 1, -1, b.size)!
-  check(
-    'and stops there, where the old drill went clean through',
-    through.cells.length === 9 * b.size && r.cells.length < through.cells.length,
-    `${through.cells.length} cubes clean through`,
-  )
-  const second = down(h, at(mid, last - DRILL_DEPTH, mid))!
-  check(
-    'a second tap at the bottom of the hole goes on, another 4 deep',
-    second.end === at(mid, last - 2 * DRILL_DEPTH + 1, mid),
-    where(second.end),
-  )
-}
-
-{
-  // A vein under the second cube of the middle column.
-  const vein = at(mid, last - 2, mid)
-  const h = createHunt(layoutWith({ granite: [vein] }))
-  const r = down(h)!
-  check(
-    'a column stops when it meets granite',
-    centreColumn(r.cells).length === 2 && r.end === at(mid, last - 1, mid) && !h.removed.has(vein),
-    `${centreColumn(r.cells).length} cubes, reading at ${where(r.end)}`,
-  )
-  check(
-    'and the columns beside it carry on',
-    r.cells.length === 2 + 8 * DRILL_DEPTH,
-    `${r.cells.length} cubes`,
-  )
-  const on = down(h, vein)!
-  check(
-    'a tap on the granite drills through it: one more charge',
-    centreColumn(on.cells)[0] === vein && centreColumn(on.cells).length === DRILL_DEPTH,
-    `${centreColumn(on.cells).length} cubes`,
-  )
-}
-
-{
-  // Two cubes of granite in a row: starting on granite carries through both.
-  const thick = [at(mid, last - 2, mid), at(mid, last - 3, mid)]
-  const h = createHunt(layoutWith({ granite: thick }))
-  down(h)
-  const on = down(h, thick[0])!
-  check(
-    'and through a vein two thick, as one crossing',
-    thick.every((k) => on.cells.includes(k)) && centreColumn(on.cells).length === DRILL_DEPTH,
-  )
-}
-
-{
-  // Granite entered out of an open hole is met, as it is from soil. Drill a
-  // shaft, then tap the shaft's wall and drill across it toward granite on
-  // the far side.
-  const vein = at(mid + 2, last - 1, mid)
-  const across = (layout: Layout) => {
-    const h = createHunt(layout)
-    down(h)
-    tap(h, at(mid - 2, last - 1, mid), 0, 1)
-    return h
-  }
-  check(
-    'granite met on the far side of an open hole stops the column',
-    !across(layoutWith({ granite: [vein] })).removed.has(vein),
-  )
-  check('where soil there is taken', across(quiet()).removed.has(vein))
-}
-
-{
-  const floor = at(mid, last - 2, mid)
-  const h = createHunt(layoutWith({ bedrock: [floor] }))
-  const r = down(h)!
-  check('bedrock stops a column', centreColumn(r.cells).length === 2 && !h.removed.has(floor))
-  const charges = h.charges
-  check(
-    'and a tap on it is refused, costing nothing',
-    down(h, floor) === null && h.charges === charges && !isDiggable(groundOf(h), floor),
-  )
-}
-
-{
-  const coin = at(mid, last - 2, mid)
-  const h = createHunt(layoutWith({ caches: [{ kind: 'coin', cells: [coin] }] }))
-  const r = down(h)!
-  check(
-    'a cache stops a column, and is found the moment it is in sight',
-    centreColumn(r.cells).length === 2 && h.found[0] && r.newlyFound.join() === '0' && !h.removed.has(coin),
-  )
-}
-
-{
-  // Beside the core, not under it: the cube next to the outer column at the
-  // bottom of the hole.
-  const coin = at(mid + 2, last - 2, mid)
-  const h = createHunt(layoutWith({ caches: [{ kind: 'coin', cells: [coin] }] }))
-  down(h)
-  check('a cache beside the core is found too', h.found[0])
-  const far = at(mid + 3, last - 2, mid)
-  const missed = createHunt(layoutWith({ caches: [{ kind: 'coin', cells: [far] }] }))
-  down(missed)
-  check('and one a cube further out is not', !missed.found[0])
-}
-
-{
-  // Every cube a drill takes could have been dug one at a time, in the order
-  // it takes them: each in sight and not bedrock or a cache when its turn
-  // comes. Random taps on dealt layouts, replayed cube by cube.
-  let taps = 0
-  let bad = ''
-  for (let seed = 0; seed < 40 && !bad; seed++) {
-    const layout = dealLayout(mixSeed(seed, 900))
-    if (!layout) continue
-    const h = createHunt(layout, { charges: 40 })
-    let rand = seed * 7919 + 1
-    const next = () => {
-      rand = (rand * 1103515245 + 12345) % 2147483648
-      return rand / 2147483648
-    }
-    for (let t = 0; t < 30 && !isOver(h); t++) {
-      const g = groundOf(h)
-      const options: number[] = []
-      for (let k = 0; k < b.size ** 3; k++) if (isDiggable(g, k)) options.push(k)
-      const target = options[Math.floor(next() * options.length)]
-      const faces = openFaces(g, target)
-      const face = faces[Math.floor(next() * faces.length)]
-      const before = new Set(h.removed)
-      const r = tap(h, target, face.axis, face.dir)
-      if (!r) continue
-      taps++
-      for (const k of r.cells) {
-        const solid = h.cacheOf.has(k) || layout.rock[k] === BEDROCK
-        if (solid || !isVisible(b, before, k)) {
-          bad = `seed ${seed}: ${where(k)} taken while ${solid ? 'solid' : 'out of sight'}`
-          break
-        }
-        before.add(k)
-      }
-      if (bad) break
-    }
-  }
-  check('every cube a drill takes could have been dug one at a time, in order', !bad, bad || `${taps} random taps`)
 }
 
 // --- the reading -----------------------------------------------------------------
@@ -307,55 +135,6 @@ const centreColumn = (cells: number[]) => cells.filter((k) => unkey(b, k).x === 
     `read ${first}, now ${h.readings[0].value}`,
   )
 }
-
-// --- charges and the score ---------------------------------------------------------
-
-{
-  const h = createHunt(quiet())
-  down(h)
-  check(`a round starts with ${CHARGES} charges, and a tap spends one`, h.charges === CHARGES - 1)
-  const spent = createHunt(quiet(), { charges: 0 })
-  check('no tap once they are gone', down(spent) === null && isOver(spent))
-}
-
-{
-  // All three under the top face, found in three taps.
-  const coin = at(mid, last - 2, mid)
-  const chest = [at(2, last - 1, 2), at(3, last - 1, 2), at(2, last - 1, 3), at(3, last - 1, 3)]
-  const gem = at(10, last - 1, 10)
-  const all = layoutWith({
-    caches: [
-      { kind: 'coin', cells: [coin] },
-      { kind: 'chest', cells: chest },
-      { kind: 'gem', cells: [gem] },
-    ],
-  })
-  const h = createHunt(all)
-  down(h)
-  tap(h, at(2, last, 2), 1, -1)
-  tap(h, at(10, last, 10), 1, -1)
-  const values = specOf('coin').value + specOf('chest').value + specOf('gem').value
-  check(
-    'finding all three ends the round, and scores their value plus a bonus per charge left',
-    isOver(h) && score(h) === values + CLEAR_BONUS * (CHARGES - 3),
-    `${score(h)}`,
-  )
-  // Two of three: the value of the two, and no bonus.
-  const two = createHunt(all)
-  down(two)
-  tap(two, at(2, last, 2), 1, -1)
-  check(
-    'two of three score their value and no bonus',
-    !isOver(two) && score(two) === specOf('coin').value + specOf('chest').value,
-    `${score(two)}`,
-  )
-}
-
-check(
-  'there is no undo: it would take a drill back after its reading',
-  // As a word: `/undo/i` matches gro-und-Of.
-  !Object.keys(hunt).some((name) => /^undo|Undo/.test(name)),
-)
 
 // --- what a player knows -------------------------------------------------------------
 
@@ -419,7 +198,6 @@ check(
     return k === i && key(p, c.x, c.y, c.z) === k
   })
   check('every cell of the plot packs and unpacks to itself', roundTrip && cells.length === cellCount(p), `${cells.length} cells, ${p.size}×${heightOf(p)}×${p.size}`)
-  check('the cube keys its cells as it always did', key(BLOCK, 3, 7, 11) === (3 * 13 + 7) * 13 + 11)
   const surface = cells.filter((k) => onSurface(p, k))
   check(
     'a plot’s surface is its top layer alone',
@@ -441,9 +219,6 @@ check(
 
   const fresh = plotHunt()
   check('a plot round starts with the scoops and their bonus', fresh.charges === SCOOPS && fresh.bonus === SCOOP_BONUS, `${SCOOPS} scoops, ${SCOOP_BONUS} a scoop left`)
-  const cube = createHunt({ ...blankLayout(BLOCK), caches: [{ kind: 'coin', cells: [key(BLOCK, 6, 6, 6)] }] })
-  check('and a cube round still with the drill’s', cube.charges === CHARGES && cube.bonus === CLEAR_BONUS)
-
   // Only the lawn's side is open. A cube on the plot's side or underside is
   // underground, and cannot be dug.
   const h = plotHunt()
@@ -515,6 +290,17 @@ check(
     parts.bonus === SCOOP_BONUS * (SCOOPS - 1) && score(won) === parts.total,
     `${parts.bonus} of ${score(won)}`,
   )
+
+  // One of two found scores its value, and no bonus for what is left.
+  const half = createHunt({
+    ...blankLayout(p),
+    caches: [
+      { kind: 'coin', cells: [pt(6, top - 1, 6)] },
+      { kind: 'gem', cells: [pt(1, 1, 1)] },
+    ],
+  })
+  scoop(half, pt(6, top, 6))
+  check('a round with a cache still buried scores what is found and no bonus', !isOver(half) && score(half) === specOf('coin').value, `${score(half)}`)
 
   // No scoop once the round is over.
   const out = plotHunt()

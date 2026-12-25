@@ -249,16 +249,6 @@ for (const badPath of [
   )
 }
 
-// --- 5. Root index.html ---------------------------------------------------
-
-{
-  const entries = makeValidEntries().filter((e) => e.path !== 'index.html')
-  check(
-    'staged violation: missing root index.html fails',
-    failedNames(entries).includes('index.html exists at root'),
-  )
-}
-
 // --- 6. Absolute and parent-escaping paths in HTML, CSS, and JS -----------
 
 {

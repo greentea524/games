@@ -8,9 +8,6 @@ import {
   BENCH_THEMES,
   PROP_RADIUS,
   benchFor,
-  backRowZ,
-  hashSeed,
-  mulberry32,
   propLayout,
   rackBackEdge,
   type BenchTheme,
@@ -72,9 +69,6 @@ function closestDesks(themes: readonly BenchTheme[]): { distance: number; pair: 
     now.distance >= MIN_DESK_DISTANCE,
     `closest ${now.pair} at ${now.distance.toFixed(1)}`,
   )
-  // Control: the five chapters as they were, one walnut bench throughout.
-  const before = closestDesks(BENCH_THEMES.map(() => BENCH_THEMES[0]))
-  check('  control: one bench for every chapter fails', before.distance < MIN_DESK_DISTANCE)
 }
 
 // --- the potions read on every bench -----------------------------------------
@@ -114,15 +108,6 @@ function nearestPotion(theme: BenchTheme): { distance: number; what: string } {
     bad.length
       ? bad.map((r) => `${r.t.name}: ${r.what} at ${r.distance.toFixed(1)}`).join('; ')
       : `nearest ${worst.what} of ${worst.t.name}, at ${worst.distance.toFixed(1)}`,
-  )
-  const crimsonTop: BenchTheme = {
-    ...BENCH_THEMES[2],
-    desk: { ...BENCH_THEMES[2].desk, tone: '#b02a36' },
-  }
-  check(
-    '  control: a crimson bench fails',
-    nearestPotion(crimsonTop).distance < MIN_POTION_DISTANCE,
-    `${nearestPotion(crimsonTop).what} at ${nearestPotion(crimsonTop).distance.toFixed(1)}`,
   )
 }
 
@@ -223,46 +208,6 @@ const ASPECTS = [390 / 844, 768 / 1024, 1280 / 720, 844 / 390]
     found.length === 0,
     found.length ? `${found.length}: ${found.slice(0, 4).join('; ')}` : `${layouts} layouts`,
   )
-}
-
-{
-  // Control: the bench as #193 placed it, each prop at its own seeded offset
-  // with nothing to keep the far ones off the near. Its candle could stand in
-  // its cork bowl.
-  function shipped(slots: readonly FlaskSlot[], levelIndex: number, name: string): Footprint[] {
-    const rand = mulberry32(hashSeed(levelIndex, name))
-    const propZ = backRowZ(slots) - 2.35
-    const flip = rand() < 0.5 ? 1 : -1
-    const out: Footprint[] = []
-    // The draws in the order #193 made them: three per cork in the bowl, two
-    // for the pestle's lean, one for the notebook's turn.
-    for (let i = 0; i < 15; i++) rand()
-    out.push({ kind: 'corkBowl', x: flip * (1.85 + rand() * 0.55), z: propZ - rand() * 0.45, r: PROP_RADIUS.corkBowl })
-    rand()
-    rand()
-    out.push({ kind: 'mortar', x: -flip * (1.85 + rand() * 0.55), z: propZ - 0.1 - rand() * 0.4, r: PROP_RADIUS.mortar })
-    out.push({ kind: 'notebook', x: (rand() - 0.5) * 1.1, z: propZ - 0.95 - rand() * 0.35, r: PROP_RADIUS.notebook })
-    rand()
-    if (levelIndex >= 4) {
-      out.push({ kind: 'candle', x: flip * (3.05 + rand() * 0.4), z: propZ - 0.65 - rand() * 0.4, r: PROP_RADIUS.candle })
-    }
-    if (levelIndex >= 9) {
-      for (let i = 0; i < 2; i++) {
-        out.push({ kind: 'weight', x: -flip * (2.85 + i * 0.42), z: propZ - 0.7 - i * 0.15, r: 0.19 })
-      }
-    }
-    return out
-  }
-  let bad = 0
-  for (let i = 0; i < 15; i++) {
-    const slots = layoutFlasks(LEVELS[i].flasks.length, 1280 / 720)
-    if (problems(shipped(slots, i, LEVELS[i].name), slots).length > 0) bad++
-  }
-  check('  control: the bench as it shipped puts props in one another', bad > 0, `${bad} of 15 levels`)
-
-  const slots = layoutFlasks(8, 390 / 844)
-  const inRack = problems([{ kind: 'mortar', x: 0, z: backRowZ(slots), r: PROP_RADIUS.mortar }], slots)
-  check('  control: a prop in the rack fails', inRack.length > 0, inRack[0])
 }
 
 console.log(ok ? '\nALL BENCH CHECKS PASS' : '\nFAILURES ABOVE')

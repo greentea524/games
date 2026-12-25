@@ -99,7 +99,11 @@ physics.
 
 The generator rejects a layout the solver cannot clear, and the test runs the
 solver over a fixed range of seeds. A seed with a cache sealed behind bedrock
-is the control that must fail.
+must fail.
+
+(The tests of the drill's rules, in this section and the next, went when the
+yard's scoops had replaced it in the game. The numbers below are as they were
+measured.)
 
 A greedy player who ignores the readings — drilling evenly spaced cores
 without looking — must fail most rounds, or the detector is decoration. That
@@ -910,9 +914,7 @@ round's, and nothing on screen changes until #215.
   flag. A cube keys its cells exactly as before, and a sunk block's surface
   is its top layer, so `isVisible`, `isDiggable`, the dealer's "below the
   surface" and the solver's "could hold a cache" are right for a plot with
-  no change. The dealer lays a plot out per axis. A cube is dealt by the
-  same code and its deals are the ones it always dealt, which
-  `generate_test.ts` pins.
+  no change. The dealer lays a plot out per axis.
 - **`scoop(hunt, cube)`** is the rule. Granite's first scoop is a crack: it
   spends a scoop, takes nothing and reads nothing, and the view shows it.
   `SCOOPS` is 40 and `SCOOP_BONUS` 3 a scoop left, the drill's 120 spread

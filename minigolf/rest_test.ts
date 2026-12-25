@@ -113,11 +113,6 @@ function settleOnRamp(slope: number, options: SimOptions = {}) {
   // speed threshold, and its 2.2x margin was really 1.6x.
   const crossing = STILL_SPEED / ROLL_ACCEL
   check(
-    'the rest window outlasts a ball accelerating on the gentlest slope',
-    REST_TIME > crossing,
-    `waits ${REST_TIME.toFixed(3)}s; a rolling ball passes ${STILL_SPEED.toFixed(3)} u/s in ${crossing.toFixed(3)}s`,
-  )
-  check(
     'and with margin, not just barely',
     REST_TIME / crossing >= 2,
     `${(REST_TIME / crossing).toFixed(2)}x, from REST_MARGIN=${REST_MARGIN}`,

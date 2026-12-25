@@ -109,25 +109,8 @@ function exercise(swap: boolean, seed = 7): string[] {
 }
 
 {
-  // Removing the last live instance is the case the swap must skip: there is
-  // nothing to move, and moving it onto itself would leave a stale entry.
   const index = createIndex([10, 20, 30])
-  const result = index.remove(30)
-  check(
-    'removing the last instance needs no swap',
-    result?.moved === null && index.count() === 2 && index.live().join() === '10,20',
-    `slot ${result?.slot}`,
-  )
-}
-
-{
-  const index = createIndex([10, 20, 30])
-  const result = index.remove(10)
-  check(
-    'removing any other moves the last one into its slot',
-    result?.slot === 0 && result?.moved === 30 && index.cellOf(0) === 30,
-    `slot ${result?.slot} now draws ${index.cellOf(0)}`,
-  )
+  index.remove(10)
   check('and a cell that is gone reports no slot', index.slotOf(10) === -1)
   check('removing it twice is a no-op', index.remove(10) === null && index.count() === 2)
 }

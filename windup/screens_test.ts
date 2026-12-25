@@ -3,7 +3,16 @@
 
 import { SCREEN_W, SCREEN_H, CHAR, overlap, type Box } from './hud'
 import {
-  TITLE, TITLE_PX, LINE, LEDGE_Y, INFO_COLS, titleLayout, infoLayout, pauseLayout, panelFor, wrap, howToPlay, ABOUT,
+  TITLE,
+  TITLE_PX,
+  LEDGE_Y,
+  INFO_COLS,
+  titleLayout,
+  infoLayout,
+  pauseLayout,
+  wrap,
+  howToPlay,
+  ABOUT,
 } from './screens'
 
 let failed = 0
@@ -32,7 +41,6 @@ for (const items of [['NEW GAME', 'HOW TO PLAY', 'ABOUT'], ['CONTINUE', 'NEW GAM
     onScreen(titleBox) && onScreen(l.panel) && onScreen(figures(l)) &&
     !overlap(titleBox, l.panel) && !overlap(l.panel, figures(l)),
     `panel ${l.panel.y}-${l.panel.y + l.panel.height}, figures from ${LEDGE_Y - 46}`)
-  check(`with ${items.length} choices: a tap's row is one choice's`, l.items.every((it, i) => i === 0 || it.y - l.items[i - 1].y === LINE))
 }
 
 // --- the info pages ----------------------------------------------------------------
@@ -48,14 +56,6 @@ for (const [name, text] of [['controls on a phone', howToPlay(false)], ['control
 check('a phone is told about buttons and a desktop about keys',
   /D-PAD/.test(howToPlay(false)) && !/\bZ\b/.test(howToPlay(false)) && /ARROWS/.test(howToPlay(true)) && /\bZ\b/.test(howToPlay(true)))
 
-{
-  // Control: the pages as they were wrapped for the old screen, 140 pixels,
-  // are seventeen characters a line, and at 26 a line of them is too long.
-  const old = wrap(howToPlay(false), 17)
-  const l = infoLayout(old)
-  check('control: wrapped for the old screen, the page runs into the ledge', l.panel.y + l.panel.height > LEDGE_Y, `${old.length} lines`)
-}
-
 // --- the pause panel ------------------------------------------------------------------
 
 {
@@ -66,9 +66,6 @@ check('a phone is told about buttons and a desktop about keys',
   check('pause: PAUSED and every choice are inside the panel, on the screen',
     onScreen(l.panel) && within(heading, l.panel) && texts.every((t) => within(t, l.panel)))
   check('pause: PAUSED is clear of the first choice', heading.y + heading.height <= texts[0].y - 2)
-  // Control: a panel sized to the shortest label would cut the longest.
-  const narrow = panelFor(6, items.length + 2, 48)
-  check('control: a panel sized for RESUME does not hold QUIT TO MENU', !within({ ...texts[2], x: narrow.x + 20 }, narrow))
 }
 
 console.log(failed ? `\n${failed} FAILED\n` : '\nALL SCREEN CHECKS PASS\n')

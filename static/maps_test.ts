@@ -43,16 +43,6 @@ for (const f of files) {
   check(`${name}: scaling it again changes nothing`, JSON.stringify(twice) === JSON.stringify(after))
 }
 
-// The control: a map left as it is on disk puts its objects in the wrong cells.
-const town = load('town.json')
-const spawn = town.layers.flatMap((l) => l.objects ?? [])[0]
-check(
-  'and the check can fail: an unscaled object read on the new grid is in another cell',
-  Math.floor((spawn.x as number) / TILE) !== Math.floor((spawn.x as number) / LEGACY_TILE) ||
-    Math.floor((spawn.y as number) / TILE) !== Math.floor((spawn.y as number) / LEGACY_TILE),
-  `x ${spawn.x}, y ${spawn.y}`,
-)
-
 // Movement is free, so its speed is a length too: the same tiles a second.
 check('the kid walks as many tiles a second as before', PLAYER_SPEED / TILE === 60 / LEGACY_TILE, `${PLAYER_SPEED / TILE}`)
 

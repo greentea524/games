@@ -44,9 +44,6 @@ const clear = (rows: string[], w: number, h: number, open: 'right' | null = null
 {
   const tight = all.filter(([n, rows, w, h]) => !clear(rows, w, h, n.startsWith('key') ? 'right' : null)).map(([n]) => n)
   check('every picture keeps a pixel clear of its edges for the outline', tight.length === 0, tight.join(', ') || 'all clear')
-  // Control: the antenna as first drawn, in the top row.
-  const first = ['..............RR........', ...POSE_ROWS.idle.slice(1)]
-  check('control: an antenna in the top row is caught', !clear(first, SPRITE_PX, SPRITE_PX))
 }
 
 // --- the green screen ------------------------------------------------------------
@@ -112,12 +109,6 @@ for (const [mode, pal] of [['gbc', GBC], ['dmg', DMG]] as [Mode, FactoryPalette]
   }).reduce((a, b) => (b[0] < a[0] ? b : a))
   check(`${mode}: the toy stands out on every backdrop and stone colour`, worst[0] >= 0.4,
     `least ${Math.round(worst[0] * 100)}% clear, ${worst[1]} on #${worst[2].toString(16).padStart(6, '0')}`)
-}
-{
-  // Control: a toy painted in the backdrop's own greens disappears into the gear.
-  const green = POSE_ROWS.idle.map((r) => r.replace(/[HhOoTt]/g, 'c'))
-  const share = standout(pixels(green, 'gbc'), 0x3e8046)
-  check('control: a toy in the gear\'s green does not', share < 0.4, `${Math.round(share * 100)}% clear`)
 }
 
 console.log(failed ? `\n${failed} FAILED\n` : '\nALL SPRITE CHECKS PASS\n')

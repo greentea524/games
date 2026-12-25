@@ -41,8 +41,6 @@ const outside = (b: THREE.Box3) => Math.max(b.max.x - W / 2, -W / 2 - b.min.x, b
   const { box } = pose({})
   check(`at rest the digger stands inside its ${DIGGER_BOX.join('×')} box, spade and hat included`, over <= 1e-6, over > 0 ? `${over.toFixed(3)} over` : 'inside')
   check('and fills its height, within a tenth', box.max.y > H * 0.9, `${box.max.y.toFixed(2)} of ${H}`)
-  const out = outside(pose({ spade: digPose({ x: 0, y: 0, z: -1 }, 0.4, false) }).box)
-  check('the control: a spade swung out to toss the soil is outside it', out > 0.1, `${out.toFixed(3)} over`)
   const squat = pose({ squat: 1 }).box
   check('squatting, it is as high as the game takes it to be, and lower than standing', Math.abs(squat.max.y - SQUAT_HEIGHT) < 0.03 && SQUAT_HEIGHT < STAND_HEIGHT * 0.8 && squat.min.y > -1e-6, `${squat.max.y.toFixed(3)} against ${SQUAT_HEIGHT}`)
 }

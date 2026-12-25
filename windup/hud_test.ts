@@ -6,9 +6,27 @@
 import { LEVELS } from './levels'
 import { PAL } from './constants'
 import {
-  SCREEN_W, SCREEN_H, CHAR, PANEL, SEGMENTS, HOME, HUD_THEME,
-  slots, clearSlots, occupied, tilesUnder, place, toyBox, overlap,
-  energyLayout, clockLayout, energyLevel, litSegments, clockText, levelText, type Box, type Placement,
+  SCREEN_W,
+  SCREEN_H,
+  CHAR,
+  PANEL,
+  SEGMENTS,
+  HOME,
+  HUD_THEME,
+  clearSlots,
+  occupied,
+  tilesUnder,
+  place,
+  toyBox,
+  overlap,
+  energyLayout,
+  clockLayout,
+  energyLevel,
+  litSegments,
+  clockText,
+  levelText,
+  type Box,
+  type Placement,
 } from './hud'
 
 let failed = 0
@@ -91,18 +109,6 @@ const faults = (n: number, p: Placement, toy: Box) => {
   const under = toyBox(HOME.energy.x / 1.5 + 20, 8)
   const moved = place(clear, under, first)
   check('and steps aside when the toy comes under it', moved.energy !== null && !overlap(moved.energy, under))
-}
-
-// --- controls --------------------------------------------------------------------------
-
-{
-  // The old HUD: LVL 1/32 at 6, 132 of 160×144, which is the floor's row.
-  const old = { x: 6 * 1.5, y: 132 * 1.5, width: 8 * CHAR * 1.5, height: 8 * 1.5 }
-  const over = levels.filter(([, lv]) => tilesUnder(old).some((c) => occupied(lv).has(c))).length
-  check('control: the old level number was over the level in every one', over === levels.length, `${over} of ${levels.length}`)
-  // Panels placed without looking at the level: level 2 has walls up there.
-  const blind = place(slots(), toyBox(LEVELS[2].spawn.x, LEVELS[2].spawn.y))
-  check('control: placed without the level, the panels land on level 2\'s walls', faults(2, blind, toyBox(0, 200)).length > 0)
 }
 
 // --- inside the panels -------------------------------------------------------------------

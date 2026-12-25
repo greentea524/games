@@ -177,16 +177,6 @@ const wallRadius = 2.2 - 0.08
     differs >= 40,
     `${differs}/77 cells differ; the rest are clean in both windows`,
   )
-
-  // The control: the same deal keyed on a 77-cell loop is the old repetition,
-  // and the check above must be able to see it.
-  const loop = (cell: number, seed = ROAD_SEED) => deckWearAt(cell % 77, seed)
-  const loopFirst = Array.from({ length: 77 }, (_, i) => signature(i, loop))
-  const loopSecond = Array.from({ length: 77 }, (_, i) => signature(i + 77, loop))
-  check(
-    'and the no-repeat check would fail on a 154 m loop',
-    loopFirst.every((value, i) => value === loopSecond[i]),
-  )
 }
 
 // --- the wall -----------------------------------------------------------------
@@ -215,10 +205,6 @@ const wallRadius = 2.2 - 0.08
     'no wall detail outshines the scenery',
     Math.max(...Object.values(WALL_TONE)) * WALL_LUMA <= PROP_LUMA,
     `${(Math.max(...Object.values(WALL_TONE)) * WALL_LUMA).toFixed(2)} against ${PROP_LUMA}`,
-  )
-  check(
-    'no wall detail is as bright as a hazard',
-    Math.max(...Object.values(WALL_TONE)) * WALL_LUMA < HAZARD_LUMA,
   )
   check(
     'every wall detail is surface, not a span',

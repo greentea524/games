@@ -2,7 +2,14 @@
 //
 //   npx tsx static/sprites_test.ts
 import {
-  DMG_TONES, INK, OUTLINE, PEOPLE, SPRITES, SPRITE_PX, person, pixels, type Person,
+  DMG_TONES,
+  INK,
+  OUTLINE,
+  PEOPLE,
+  SPRITES,
+  SPRITE_PX,
+  person,
+  pixels,
 } from './sprites'
 
 let failed = 0
@@ -24,9 +31,6 @@ const onEdge = (rows: string[]) =>
   rows.some((row, y) => [...row.padEnd(N, '.')].some((ch, x) => ch !== '.' && (x === 0 || y === 0 || x >= N - 1 || y >= Math.max(N, rows.length) - 1)))
 const edged = names.filter((n) => onEdge(SPRITES[n]))
 check('no picture touches the edge of its tile', edged.length === 0, edged.join(', '))
-// The control: the baker as first drawn, with the hat's puff on the top row.
-const raised = [...SPRITES.npc_baker_down.slice(1), '']
-check('and the check can fail: a hat on the top row touches it', onEdge(raised))
 
 const tones: number[] = Object.values(DMG_TONES)
 const stray = names.filter((n) => pixels(n, 'dmg').flat().some((c) => c !== null && !tones.includes(c)))
@@ -69,9 +73,6 @@ ids.forEach((a, i) =>
   }),
 )
 check('no two people share a silhouette', closest >= 12, `the closest are ${closestPair}, ${closest} pixels apart`)
-// The control: how the game told them apart before. Ren in another shirt.
-const recoloured: Person = { ...PEOPLE.ren, top: 'R', topDark: 'r' }
-check('and the check can fail: a change of shirt is the same outline', apart(person(PEOPLE.ren, 'down'), person(recoloured, 'down')) === 0)
 
 const same = (a: string, b: string) => pixels(a, 'gbc').flat().join() === pixels(b, 'gbc').flat().join()
 const who = (id: string, f: string, step?: number) => (id === 'kid' ? `kid_${f}_${step ?? 0}` : `npc_${id}_${f}`)

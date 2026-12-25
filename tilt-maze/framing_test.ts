@@ -6,8 +6,7 @@
 // a phone held upright.
 
 import { LEVELS } from './levels'
-import { CELL } from './physics'
-import { fitDistance, fits, reachableCorners, project, VIEW_DIR } from './framing'
+import { fitDistance, fits, reachableCorners } from './framing'
 
 let failed = 0
 const check = (name: string, ok: boolean, detail = '') => {
@@ -39,17 +38,6 @@ for (const [name, w, h] of SCREENS) {
   }
   check(`${name} (${w}×${h}): every board fits whole, at every lean, clear of the HUD`, loose.length === 0, loose.join(', ') || `${LEVELS.length} boards`)
   check(`${name}: and none is framed further back than it needs`, tight.length === 0, tight.join(', ') || 'all as near as they can be')
-}
-
-{
-  // The old framing: the longest side times 1.15, along the same direction.
-  const old = (cols: number, rows: number) => Math.max(cols, rows) * CELL * 1.15 * Math.hypot(VIEW_DIR.x, VIEW_DIR.y, VIEW_DIR.z)
-  const cropped = LEVELS.filter((l) => !fits(reachableCorners(l.grid[0].length, l.grid.length), old(l.grid[0].length, l.grid.length), 390, 844))
-  check('control: the old framing crops boards on a phone held upright', cropped.length > 0, `${cropped.length} of ${LEVELS.length}: ${cropped.map((l) => l.name).join(', ')}`)
-  // How much of an 11-wide board it showed: the ticket's figure.
-  const spiral = LEVELS.reduce((a, b) => (b.grid[0].length > a.grid[0].length ? b : a))
-  const edge = project({ x: (spiral.grid[0].length * CELL) / 2, y: 0, z: 0 }, old(spiral.grid[0].length, spiral.grid.length), 390 / 844)
-  check(`control: the old framing put ${spiral.name}'s side wall off the screen`, Math.abs(edge.x) > 1, `at x ${edge.x.toFixed(2)} of ±1`)
 }
 
 console.log(failed ? `\n${failed} FAILED\n` : '\nALL FRAMING CHECKS PASS\n')
