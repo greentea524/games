@@ -11,7 +11,7 @@ import { PLOT, heightOf, key, unkey } from './block'
 import {
   BEDROCK,
   GRANITE,
-  SCOOPS,
+  PAR,
   blankLayout,
   createHunt,
   groundOf,
@@ -71,7 +71,7 @@ const plotWith = (caches: readonly Cache[], bedrock: number[] = []): Layout => {
   const sideBySide = (choose: (h: Hunt, view: View) => number | null) => {
     const [a, z] = pair()
     let same = 0
-    for (let t = 0; t < SCOOPS; t++) {
+    for (let t = 0; t < PAR; t++) {
       const ka = choose(a, viewOf(a))
       const kz = choose(z, viewOf(z))
       if (ka !== kz) return { same, differed: true }
@@ -191,14 +191,14 @@ const columns: [number, number][] = []
 for (let x = 0; x < p.size; x++) for (let z = 0; z < p.size; z++) if ((x + 2 * z) % 5 === 0) columns.push([x, z])
 const middle = (p.size - 1) / 2
 columns.sort((a, b) => Math.hypot(a[0] - middle, a[1] - middle) - Math.hypot(b[0] - middle, b[1] - middle))
-const scoopRate = (policy: Parameters<typeof playScoops>[1], charges = SCOOPS) =>
+const scoopRate = (policy: Parameters<typeof playScoops>[1], charges = PAR) =>
   plots.filter((layout) => playScoops(layout, policy, { charges }).cleared).length
 
 {
   const started = performance.now()
   const reader = scoopRate(planScoop)
   check(
-    `a player who reads the detector clears about nine raw plot deals in ten with ${SCOOPS} scoops`,
+    `a player who reads the detector clears about nine raw plot deals in ten inside par, ${PAR} scoops`,
     reader >= 0.85 * PLOT_SEEDS,
     `${pct(reader, PLOT_SEEDS)}; ${((performance.now() - started) / 1000).toFixed(1)} s`,
   )
@@ -208,8 +208,8 @@ const scoopRate = (policy: Parameters<typeof playScoops>[1], charges = SCOOPS) =
   check('and so does the same reasoning with the detector switched off', notListening < 0.35 * PLOT_SEEDS, `clears ${pct(notListening, PLOT_SEEDS)}`)
   // The control: the same shafts with six times the scoops put the whole
   // plot in sight and clear most rounds, so the check above can fail, and
-  // the scoops a round has are what make it pass.
-  const plenty = scoopRate(blindShafts(columns), SCOOPS * 6)
+  // par is what makes it pass.
+  const plenty = scoopRate(blindShafts(columns), PAR * 6)
   check('the control: with six times the scoops, the shafts clear most rounds without it', plenty >= 0.5 * PLOT_SEEDS, `clears ${pct(plenty, PLOT_SEEDS)}`)
 }
 

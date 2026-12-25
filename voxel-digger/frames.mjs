@@ -5,10 +5,11 @@
 //
 // #215 put the camera behind the digger, over the plot, where #212's miner
 // had an eye inside the block. This plays seed 7 with the gem's shaft and a
-// pit two cubes wide and three deep dug, and times seven views of it: the
+// pit two cubes wide and three deep dug, and times eleven views of it: the
 // survey, the yard as the round opens, across the plot from its far edge,
 // from the lawn beside it, and from the bottom of the pit, looking down and
-// looking out. Each is somewhere the digger can stand.
+// looking out. Each is somewhere the digger can stand. The last four are the
+// same places through the digger's own eyes.
 //
 // Each is timed twice, in two ways, at phone size and on a desktop, with the
 // GPU and on SwiftShader, which is what a container with no GPU draws with.
@@ -41,6 +42,10 @@ const VIEWS = [
   ['down the shaft', { x: 6.2, y: 6.5, z: 5, yaw: -Math.PI / 2, pitch: -1.3 }],
   ['in the pit, down', { x: 3.5, y: 3.5, z: 9.5, yaw: 0.35, pitch: -1.2 }],
   ['in the pit, out', { x: 3.5, y: 3.5, z: 9.5, yaw: 0, pitch: 0.2 }],
+  ['eyes, as it opens', { x: 6, y: 6.5, z: 6, yaw: 0.35, pitch: -0.95 }, true],
+  ['eyes, across', { x: 6, y: 6.5, z: 12.4, yaw: 0, pitch: -0.3 }, true],
+  ['eyes, pit, down', { x: 3.5, y: 3.5, z: 9.5, yaw: 0.35, pitch: -1.2 }, true],
+  ['eyes, pit, out', { x: 3.5, y: 3.5, z: 9.5, yaw: 0, pitch: 0.6 }, true],
 ]
 
 /** Seed 7, with the gem's shaft and a pit two wide and three deep dug from the lawn. */
@@ -65,9 +70,10 @@ const STAGE = () => {
   for (let i = 0; i < 3; i++) for (const [x, z] of [[3, 9], [4, 9], [3, 10], [4, 10]]) down(x, z)
 }
 
-async function time(page, pose) {
-  return page.evaluate(async (pose) => {
+async function time(page, pose, eyes) {
+  return page.evaluate(async ([pose, eyes]) => {
     const g = window.__game
+    g.setEyes(eyes)
     if (pose) {
       g.setMode('yard')
       g.setDigger(pose)
@@ -104,7 +110,7 @@ async function time(page, pose) {
       return { median: s[Math.floor(s.length / 2)], p90: s[Math.floor(s.length * 0.9)] }
     }
     return { draw: stat(draws), gap: stat(gaps), buffer: [gl.drawingBufferWidth, gl.drawingBufferHeight] }
-  }, pose)
+  }, [pose, eyes])
 }
 
 const server = await startDevServer()
@@ -125,8 +131,8 @@ try {
       await page.evaluate(STAGE)
       console.log(`\n${renderer}, ${screen}: ${gpu}`)
       console.log('                       draw ms (median  p90)   gap ms (median  p90)')
-      for (const [name, pose] of VIEWS) {
-        const t = await time(page, pose)
+      for (const [name, pose, eyes = false] of VIEWS) {
+        const t = await time(page, pose, eyes)
         console.log(
           `  ${name.padEnd(18)}  ${ms(t.draw.median)} ${ms(t.draw.p90)}          ${ms(t.gap.median)} ${ms(t.gap.p90)}` +
             (name === 'survey' ? `   buffer ${t.buffer.join('x')}` : ''),

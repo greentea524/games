@@ -9,7 +9,7 @@
 // be thrown away, so the rules are not quietly fighting the generator.
 //
 // A plot (#214) is dealt by the same rules, laid out per axis, and its
-// fairness is the scoop solver's: a round of `SCOOPS` one-cube scoops.
+// fairness is the scoop solver's: a round of `PAR` one-cube scoops.
 //
 //   npx tsx voxel-digger/generate_test.ts
 import { BLOCK, cellCount, heightOf, inside, key, neighbours, onSurface, type Block } from './block'

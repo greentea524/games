@@ -10,9 +10,10 @@
 // plays (#151): the yard, with the digger seen from behind. That the round
 // opens there, the digger on the lawn in the middle of the plot and the
 // camera behind and above it. That the face the spade reaches is marked, and
-// nothing is when nothing is in reach. That a tap on it digs and spends one
-// dig, a tap out of reach spends nothing, and the Dig button digs what is
-// marked. That the stick walks, the right thumb turns the way it moves, a
+// nothing is when nothing is in reach. That a tap on it digs and counts one
+// dig, a tap out of reach counts none, and the Dig button digs what is
+// marked. That a round goes on past forty digs, and ends when all three are
+// found or the player gives up. That the stick walks, the right thumb turns the way it moves, a
 // drag is not a tap, and the digger drops into its own pit, climbs out and
 // jumps. That the camera is never in soil, with the camera left at its full
 // distance as the control. That a reading's number is on screen at its
@@ -64,7 +65,6 @@ const state = (page) =>
   page.evaluate(() => {
     const g = window.__game
     return {
-      charges: g.charges(),
       digs: g.digs(),
       dug: g.dug(),
       phase: g.phase(),
@@ -237,10 +237,10 @@ const screenOf = (page, cell) => page.evaluate((cell) => window.__game.pointOf(c
  */
 const aheadCell = (page) => page.evaluate(() => window.__game.probe(0.5, 0.32)?.cell ?? null)
 
-/** Until the dig under way is over, and the count of digs has moved from `charges`. */
-const dug = (page, charges) =>
+/** Until the dig under way is over, and the count of digs has moved from `digs`. */
+const dug = (page, digs) =>
   page
-    .waitForFunction((c) => !window.__game.digging() && window.__game.charges() !== c, charges, { timeout: 4000 })
+    .waitForFunction((n) => !window.__game.digging() && window.__game.digs() !== n, digs, { timeout: 4000 })
     .then(() => true)
     .catch(() => false)
 
@@ -266,7 +266,11 @@ const noDig = async (page) => {
  *               then makes; false once it is found
  *   find(i)     digs straight down over cache i until it shows
  *   clear()     finds all three
- *   spend(n)    digs clear columns until n digs are left
+ *   last()      finds two, digs down to one cube over the third, and stands
+ *               there: the next dig ends the round; false if it cannot
+ *   endsIt()    whether the dig now marked finds the last cache; asked once
+ *               before each dig
+ *   quit()      finds the first and gives up: a round over with caches missed
  */
 const installPlayer = (page) =>
   page.evaluate(() => {
@@ -337,11 +341,29 @@ const installPlayer = (page) =>
       clear() {
         for (let i = 0; i < 3; i++) play.find(i)
       },
-      spend(left = 0) {
-        for (const [x, z] of clear) {
-          while (g.phase() === 'hunting' && g.charges() > left && down(x, z));
-          if (g.phase() !== 'hunting' || g.charges() <= left) return
-        }
+      last() {
+        play.find(0)
+        play.find(1)
+        const c = g.layout().caches[2]
+        const top = Math.max(...c.cells.map((k) => at(k).y))
+        const { x, z } = at(c.cells.find((k) => at(k).y === top))
+        while (topOf(x, z) > top + 1 && down(x, z));
+        // Granite over it takes two: the crack is made here.
+        if (g.layout().rock[K(x, top + 1, z)] === 1) down(x, z)
+        return g.found().filter(Boolean).length === 2 && over(x, z) === K(x, top + 1, z)
+      },
+      endsIt() {
+        const a = g.aim()
+        const left = g.layout().caches.filter((_, i) => !g.found()[i])
+        // Whole granite only cracks, so the dig after that is the one.
+        const again = a?.cell === play.was
+        play.was = a?.cell
+        if (!a || left.length !== 1 || !left[0].cells.includes(a.cell - N)) return false
+        return g.layout().rock[a.cell] !== 1 || again
+      },
+      quit() {
+        play.find(0)
+        g.giveUp()
       },
     }
     window.__qaPlay = play
@@ -526,8 +548,10 @@ const hudBoxes = (page) =>
       back: box('.stage3d-back'),
       help: box('.vd-help-btn'),
       view: box('.vd-view-btn'),
+      eyes: box('.vd-eyes-btn'),
       sound: box('.vd-sound-btn'),
       hint: box('.vd-hint'),
+      giveUp: box('.vd-give-up'),
       jump: box('.vd-hand-jump'),
       dig: box('.vd-hand-dig'),
       rest: box('.vd-stick-rest'),
@@ -657,7 +681,7 @@ const HANDS_AT_FOOT = `.vd-hands { position: absolute !important; right: 16px; b
  */
 async function checkHandsLayout(page, shape, control = false) {
   const clearOf = (b) =>
-    ['hint', 'status', 'back', 'help', 'view', 'sound'].filter((k) => overlaps(b.jump, b[k]) || overlaps(b.dig, b[k]) || overlaps(b.rest, b[k]))
+    ['hint', 'status', 'back', 'help', 'view', 'eyes', 'sound'].filter((k) => overlaps(b.jump, b[k]) || overlaps(b.dig, b[k]) || overlaps(b.rest, b[k]))
   const boxes = await hudBoxes(page)
   const over = clearOf(boxes)
   const half = boxes.screen.width / 2
@@ -754,6 +778,23 @@ async function checkFraming(page, shape, control = false) {
   await page.evaluate(() => window.__game.setMode('yard'))
 }
 
+/** Give up, in the survey once something is dug: on the screen, and clear of the rest of the HUD. */
+async function checkGiveUpLayout(page, shape) {
+  await page.evaluate(() => {
+    const g = window.__game
+    if (g.digs() === 0 && window.__qaPlay.next() && g.dig()) g.finishDig()
+    g.setMode('survey')
+  })
+  const boxes = await hudBoxes(page)
+  const over = ['status', 'back', 'help', 'view', 'sound', 'hint'].filter((k) => overlaps(boxes.giveUp, boxes[k]))
+  check(
+    `${shape}: Give up is on the screen in the survey, clear of the rest of the HUD`,
+    !!boxes.giveUp && onScreen(boxes.giveUp, boxes.screen) && over.length === 0,
+    boxes.giveUp ? `at ${Math.round(boxes.giveUp.left)},${Math.round(boxes.giveUp.top)}${over.length ? `, over ${over.join(', ')}` : ''}` : 'not shown',
+  )
+  await page.evaluate(() => window.__game.setMode('yard'))
+}
+
 /** A round played to its end at another shape of screen, for its layout. */
 async function layoutAt(viewport, shape, controls) {
   const t = await launchTouch(gameUrl('voxel-digger'), { viewport })
@@ -764,6 +805,7 @@ async function layoutAt(viewport, shape, controls) {
   await checkStatusLayout(page, shape)
   await checkHandsLayout(page, shape)
   await checkFraming(page, shape)
+  await checkGiveUpLayout(page, shape)
   await page.evaluate(() => window.__qaPlay.clear())
   await checkEndLayout(page, shape, controls)
   await page.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
@@ -774,7 +816,7 @@ async function layoutAt(viewport, shape, controls) {
 
 // ------------------------------------------------------------- the phone
 
-async function run() {
+async function phone() {
   console.log('\n### voxel-digger ###\n')
   const t = await launchTouch(gameUrl('voxel-digger'))
   const { page, hand } = t
@@ -899,13 +941,13 @@ async function run() {
     aimed ? `${aimed.cell} marked, ${aimed.probed?.cell} under the finger` : 'nothing marked',
   )
   await hand.tap(PAD, aimed.x, aimed.y)
-  await dug(page, before.charges)
+  await dug(page, before.digs)
   let after = await state(page)
   const gone = await page.evaluate((cell) => window.__game.dugCells().includes(cell), aimed.cell)
   check(
     'and the tap spends one dig and takes out that one cube',
-    after.charges === before.charges - 1 && after.dug === before.dug + 1 && gone,
-    `${before.charges} -> ${after.charges} digs, ${after.dug} cubes out`,
+    after.digs === before.digs + 1 && after.dug === before.dug + 1 && gone,
+    `${before.digs} -> ${after.digs} digs, ${after.dug} cubes out`,
   )
   // The hint goes once a dig is made, and Jump and Dig stand on it: a thumb
   // resting on Dig must find it where it was. The control takes the spent
@@ -1030,8 +1072,8 @@ async function run() {
   const afterFar = await state(page)
   check(
     'a tap on soil the spade does not reach spends nothing, and digs nothing',
-    !!far && afterFar.charges === beforeFar.charges && afterFar.dug === beforeFar.dug,
-    far ? `${beforeFar.charges} -> ${afterFar.charges} digs` : 'no soil out of reach on screen',
+    !!far && afterFar.digs === beforeFar.digs && afterFar.dug === beforeFar.dug,
+    far ? `${beforeFar.digs} -> ${afterFar.digs} digs` : 'no soil out of reach on screen',
   )
 
   // Looking out over the plot, the spade reaches nothing: nothing is marked,
@@ -1047,8 +1089,8 @@ async function run() {
   const afterNothing = await state(page)
   check(
     'with nothing in reach nothing is marked, and Dig spends nothing',
-    (!level || !level.inReach) && !noPatch.shown && noPatch.n === 0 && afterNothing.charges === beforeNothing.charges,
-    `${level ? `${level.kind} out of reach` : 'nothing aimed at'}, patch ${noPatch.shown ? 'shown' : 'hidden'}, ${afterNothing.charges} digs`,
+    (!level || !level.inReach) && !noPatch.shown && noPatch.n === 0 && afterNothing.digs === beforeNothing.digs,
+    `${level ? `${level.kind} out of reach` : 'nothing aimed at'}, patch ${noPatch.shown ? 'shown' : 'hidden'}, ${afterNothing.digs} digs`,
   )
 
   // ------------------------------------------------- the Dig button
@@ -1058,13 +1100,13 @@ async function run() {
   const buttonAim = await page.evaluate(() => window.__game.aim())
   const beforeButton = await state(page)
   await hand.tap(PAD, digBtn.x, digBtn.y)
-  await dug(page, beforeButton.charges)
+  await dug(page, beforeButton.digs)
   const afterButton = await state(page)
   const buttonGone = await page.evaluate((cell) => window.__game.dugCells().includes(cell), buttonAim?.cell)
   check(
     'Dig digs the face that is marked, and spends one dig',
-    !!buttonAim?.inReach && afterButton.charges === beforeButton.charges - 1 && buttonGone,
-    `${beforeButton.charges} -> ${afterButton.charges} digs, ${buttonAim?.cell} ${buttonGone ? 'gone' : 'still there'}`,
+    !!buttonAim?.inReach && afterButton.digs === beforeButton.digs + 1 && buttonGone,
+    `${beforeButton.digs} -> ${afterButton.digs} digs, ${buttonAim?.cell} ${buttonGone ? 'gone' : 'still there'}`,
   )
 
   // ------------------------------------------------- walking and turning (#213)
@@ -1172,7 +1214,7 @@ async function run() {
     Math.abs(afterTurn.digger.yaw - beforeTurn.digger.yaw) > 0.2 && t1.nx < t0.nx - 0.05,
     `yaw ${beforeTurn.digger.yaw.toFixed(2)} -> ${afterTurn.digger.yaw.toFixed(2)}, x ${t0.nx.toFixed(2)} -> ${t1.nx.toFixed(2)}`,
   )
-  check('and a drag digs nothing', afterTurn.charges === beforeTurn.charges, `${afterTurn.charges} digs`)
+  check('and a drag digs nothing', afterTurn.digs === beforeTurn.digs, `${afterTurn.digs} digs`)
 
   // ------------------------------------------------- its own pit
 
@@ -1214,7 +1256,7 @@ async function run() {
     const from = (await state(page)).digger.y
     // Granite cracks on the first dig and comes out on the next.
     for (let tries = 0; tries < 2; tries++) {
-      const c = (await state(page)).charges
+      const c = (await state(page)).digs
       await hand.tap(PAD, digBtn.x, digBtn.y)
       await dug(page, c)
       await page.waitForFunction((y) => window.__game.digger().y < y - 0.5 && window.__game.digger().grounded, from, { timeout: 1500 }).catch(() => {})
@@ -1317,7 +1359,7 @@ async function run() {
   // ------------------------------------------------- the survey (#215)
 
   await deal(page)
-  const fresh = (await state(page)).charges
+  const fresh = (await state(page)).digs
   await hand.tap(PAD, aimed.x, aimed.y)
   await dug(page, fresh)
   const yardSpot = await state(page)
@@ -1349,7 +1391,7 @@ async function run() {
     Math.abs(dragging.view.yaw - beforeDrag.view.yaw) > 0.5,
     `yaw ${beforeDrag.view.yaw.toFixed(2)} -> ${dragging.view.yaw.toFixed(2)}`,
   )
-  check('and turning it spends nothing', afterDrag.charges === beforeDrag.charges, `${afterDrag.charges} digs after a full drag`)
+  check('and turning it spends nothing', afterDrag.digs === beforeDrag.digs, `${afterDrag.digs} digs after a full drag`)
 
   const beforeSurveyTap = await state(page)
   for (const [nx, ny] of [
@@ -1364,8 +1406,8 @@ async function run() {
   const afterSurveyTap = await state(page)
   check(
     'and a tap on the plot in the survey digs nothing',
-    afterSurveyTap.charges === beforeSurveyTap.charges && afterSurveyTap.dug === beforeSurveyTap.dug,
-    `${afterSurveyTap.charges} digs, ${afterSurveyTap.dug} cubes out`,
+    afterSurveyTap.digs === beforeSurveyTap.digs && afterSurveyTap.dug === beforeSurveyTap.dug,
+    `${afterSurveyTap.digs} digs, ${afterSurveyTap.dug} cubes out`,
   )
 
   const beforePinch = await state(page)
@@ -1448,24 +1490,26 @@ async function run() {
     `${upInYard.up} of ${upInYard.of} up, in the ${upInYard.mode}`,
   )
 
-  // The status: the digs left, a chip lit for the cache found and the others
+  // The status: the digs made, a chip lit for the cache found and the others
   // not, and the score its value.
   const status = await page.evaluate(() => ({
-    charges: document.querySelector('.vd-charges b')?.textContent,
+    digs: document.querySelector('.vd-digs')?.textContent,
     lit: [...document.querySelectorAll('.vd-chip')].map((c) => c.classList.contains('is-found')),
     score: document.querySelector('.vd-score')?.textContent,
     treasure: window.__game.tally().treasure,
   }))
   check(
-    'the status counts the digs left, and lights the chip of the cache found',
-    status.charges === String(afterFind.charges) &&
+    'the status counts the digs made, and lights the chip of the cache found',
+    status.digs === `${afterFind.digs} digs` &&
+      afterFind.digs > 1 &&
       status.lit.length === 3 &&
       status.lit.every((lit, i) => lit === afterFind.found[i]) &&
       status.score === `Score ${status.treasure}` &&
       status.treasure > 0,
-    `${status.charges} digs, lit ${status.lit.map(Number).join('')}, "${status.score}"`,
+    `"${status.digs}", lit ${status.lit.map(Number).join('')}, "${status.score}"`,
   )
   await checkStatusLayout(page, 'phone')
+  await checkGiveUpLayout(page, 'phone')
 
   if (foundIndex >= 0) {
     // Standing on it, looking down at it: the spade does not take a cache.
@@ -1481,7 +1525,7 @@ async function run() {
     await noDig(page)
     check(
       'and Dig on a found cache spends nothing',
-      onIt?.kind === 'cache' && (await state(page)).charges === beforeOn.charges,
+      onIt?.kind === 'cache' && (await state(page)).digs === beforeOn.digs,
       `${onIt?.kind ?? 'nothing'} under the spade`,
     )
     // Seen down its hole or not, the cache shows through the rock (#152).
@@ -1501,23 +1545,63 @@ async function run() {
 
   // Each dig is a tap on Dig: down over the first cache until it is found,
   // so the round scores, then over columns too far from every cache for a
-  // shaft down them to find one: a round that runs out with caches missed.
+  // shaft down them to find one, on past the forty that were once all a round
+  // had. Nothing ends it but giving up, in the survey, asked twice.
   await deal(page)
   let touchDigs = 0
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 80 && touchDigs < 45; i++) {
     const was = await state(page)
     if (was.phase !== 'hunting') break
     if (!(await page.evaluate(() => window.__qaPlay.toward(0) || window.__qaPlay.next()))) break
     await hand.tap(PAD, digBtn.x, digBtn.y)
     await page.waitForFunction(() => window.__game.digging(), null, { timeout: 2000 }).catch(() => {})
     await page.evaluate(() => window.__game.finishDig())
-    if ((await state(page)).charges < was.charges) touchDigs++
+    if ((await state(page)).digs > was.digs) touchDigs++
   }
+  const goingOn = await state(page)
+  check(
+    'a round played by touch has no limit on its digs: it goes on past forty',
+    touchDigs === 45 && goingOn.digs === 45 && goingOn.phase === 'hunting' && goingOn.mode === 'yard',
+    `${goingOn.phase} after ${touchDigs} taps on Dig, ${goingOn.digs} counted`,
+  )
+  const giveUp = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('.vd-give-up')
+      return { shown: !el.hidden && !el.closest('[hidden]'), text: el.textContent, phase: window.__game.phase() }
+    })
+  /** Taps a button, and waits for the click the browser makes of it. */
+  const tapOn = async (sel) => {
+    await page.evaluate((sel) => {
+      window.__clicked = false
+      document.querySelector(sel).addEventListener('click', () => (window.__clicked = true), { once: true })
+    }, sel)
+    const b = await centreOf(page, sel)
+    await hand.tap(PAD, b.x, b.y)
+    await page.waitForFunction(() => window.__clicked, null, { timeout: 2000 }).catch(() => {})
+    await frames(page)
+  }
+  const inTheYard = await giveUp()
+  await tapOn('.vd-view-btn')
+  const offered = await giveUp()
+  await tapOn('.vd-give-up')
+  const askedOnce = await giveUp()
+  // Away and back, and it must ask again.
+  await tapOn('.vd-view-btn')
+  await tapOn('.vd-view-btn')
+  const forgotten = await giveUp()
+  check(
+    'Give up is offered in the survey and not in the yard, and one tap on it only asks',
+    !inTheYard.shown && offered.shown && offered.text === 'Give up' && askedOnce.phase === 'hunting' && askedOnce.text === 'End the round?',
+    `in the yard ${inTheYard.shown ? 'shown' : 'hidden'}, "${offered.text}" then "${askedOnce.text}", ${askedOnce.phase}`,
+  )
+  check('and leaving the survey takes the question back', forgotten.shown && forgotten.text === 'Give up' && forgotten.phase === 'hunting', `"${forgotten.text}"`)
+  await tapOn('.vd-give-up')
+  await tapOn('.vd-give-up')
   const end = await state(page)
   check(
-    'a round played by touch ends when the digs run out, and ends in the survey',
-    end.phase === 'over' && end.charges === 0 && end.mode === 'survey' && touchDigs === end.digs,
-    `${end.phase} in the ${end.mode}, ${touchDigs} taps on Dig, ${end.found.filter(Boolean).length} of 3 found`,
+    'a second tap ends the round, in the survey',
+    end.phase === 'over' && end.mode === 'survey' && end.digs === 45 && !(await giveUp()).shown,
+    `${end.phase} in the ${end.mode}, ${end.found.filter(Boolean).length} of 3 found`,
   )
   check('with a cache still missed, for the check below', end.found.some((f) => !f))
   let missedGlow = 0
@@ -1531,7 +1615,7 @@ async function run() {
   const card = await endCard(page)
   check(
     'and the end of the round says which were missed',
-    card.shown && card.missed === end.found.filter((f) => !f).length && card.title === 'Out of digs',
+    card.shown && card.missed === end.found.filter((f) => !f).length && card.title === 'Round ended',
     `"${card.title}", ${card.missed} listed as missed`,
   )
   const afterEnd = await page.evaluate(() => {
@@ -1592,15 +1676,15 @@ async function run() {
   const cleared = await endCard(page)
   const clearedTally = await page.evaluate(() => window.__game.tally())
   check(
-    'finding all three scores their value and a bonus for each dig left',
+    'finding all three scores their value and a bonus for each dig under forty',
     cleared.title === 'All three found' &&
       cleared.found === 3 &&
       perDig > 0 &&
-      clearedTally.bonus === perDig * held.charges &&
-      held.charges > 0 &&
+      clearedTally.bonus === perDig * (40 - held.digs) &&
+      held.digs < 40 &&
       cleared.bonus === `+${clearedTally.bonus}` &&
       cleared.score?.value === String(clearedTally.total),
-    `"${cleared.title}", ${held.charges} left at ${perDig} each, bonus ${cleared.bonus}, score ${cleared.score?.value}`,
+    `"${cleared.title}" in ${held.digs} digs at ${perDig} each, bonus ${cleared.bonus}, score ${cleared.score?.value}`,
   )
   check(
     "a best from before the hunt is not shown: this round's score is the best, and new",
@@ -1618,7 +1702,7 @@ async function run() {
   // #185). On the card's own button both come to the same round.
   for (const key of ['Enter', 'Space']) {
     await deal(page)
-    await page.evaluate(() => window.__qaPlay.spend())
+    await page.evaluate(() => window.__qaPlay.quit())
     await countRestarts(page)
     await page.evaluate(() => document.querySelector('.vd-panel .vd-btn').focus())
     await page.keyboard.press(key)
@@ -1633,7 +1717,7 @@ async function run() {
   // handler cancels the keys it acts on, so without the guard Enter on the
   // link would deal a round and the link would never be followed.
   await deal(page)
-  await page.evaluate(() => window.__qaPlay.spend())
+  await page.evaluate(() => window.__qaPlay.quit())
   await countRestarts(page)
   await page.evaluate(() => {
     const back = document.querySelector('.stage3d-back')
@@ -1671,10 +1755,12 @@ async function run() {
     help.open ? `title at ${Math.round(help.titleTop)}${help.scrolls ? ', scrolls' : ''}` : 'not open',
   )
   // What it must cover, by the game's own numbers where it has them.
-  const facts = await page.evaluate(() => ({ caches: window.__game.caches(), charges: window.__game.charges() }))
+  const facts = await page.evaluate(() => ({ caches: window.__game.caches() }))
   const wanted = [
     ...facts.caches.map((c) => `${c.name.toLowerCase()} worth ${c.value}`),
-    `${facts.charges} digs`,
+    'as much as you like',
+    'in under 40 digs',
+    'Give up',
     'its hole takes the colour',
     'red 1–2',
     'orange 3–4',
@@ -1684,7 +1770,7 @@ async function run() {
     'soil',
     'granite',
     'bedrock',
-    `every dig left adds ${perDig}`,
+    `each one under adds ${perDig}`,
     'left thumb walks',
     'Dig digs',
     'click to look',
@@ -1719,8 +1805,8 @@ async function run() {
     (await helpState(page)).open &&
       Math.abs(behind.digger.yaw - shut.digger.yaw) < 1e-9 &&
       Math.hypot(behind.digger.x - shut.digger.x, behind.digger.z - shut.digger.z) < 1e-6 &&
-      behind.charges === shut.charges,
-    `yaw ${shut.digger.yaw.toFixed(3)} -> ${behind.digger.yaw.toFixed(3)}, ${behind.charges} digs`,
+      behind.digs === shut.digs,
+    `yaw ${shut.digger.yaw.toFixed(3)} -> ${behind.digger.yaw.toFixed(3)}, ${behind.digs} digs`,
   )
   const jumpRise = highest(page, 600)
   await page.keyboard.press('Space')
@@ -1729,8 +1815,8 @@ async function run() {
   const afterSpace = await state(page)
   check(
     'Space on its Got it closes it, jumps and digs nothing, and lets go of the focus',
-    !help.open && afterSpace.charges === shut.charges && help.focus === null && risen < shut.digger.y + 0.05,
-    `${help.open ? 'open' : 'closed'}, ${shut.charges} -> ${afterSpace.charges} digs, feet up to ${risen.toFixed(2)}, focus on ${help.focus}`,
+    !help.open && afterSpace.digs === shut.digs && help.focus === null && risen < shut.digger.y + 0.05,
+    `${help.open ? 'open' : 'closed'}, ${shut.digs} -> ${afterSpace.digs} digs, feet up to ${risen.toFixed(2)}, focus on ${help.focus}`,
   )
 
   // By key: H opens it, Escape closes it.
@@ -1754,8 +1840,8 @@ async function run() {
   await noDig(page)
   check(
     'a tap beside the card closes it, and digs nothing',
-    !(await helpState(page)).open && (await state(page)).charges === beforeOut.charges,
-    `${beforeOut.charges} -> ${(await state(page)).charges} digs`,
+    !(await helpState(page)).open && (await state(page)).digs === beforeOut.digs,
+    `${beforeOut.digs} -> ${(await state(page)).digs} digs`,
   )
 
   // ------------------------------------------------- the layout
@@ -1822,12 +1908,15 @@ async function run() {
 
   const passed = finish(t.log)
   await t.browser.close()
-  // The end card stands at the right of a wide screen, and the plot moves
-  // over for it.
+  return passed
+}
+
+// The end card stands at the right of a wide screen, and the plot moves over
+// for it.
+async function shapes() {
   const wide = await layoutAt({ width: 1280, height: 800 }, 'desktop', ['foot'])
   const flat = await layoutAt({ width: 844, height: 390 }, 'phone on its side', ['foot', 'unframed'])
-  const mouse = await desktop()
-  return passed && wide && flat && mouse
+  return wide && flat
 }
 
 // ------------------------------------------------------------- a mouse and keys
@@ -1884,8 +1973,8 @@ async function desktop() {
   const c1 = await state(page)
   check(
     'a click on the yard takes the pointer, and digs nothing',
-    (await locked(page)) === 'CANVAS' && c1.charges === c0.charges && !c1.digging,
-    `locked ${await locked(page)}, ${c0.charges} -> ${c1.charges} digs`,
+    (await locked(page)) === 'CANVAS' && c1.digs === c0.digs && !c1.digging,
+    `locked ${await locked(page)}, ${c0.digs} -> ${c1.digs} digs`,
   )
   check('and the look hint goes', await page.evaluate(() => document.querySelector('.vd-look-hint').hidden))
 
@@ -1907,7 +1996,7 @@ async function desktop() {
   await page.waitForTimeout(150)
   const y2 = await state(page)
   check('and moving it forward looks up', y2.digger.pitch > y1.digger.pitch + 0.05, `pitch ${y1.digger.pitch.toFixed(2)} -> ${y2.digger.pitch.toFixed(2)}`)
-  check('and turning spends nothing', y2.charges === c0.charges)
+  check('and turning spends nothing', y2.digs === c0.digs)
 
   // One click digs the face marked, and only it. A click where the mouse
   // already is: moving it first is a movement under the lock. The digger
@@ -1920,13 +2009,13 @@ async function desktop() {
   const k0 = await state(page)
   await page.mouse.down()
   await page.mouse.up()
-  await dug(page, k0.charges)
+  await dug(page, k0.digs)
   const k1 = await state(page)
   const lastDug = await page.evaluate(() => window.__game.dugCells().at(-1))
   check(
     'one click under the lock digs exactly the face marked, and not where the cursor froze',
-    !!marked?.inReach && !!frozen?.inReach && frozen.cell !== marked.cell && k1.charges === k0.charges - 1 && k1.dug === k0.dug + 1 && lastDug === marked.cell,
-    `${marked?.cell} marked, ${frozen?.cell} under the cursor, ${lastDug} dug, ${k0.charges} -> ${k1.charges} digs`,
+    !!marked?.inReach && !!frozen?.inReach && frozen.cell !== marked.cell && k1.digs === k0.digs + 1 && k1.dug === k0.dug + 1 && lastDug === marked.cell,
+    `${marked?.cell} marked, ${frozen?.cell} under the cursor, ${lastDug} dug, ${k0.digs} -> ${k1.digs} digs`,
   )
 
   // H, V and the round's end each let the pointer go.
@@ -1942,7 +2031,7 @@ async function desktop() {
   await page.waitForTimeout(250)
   check(
     'a click takes it again, and digs nothing',
-    (await locked(page)) === 'CANVAS' && (await state(page)).charges === h0.charges,
+    (await locked(page)) === 'CANVAS' && (await state(page)).digs === h0.digs,
     `locked ${await locked(page)}`,
   )
   await page.keyboard.press('KeyV')
@@ -1957,7 +2046,7 @@ async function desktop() {
   const s1 = await state(page)
   check(
     'in the survey a press takes no lock, and a drag turns the plot',
-    (await locked(page)) === null && Math.abs(s1.view.yaw - s0.view.yaw) > 0.2 && s1.charges === s0.charges,
+    (await locked(page)) === null && Math.abs(s1.view.yaw - s0.view.yaw) > 0.2 && s1.digs === s0.digs,
     `yaw ${s0.view.yaw.toFixed(2)} -> ${s1.view.yaw.toFixed(2)}`,
   )
   const z0 = (await state(page)).view.distance
@@ -1970,8 +2059,7 @@ async function desktop() {
   await page.waitForTimeout(250)
   // The last dig, by a click under the lock: the round ends, in the survey,
   // and the pointer is let go for the card.
-  await page.evaluate(() => window.__qaPlay.spend(1))
-  await page.evaluate(() => window.__qaPlay.next())
+  const overLast = await page.evaluate(() => window.__qaPlay.last())
   const e0 = await state(page)
   const lockedForLast = await locked(page)
   await page.mouse.down()
@@ -1981,7 +2069,7 @@ async function desktop() {
   const e1 = await state(page)
   check(
     "a click on the round's last dig ends it, in the survey, and lets the pointer go",
-    lockedForLast === 'CANVAS' && e0.charges === 1 && e1.phase === 'over' && e1.mode === 'survey' && (await locked(page)) === null,
+    lockedForLast === 'CANVAS' && overLast && e0.phase === 'hunting' && e1.digs === e0.digs + 1 && e1.phase === 'over' && e1.mode === 'survey' && (await locked(page)) === null,
     `locked ${lockedForLast} -> ${await locked(page)}, ${e1.phase} in the ${e1.mode}`,
   )
   const e2 = await state(page)
@@ -2054,7 +2142,7 @@ async function desktop() {
   const f0 = await state(page)
   await page.keyboard.down('KeyF')
   await page.keyboard.down('KeyF')
-  await dug(page, f0.charges)
+  await dug(page, f0.digs)
   await frames(page)
   const fNext = await page.evaluate(() => window.__game.aim())
   await page.keyboard.down('KeyF')
@@ -2065,12 +2153,13 @@ async function desktop() {
   const fDug = await page.evaluate(() => window.__game.dugCells().at(-1))
   check(
     'F digs the face marked, and held it digs once',
-    !!fNext?.inReach && f1.charges === f0.charges - 1 && fDug === fAim?.cell,
-    `${f0.charges} -> ${f1.charges} digs, ${fDug} dug where ${fAim?.cell} was marked, ${fNext?.cell} in reach after it`,
+    !!fNext?.inReach && f1.digs === f0.digs + 1 && fDug === fAim?.cell,
+    `${f0.digs} -> ${f1.digs} digs, ${fDug} dug where ${fAim?.cell} was marked, ${fNext?.cell} in reach after it`,
   )
 
-  // A whole round on the keys to its end card: F digs, and the last dig is
-  // Enter, held through to the card, whose repeats must not deal past it.
+  // A whole round on the keys to its end card: F digs straight down over each
+  // cache in turn, and the dig that finds the last is Enter, held through to
+  // the card, whose repeats must not deal past it.
   await deal(page)
   await countRestarts(page)
   let keyDigs = 0
@@ -2078,8 +2167,8 @@ async function desktop() {
   for (let i = 0; i < 80; i++) {
     const was = await state(page)
     if (was.phase !== 'hunting') break
-    if (!(await page.evaluate(() => window.__qaPlay.next()))) break
-    if (was.charges === 1) {
+    if (!(await page.evaluate(() => [0, 1, 2].some((i) => window.__qaPlay.toward(i))))) break
+    if (await page.evaluate(() => window.__qaPlay.endsIt())) {
       await page.keyboard.down('Enter')
       await page.waitForFunction(() => window.__game.phase() === 'over', null, { timeout: 4000 }).catch(() => {})
       await page.keyboard.down('Enter')
@@ -2092,13 +2181,13 @@ async function desktop() {
       await page.waitForFunction(() => window.__game.digging(), null, { timeout: 2000 }).catch(() => {})
       await page.evaluate(() => window.__game.finishDig())
     }
-    if ((await state(page)).charges < was.charges) keyDigs++
+    if ((await state(page)).digs > was.digs) keyDigs++
   }
   const kEnd = await state(page)
   const kCard = await endCard(page)
   check(
     'a round played on the keys alone reaches the end card',
-    kEnd.phase === 'over' && kCard.shown && keyDigs === kEnd.digs && kEnd.charges === 0,
+    kEnd.phase === 'over' && kCard.shown && kCard.title === 'All three found' && keyDigs === kEnd.digs,
     `${kEnd.phase}, ${keyDigs} digs by key, "${kCard.title}"`,
   )
   check(
@@ -2137,20 +2226,20 @@ async function desktop() {
   const g1 = await state(refused)
   check(
     'with the lock refused, a drag turns the digger and digs nothing',
-    (await locked(refused)) === null && Math.abs(g1.digger.yaw - g0.digger.yaw) > 0.1 && g1.charges === g0.charges,
-    `yaw ${g0.digger.yaw.toFixed(2)} -> ${g1.digger.yaw.toFixed(2)}, ${g1.charges} digs`,
+    (await locked(refused)) === null && Math.abs(g1.digger.yaw - g0.digger.yaw) > 0.1 && g1.digs === g0.digs,
+    `yaw ${g0.digger.yaw.toFixed(2)} -> ${g1.digger.yaw.toFixed(2)}, ${g1.digs} digs`,
   )
   await refused.evaluate((LAWN) => window.__game.setDigger({ x: 9, y: LAWN, z: 9, yaw: 0.35, pitch: -0.95 }), LAWN)
   await refused.waitForTimeout(400)
   const under = await aimPoint(refused)
   const g2 = await state(refused)
   await refused.mouse.click(under.x, under.y)
-  await dug(refused, g2.charges)
+  await dug(refused, g2.digs)
   const g3 = await state(refused)
   const refusedDug = await refused.evaluate(() => window.__game.dugCells().at(-1))
   check(
     'and a click digs the face under the cursor',
-    g3.charges === g2.charges - 1 && refusedDug === under.cell,
+    g3.digs === g2.digs + 1 && refusedDug === under.cell,
     `${under.cell} under the cursor, ${refusedDug} dug`,
   )
   await refused.evaluate((key) => localStorage.removeItem(key), SAVE_KEY)
@@ -2159,4 +2248,10 @@ async function desktop() {
   return finish(log)
 }
 
-process.exit((await run()) ? 0 : 1)
+// One part by its name, for running them side by side; all of them without.
+const PARTS = { phone, shapes, desktop }
+const named = process.env.QA_PART
+if (named && !PARTS[named]) throw new Error(`no part called ${named}`)
+const results = []
+for (const part of named ? [PARTS[named]] : Object.values(PARTS)) results.push(await part())
+process.exit(results.every(Boolean) ? 0 : 1)

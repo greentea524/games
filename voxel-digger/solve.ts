@@ -341,9 +341,13 @@ export const deaf: Policy = (view) => planTap({ ...view, readings: [] })
 /** Chooses the next cube to scoop from what a player can see. */
 export type ScoopPolicy = (view: View) => number | null
 
-/** Plays a backyard round with a policy, through the game's own `scoop`. */
+/**
+ * Plays a backyard round with a policy, through the game's own `scoop`. The
+ * round ends when its scoops are gone, which the game's does not: it is how
+ * many a policy needs that is being asked.
+ */
 export function playScoops(layout: Layout, policy: ScoopPolicy = planScoop, options: HuntOptions = {}): Solution {
-  const hunt = createHunt(layout, options)
+  const hunt = createHunt(layout, { limited: true, ...options })
   const start = hunt.charges
   while (!isOver(hunt)) {
     const k = policy(viewOf(hunt))

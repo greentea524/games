@@ -4,11 +4,12 @@
 // that name, so links and saves still work.
 //
 // A plot of ground sunk in a lawn, with three caches buried in it. A gardener
-// digs it a cube at a time with a spade; each scoop spends a dig and reads the
-// distance to the nearest cache not yet found, and the reading stays where
-// the cube was as a marker. A cache a scoop uncovers is drawn whole and
-// glows through the soil from every side. When the digs run out, the ones
-// missed are shown where they were, glowing a different colour.
+// digs it a cube at a time with a spade; each scoop reads the distance to the
+// nearest cache not yet found, and the reading stays where the cube was as a
+// marker. A cache a scoop uncovers is drawn whole and glows through the soil
+// from every side. There is no limit on the digging: a round ends when all
+// three are found, or when the player gives up, and then the ones missed are
+// shown where they were, glowing a different colour.
 //
 // The plot is one mesh of faces: only the faces with no rock across them are
 // drawn (`faces.ts`, #210), and the map between a face and its slot in the
@@ -34,10 +35,11 @@ import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d
 import { prefersReducedMotion } from '../shared/motion'
 import { PLOT, heightOf as depthOf, key, unkey } from './block'
 import {
-  SCOOPS,
+  PAR,
   createHunt,
   BEDROCK,
   GRANITE,
+  giveUp,
   groundOf,
   isDiggable,
   isOver,
@@ -62,12 +64,15 @@ import { buildCache } from './models'
 import { SIDES, axisOfSide, cellOfFace, createRockFaces, faceOf, sideOfFace, signOfSide, type RockFaces } from './faces'
 import { createPlotMesh } from './plotmesh'
 import { LINES, POINTS, gridCorners, groundIn } from './surface'
-import { forwardOf, lineOfSight, type Vec3 } from './head'
+import { HEAD_RADIUS, eyeFov, forwardOf, lineOfSight, type Vec3 } from './head'
+import { CARRIED, buildHands, carriedPose, cutAt, poseHands, scoopPose, strikeAt } from './hands'
 import {
+  DUCK_EYE,
   DUCK_HEIGHT,
   HALF_WIDTH,
   REACH,
   SHED,
+  STAND_EYE,
   STAND_HEIGHT,
   STEP,
   YARD,
@@ -163,6 +168,8 @@ export interface MotionSample {
   clods: number
   /** How far the spade's tip is from rest, in cubes. */
   swing: number
+  /** How far the tip of the spade the digger sees in its own hands is from where it is carried, in cubes. */
+  held: number
   /** Scoops that have taken a cube or cracked one this round. */
   digs: number
 }
@@ -178,9 +185,7 @@ const CUBE = 1
 export interface VoxelGame {
   stage: Stage3D
   phase(): Phase
-  /** Digs left this round. */
-  charges(): number
-  /** Digs spent this round, a granite crack included. */
+  /** Digs made this round, a granite crack included. There is no limit on them. */
   digs(): number
   /** Cubes taken out this round. */
   dug(): number
@@ -208,6 +213,10 @@ export interface VoxelGame {
   digger(): DiggerState
   /** Puts the digger, for checks: its feet, its look and how it stands. In the yard. */
   setDigger(at: Placing): void
+  /** Whether the yard is seen through the digger's own eyes, or from behind it. */
+  eyes(): boolean
+  /** Changes which. The round, the digger and where it looks stay as they are. */
+  setEyes(on: boolean): void
   /** Turns the yard's camera and the digger's look with it. */
   look(dYaw: number, dPitch: number): void
   steer(input: WalkInput): void
@@ -224,6 +233,8 @@ export interface VoxelGame {
   dig(nx?: number, ny?: number): { cell: number } | null
   /** A scoop is under way. */
   digging(): boolean
+  /** Ends the round with caches still buried, and shows where they were. */
+  giveUp(): void
   /** Ends a scoop under way at once, as if its frames had run: for checks that play whole rounds. */
   finishDig(): void
   camera(): CameraState
@@ -273,8 +284,18 @@ const START_PITCH = -0.95
 /** How far the digger may look up and down. */
 const LOOK_LOW = -1.4
 const LOOK_HIGH = 0.6
+/** Through its own eyes there is no camera behind to go into the lawn, and it may look up out of a pit. */
+const EYES_HIGH = 1.2
 
 const randomSeed = () => Math.floor(Math.random() * 0x100000000)
+
+/**
+ * How dark the spot on the face to dig is, from behind and through the eyes.
+ * Lighter from the eyes, where it is three times as large on the screen: as
+ * dark as from behind, it looked like a pit already dug.
+ */
+const PATCH = 0.72
+const PATCH_NEAR = 0.5
 
 /** A soft dark spot, darkest in the middle and gone at the edge: the face a dig is aimed at. */
 function patchTexture(): THREE.Texture {
@@ -331,8 +352,21 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   const yardCamera = new THREE.PerspectiveCamera(55, 1, 0.05, 200)
   yardCamera.rotation.order = 'YXZ'
   stage.track(yardCamera)
+  /** Its field of view from behind, in degrees. Through the digger's eyes it is `eyeFov`'s. */
+  const BEHIND_FOV = yardCamera.fov
+  // The digger's body, and the arms and spade it sees of itself, are each
+  // drawn or not by what the camera looks at, not by being hidden: the stage
+  // starts the shaders of what is visible at the first frame, and whichever
+  // was hidden then would be compiled as the player first changed view.
+  const BODY = 1
+  const HELD = 2
+  camera.layers.enable(BODY)
+  yardCamera.layers.enable(BODY)
 
   let mode: Mode = 'yard'
+  /** In the yard, whether the player looks out of the digger's eyes. */
+  let eyes = false
+  const lookHigh = () => (eyes ? EYES_HIGH : LOOK_HIGH)
   const viewing = (): THREE.PerspectiveCamera => (mode === 'yard' ? yardCamera : camera)
 
   /** The rig's brightnesses, as fractions of full. */
@@ -529,6 +563,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   // flag would compile a second program the first time it fades.
   const figureMaterials = new Set<THREE.Material>()
   figure.traverse((o) => {
+    o.layers.set(BODY)
     if (o instanceof THREE.Mesh) {
       const m = o.material as THREE.Material
       m.transparent = true
@@ -539,6 +574,11 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   const FADE_FROM = 1.4
   const FADE_TO = 0.5
   const FAINTEST = 0.18
+  // What the digger sees of itself: its arms, and the spade in them.
+  const held = buildHands()
+  held.group.traverse((o) => o.layers.set(HELD))
+  scene.add(held.group)
+  let heldNow: SpadePose = CARRIED
   let figureOpacity = 1
   function fadeFigure(boom: number) {
     const share = Math.max(0, Math.min(1, (boom - FADE_TO) / (FADE_FROM - FADE_TO)))
@@ -572,7 +612,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       color: 0x120a04,
       map: patchTexture(),
       transparent: true,
-      opacity: 0.72,
+      opacity: PATCH,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -822,6 +862,14 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
    * the digger. The survey still shows them all.
    */
   const PIN_SHOWN = 2.5
+  /** How long it takes to fade after that, and more: it follows its hole till it is gone. */
+  const PIN_FADE = 0.6
+  /**
+   * The most stakes the survey stands, the latest readings: what a round of
+   * forty digs came to, when that was all there were. A round has no limit
+   * now, and hundreds of them hid the plot. An older hole keeps its colour.
+   */
+  const STAKED = 40
 
   function addMarker(reading: Reading, axis: Axis, dir: Dir) {
     const band = bandOf(reading.value)
@@ -881,16 +929,19 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     const eye = mode === 'yard' ? toCells(yardCamera.position) : null
     const newest = markers.at(-1)
     markerLayer.classList.toggle('vd-staked', !eye)
-    for (const m of markers) {
-      // In the yard, the newest reading's number, for a moment; the survey
-      // shows them all.
-      m.el.classList.toggle('vd-marker-gone', !!eye && (m !== newest || clock - m.born > PIN_SHOWN))
+    const staked = markers.length - STAKED
+    markers.forEach((m, i) => {
+      // In the yard, the newest reading's number, for a moment; in the survey,
+      // the latest of them. One faded out is not placed: the yard's camera
+      // places markers every frame, and a round may have hundreds.
+      m.el.classList.toggle('vd-marker-gone', eye ? m !== newest || clock - m.born > PIN_SHOWN : i < staked)
+      if (eye ? clock - m.born > PIN_SHOWN + PIN_FADE : i < staked) return
       // A point behind the camera projects to the mirror of where it is, so
       // a pin behind the yard's camera would be drawn in front of it (#206).
       projected.copy(m.at).applyMatrix4(view.matrixWorldInverse)
       const behind = projected.z > -view.near
       m.el.classList.toggle('vd-marker-behind', behind)
-      if (behind) continue
+      if (behind) return
       // Nearest on top, where the readings down one pit line up.
       m.el.style.zIndex = String(Math.max(1, Math.round(1000 + projected.z * 10)))
       projected.copy(m.at).project(view)
@@ -903,7 +954,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       // from above; from under the lawn, everything is.
       const faded = eye ? !lineOfSight(seeThrough, eye, unkey(PLOT, m.cell)) : !seenInSurvey(m)
       m.el.classList.toggle('vd-marker-far', faded)
-    }
+    })
   }
 
   // --- the survey's camera -----------------------------------------------------
@@ -1077,12 +1128,16 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     reduced: boolean
     /** The face's middle, in the plot's cells. */
     at: Vec3
+    /** Where the spade goes into it, seen through the eyes: where the look met it. */
+    strike: Vec3
   }
   let digState: DigState | null = null
   let clods: Clod[] = []
   let spadeNow: SpadePose = REST
   let figureYaw = START_YAW
   let stride = 0
+  /** How much of a full walk the digger is at, 0 to 1. */
+  let stepNow = 0
   const clodRandom = mulberry32(2151)
 
   /** The face's middle, in the plot's cells. */
@@ -1193,6 +1248,16 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   let fullBoom = false
   /** The camera has just been placed afresh, so nothing eases: a new round, the yard entered, the digger put. */
   let fresh = true
+  /** The eye's height over the feet, which eases as the digger ducks and stands. */
+  let eyeHigh = 0
+  /** How long the eye takes to go from standing to ducking, in seconds. */
+  const DUCK_EASE = 0.12
+  /**
+   * How much room is looked for beside the eye as it rises: less than there is
+   * between the body and a wall it is against, or it would never rise. Over it
+   * the whole `HEAD_RADIUS` is kept, which is what the near plane is held to.
+   */
+  const EYE_CLEAR = 0.2
   /** How quickly the camera follows the digger, and turns down into a pit. */
   const FOLLOW_RATE = 16
   const TILT_RATE = 9
@@ -1246,9 +1311,75 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     fresh = false
     toWorld({ x: from.x + back.x * boomNow, y: from.y + back.y * boomNow, z: from.z + back.z * boomNow }, yardCamera.position)
     yardCamera.rotation.set(cameraPitch, miner.yaw, 0, 'YXZ')
+    setFov(BEHIND_FOV)
     yardCamera.updateMatrixWorld()
     clearTheWay(toCells(yardCamera.position), { x: feet.x, y: feet.y + tall * 0.6, z: feet.z })
     markersDirty = true
+  }
+
+  /**
+   * The camera in the digger's eyes. It does not nod with the steps, and it
+   * looks exactly where the digger does, so the middle of the picture is what
+   * a dig takes.
+   */
+  function placeEye(dt: number) {
+    const eye = eyeOf(miner, true)
+    const feet = feetNow()
+    const low = Math.min(eye.y - feet.y, DUCK_EYE)
+    const want = eye.y - feet.y
+    const most = ((STAND_EYE - DUCK_EYE) / DUCK_EASE) * dt
+    eyeHigh = fresh ? want : eyeHigh + Math.max(-most, Math.min(most, want - eyeHigh))
+    // Easing down as it ducks into a gap, it must not be behind the ceiling
+    // that made it duck.
+    const over = HEAD_RADIUS - EYE_CLEAR
+    const room = clearLength(cameraSolid, { x: eye.x, y: feet.y + low, z: eye.z }, { x: 0, y: 1, z: 0 }, eyeHigh - low + over, EYE_CLEAR) - over
+    eyeHigh = Math.min(eyeHigh, low + Math.max(0, room))
+    fresh = false
+    boomNow = 0
+    cameraPitch = miner.pitch
+    toWorld({ x: eye.x, y: feet.y + eyeHigh, z: eye.z }, yardCamera.position)
+    yardCamera.rotation.set(miner.pitch, miner.yaw, 0, 'YXZ')
+    setFov(eyeFov(yardCamera.aspect))
+    yardCamera.updateMatrixWorld()
+    // Nothing stands between an eye and the digger it belongs to.
+    for (const f of fences) f.visible = true
+    shed.visible = true
+    tree.visible = true
+    markersDirty = true
+  }
+
+  function setFov(fov: number) {
+    if (yardCamera.fov === fov) return
+    yardCamera.fov = fov
+    yardCamera.updateProjectionMatrix()
+  }
+
+  const inEye = new THREE.Vector3()
+  const faceIn = new THREE.Vector3()
+  const toEye = new THREE.Quaternion()
+  /** The face being dug, in the eye's frame, as it was when last in front of the eye. */
+  let faceSeenAt: { middle: Vec3; inward: Vec3 } | null = null
+
+  /** Puts the arms and the spade before the eye, at rest or at the dig under way. */
+  function placeHands() {
+    held.group.position.copy(yardCamera.position)
+    held.group.quaternion.copy(yardCamera.quaternion)
+    if (!digState) {
+      faceSeenAt = null
+      heldNow = prefersReducedMotion() ? CARRIED : carriedPose(stride, stepNow * (1 - aloft))
+      cutAt(held.cut, 0, null)
+    } else {
+      const { face, strike, t, reduced, cell } = digState
+      toWorld(strike, inEye).applyMatrix4(yardCamera.matrixWorldInverse)
+      // Turned away from the dig, the spade finishes it where it was.
+      if (!faceSeenAt || inEye.z < -0.2) {
+        faceIn.set(0, 0, 0).setComponent(face.axis, face.dir).applyQuaternion(toEye.copy(yardCamera.quaternion).invert())
+        faceSeenAt = { middle: { x: inEye.x, y: inEye.y, z: inEye.z }, inward: { x: faceIn.x, y: faceIn.y, z: faceIn.z } }
+      }
+      heldNow = scoopPose(faceSeenAt.middle, t, reduced)
+      cutAt(held.cut, t, reduced || hunt.removed.has(cell) ? null : faceSeenAt)
+    }
+    poseHands(held.group, heldNow)
   }
 
   /** Whether the yard's camera or a corner of its near plane is in a solid cell. */
@@ -1364,15 +1495,19 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       playReading(bandOf(result.reading.value))
     }
     if (result.reading) addMarker(result.reading, d.face.axis, d.face.dir)
-    if (isOver(hunt)) {
-      phase = 'over'
-      // The end card frames the plot from outside, with the caches missed
-      // glowing where they were (#204).
-      leaveYard()
-      playRoundOver(hunt.found.every(Boolean))
-    }
+    if (isOver(hunt)) endRound()
     showCaches()
     notify()
+  }
+
+  function endRound() {
+    phase = 'over'
+    // The end card frames the plot from outside, with the caches missed
+    // glowing where they were (#204). In the survey already, the rock is
+    // drawn again: a cache still buried is a hole its shape from now on.
+    if (mode === 'yard') leaveYard()
+    else rebuildRock()
+    playRoundOver(hunt.found.every(Boolean))
   }
 
   function advanceDig(dt: number) {
@@ -1447,6 +1582,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     figure.scale.set(CUBE, CUBE * tall, CUBE)
     const speed = Math.hypot(miner.vx, miner.vz)
     stride += speed * dt * 3.4
+    stepNow = Math.min(1, speed / 3)
     if (digState) {
       // The face's middle in the figure's own frame: feet at the origin, facing −z.
       const dx = digState.at.x - feet.x
@@ -1460,7 +1596,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     }
     applyStance(figure, {
       stride,
-      step: Math.min(1, speed / 3),
+      step: stepNow,
       aloft,
       squat,
       spade: spadeNow,
@@ -1478,6 +1614,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     const places = patchGeometry.getAttribute('position') as THREE.BufferAttribute
     places.copyArray(soil.shapeOf(faceOf(t.cell, t.axis * 2 + (t.dir > 0 ? 1 : 0))))
     places.needsUpdate = true
+    patch.material.opacity = eyes ? PATCH_NEAR : PATCH
     patch.visible = true
   }
 
@@ -1495,9 +1632,17 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     placeCamera()
   }
 
+  /** The camera is where the yard is watched from: behind the digger, or a boom's length behind its eyes. */
+  function watchedFrom(): THREE.Vector3 {
+    const p = yardCamera.position.clone()
+    if (!eyes) return p
+    const f = forwardOf(miner.yaw, miner.pitch)
+    return p.add(new THREE.Vector3(-f.x, -f.y, -f.z).multiplyScalar(BOOM * CUBE))
+  }
+
   function leaveYard() {
     if (mode !== 'yard') return
-    surveyFrom(yardCamera.position)
+    surveyFrom(watchedFrom())
     mode = 'survey'
     steering = STILL
     showYard()
@@ -1536,8 +1681,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
   const game: VoxelGame = {
     stage,
     phase: () => phase,
-    charges: () => hunt.charges,
-    digs: () => SCOOPS - hunt.charges,
+    digs: () => PAR - hunt.charges,
     dug: () => hunt.dug.length,
     found: () => [...hunt.found],
     caches: () =>
@@ -1584,7 +1728,7 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       climbing: miner.climbing,
     }),
     setDigger(at) {
-      miner = createMiner({ ...at, pitch: Math.max(LOOK_LOW, Math.min(LOOK_HIGH, at.pitch ?? miner.pitch)) })
+      miner = createMiner({ ...at, pitch: Math.max(LOOK_LOW, Math.min(lookHigh(), at.pitch ?? miner.pitch)) })
       figureYaw = miner.yaw
       digState = null
       steering = STILL
@@ -1595,7 +1739,19 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     look(dYaw, dPitch) {
       if (mode !== 'yard' || (!dYaw && !dPitch)) return
       lookMiner(miner, dYaw, 0)
-      miner.pitch = Math.max(LOOK_LOW, Math.min(LOOK_HIGH, miner.pitch + dPitch))
+      miner.pitch = Math.max(LOOK_LOW, Math.min(lookHigh(), miner.pitch + dPitch))
+    },
+    eyes: () => eyes,
+    setEyes(on) {
+      if (on === eyes) return
+      eyes = on
+      yardCamera.layers.disable(on ? BODY : HELD)
+      yardCamera.layers.enable(on ? HELD : BODY)
+      miner.pitch = Math.min(miner.pitch, lookHigh())
+      // A cut, from one to the other: between them is the back of the
+      // digger's own hat.
+      fresh = true
+      notify()
     },
     steer(input) {
       steering = { forward: input.forward, strafe: input.strafe, jump: input.jump }
@@ -1609,11 +1765,23 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       const face = nx === undefined || ny === undefined ? aimFace() : yardRay(nx, ny)
       const target = targetOf(face)
       if (!face || !markable(target)) return null
-      digState = { face, cell: target.cell, t: 0, applied: false, reduced: prefersReducedMotion(), at: faceMiddle(face) }
+      const at = faceMiddle(face)
+      const strike =
+        nx === undefined || ny === undefined
+          ? strikeAt(eyeOf(miner), forwardOf(miner.yaw, miner.pitch), at, face.axis)
+          : strikeAt(toCells(yardCamera.position), raycaster.ray.direction, at, face.axis)
+      digState = { face, cell: target.cell, t: 0, applied: false, reduced: prefersReducedMotion(), at, strike }
       notify()
       return { cell: target.cell }
     },
     digging: () => digState !== null,
+    giveUp() {
+      if (!giveUp(hunt)) return
+      digState = null
+      endRound()
+      showCaches()
+      notify()
+    },
     finishDig() {
       if (!digState) return
       const d = digState
@@ -1626,7 +1794,12 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
       fullBoom = on
       fresh = true
     },
-    motionSample: () => ({ clods: clods.length, swing: swingOf(spadeNow), digs: hunt.dug.length + hunt.cracked.size }),
+    motionSample: () => ({
+      clods: clods.length,
+      swing: swingOf(spadeNow),
+      held: Math.hypot(heldNow.tip.x - CARRIED.tip.x, heldNow.tip.y - CARRIED.tip.y, heldNow.tip.z - CARRIED.tip.z),
+      digs: hunt.dug.length + hunt.cracked.size,
+    }),
     world: () => ({
       size: N,
       height: H,
@@ -1705,9 +1878,14 @@ export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame 
     moveClods(dt)
     poseFigure(dt)
     if (mode === 'yard') {
-      placeYardCamera(dt)
+      if (eyes) {
+        placeEye(dt)
+        placeHands()
+      } else {
+        placeYardCamera(dt)
+        fadeFigure(boomNow)
+      }
       showPatch()
-      fadeFigure(boomNow)
     } else {
       fadeFigure(BOOM)
       patch.visible = false

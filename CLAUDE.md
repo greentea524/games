@@ -836,6 +836,38 @@ to play, a keyboard sight and the hub card.
   - **Gaps at a rim are distances, not drops.** With the boots on the last of
     a rim, the soil straight below is further than the soil beside them. The
     first check measured down and failed a surface that was right.
+- **Digging has no limit, and forty is a mark.** A round ends when all three
+  are found or the player gives up. `PAR` is what `SCOOPS` was: the bonus
+  counts down from it, and deals and the solver still keep to it
+  (`limited: true`). Three things from the work:
+  - **The score's terms did not change, so its unit must not.** `save_test.ts`
+    holds the string, and every best saved is still one that can be beaten.
+  - **No limit means a player can be stuck,** so Give up is in the survey and
+    asks twice. And it means any hole can be dug: `walk_test.ts` lets a digger
+    dig what it likes and asks that it can always get back to the lawn. Its
+    first seeds never needed to dig a way out, so the check now requires that
+    some do.
+  - **A stake at every reading hid the plot** at 420 digs. The survey stands
+    the latest forty; an older hole keeps its colour.
+- **The yard can be played through the digger's eyes,** by C or a button, and
+  the choice is kept. The spade in its hands is `hands.ts`. It is the same
+  round, so `voxel-eyes.mjs` holds only what moving the camera can break. Five
+  things from the work:
+  - **`renderer.compile` skips what is not visible.** The body and the hands
+    are switched by camera layers, or the first press of C stops to build a
+    shader.
+  - **A spade is longer than a wall is far.** It is drawn in the near tenth of
+    the depth range, and its blade is cut off at the face by a plane in its
+    shader.
+  - **Up close a face is larger than the picture,** so the spade goes in
+    where the look meets it and not at its middle.
+  - **An arm that is too short is drawn long.** Brought forward instead, the
+    shoulder was in the picture and the sleeve ended in the air.
+  - **The eye keeps 0.3 from a ceiling as it ducks,** not only from walls. The
+    near plane's corners are 0.153 out and soil is drawn up to 0.14 off its
+    cube.
+- **`QA_PART=phone|shapes|desktop` runs one part of `voxel-digger.mjs` or
+  `voxel-eyes.mjs`,** and `npm run qa:motion -- voxel-digger` one game's pairs.
 
 **Pocket Dungeon is 240×216 with 24-pixel tiles, reworked to match its card
 (#155 to #159).** Every screen is laid out at that size now. `sx()` remains

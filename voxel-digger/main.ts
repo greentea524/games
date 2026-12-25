@@ -1,6 +1,8 @@
 // Deep Signal's controls (#115, #118, #205, #215).
 //
-// The round is played in the yard (#215), as a gardener seen from behind:
+// The round is played in the yard (#215), as a gardener seen from behind, or
+// through the gardener's own eyes. The controls are the same in both, and both
+// aim a dig where the digger looks:
 //
 //   Touch     the left thumb walks, on a stick drawn where it lands; the right
 //             thumb turns the camera. A tap on soil in the spade's reach digs
@@ -20,7 +22,9 @@
 //   Mouse     drag to orbit, wheel to zoom.
 //   Keyboard  arrows orbit, + and - zoom.
 //
-// V or the HUD's button switches view; H opens How to play.
+// V or the HUD's button switches view; C or its button, in the yard, goes
+// between the digger's eyes and the camera behind it, and which is remembered
+// for the next visit. H opens How to play.
 //
 // A tap and a drag arrive through the same events and are told apart by how
 // far the pointer moved — no time limit, for the reason written up in
@@ -39,13 +43,18 @@ import {
 } from './audio'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
+import { readSetting, writeSetting } from '../shared/storage'
 import '../shared/stage3d.css'
 import './style.css'
 
 const parent = document.getElementById('stage')
 if (!parent) throw new Error('#stage is missing from the page')
 
+/** Which view the yard was last played in: '1' through the digger's eyes. */
+const EYES_KEY = 'voxel_digger_eyes'
+
 const game = createGame(parent)
+game.setEyes(readSetting(EYES_KEY) === '1')
 exposeForQA(game)
 exposeSoundForQA({
   muted: isMuted,
@@ -57,6 +66,7 @@ preventZoomGestures()
 const canvas = game.stage.renderer.domElement
 const hud = createHud(game, {
   toggleView,
+  toggleEyes,
   jump: (down) => {
     if (down) ensureCtx()
     jumpHeld = down
@@ -403,6 +413,14 @@ function toggleView() {
   game.setMode(game.mode() === 'yard' ? 'survey' : 'yard')
 }
 
+/** Into the digger's eyes and out behind it again. In the survey there is neither. */
+function toggleEyes() {
+  ensureCtx()
+  if (!inYard()) return
+  game.setEyes(!game.eyes())
+  writeSetting(EYES_KEY, game.eyes() ? '1' : '0')
+}
+
 // ------------------------------------------------------------- keyboard
 //
 // There is no undo to bind (#202): it would let a player take back a dig
@@ -443,6 +461,11 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyV') {
     e.preventDefault()
     if (!e.repeat) toggleView()
+    return
+  }
+  if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault()
+    if (!e.repeat) toggleEyes()
     return
   }
   if (game.phase() === 'over') {

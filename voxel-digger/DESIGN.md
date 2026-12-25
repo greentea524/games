@@ -78,7 +78,9 @@ cache colours, held by a check the way `terrain.ts` holds Minigolf's grounds.
 
 ### End of round
 
-The round ends when the charges run out or all three caches are found.
+The round ends when the charges run out or all three caches are found. (The
+backyard's rounds have no charges to run out of since: "As much as you like",
+near the end.)
 
 - **Score** is the value collected.
 - Finding **all three** adds 10 for each charge left.
@@ -161,10 +163,11 @@ Daily board. Not in the first four tickets.
 | `main.ts` | Touch, mouse and keys, and the keyboard's sight |
 | `thumbnail.mjs` | The hub card's pose: seed 7, a reading in each band and the chest found |
 | `head.ts`, `head_test.ts` | The first-person view's arithmetic: field of view, near plane, lamp, fog, line of sight, and a yaw and pitch as a direction (#206, #212) |
-| `frames.mjs` | Frame times outside the block, inside it and in the cavern, with a GPU and without (#206, #210, #212) |
+| `frames.mjs` | Frame times in the survey, from behind the digger and through its eyes, with a GPU and without (#206, #210, #212) |
 | `faces.ts`, `faces_test.ts` | Which faces of the rock are drawn, kept as drills uncover them; the check that every drill leaves the faces in view (#210) |
 | `walk.ts`, `walk_test.ts` | The miner walking, jumping, climbing, crawling and clinging, and where descend puts it; the checks that every face the solver drills is walked to and seen, and gone in at (#211, #212) |
 | `figure.ts`, `figure_test.ts` | The digger's body and spade, in pieces with joints; the checks of every pose, vertex by vertex |
+| `hands.ts`, `hands_test.ts` | The spade and arms seen in first person, posed in the eye's frame; the checks that the spade goes in at the face, stays in the picture, and that no sleeve ends in it |
 | `soil.ts` | The ground's material: layers, stones, slab and turf, coloured by place (#216) |
 | `yard.ts`, `yard_test.ts` | The fence, shed, tree, string and what is past them; the check that they are drawn where the digger is stopped (#216) |
 | `cutaway.ts`, `cutaway_test.ts` | What the survey leaves out; the checks that every reading shows and that the cut tells nothing (#216) |
@@ -887,6 +890,9 @@ miner's. #213's controls were written and tried before it was closed, and
   sealed behind bedrock.
 - **Every scoop spends a charge and reads,** from the cube it took, with
   the distance and bands the drill used.
+- **Since then a round has no limit on its scoops** ("As much as you like",
+  below). Forty is what the deals are still made to be cleared in, and what
+  the bonus is counted from.
 - **The numbers are measured, not chosen.** How many scoops a round has, how
   deep the plot is and how deep the caches lie are set so that over 150 raw
   deals a player reading the detector clears about nine in ten, and one
@@ -917,7 +923,7 @@ round's, and nothing on screen changes until #215.
   no change. The dealer lays a plot out per axis.
 - **`scoop(hunt, cube)`** is the rule. Granite's first scoop is a crack: it
   spends a scoop, takes nothing and reads nothing, and the view shows it.
-  `SCOOPS` is 40 and `SCOOP_BONUS` 3 a scoop left, the drill's 120 spread
+  `SCOOPS`, now `PAR`, is 40 and `SCOOP_BONUS` 3 a scoop left, the drill's 120 spread
   over the round.
 - **The reach is 1.5,** from the middle of the body to the middle of a face,
   with nothing solid on the line (`canReach` in `walk.ts`). Standing in a
@@ -1294,6 +1300,87 @@ opened together and drew turn about, ten frames of each view. The medians
 are level in the survey and over the lawn, 70 ms against 67 and 351 against
 350 on the phone's screen, and up to a fifth more down a pit, 367 against
 325 and 377 against 326.
+
+### As much as you like
+
+The player asked for the limit on digging to go. A round ends now when all
+three caches are found, or when the player gives up.
+
+- **Forty is a mark and not an end.** `SCOOPS` is `PAR`: finding all three
+  under it still adds 3 a scoop, and over it adds nothing and takes nothing.
+  The score's terms are the same numbers, so `SCORE_UNIT` is the same string
+  and every best saved stays a best that can be beaten.
+- **The deals and the solver keep the forty** (`limited: true`). A round
+  dealt is still one a player who reads the detector clears inside it, and a
+  bonus nobody could reach would be no bonus.
+- **Give up is in the survey, once something is dug, and asks twice.** With
+  no running out, a player who is stuck had no way to see where the rest was.
+  It is not in the yard, where a thumb is digging.
+- **The survey stands stakes at the latest forty readings.** At 420 digs a
+  stake at each hid the plot. An older hole keeps its colour, which is the
+  reading.
+- **A digger can always get out.** `walk_test.ts` lets one dig whatever it
+  can reach for 120 digs and asks, every sixth, that it can walk back to the
+  lawn or dig its way there. Over 120 seeds, its long run, it was never
+  trapped and needed up to 13 more digs; six of them had to dig a way out at
+  all, so the four seeds of the everyday run include three of those. The
+  control is one that cannot climb.
+- **420 digs in one plot** cost 5 ms a scoop and 70 ms to open the survey.
+
+### Through the digger's eyes
+
+First person was what looked too much like that block game, and the player
+asked for it back as a way to play, now that the yard is a yard. It is the
+same round, digger, controls and readings with the camera somewhere else. C
+or a button changes it, the choice is kept in `voxel_digger_eyes`, and a new
+player still starts from behind.
+
+- **What made it look like a block game stays out.** No cross in the middle,
+  only a soft dot, under the readings as the old crosshair was (#205). The
+  ground is #216's soil and #217's holes. There are two arms and a spade, and
+  a scoop is something they do.
+- **The spade is `hands.ts`,** the figure's own pieces and the same clock, in
+  the eye's frame. The figure itself holds the spade at its side, under the
+  eye and out of the picture.
+- **The spade goes in where the dot is,** kept within 0.3 of the face's
+  middle. Aimed at the middle, as the figure's is, it left the picture: up
+  close a face is larger than the picture. That is 76 of 600 faces on an
+  upright phone and 21 on a wide screen.
+- **It is drawn over the world,** in the near tenth of the depth range,
+  because a wall at 0.3 is nearer than a spade is long. So the blade is cut
+  off at the face by a plane in its shader, or it would show whole through
+  the soil it is in. Carried in front of a wall it is past the wall before it
+  is swung, so the cut starts at the tip and closes to the face.
+- **A sleeve is drawn long rather than the shoulder brought forward.** The
+  shoulder came into the picture and the sleeve ended in the air.
+- **The body and the hands are switched by camera layers, not `visible`.**
+  `renderer.compile` skips what is not visible, so pressing C for the first
+  time would have stopped to build a shader.
+- **The eye does not nod with the steps,** which makes some people ill. The
+  spade rides a little instead, and not under reduced motion.
+- **The eye keeps 0.3 of a cube from every cube,** the ceiling as it ducks
+  included, and soil is drawn up to 0.14 nearer. The near plane's furthest
+  corner is 0.153 out at the widest screen. `head_test.ts` holds that; the
+  touch suite presses the eye against each side of a pit and counts sky.
+- **70 degrees up and down, and up to 84 on an upright screen,** where 70 is
+  36 across: a keyhole.
+- **The patch on the face to dig is lighter,** 0.5 where it is 0.72 from
+  behind. As dark as that and three times the size, it looked like a pit
+  already dug.
+- **Looking up goes to 1.2,** where the camera behind stops at 0.6 so as not
+  to go into the lawn. Going back behind brings the look down to that.
+- **It costs no more than the view from behind.** Median milliseconds to draw
+  a frame on an integrated GPU, over the same places, with 16.7 to spend:
+
+| | From behind | First person |
+|---|---|---|
+| Phone's screen | 6.7 to 8.1 | 6.0 to 7.7 |
+| Desktop | 8.3 to 12.8 | 7.6 to 10.2 |
+
+On SwiftShader, turn about at the phone's size, the lawn took 374 ms against
+502 from behind and a pit 592 against 608. The laptop was busy with other
+work for all of these, so they say how the two views compare and not how
+fast either is alone.
 
 ### Tickets
 

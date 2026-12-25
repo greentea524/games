@@ -10,11 +10,12 @@ import {
   BEDROCK,
   DRILL_DEPTH,
   GRANITE,
+  PAR,
   READING_RANGE,
-  SCOOPS,
   SCOOP_BONUS,
   blankLayout,
   createHunt,
+  giveUp,
   groundOf,
   isDiggable,
   isOver,
@@ -218,13 +219,13 @@ const down = (h: Hunt, target = TOP) => tap(h, target, 1, -1)
   const plotHunt = (layout = blankLayout(p), coin = pt(12, 0, 12)) => createHunt({ ...layout, caches: [{ kind: 'coin', cells: [coin] }] })
 
   const fresh = plotHunt()
-  check('a plot round starts with the scoops and their bonus', fresh.charges === SCOOPS && fresh.bonus === SCOOP_BONUS, `${SCOOPS} scoops, ${SCOOP_BONUS} a scoop left`)
+  check('a plot round is scored against par, with the scoop’s bonus', fresh.charges === PAR && fresh.bonus === SCOOP_BONUS, `par ${PAR}, ${SCOOP_BONUS} a scoop under`)
   // Only the lawn's side is open. A cube on the plot's side or underside is
   // underground, and cannot be dug.
   const h = plotHunt()
   const side = pt(0, 3, 6)
   const under = pt(6, 0, 6)
-  const refused = scoop(h, side) === null && scoop(h, under) === null && h.charges === SCOOPS
+  const refused = scoop(h, side) === null && scoop(h, under) === null && h.charges === PAR
   check('a cube on the plot’s side or underside cannot be scooped, and nothing is spent', refused)
   const openBlock: Block = { size: p.size, height: heightOf(p) }
   const inOpen = createHunt({ ...blankLayout(openBlock), caches: [{ kind: 'coin', cells: [key(openBlock, 6, 3, 6)] }] })
@@ -235,7 +236,7 @@ const down = (h: Hunt, target = TOP) => tap(h, target, 1, -1)
 
   // One cube a scoop, from the lawn, then from beside what is dug.
   const first = scoop(h, pt(6, top, 6))
-  check('a scoop on the lawn takes that one cube', !!first && h.removed.size === 1 && h.removed.has(pt(6, top, 6)) && h.charges === SCOOPS - 1)
+  check('a scoop on the lawn takes that one cube', !!first && h.removed.size === 1 && h.removed.has(pt(6, top, 6)) && h.charges === PAR - 1)
   const g = groundOf(h)
   check(
     'and opens the cube under it, but not one diagonally under',
@@ -251,11 +252,11 @@ const down = (h: Hunt, target = TOP) => tap(h, target, 1, -1)
   const gh = plotHunt(veined)
   const crack = scoop(gh, granite)
   const cracked = !!crack && crack.cracked && crack.reading === null && !gh.removed.has(granite) && gh.readings.length === 0
-  check('granite’s first scoop cracks it and takes nothing', cracked && viewOf(gh).cracked.has(granite) && gh.charges === SCOOPS - 1)
+  check('granite’s first scoop cracks it and takes nothing', cracked && viewOf(gh).cracked.has(granite) && gh.charges === PAR - 1)
   const taken = scoop(gh, granite)
   check(
     'and its second takes it and reads',
-    !!taken && !taken.cracked && gh.removed.has(granite) && gh.readings.length === 1 && gh.charges === SCOOPS - 2 && !gh.cracked.has(granite),
+    !!taken && !taken.cracked && gh.removed.has(granite) && gh.readings.length === 1 && gh.charges === PAR - 2 && !gh.cracked.has(granite),
   )
 
   // Bedrock takes none.
@@ -286,26 +287,54 @@ const down = (h: Hunt, target = TOP) => tap(h, target, 1, -1)
   scoop(won, pt(6, top, 6))
   const parts = hunt.tally(won)
   check(
-    'a cleared plot round adds the scoop bonus for each scoop left',
-    parts.bonus === SCOOP_BONUS * (SCOOPS - 1) && score(won) === parts.total,
+    'a cleared plot round adds the scoop bonus for each scoop under par',
+    parts.bonus === SCOOP_BONUS * (PAR - 1) && score(won) === parts.total,
     `${parts.bonus} of ${score(won)}`,
   )
 
-  // One of two found scores its value, and no bonus for what is left.
-  const half = createHunt({
+  // There is no limit: twice par is dug, and the round goes on. Row by row
+  // over the lawn, which is 169 cubes.
+  const digMany = (h: Hunt, n: number) => {
+    let dug = 0
+    for (let x = 0; x < p.size; x++) for (let z = 0; z < p.size && dug < n; z++) if (scoop(h, pt(x, top, z))) dug++
+    return dug
+  }
+  const long = plotHunt()
+  const many = digMany(long, PAR * 2)
+  check('digging on past par is not refused, and does not end the round', many === PAR * 2 && !isOver(long), `${many} scoops`)
+  check('and it is still counted', PAR - long.charges === PAR * 2)
+  const limited = createHunt(long.layout, { limited: true })
+  const stopped = digMany(limited, PAR * 2)
+  check('the control: a limited round, as the solver plays, stops there', stopped === PAR && isOver(limited), `${stopped} scoops`)
+
+  // A clear past par scores the caches and no more, and takes nothing away.
+  const late = createHunt({ ...blankLayout(p), caches: [{ kind: 'coin', cells: [pt(12, top - 1, 12)] }] })
+  digMany(late, PAR + 5)
+  scoop(late, pt(12, top, 12))
+  const lateParts = hunt.tally(late)
+  check(
+    'a clear past par has no bonus, and loses nothing for it',
+    late.found.every(Boolean) && late.charges < 0 && lateParts.bonus === 0 && lateParts.total === specOf('coin').value,
+    `${PAR - late.charges} scoops, ${lateParts.total}`,
+  )
+
+  // Giving up ends the round with what was found, and no bonus.
+  const quit = createHunt({
     ...blankLayout(p),
     caches: [
       { kind: 'coin', cells: [pt(6, top - 1, 6)] },
-      { kind: 'gem', cells: [pt(1, 1, 1)] },
+      { kind: 'gem', cells: [pt(6, 0, 1)] },
     ],
   })
-  scoop(half, pt(6, top, 6))
-  check('a round with a cache still buried scores what is found and no bonus', !isOver(half) && score(half) === specOf('coin').value, `${score(half)}`)
-
-  // No scoop once the round is over.
-  const out = plotHunt()
-  out.charges = 0
-  check('no scoop once the scoops are gone', scoop(out, pt(6, top, 6)) === null && out.removed.size === 0)
+  scoop(quit, pt(6, top, 6))
+  const gave = giveUp(quit)
+  check(
+    'giving up ends the round, keeping what was found and adding no bonus',
+    gave && isOver(quit) && score(quit) === specOf('coin').value && hunt.tally(quit).bonus === 0,
+    `${score(quit)}`,
+  )
+  check('no scoop once the round is over', scoop(quit, pt(5, top, 6)) === null && quit.removed.size === 1)
+  check('and a round that is over cannot be given up', !giveUp(quit) && !giveUp(won) && !won.gaveUp)
 }
 
 if (!ok) {

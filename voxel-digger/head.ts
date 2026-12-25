@@ -16,6 +16,18 @@
 export const HEAD_FOV = 70
 
 /**
+ * The field of view through the digger's eyes, in degrees, in the vertical.
+ * `HEAD_FOV` on a wide screen. On an upright phone that is a keyhole, 36
+ * degrees across, so it is opened until 45 are, and no further than
+ * `WIDEST_FOV`, where what is near the top and foot begins to stretch.
+ */
+export function eyeFov(aspect: number): number {
+  const across = (2 * Math.atan(Math.tan((45 * Math.PI) / 360) / Math.max(aspect, 0.01)) * 180) / Math.PI
+  return Math.max(HEAD_FOV, Math.min(WIDEST_FOV, across))
+}
+export const WIDEST_FOV = 84
+
+/**
  * Nothing solid is ever nearer the eye than this, in cubes, which is what
  * lets the near plane sit inside it. It was the flying head's radius (#207).
  * The miner's eye is as far inside every side of its body (#212): half its

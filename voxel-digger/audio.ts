@@ -174,7 +174,7 @@ export function playCacheFound(allFound: boolean): void {
   })
 }
 
-/** Round-end cadence when all three caches are found or digs run out. */
+/** Round-end cadence when all three caches are found, or the round is given up. */
 export function playRoundOver(cleared: boolean): void {
   const notes = cleared ? [440, 587.33, 739.99, 880] : [392, 349.23, 293.66]
   notes.forEach((hz, i) => {

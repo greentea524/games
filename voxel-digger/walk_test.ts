@@ -11,8 +11,8 @@
 // through `walk.ts`.
 import { BLOCK, PLOT, heightOf as depthOf, key, unkey } from './block'
 import { MAX_PITCH, forwardOf } from './head'
-import { generateLayout } from './generate'
-import { BEDROCK, blankLayout, createHunt, groundOf, isDiggable, type Axis, type Dir, type View } from './hunt'
+import { generateLayout, mulberry32 } from './generate'
+import { BEDROCK, PAR, blankLayout, createHunt, groundOf, isDiggable, isOver, scoop, viewOf, type Axis, type Dir, type View } from './hunt'
 import { planScoop, planTap, play, playScoops, spaceOf, type Plan } from './solve'
 import {
   CLIMB_SPEED,
@@ -28,12 +28,14 @@ import {
   UNDER,
   bounds,
   boundsOf,
+  canReach,
   cellSolid,
   createMiner,
   entryFor,
   lookMiner,
   eyeOf,
   heightOf,
+  middleOf,
   standsToDig,
   walk,
   type Miner,
@@ -1046,6 +1048,120 @@ function digRound(seed: number, rate: number, options?: WalkOptions) {
     reaches += t.reaches
   }
   check('the control: a digger that cannot climb does not reach some of the same cubes', reaches < scoops, `${reaches} of ${scoops} in ${CONTROL_ROUNDS} rounds`)
+}
+
+// --- out of whatever it digs --------------------------------------------------------
+//
+// A round has no limit on its digs, so a player can dig themselves into places
+// the solver never makes: caverns under the lawn, a shaft under a slab of
+// bedrock. This one digs whatever its spade reaches, down more often than not,
+// for three times par, and every few digs must be able to get back to the lawn.
+// Where no route leads out it may dig one, as a player would: the highest cube
+// it can walk to within reach of, again and again.
+
+interface Roamed {
+  tries: number
+  walkedOut: number
+  dugOut: number
+  most: number
+  inRock: number
+  trapped: string[]
+}
+
+function roam(seed: number, digs: number, options?: WalkOptions): Roamed {
+  const rand = mulberry32(seed * 7 + 1)
+  const hunt = createHunt(plotLayout(seed))
+  const height = depthOf(PLOT)
+  const space = spaceOf(viewOf(hunt))
+  const open = openIn(space)
+  const m = onTheLawn()
+  const r: Roamed = { tries: 0, walkedOut: 0, dugOut: 0, most: 0, inRock: 0, trapped: [] }
+  const rest = (who: Miner) => {
+    r.inRock += run(who, STILL, 0.4, 60, space, options).inRock
+  }
+  /** The cubes a spade reaches from standing in a cell. */
+  const reachedFrom = (feet: V, ducked: boolean, c: C) => {
+    const middle = middleOf(feet, ducked)
+    const out: { k: number; y: number }[] = []
+    for (let x = c[0] - 1; x <= c[0] + 1; x++)
+      for (let y = c[1] - 1; y <= c[1] + 3; y++)
+        for (let z = c[2] - 1; z <= c[2] + 1; z++) {
+          if (x < 0 || y < 0 || z < 0 || x >= size || y >= height || z >= size) continue
+          const k = key(PLOT, x, y, z)
+          if (!isDiggable(groundOf(hunt), k)) continue
+          if (([0, 1, 2] as Axis[]).some((axis) => ([1, -1] as Dir[]).some((dir) => canReach(space, middle, { x, y, z, axis, dir })))) out.push({ k, y })
+        }
+    return out
+  }
+  /** Is it out, walking a copy of it from here? */
+  const walksOut = (): boolean => {
+    const q = { ...m }
+    for (let i = 0; i <= MAX_REPLANS; i++) {
+      rest(q)
+      const route = planRoute(feetCell(q), (c) => c[1] >= height, open)
+      if (!route) return false
+      const went = follow(q, route, 60, space, options)
+      r.inRock += went.inRock
+      if (went.finished) return true
+    }
+    return false
+  }
+  for (let d = 0; d < digs && !isOver(hunt); d++) {
+    rest(m)
+    const near = reachedFrom(m, m.ducked, feetCell(m))
+    const under = near.filter((n) => n.y < feetCell(m)[1])
+    const from = under.length > 0 && rand() < 0.5 ? under : near
+    if (from.length > 0) scoop(hunt, from[Math.floor(rand() * from.length)].k)
+    if (d % 6 !== 5) continue
+    r.tries++
+    if (walksOut()) {
+      r.walkedOut++
+      continue
+    }
+    let more = 0
+    let out = false
+    while (!out && more < 60) {
+      rest(m)
+      const cells: C[] = []
+      planRoute(feetCell(m), (c) => (cells.push(c), false), open)
+      let best: { k: number; y: number; from: C } | null = null
+      for (const c of cells)
+        for (const n of reachedFrom({ x: c[0], y: c[1] - 0.5, z: c[2] }, !open(above(c)), c)) if (!best || n.y > best.y) best = { ...n, from: c }
+      if (!best) break
+      const to = best.from
+      const route = planRoute(feetCell(m), (c) => same(c, to), open)
+      if (route) r.inRock += follow(m, route, 60, space, options).inRock
+      scoop(hunt, best.k)
+      more++
+      out = walksOut()
+    }
+    r.most = Math.max(r.most, more)
+    if (out) r.dugOut++
+    else {
+      r.trapped.push(`seed ${seed} after ${d + 1} digs, at ${feetCell(m).join()}`)
+      break
+    }
+  }
+  return r
+}
+
+{
+  const started = performance.now()
+  // Seeds 8, 86 and 114 are among the six of the first 120 that dig themselves
+  // in somewhere with no way to walk out, so digging out is always tried too.
+  const seeds = FULL ? Array.from({ length: 120 }, (_, i) => i) : [0, 8, 86, 114]
+  const all = seeds.map((seed) => roam(seed, 3 * PAR))
+  const sum = (f: (r: Roamed) => number) => all.reduce((n, r) => n + f(r), 0)
+  const trapped = all.flatMap((r) => r.trapped)
+  check(
+    `digging whatever it likes for ${3 * PAR} digs, the digger can always get back to the lawn`,
+    trapped.length === 0 && sum((r) => r.walkedOut) > 0 && sum((r) => r.dugOut) > 0,
+    `${sum((r) => r.tries)} tries: walked out of ${sum((r) => r.walkedOut)}, dug out of ${sum((r) => r.dugOut)} with ${Math.max(...all.map((r) => r.most))} more at the most; ${((performance.now() - started) / 1000).toFixed(1)} s${trapped.length ? '; ' + trapped.slice(0, 3).join(', ') : ''}`,
+  )
+  check('and is never inside soil on the way', sum((r) => r.inRock) === 0, `${sum((r) => r.inRock)} frames`)
+  // The control: one that cannot climb is trapped by its own first hole or two.
+  const flat = roam(0, 3 * PAR, { climb: false })
+  check('the control: a digger that cannot climb is trapped', flat.trapped.length > 0, flat.trapped[0] ?? 'never')
 }
 
 {
