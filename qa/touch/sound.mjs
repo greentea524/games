@@ -67,6 +67,7 @@ import {
   ACT,
   AUDIBLE,
   audioPeak,
+  heard,
   resetAudio,
 } from './driver.mjs'
 
@@ -109,8 +110,7 @@ async function effectAlone(page, named) {
   )
   await resetAudio(page)
   await page.evaluate(() => window.__sound.effect())
-  await page.waitForTimeout(600)
-  const alone = await audioPeak(page)
+  const alone = await heard(page, 3000)
   named(
     'its effect is audible on its own',
     alone.peak >= AUDIBLE,

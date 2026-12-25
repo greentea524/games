@@ -33,6 +33,11 @@ for (const name of GAMES) {
     window.addEventListener('keydown', (e) => {
       if (e.code === 'KeyZ') window.__z.keydown++
     })
+    // The guard reads its window from this clock. Stopped, two taps are inside
+    // it however long a busy machine takes to deliver them.
+    let now = Date.now()
+    Date.now = () => now
+    window.__later = () => (now += 1000)
   })
 
   // Two taps inside the 300ms double-tap window, in the dead space just below
@@ -56,7 +61,10 @@ for (const name of GAMES) {
   )
 
   // And the guard must not cost a fast player their inputs.
-  await page.evaluate(() => (window.__z.keydown = 0))
+  await page.evaluate(() => {
+    window.__later()
+    window.__z.keydown = 0
+  })
   await hand.tap(ACT, c.A.x, c.A.y, 40)
   await hand.tap(ACT, c.A.x, c.A.y, 40)
   await page.waitForTimeout(200)

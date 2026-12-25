@@ -4,6 +4,7 @@ import {
   MUTE_SETTLE_MS,
   PAD,
   audioPeak,
+  heard,
   centreOf,
   checkSound,
   checker,
@@ -612,8 +613,7 @@ async function run() {
   // Workshop music plays on its own without effects, and can be silenced cleanly.
   await page.waitForTimeout(350)
   await resetAudio(page)
-  await page.waitForTimeout(800)
-  const music = await audioPeak(page)
+  const music = await heard(page)
   check(
     'workshop music is audible on its own',
     !music.missing && music.peak >= AUDIBLE,
@@ -631,8 +631,7 @@ async function run() {
   )
   await resetAudio(page)
   await page.evaluate(() => window.__sound.effect())
-  await page.waitForTimeout(250)
-  const effectOnly = await audioPeak(page)
+  const effectOnly = await heard(page, 3000)
   check(
     'and effects remain audible on their own',
     effectOnly.peak >= AUDIBLE,

@@ -16,6 +16,7 @@ import {
   MUTE_SETTLE_MS,
   PAD,
   audioPeak,
+  heard,
   canvasPoint,
   centreOf,
   checkSound,
@@ -666,8 +667,7 @@ async function run() {
 
   await page.waitForTimeout(350)
   await resetAudio(page)
-  await page.waitForTimeout(750)
-  const music = await audioPeak(page)
+  const music = await heard(page)
   check(
     'course music is audible on its own',
     !music.missing && music.peak >= AUDIBLE,
@@ -685,8 +685,7 @@ async function run() {
   )
   await resetAudio(page)
   await page.evaluate(() => window.__sound.effect())
-  await page.waitForTimeout(250)
-  const effectOnly = await audioPeak(page)
+  const effectOnly = await heard(page, 3000)
   check(
     'and golf effects remain audible on their own',
     effectOnly.peak >= AUDIBLE,

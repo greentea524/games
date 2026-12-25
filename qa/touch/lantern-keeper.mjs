@@ -6,7 +6,7 @@
 // a mouse with no touch, and the keyboard's Esc can and cannot do.
 //
 //   QA_URL=http://localhost:5173/games/ node qa/touch/lantern-keeper.mjs
-import { launchTouch, openBrowser, gameUrl, checker, ACT } from './driver.mjs'
+import { launchTouch, openBrowser, gameUrl, checker, settle, until, ACT } from './driver.mjs'
 
 const { check, finish } = checker()
 let ok = true
@@ -146,10 +146,10 @@ async function mousePlay(page) {
   // Off the corner and back on is a second press of Up: a double jump.
   const before = await keeper(page)
   await page.mouse.move(rightArm.x, rightArm.y, { steps: 2 })
-  await page.waitForTimeout(50)
+  // The game reads its keys once a frame, so it needs one with Up let go.
+  await settle(page)
   await page.mouse.move(upRight.x, upRight.y, { steps: 2 })
-  await page.waitForTimeout(80)
-  const after = await keeper(page)
+  const after = await until(() => keeper(page), (k) => k.jumpsLeft < before.jumpsLeft, 1000)
   check(
     'rolling off the corner and back jumps again in the air',
     !before.grounded && after.jumpsLeft === before.jumpsLeft - 1,
@@ -192,10 +192,10 @@ async function mousePlay(page) {
     `falling vy ${clung.map((v) => v.toFixed(0)).join(',') || '(none)'}`,
   )
   await page.mouse.move(rightArm.x, rightArm.y, { steps: 2 })
-  await page.waitForTimeout(40)
+  await settle(page)
   await page.mouse.move(upRight.x, upRight.y, { steps: 2 })
-  const kick = await sample(200)
-  check('rolling onto the corner again kicks off the wall', kick.some((k) => k.vx < -60 && k.vy < 0), `least vx ${Math.min(...kick.map((k) => k.vx)).toFixed(0)}`)
+  const kick = await until(() => keeper(page), (k) => k.vx < -60 && k.vy < 0, 1000)
+  check('rolling onto the corner again kicks off the wall', kick.vx < -60 && kick.vy < 0, `vx ${kick.vx.toFixed(0)}, vy ${kick.vy.toFixed(0)}, ${kick.grounded ? 'landed' : 'in the air'}`)
   await page.mouse.up()
   await page.waitForTimeout(800)
 }

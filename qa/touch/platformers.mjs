@@ -5,7 +5,7 @@
 // jump or dash, and Lantern Keeper's wall cling reads `cursors.left.isDown`
 // every frame while the body is against a wall — so a held arrow has to
 // survive both the second contact landing and it lifting again.
-import { launchTouch, centreOf, controls, gameUrl, checker, PAD, ACT } from './driver.mjs'
+import { launchTouch, centreOf, controls, gameUrl, checker, until, PAD, ACT } from './driver.mjs'
 
 const { check, finish } = checker()
 let ok = true
@@ -143,8 +143,7 @@ async function windup() {
 
   // Second finger on A while the first stays put.
   await hand.down(ACT, c.A.x, c.A.y)
-  await page.waitForTimeout(120)
-  const mid = await st()
+  const mid = await until(st, (s) => s.vy < -60)
   check('A jumps while a direction is held', mid.vy < -60, `vy ${mid.vy.toFixed(0)}`)
   check('the held direction survives the second touch', mid.vx > 0, `vx ${mid.vx.toFixed(0)}`)
 
@@ -160,13 +159,20 @@ async function windup() {
   // direction burns 8/s, so a few seconds is plenty to see the curve move.
   await hand.down(PAD, c.arm('ArrowLeft').x, c.arm('ArrowLeft').y)
   await page.waitForTimeout(4000)
-  const drained = await st()
+  // Read running back the other way: how far four seconds left goes depends on
+  // the frame rate, and against the wall the speed is 0.
+  await hand.move(PAD, c.arm('ArrowRight').x, c.arm('ArrowRight').y)
+  let drained = 0
+  for (let i = 0; i < 16; i++) {
+    await page.waitForTimeout(50)
+    drained = Math.max(drained, (await st()).vx)
+  }
   await hand.release()
   await page.waitForTimeout(200)
   check(
     'a run-down spring moves slower than a full one',
-    Math.abs(drained.vx) < 78 && Math.abs(drained.vx) >= 44,
-    `vx ${Math.abs(drained.vx).toFixed(1)} (floor is 0.55 x 80 = 44)`,
+    drained < 78 && drained >= 44,
+    `vx ${drained.toFixed(1)} (floor is 0.55 x 80 = 44)`,
   )
 
   // Roll the thumb across the pad without lifting — the case setupDpad exists
@@ -312,8 +318,7 @@ async function lanternKeeper() {
   check('holding the d-pad moves the player', (await st()).x - start.x > 8)
 
   await hand.down(ACT, c.A.x, c.A.y)
-  await page.waitForTimeout(110)
-  const jumped = await st()
+  const jumped = await until(st, (s) => s.vy < -60)
   check('A jumps while a direction is held', jumped.vy < -60, `vy ${jumped.vy.toFixed(0)}`)
   check('the held direction survives the second touch', jumped.vx > 0, `vx ${jumped.vx.toFixed(0)}`)
   await hand.up(ACT)

@@ -21,6 +21,7 @@ import {
   MUTE_SETTLE_MS,
   PAD,
   audioPeak,
+  heard,
   canvasPoint,
   checkSound,
   checker,
@@ -387,8 +388,7 @@ async function run() {
   // an effect is heard independently.
   await page.waitForTimeout(400)
   await resetAudio(page)
-  await page.waitForTimeout(650)
-  const music = await audioPeak(page)
+  const music = await heard(page)
   check(
     'background music is audible on its own',
     !music.missing && music.peak >= AUDIBLE,
@@ -406,8 +406,7 @@ async function run() {
   )
   await resetAudio(page)
   await page.evaluate(() => window.__sound.effect())
-  await page.waitForTimeout(250)
-  const sfxOnly = await audioPeak(page)
+  const sfxOnly = await heard(page, 3000)
   check(
     'and effects remain audible on their own',
     sfxOnly.peak >= AUDIBLE,

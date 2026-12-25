@@ -14,7 +14,7 @@ import { browserLaunchOptions } from '../harness.mjs'
 export const PHONE = { width: 390, height: 844 }
 
 /** Base URL of the games, without a trailing game segment. */
-export const BASE_URL = process.env.QA_URL ?? 'http://localhost:5178/games/'
+export const BASE_URL = process.env.QA_URL ?? `http://localhost:${process.env.QA_PORT ?? '5178'}/games/`
 
 export function gameUrl(name) {
   return new URL(`${name}/`, BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`).toString()
@@ -60,8 +60,13 @@ const AUDIO_PROBE = `
     const HISTORY = 32768
     const state = { analysers: [], peak: 0, contexts: 0, resetAt: new Map() }
     window.__audio = {
-      /** Peak RMS across every context since the last reset. */
-      peak: () => state.peak,
+      /** Peak RMS across every context since the last reset, up to now. */
+      peak() {
+        // Not only what the frames have read: a page too busy to draw one
+        // since the reset has read nothing, and that is not silence.
+        read()
+        return state.peak
+      },
       /** How many contexts the page built — 0 means nothing even tried. */
       contexts: () => state.contexts,
       reset() {
@@ -109,7 +114,7 @@ const AUDIO_PROBE = `
     // RMS over WINDOW samples, which is what AUDIBLE is calibrated against —
     // and now no sound is missed unless frames are 0.7 s apart.
     const buf = new Float32Array(HISTORY)
-    const tick = () => {
+    const read = () => {
       for (const a of state.analysers) {
         try {
           a.getFloatTimeDomainData(buf)
@@ -127,6 +132,9 @@ const AUDIO_PROBE = `
           if (rms > state.peak) state.peak = rms
         }
       }
+    }
+    const tick = () => {
+      read()
       requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
@@ -186,6 +194,10 @@ export async function launchTouch(url, options = {}) {
   // already sees the patched `destination`. See `AUDIO_PROBE`.
   await context.addInitScript(AUDIO_PROBE)
   const page = await context.newPage()
+  // Playwright gives a page 30 s to load. A dev server's first page can take
+  // longer while the machine is busy, and that lost the whole suite, twice in
+  // one baseline run. This only decides how late a dead page is reported.
+  page.setDefaultNavigationTimeout(120_000)
   const log = []
   page.on('pageerror', (e) => log.push({ kind: 'pageerror', text: e.message }))
   page.on('console', (m) => {
@@ -270,9 +282,7 @@ export async function launchTouch(url, options = {}) {
      * the game to act on it.
      */
     async settle() {
-      await page.evaluate(
-        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
-      )
+      await settle(page)
     },
     /** Press, hold, release: the shape of a normal button press. */
     async tap(id, x, y, holdMs = 120) {
@@ -363,12 +373,53 @@ export function checker() {
   }
 }
 
+/** Two frames of the page: one to deliver an input, one for the game to act on it. */
+export async function settle(page) {
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  )
+}
+
+/**
+ * Reads until `ok(value)` or `ms` is up, and returns the last value read.
+ *
+ * For something the game is about to do. A wait of 120 ms and one reading asks
+ * how fast this machine is as well: at a few frames a second the press has not
+ * been seen yet, or what it did is already over.
+ */
+export async function until(read, ok, ms = 3000) {
+  const deadline = Date.now() + ms
+  for (;;) {
+    const value = await read()
+    if (ok(value) || Date.now() > deadline) return value
+    await new Promise((r) => setTimeout(r, 15))
+  }
+}
+
 /** Peak RMS the page has put out since `resetAudio`, and how many contexts exist. */
 export async function audioPeak(page) {
   return page.evaluate(() => {
     if (!window.__audio) return { missing: true }
     return { peak: window.__audio.peak(), contexts: window.__audio.contexts() }
   })
+}
+
+/**
+ * The same reading, for a sound that is meant to be there: listens until it is
+ * heard, and gives up after `ms`.
+ *
+ * A fixed wait and one reading failed five checks in one run of a loaded
+ * machine, each with a peak of exactly 0: the sound was not late by design,
+ * the audio thread had simply not been run yet. A silent game is still caught,
+ * only later. Never use it to show that something is silent.
+ */
+export async function heard(page, ms = 8000) {
+  const until = Date.now() + ms
+  for (;;) {
+    const got = await audioPeak(page)
+    if (got.missing || got.peak >= AUDIBLE || Date.now() > until) return got
+    await page.waitForTimeout(50)
+  }
 }
 
 /** Zeroes the peak hold, so the next reading covers only what follows it. */
@@ -428,14 +479,14 @@ export async function checkSound({ page, check, selector, play, toggle, label })
   const text =
     label ?? (() => page.evaluate((s) => document.querySelector(s)?.textContent, selector))
   const click = toggle ?? (() => page.evaluate((s) => document.querySelector(s).click(), selector))
-  const measure = async () => {
+  const measure = async (read) => {
     await resetAudio(page)
     await play()
-    return audioPeak(page)
+    return read(page)
   }
 
   const on = await text()
-  const loud = await measure()
+  const loud = await measure(heard)
   check(
     'the game makes a sound at all',
     !loud.missing && loud.peak >= AUDIBLE,
@@ -448,7 +499,7 @@ export async function checkSound({ page, check, selector, play, toggle, label })
   const off = await text()
   check('the control reports it off', off !== on, `${on} -> ${off}`)
   await page.waitForTimeout(MUTE_SETTLE_MS)
-  const quiet = await measure()
+  const quiet = await measure(audioPeak)
   check(
     'and nothing comes out of it',
     quiet.peak < AUDIBLE,
@@ -458,7 +509,7 @@ export async function checkSound({ page, check, selector, play, toggle, label })
   await click()
   check('the control reports it back on', (await text()) === on, on)
   await page.waitForTimeout(MUTE_SETTLE_MS)
-  const again = await measure()
+  const again = await measure(heard)
   check(
     'and the sound comes back',
     again.peak >= AUDIBLE,
