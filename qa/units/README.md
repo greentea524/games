@@ -51,24 +51,12 @@ anything timed; the old chain ran between the new runs, under the same load.
 | runner, under load, three runs    | 419 s, 402 s, 382 s | 80/80 each |
 | runner, idle                      | 270 s | 80/80  |
 
-**`minigolf/course_test.ts` is the floor.** In every run above the other 79
-files were done in about two minutes and it ran alone for the rest, so the
-wall time is its time. It solves every hole of the three courses, and a sealed
-copy of most of them, one after another in one process. Nothing this runner
-does gets under that; splitting that file would.
+Those runs were of the list as it was then, with `minigolf/course_test.ts` as
+one file. It was the floor: everything else was done in about two minutes and
+it ran alone for the rest. It is on the list as four parts now, each playing
+some of the holes, and together they play the 115 checks the whole file did.
 
-The four slowest, timed one at a time (other sessions were running on the
-machine, so they are rough: `course_test` took 420 s here and 269 s idle):
-
-| file                            | alone   |
-| ------------------------------- | ------- |
-| `minigolf/course_test.ts`       | 420 s   |
-| `voxel-digger/solve_test.ts`    | 152 s   |
-| `voxel-digger/generate_test.ts` | 107 s   |
-| `anomaly-room/anomaly_test.ts`  | 104 s   |
-
-The next two are `voxel-digger`'s `walk` and `faces` tests at about 45 s each.
-The rest are under 13 s, and 57 of those 80 under one.
-
-`tube-runner/pace_test.ts` joined the list after these runs. It had never been
-in `qa:units`. It takes half a second and reads no clock and writes no file.
+With it split, the 98 files took 189 s inside a full `npm run qa` (25 Dec
+2026), which runs nothing else beside them. Ten runs of the
+list before the split took 93 to 580 s, median 214 s, on the same laptop under
+whatever else it was doing.
