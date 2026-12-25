@@ -510,15 +510,27 @@ export async function runSelfTest() {
     }
 
     console.log('\n### qa:playables self-test: staged defect controls ###\n')
-    for (const tc of DEFECT_CASES) {
-      const res = await runGenericPlayablesSuite({
-        dir,
-        name: `defect:${tc.defect}`,
-        servers,
-        sessions: tc.sessions,
-        gameQuery: `defect=${tc.defect}`,
-        quiet: true,
-      })
+    // Four at a time: each has a browser of its own on a page that draws one
+    // square, and nearly all of it is waiting to see that nothing happens.
+    const found = []
+    const queue = DEFECT_CASES.map((_, i) => i)
+    await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        for (let i = queue.shift(); i !== undefined; i = queue.shift()) {
+          const tc = DEFECT_CASES[i]
+          found[i] = await runGenericPlayablesSuite({
+            dir,
+            name: `defect:${tc.defect}`,
+            servers,
+            sessions: tc.sessions,
+            gameQuery: `defect=${tc.defect}`,
+            quiet: true,
+          })
+        }
+      }),
+    )
+    for (const [i, tc] of DEFECT_CASES.entries()) {
+      const res = found[i]
       const failedLabels = res.checks.filter((c) => !c.pass).map((c) => c.label)
       const caught = !res.ok && failedLabels.some((l) => l.includes(tc.expectFail))
       record(
