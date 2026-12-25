@@ -374,11 +374,11 @@ async function solveCurrentLevelByInput(session, mode) {
   }
 }
 
-async function verifyDialogsAcrossViewports(session, mode) {
+async function verifyDialogsAcrossViewports(session, mode, viewports = PLAYABLES_VIEWPORTS) {
   const failures = []
   const escPrevented = []
 
-  for (const vp of PLAYABLES_VIEWPORTS) {
+  for (const vp of viewports) {
     await session.resizeFrame(vp.width, vp.height)
 
     // --- How to play ---
@@ -641,19 +641,24 @@ export async function runGamePlayablesChecks({ dir, quiet = false }) {
         `moves=${l4Touch.moves}, twoRows=${l4Touch.twoRows} (${l4Touch.rowSpreadPx.toFixed(0)}px), backTaps=${l4Touch.backHits}, frontTaps=${l4Touch.frontHits}, savedBest3=${touchSaved?.data.bestMoves?.['3']}`,
       )
 
-      // Return to Level 1 to keep clear panel closed while checking dialogs by tap at all 5 shapes.
+      // Return to Level 1 to keep the clear panel closed while checking dialogs by tap. The
+      // layout was measured at all 5 shapes by the mouse run; a tap is asked at the narrowest.
       await touchSession.frame.evaluate(() => {
         window.__game.goTo(0)
       })
       await touchSession.page.waitForTimeout(150)
 
-      const touchDialogs = await verifyDialogsAcrossViewports(touchSession, 'touch')
+      const touchDialogs = await verifyDialogsAcrossViewports(
+        touchSession,
+        'touch',
+        PLAYABLES_VIEWPORTS.filter((vp) => vp.width === 225),
+      )
       check(
-        'How to play and Level Select open and close by tap at all 5 shapes without overflow',
+        'How to play and Level Select open and close by tap at the narrowest shape',
         touchDialogs.failures.length === 0,
         touchDialogs.failures.length
           ? touchDialogs.failures.slice(0, 4).join('; ')
-          : 'all 5 shapes clean (tap)',
+          : 'clean (tap)',
       )
 
       await collectHealth('touch', touchSession)

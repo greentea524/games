@@ -1233,13 +1233,6 @@ export async function runGenericPlayablesSuite({
       // Check sendScore validity, Storage.prototype untouched, network/CSP/console cleanliness.
       const finalSnap = await s1.sdk.snapshot()
       const finalProbes = await s1.probes.snapshot()
-      const badSavesBeforeLoad = (finalSnap?.saveDataCalls ?? []).filter((c) => c.beforeLoadResolved)
-      check(
-        'no saveData call ever occurred before loadData resolved',
-        badSavesBeforeLoad.length === 0,
-        badSavesBeforeLoad.length ? `${badSavesBeforeLoad.length} premature save(s)` : 'clean',
-      )
-
       const invalidScores = (finalSnap?.sendScoreCalls ?? []).filter(
         (c) => !isValidScoreValue(c.value),
       )

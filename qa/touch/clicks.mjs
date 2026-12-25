@@ -186,12 +186,13 @@ async function tapFlask(page, hand, index) {
 // ------------------------------------------------ every other three.js game
 
 // One button each that is on screen and harmless to press twice. Deep
-// Signal (voxel-digger/) is not here. Its one button in play was Undo, which
-// the detector hunt removed (#203); How to play (#205) covers itself with its
-// panel on the first tap, so a second lands on the panel; and Dig another is
-// gone after one press. Undo was held to two undos as well as two clicks,
-// through `prepare`, `actions` and `disables`; those stay for the next button
-// that needs them.
+// Signal (voxel-digger/) is not here: How to play covers itself with its panel
+// on the first tap, so a second lands on the panel, and Dig another is gone
+// after one press.
+//
+// The guard is one file, so what differs from game to game is only whether it
+// was installed: each game is held to that. What the guard does with a click
+// the browser sends anyway, and with two slow taps, is asked of the first alone.
 const GAMES = [
   { name: 'tower-stacker', button: '.ts-sound' },
   { name: 'tube-runner', button: '.tr-sound' },
@@ -200,62 +201,56 @@ const GAMES = [
   { name: 'anomaly-room', button: '.ar-show' },
 ]
 
-for (const { name, button, prepare, actions, disables } of GAMES) {
+for (const [i, { name, button }] of GAMES.entries()) {
   console.log(`\n### ${name}: quick taps on ${button} ###\n`)
   const t = await launchTouch(gameUrl(name))
   const { page, hand } = t
   await page.waitForSelector('#stage canvas')
   await page.waitForTimeout(1500)
   await watchTouchEnds(page)
-  await prepare?.(page)
   await hand.settle()
   const pos = await centre(page, button)
   if (!pos) throw new Error(`${name} has no ${button} in view`)
   await countClicks(page, button)
-  const before = await actions?.(page)
   await doubleTap(page, hand, pos)
   const clicks = await page.evaluate(() => window.__clicks)
 
-  // A browser that clicks the second tap anyway must not make it act twice.
-  // That click is staged with the mouse, the only trusted click a page can be
-  // sent without a touch first, at once and then after the guard has lapsed.
-  // The second must count, or the first proves nothing.
-  let ghost = null
-  if (!disables) {
-    await page.mouse.click(pos.x, pos.y)
-    const soon = await page.evaluate(() => window.__clicks)
-    await advance(page, 500)
-    await page.mouse.click(pos.x, pos.y)
-    await page.waitForTimeout(100)
-    ghost = { soon: soon - clicks, later: (await page.evaluate(() => window.__clicks)) - soon }
-  }
   await page.waitForTimeout(200)
   const pair = await lastPair(page, 0)
   check(`two taps 100 ms apart click ${button} twice`, clicks === 2, `${clicks} clicks`)
-  if (ghost) {
-    check(
-      "and the browser's own click for that tap, if it sends one, is dropped",
-      ghost.soon === 0 && ghost.later === 1,
-      `a mouse click at once added ${ghost.soon}, half a second later ${ghost.later}`,
-    )
-  }
-  if (actions) {
-    const after = await actions(page)
-    check('and undo two digs', before === 2 && after === 0, `digs ${before} -> ${after}`)
-  }
   check(
     'and the second tap was inside the zoom window, and cancelled',
     pair.guarded,
     `touchend defaultPrevented: [${pair.ends.join(', ')}]`,
   )
-  const from = await endCount(page)
-  await doubleTap(page, hand, pos, pos, QUIET_MS)
-  const slow = (await lastPair(page, from)).ends
-  check(
-    `and two taps ${QUIET_MS} ms apart are left alone`,
-    slow.join() === 'false,false',
-    `touchend defaultPrevented: [${slow.join(', ')}]`,
-  )
+  if (i === 0) {
+    const from = await endCount(page)
+    await doubleTap(page, hand, pos, pos, QUIET_MS)
+    const slow = (await lastPair(page, from)).ends
+    check(
+      `and two taps ${QUIET_MS} ms apart are left alone`,
+      slow.join() === 'false,false',
+      `touchend defaultPrevented: [${slow.join(', ')}]`,
+    )
+    // A browser that clicks the second tap anyway must not make it act twice.
+    // That click is staged with the mouse, the only trusted click a page can be
+    // sent without a touch first, at once and then after the guard has lapsed.
+    // The second must count, or the first proves nothing.
+    await advance(page, QUIET_MS)
+    await doubleTap(page, hand, pos)
+    const taps = await page.evaluate(() => window.__clicks)
+    await page.mouse.click(pos.x, pos.y)
+    const soon = await page.evaluate(() => window.__clicks)
+    await advance(page, 500)
+    await page.mouse.click(pos.x, pos.y)
+    await page.waitForTimeout(100)
+    const later = await page.evaluate(() => window.__clicks)
+    check(
+      "and the browser's own click for a quick tap, if it sends one, is dropped",
+      soon === taps && later === soon + 1,
+      `a mouse click at once added ${soon - taps}, half a second later ${later - soon}`,
+    )
+  }
   ok = finish(t.log) && ok
   await t.browser.close()
 }

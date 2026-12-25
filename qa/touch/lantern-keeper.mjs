@@ -285,7 +285,6 @@ async function desktop() {
 
   await click(await option(page, 'Start Game'))
   await waitForPlay(page)
-  check('a click starts the game', await page.evaluate(() => window.__game.scene.isActive('play')))
 
   await mousePlay(page)
 

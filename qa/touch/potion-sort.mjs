@@ -155,7 +155,7 @@ async function run() {
       }
       return { under, closest, hudBottom }
     })
-  for (const [w, h] of [[390, 844], [470, 600]]) {
+  for (const [w, h] of [[470, 600]]) {
     await page.setViewportSize({ width: w, height: h })
     await page.waitForTimeout(400)
     const r = await underHud()

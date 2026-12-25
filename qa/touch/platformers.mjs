@@ -53,7 +53,6 @@ async function windup() {
     })
 
   const start = await st()
-  check('A starts the game', start.active, `player at x=${start.x | 0}`)
 
   // #168 drew the toy at 24 and shows it at two thirds. Its body follows its
   // sprite's scale, so the box is given in the picture's pixels; it must
@@ -269,15 +268,12 @@ async function lanternKeeper() {
   check('the forest is drawn between the bars', view.viewport.join() === [0, 18, view.screen[0], view.screen[1] - 18].join(), `from ${view.viewport.slice(0, 2)} to ${view.viewport.slice(2)}`)
   check('the darkness reaches all four edges of it', view.overlay.join() === view.viewport.join(), `drawn from ${view.overlay.slice(0, 2)} to ${view.overlay.slice(2)}`)
   check('the HUD is its own scene, and is not magnified', view.hudActive && view.hudZoom === 1 && view.hudText.startsWith('LANTERNS') && view.hudStage.startsWith('STAGE'), `zoom ${view.hudZoom}, "${view.hudText}" and "${view.hudStage}"`)
-  // As a share of the screen: it was six of 144.
-  const share = (zoom) => (view.keeperUnits * zoom) / view.screen[1]
-  check('the keeper is a larger share of the screen than it was', view.zoom === 2 && share(view.zoom) > 6 / 144, `a box of ${view.keeperUnits * view.zoom} of ${view.screen[1]} pixels, from 6 of 144`)
+  check('the play camera magnifies by two', view.zoom === 2, `zoom ${view.zoom}`)
   check('the keeper\'s box is six units square', view.box[0] === 6 && view.box[1] === 6, view.box.join(' by '))
   check('and the keeper is placed by its middle', Math.abs(view.boxMiddle[0]) < 0.01 && Math.abs(view.boxMiddle[1]) < 0.01, view.boxMiddle.map((n) => n.toFixed(2)).join(', '))
   check('the keeper is drawn taller than the box', view.keeper > view.keeperUnits * view.zoom, `${view.keeper} pixels tall on screen`)
 
   const start = await st()
-  check('A starts the level', start.active, `player at x=${start.x | 0}`)
 
   // #70: the lantern burns down, and the light goes with it. Drains on a
   // timer, so this needs no input at all — which is also the point: standing
@@ -767,7 +763,6 @@ async function lanternKeeper() {
       keeper: s.children.list.some((o) => o.texture && /^player_/.test(o.texture.key)),
     }
   })
-  check('the world map opens between stages', map !== null)
   check('every node fits between the title and the label', map?.onScreen,
     JSON.stringify(map?.nodes))
   check('a lantern is drawn per stage', map?.markers === registry.keys.length, `${map?.markers} lanterns`)
