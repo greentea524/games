@@ -396,6 +396,34 @@ export async function until(read, ok, ms = 3000) {
   }
 }
 
+/**
+ * Writes down the player's body on every frame from now on, in the page.
+ *
+ * Start it before the press. A jump's rise is a fraction of a second, and on a
+ * busy machine it can be over between two reads from out here: Windup's was,
+ * in 5 of 48 loads with the CPU kept busy. What it returns waits for a frame
+ * that was `ok`, and gives that frame, or the last one if none was.
+ */
+export async function recordBody(page, scene) {
+  await page.evaluate((key) => {
+    const frames = (window.__body = [])
+    const until = performance.now() + 15000
+    const tick = () => {
+      const s = window.__game.scene.getScene(key)
+      const b = s.player?.body
+      if (b) {
+        frames.push({ vx: b.velocity.x, vy: b.velocity.y, grounded: b.blocked.down, jumpsLeft: s.jumpsLeft })
+      }
+      if (window.__body === frames && performance.now() < until) requestAnimationFrame(tick)
+    }
+    tick()
+  }, scene)
+  return async (ok, ms = 3000) => {
+    const frames = await until(() => page.evaluate(() => window.__body), (all) => all.some(ok), ms)
+    return frames.find(ok) ?? frames.at(-1)
+  }
+}
+
 /** Peak RMS the page has put out since `resetAudio`, and how many contexts exist. */
 export async function audioPeak(page) {
   return page.evaluate(() => {

@@ -5,7 +5,7 @@
 // jump or dash, and Lantern Keeper's wall cling reads `cursors.left.isDown`
 // every frame while the body is against a wall — so a held arrow has to
 // survive both the second contact landing and it lifting again.
-import { launchTouch, centreOf, controls, gameUrl, checker, until, PAD, ACT } from './driver.mjs'
+import { launchTouch, centreOf, controls, gameUrl, checker, recordBody, PAD, ACT } from './driver.mjs'
 
 const { check, finish } = checker()
 let ok = true
@@ -142,8 +142,9 @@ async function windup() {
   )
 
   // Second finger on A while the first stays put.
+  const leap = await recordBody(page, 'platformer')
   await hand.down(ACT, c.A.x, c.A.y)
-  const mid = await until(st, (s) => s.vy < -60)
+  const mid = await leap((s) => s.vy < -60)
   check('A jumps while a direction is held', mid.vy < -60, `vy ${mid.vy.toFixed(0)}`)
   check('the held direction survives the second touch', mid.vx > 0, `vx ${mid.vx.toFixed(0)}`)
 
@@ -317,8 +318,9 @@ async function lanternKeeper() {
   await page.waitForTimeout(600)
   check('holding the d-pad moves the player', (await st()).x - start.x > 8)
 
+  const leap = await recordBody(page, 'play')
   await hand.down(ACT, c.A.x, c.A.y)
-  const jumped = await until(st, (s) => s.vy < -60)
+  const jumped = await leap((s) => s.vy < -60)
   check('A jumps while a direction is held', jumped.vy < -60, `vy ${jumped.vy.toFixed(0)}`)
   check('the held direction survives the second touch', jumped.vx > 0, `vx ${jumped.vx.toFixed(0)}`)
   await hand.up(ACT)

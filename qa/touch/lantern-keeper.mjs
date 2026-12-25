@@ -6,7 +6,7 @@
 // a mouse with no touch, and the keyboard's Esc can and cannot do.
 //
 //   QA_URL=http://localhost:5173/games/ node qa/touch/lantern-keeper.mjs
-import { launchTouch, openBrowser, gameUrl, checker, settle, until, ACT } from './driver.mjs'
+import { launchTouch, openBrowser, gameUrl, checker, recordBody, settle, ACT } from './driver.mjs'
 
 const { check, finish } = checker()
 let ok = true
@@ -136,20 +136,23 @@ async function mousePlay(page) {
   // Run and jump at once, from the corner. Read quickly: a jump is about
   // half a second in the air, and the double jump below must land in it.
   await page.mouse.move(upRight.x, upRight.y)
+  const leap = await recordBody(page, 'play')
   await page.mouse.down()
-  const run = await sample(150)
+  // Off the ground too: on the frame it leaves, the body still says it is on it.
+  const run = await leap((k) => !k.grounded && k.vy < -60 && k.vx > 30)
   check(
     'one pointer on the upper-right corner runs and jumps at once',
-    run.some((k) => k.vy < -60 && k.vx > 30),
-    `peak vx ${Math.max(...run.map((k) => k.vx)).toFixed(0)}, least vy ${Math.min(...run.map((k) => k.vy)).toFixed(0)}`,
+    run.vy < -60 && run.vx > 30,
+    `vx ${run.vx.toFixed(0)}, vy ${run.vy.toFixed(0)}`,
   )
   // Off the corner and back on is a second press of Up: a double jump.
   const before = await keeper(page)
   await page.mouse.move(rightArm.x, rightArm.y, { steps: 2 })
   // The game reads its keys once a frame, so it needs one with Up let go.
   await settle(page)
+  const again = await recordBody(page, 'play')
   await page.mouse.move(upRight.x, upRight.y, { steps: 2 })
-  const after = await until(() => keeper(page), (k) => k.jumpsLeft < before.jumpsLeft, 1000)
+  const after = await again((k) => k.jumpsLeft < before.jumpsLeft, 1000)
   check(
     'rolling off the corner and back jumps again in the air',
     !before.grounded && after.jumpsLeft === before.jumpsLeft - 1,
@@ -193,8 +196,9 @@ async function mousePlay(page) {
   )
   await page.mouse.move(rightArm.x, rightArm.y, { steps: 2 })
   await settle(page)
+  const kicked = await recordBody(page, 'play')
   await page.mouse.move(upRight.x, upRight.y, { steps: 2 })
-  const kick = await until(() => keeper(page), (k) => k.vx < -60 && k.vy < 0, 1000)
+  const kick = await kicked((k) => k.vx < -60 && k.vy < 0, 1000)
   check('rolling onto the corner again kicks off the wall', kick.vx < -60 && kick.vy < 0, `vx ${kick.vx.toFixed(0)}, vy ${kick.vy.toFixed(0)}, ${kick.grounded ? 'landed' : 'in the air'}`)
   await page.mouse.up()
   await page.waitForTimeout(800)
