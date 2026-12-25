@@ -22,6 +22,12 @@ Read before adding a test here.
 - **No test reads the clock into a pass or a fail.** Four print how long they
   took (`voxel-digger`'s `solve`, `walk`, `generate` and `camera` tests), and
   only print it. `qa/touch/README.md` has what a timed check does under load.
+- **A physics world reads the clock too.** cannon-es drops a frame's remaining
+  substeps once they have run longer than the frame. Tilt Maze's tests import
+  `steady_clock.ts`, which stops it. Before that, `tilt_test.ts` failed one
+  full run in eight on a loaded machine, and fails every time if the clock
+  jumps 30 ms a reading. Minigolf takes one substep a call, so it never drops
+  one.
 - **No test writes a file.** Some read the repo's maps, sources and images.
 - **Each frame rate a test talks about is simulated.** Tilt Maze's levels play
   "at 60 and 20 frames a second" by stepping a fixed `dt`, not by waiting.

@@ -32,6 +32,7 @@ that have not been merged yet.
 ## Verifying a change
 
 ```sh
+npm run qa         # everything below, side by side where it can be
 npm run build      # tsc -b && vite build — typecheck included
 npm run lint       # oxlint; a handful of pre-existing warnings are expected
 npm run qa:static  # Static: reachability + a full scripted playthrough
@@ -55,10 +56,12 @@ but one CPU's worth run at once. `qa/units/README.md` says why that is safe and
 what to do with a test that is not. `minigolf/course_test.ts` is most of the
 wall time on its own.
 
-Both QA suites start their own dev server and exit non-zero on failure, and
-treat any page or console error as a failure. Point `QA_URL` at a running
-server to skip the spawn — `static/qa/` takes a game URL, `qa/touch/` takes the
-games *base* URL.
+The browser suites start their own dev server and exit non-zero on failure, and
+treat any page or console error as a failure. That server is
+`qa/vite.config.mjs`: its own cache and port, no reloads and no socket, so a
+suite can run beside `npm run dev`, another suite, and somebody editing. Point
+`QA_URL` at a running server to skip the spawn — `static/qa/` takes a game URL,
+`qa/touch/` takes the games *base* URL.
 
 **Hub thumbnails have one rule, and it is written down (#123).** A card's
 picture is a capture of the running game, produced by `npm run thumbnail` at
@@ -161,20 +164,20 @@ left is mostly the driver compiling 17 shaders. Three things from the work:
   draw, because a game paused before its first frame draws by the other one.
   `countShaders` in `qa/playables/harness.mjs` holds the two YouTube builds.
 
-**The 3D stage antialiases only below a pixel ratio of 2, and keeps no
-frame.** Deck Runner's performance review measured its frame on an
-integrated GPU at about 3 ms of GPU time and 2.5 ms of CPU, so no game was
-slow on a desktop. The browser pane's 30 frames a second came from the pane:
-a frame that only cleared the screen ran no faster there. Two settings in
-`shared/stage3d.ts` cost every player for little. Multisampling was 27% of
-the GPU time, and on a screen of ratio 2 or more a stair-step is half a CSS
-pixel; `antialiasFor` decides it once, when the context is made.
-`preserveDrawingBuffer` was there so QA could read a frame later, and it
-copied every frame to do so. `readPixels` now draws the last frame again and
-reads it in the same task, which is the picture as it stands at the call.
-`shared/stage3d_test.ts` holds all three, and the touch suites' pixel checks
-fail without the redraw. The touch suite runs at ratio 3, so it plays the
-games without antialiasing; the desktop runs keep it.
+**The 3D stage antialiases only below a pixel ratio of 2, and keeps no frame.**
+Deck Runner's performance review measured its frame on an integrated GPU at
+about 3 ms of GPU time and 2.5 ms of CPU, so no game was slow on a desktop. The
+browser pane's 30 frames a second came from the pane: a frame that only cleared
+the screen ran no faster there. Two settings in `shared/stage3d.ts` cost every
+player for little. Multisampling was 27% of the GPU time, and on a screen of
+ratio 2 or more a stair-step is half a CSS pixel; `antialiasFor` decides it
+once, when the context is made. `preserveDrawingBuffer` was there so QA could
+read a frame later, and it copied every frame to do so. `readPixels` now draws
+the last frame again and reads it in the same task, which is the picture as it
+stands at the call. `shared/stage3d_test.ts` holds the ratio and the redraw,
+and the touch suites' pixel checks fail without the redraw. The touch suite
+runs at ratio 3, so it plays the games without antialiasing; the desktop runs
+keep it.
 
 **Every other suite runs against `npm run dev`, which cannot 404 (#135).** Vite
 and `vite preview` both fall back to serving index.html for an unmatched path,
@@ -257,15 +260,14 @@ these boxes sit at `left: 50%`, so they shrink to half the screen unless
 pale front rail on a wide screen.
 
 **Tilt Maze frames the whole board at any screen shape, and reframes when it
-changes (#186).** The camera stood back by the board's longest side times
-1.15, whatever the screen's shape, and the field of view is fixed in the
-vertical. So on an upright phone it cropped all eight boards: Spiral's side
-wall landed at 1.88 against the screen's ±1. `framing.ts` finds the nearest
-distance at which every corner the board can reach is on screen and clear of
-the HUD: the floor's underside and the walls' tops, at every lean to
-`MAX_TILT`. It is a search over its own projection, and has no three.js in
-it. `framing_test.ts` holds every board at five screen shapes, fitted and
-no further back than needed, with the old rule as the control. The game
+changes (#186).** The camera stood back by the board's longest side times 1.15,
+whatever the screen's shape, and the field of view is fixed in the vertical. So
+on an upright phone it cropped all eight boards: Spiral's side wall landed at
+1.88 against the screen's ±1. `framing.ts` finds the nearest distance at which
+every corner the board can reach is on screen and clear of the HUD: the floor's
+underside and the walls' tops, at every lean to `MAX_TILT`. It is a search over
+its own projection, and has no three.js in it. `framing_test.ts` holds every
+board at five screen shapes, fitted and no further back than needed. The game
 reframes from the stage's `onResize`. The touch suite reads `cornersOnScreen`,
 which uses three's own projection, upright and after turning the phone on its
 side; both checks fail on the old framing.
@@ -382,7 +384,7 @@ tips in, a firm one rides up the far lip, and a graze is turned by the rim.
 None of it is tuned: the fastest putt that drops is 4 u/s through the middle
 and 1.8 u/s at 0.2 off. All of it is worked out from the ball's position,
 with no state, because `course_test.ts` copies a ball between sims.
-`cup_test.ts` holds it, with the old rule as its control. The cup is the
+`cup_test.ts` holds it. The cup is the
 green's 0.4 thickness deep and drawn inside that slab: that green's top is a
 turf sheet with a round hole in it. A holed ball stays drawn and settles on
 the floor. The flagstick cannot be in the physics: a 0.3 cup has no room for
@@ -548,7 +550,8 @@ to play, a keyboard sight and the hub card.
 - **The drill bites four deep.** The old drill went clean through the block,
   and with it a player who never read the detector cleared 67% of rounds with
   a 3×3 grid down the top. At four deep that player clears 11% and a reader
-  89%. `solve_test.ts` keeps the through-drill as its control.
+  89%. The yard's scoops replaced it (#214), and its tests went with it. Its
+  code is still in `hunt.ts` and `solve.ts`, and no game uses it.
 - **The solver is given a `View`, never the layout.** A view is what has been
   dug, the rock in sight, the caches found and the readings. The test plays
   two rounds a player cannot tell apart side by side and requires the same
@@ -726,11 +729,10 @@ to play, a keyboard sight and the hub card.
     8.1 ms a frame against 5.0 at #210. `renderOrder` on the world's group
     draws it after the rock, and it is 5.8. Time a view after adding
     anything large behind what is already drawn.
-- **The backyard's rules are scoops, one cube each, beside the drill
-  (#214).** `PLOT` is 13 by 7 by 13 and sunk: its surface is the top layer
-  alone, so every rule that asks `onSurface` is right for it unchanged, and
-  a cube keys and deals exactly as before (`generate_test.ts` pins the
-  deals). 40 scoops clear 91% of raw deals by reading and 0% by blind
+- **The backyard's rules are scoops, one cube each, beside the drill (#214).**
+  `PLOT` is 13 by 7 by 13 and sunk: its surface is the top layer alone, so
+  every rule that asks `onSurface` is right for it unchanged, and a cube is
+  keyed as before. 40 scoops clear 91% of raw deals by reading and 0% by blind
   shafts. Four things from the work:
   - **The solver scoops only what the digger can reach.** The spade
     reaches 1.5 from the body's middle, and `walk_test.ts` walks to within
@@ -858,14 +860,14 @@ no room for that edge, and `qa:contrast` failed the boss, brute and choir on
 it: keep a picture one pixel inside the tile. And on the green screen a sprite
 whose inks all map to the lightest tone is an outline round nothing;
 `DMG_SWAP` gives those sprites a second tone inside. `sprites_test.ts` holds
-both, with a crown staged on the top edge as its control.
+both.
 
 **Pocket Dungeon's HUD is placed by `hud.ts`, and the test checks the same
 boxes the scene draws (#158).** The font is Press Start 2P at its native 8
 pixels, so a string is eight pixels a character and the layout is arithmetic.
 `layout()` returns every box; `UIScene` draws from it and `hud_test.ts` holds
 it clear of overlaps at three-digit HP, four-digit gold and the best gear in
-the item table. The same layout on 160×144 must fail, as the control. The
+the item table. The
 shell rounds the screen's corners, which no layout check sees: with a 6-pixel
 margin the bottom line lost the foot of its last digit to the curve.
 Screenshot the corners. `qa:contrast` read the bar's tone before switching
@@ -935,17 +937,17 @@ screen the surround is the darkest tone with pale edges on things. Two levels
 fill the screen and get nothing. `levelView` is the one place a level's
 framing is worked out; the camera and the surround both read it.
 
-**Cart & Crate's HUD is placed by `hud.ts`, and its bottom line is written
-for the controls in the player's hands (#164).** Solid bars in the warehouse's
+**Cart & Crate's HUD is placed by `hud.ts`, and its bottom line is written for
+the controls in the player's hands (#164).** Solid bars in the warehouse's
 dark, text at 8 pixels, the stage on the left, moves against par on the right
 and the level's best between them when there is one. `hud_test.ts` holds it
-clear at a three-digit stage and four-digit moves, with the old screen as its
-control. The bottom line named Z, H and R, which a phone does not have. It
-reads `B:UNDO SEL:RESET START:MENU` there and names the keys on a desktop.
-Writing it found that the hint had no phone control at all: it was the H key
-and nothing else. It is the pause panel's seventh row now, and
-`BoardScene.toggleHint` is the one path both use. The pause and help panels
-are in the same scene and take the same colours, on both palettes.
+clear at a three-digit stage and four-digit moves. The bottom line named Z, H
+and R, which a phone does not have. It reads `B:UNDO SEL:RESET START:MENU`
+there and names the keys on a desktop. Writing it found that the hint had no
+phone control at all: it was the H key and nothing else. It is the pause
+panel's seventh row now, and `BoardScene.toggleHint` is the one path both use.
+The pause and help panels are in the same scene and take the same colours, on
+both palettes.
 
 **Cart & Crate's five worlds are five places, and floor nobody can reach is
 the outside (#165).** The worlds after the first were the warehouse tinted
@@ -1224,7 +1226,7 @@ play. `qa/touch/lantern-keeper.mjs` holds what this game owes it.
   within 15 degrees of a corner, and only this game asks for it; the other
   four keep the four-way pad, which `shared/dpad_test.ts` holds point for
   point. A thumb drifting toward a corner must still run, so the diagonal is
-  narrow: the whole corner cell is the test's control. A mouse rolls off the
+  narrow. A mouse rolls off the
   corner and back to jump again, and the suite plays a double jump and a
   wall kick that way. Read the keeper within a jump's time of the roll: a
   check that waited 300 ms read a keeper that had landed.
@@ -1243,7 +1245,7 @@ play. `qa/touch/lantern-keeper.mjs` holds what this game owes it.
   away. The picture is a whole number of device pixels to the game's pixel
   wherever one fits; at 225 wide on a 1x screen none does, and it is a
   fraction there by design. `shell_test.ts` holds every view from 9:32 to
-  32:9 down to 320 on the short side, with the old shell as its control,
+  32:9 down to 320 on the short side,
   and the suite holds the five shapes the ticket names on a real page, a
   resize in the middle of a stage, and a start in a frame of no size. The
   sizing script is gone from this page and its hash from the policy.
@@ -1299,7 +1301,7 @@ sprite's scale and is given the new frame's size instead.
 - **The rules are colours.** `factory_test.ts` holds the backdrop below a
   stone face's brightness, gives every hazard a colour brighter than anything
   that is not one, and on the green screen keeps the backdrop to the two dark
-  tones. Each rule has a control that must fail.
+  tones.
 - **The gears step through drawn frames.** Rotating a sprite smears pixel art
   at this size. A loop is as long as the gear's symmetry, which is set by its
   holes as well as its teeth. Looping on the tooth pitch alone jumps the holes.
@@ -1328,11 +1330,11 @@ run frames, jump, fall and wall-slide. It faces left by flipping.
 - **The pickups, station and goal are made from their new pictures and
   refreshed after the scale.** A static body takes its size only then.
 - **`sprites_test.ts` checks colours and shape.** The toy must stand out on
-  every backdrop and stone colour in both palettes; a toy in the gear's green
-  is the control. Its feet must meet the floor in every grounded pose, and
-  the key's bow must narrow to edge-on and open again. On the green screen
-  the toy is three tones, head to legs. The body's shadow is the body's own
-  tone there: one tone darker, it was too close to the backdrop's line art.
+  every backdrop and stone colour in both palettes. Its feet must meet the
+  floor in every grounded pose, and the key's bow must narrow to edge-on and
+  open again. On the green screen the toy is three tones, head to legs. The
+  body's shadow is the body's own tone there: one tone darker, it was too close
+  to the backdrop's line art.
 
 **Windup's HUD is two panels laid where the level is empty, and they step
 aside for the toy (#169).** A level is the whole screen, ten tiles by nine at
@@ -1351,8 +1353,7 @@ moves to the next clear place, as Static's minimap does.
 - **`hud_test.ts` holds all 32 levels.** Both panels must be placed at every
   start, and none may be over the level, the toy or the other panel at any
   of 36,224 places the toy can be. The energy panel has nowhere at 33 of them,
-  all brief. The old LVL text, which was over the floor in all 32 levels, is
-  the control.
+  all brief.
 - **Low is a colour and an alarm, not a number.** The bar runs yellow, orange,
   red, and at low the label turns to the alarm colour. On the green screen the
   label inverts.
@@ -1376,7 +1377,7 @@ the summary is up.
   restart.
 - **`screens_test.ts` found the desktop's controls page running 14 pixels
   into the ledge.** Its sound line wrapped to a tenth line; it is 26
-  characters now. The pages wrapped for the old screen are the control.
+  characters now.
 - **The key follows the toy between levels.** `update` returns early while
   a level ends, and the key stayed where the toy had last walked.
 
@@ -1650,7 +1651,7 @@ where its props stand; it is pure, and `scenery.ts` only builds it. Walnut is
 the bench as it shipped, colour for colour. `bench_test.ts` holds the five
 tops apart, every potion clear of every top and riser shelf, and every prop
 out of the rack and out of every other prop at 100 levels and four screen
-shapes. The old layout is its control: its candle could stand in its cork
+shapes. In the old layout the candle could stand in its cork
 bowl on 4 of the first 15 levels. Two things came out of the screenshots:
 
 - **Perspective hides what stands behind the rack.** Props placed straight
@@ -1682,7 +1683,7 @@ each frame, in substeps, so a carry sloshes within 15% from 240 frames a
 second down to 12. The liquid's materials lean every layer boundary by that
 same plane in the vertex shader, so layers stay parallel and colours cannot
 cross; only the bottom layer is a wedge, and `MAX_SLOPE` keeps 65% of it.
-`slosh_test.ts` holds both, each with a control. A lift is straight up and
+`slosh_test.ts` holds both. A lift is straight up and
 tilts nothing, so it kicks the spring instead.
 
 - **Each rig has its own five liquid materials.** The slope is a uniform, and
@@ -1698,7 +1699,29 @@ tilts nothing, so it kicks the spring instead.
   with the bubble mesh hidden that half goes red while the sample still
   counts bubbles.
 
+**Wait for the game, not for a time.** Every flake found by running all of
+this ten times was a fixed wait and one reading: a jump looked for 120 ms after
+the press, a sound listened for once, a double tap that had to land inside
+300 ms of real time. `until` and `heard` in `qa/touch/driver.mjs` read until
+the thing has happened and still fail if it never does. Use a fixed wait only
+to show that something does *not* happen.
+
 **Make a check prove it can fail.** Several checks in this repo passed for the
 wrong reason when first written — asserting a fall speed was capped, against a
 player standing still on the ground. Where the defect is known, reintroduce it
 and watch the check go red before trusting it.
+
+**Do that once, by hand. Leave a control in the file only if it runs the
+game's code.** 138 checks went because they did not. Most were "the old screen
+fails" or "a colour I made up fails": a helper written in the test, run on data
+written in the test, so no change to a game could turn one red. A control
+earns its place when it hands the game's own rule a broken input, or shows a
+source scanner is not blind. The same goes for a check that a removed feature
+is still gone, and for one the types already prove.
+
+**`performance.now()` is an input to cannon-es.** `world.step` drops a frame's
+remaining substeps once they have taken longer than the frame, so a test that
+steps several to a frame gives a different answer on a busy machine. Tilt
+Maze's cap check failed one full run in eight that way.
+`qa/units/steady_clock.ts` stops the clock: import it first in any test that
+steps a world.
