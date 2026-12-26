@@ -11,6 +11,7 @@ import { ensureCtx, isMuted, music, sfx } from './audio'
 import { setupDpad } from '../shared/dpad'
 import { setupButtons } from '../shared/buttons'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
+import { leavePressKeysToControls, nameGame } from '../shared/pageControls'
 import { PHASER_START } from '../shared/phaserStart'
 import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/shell.css'
@@ -39,6 +40,7 @@ const config: Phaser.Types.Core.GameConfig = {
 
 export const game = new Phaser.Game(config)
 exposeForQA(game)
+nameGame(game, 'Pocket Dungeon, a turn-based dungeon crawler. The arrow keys are the pad, Z is A and X is B.')
 exposeSoundForQA({ muted: isMuted, effect: () => sfx.menuMove(), silence: () => music.stop() })
 
 const dispatchKey = (code: string, type: 'keydown' | 'keyup') => {
@@ -94,6 +96,7 @@ setupButtons({ dispatch: (type, code) => dispatchKey(code, type), onPress: ensur
 // on. Static and Lantern Keeper each had their own copy of the fix; this game
 // never did.
 preventZoomGestures()
+leavePressKeysToControls()
 
 setupDpad({
   dispatch: (type, code) => dispatchKey(code, type),

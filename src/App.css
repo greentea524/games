@@ -272,7 +272,9 @@
   text-decoration: none;
   font-size: 14px;
   font-weight: 700;
-  background: linear-gradient(90deg, #bd34fe, #61dafb);
+  /* White on this must clear 4.5:1 along its whole length, the arrow's end
+     too. It ran to #61dafb, where the arrow was 1.8:1 (`npm run qa:a11y`). */
+  background: linear-gradient(90deg, #9a1fe0, #1874b2);
   box-shadow: 0 4px 15px rgba(189, 52, 254, 0.3);
   transition: all 0.3s ease;
   white-space: nowrap;
@@ -280,7 +282,7 @@
 
 .game-link:hover,
 .game-link:focus {
-  background: linear-gradient(90deg, #991deb, #3ebbf0);
+  background: linear-gradient(90deg, #7f14bd, #125f94);
   transform: translateY(-2px);
   box-shadow: 0 6px 20px rgba(189, 52, 254, 0.4);
 }
@@ -312,7 +314,6 @@
   font-size: 14px;
   font-weight: 500;
   line-height: 1.4;
-  opacity: 0.9;
   margin: 0;
 }
 
@@ -380,7 +381,6 @@
 .games-section-blurb {
   margin: 0;
   font-size: 0.92rem;
-  opacity: 0.72;
 }
 
 /* Space between one section and the next, not above the first — the section

@@ -129,6 +129,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
   let ready = false
   const stage = createStage3D({
     parent,
+    label: 'A minigolf hole, with the ball, the cup and its flag.',
     background: TERRAINS.parkland.horizon,
     // The framing is computed against the viewport's aspect ratio, so it has
     // to be recomputed when that changes. Without this, rotating a phone

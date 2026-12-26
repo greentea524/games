@@ -94,7 +94,7 @@ export function createGame(parent: HTMLElement): TiltGame {
   // side, or a window resized, kept the framing of the shape it loaded in.
   // The first resize comes before a board exists, so it is let pass.
   let framed = false
-  const stage = createStage3D({ parent, background: TERRAINS.workshop.background, onResize: () => framed && frameCamera() })
+  const stage = createStage3D({ parent, label: 'A wooden maze board with a marble on it, seen from above. Tilt it to roll the marble to the goal.', background: TERRAINS.workshop.background, onResize: () => framed && frameCamera() })
   const scene = new THREE.Scene()
   scene.background = new THREE.Color(TERRAINS.workshop.background)
 

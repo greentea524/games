@@ -9,6 +9,7 @@ import { PauseScene } from './scenes/PauseScene'
 import { setupDpad } from '../shared/dpad'
 import { setupButtons } from '../shared/buttons'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
+import { leavePressKeysToControls, nameGame } from '../shared/pageControls'
 import { PHASER_START } from '../shared/phaserStart'
 import { isMuted, music, sfx } from './audio'
 import { preventZoomGestures } from '../shared/noZoom'
@@ -45,6 +46,7 @@ const config: Phaser.Types.Core.GameConfig = {
 
 export const game = new Phaser.Game(config)
 exposeForQA(game)
+nameGame(game, 'Windup, a platformer about a clockwork toy. The arrow keys are the pad, Z is A and X is B.')
 exposeSoundForQA({ muted: isMuted, effect: () => sfx.pickup(), silence: () => music.stop() })
 
 const dispatchKey = (code: string, type: 'keydown' | 'keyup') => {
@@ -88,6 +90,7 @@ setupButtons({ dispatch: (type, code) => dispatchKey(code, type) })
 // on. Static and Lantern Keeper each had their own copy of the fix; this game
 // never did.
 preventZoomGestures()
+leavePressKeysToControls()
 
 setupDpad({ dispatch: (type, code) => dispatchKey(code, type) })
 

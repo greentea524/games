@@ -18,6 +18,7 @@
 // both would be a worse version of three.js. What is here is only the part
 // every one of them would otherwise write identically and get subtly wrong.
 import * as THREE from 'three'
+import { nameCanvas } from './pageControls'
 import { isPaused, onPauseChange } from './pausable'
 import { logError } from './playables'
 import { createStillness } from './stillness'
@@ -94,6 +95,8 @@ export function lambertIntensity(fraction: number): number {
 export interface Stage3DOptions {
   /** The element the canvas fills. Must be able to size itself. */
   parent: HTMLElement
+  /** What the picture is, for a screen reader: a canvas says nothing itself. */
+  label?: string
   /** Clear colour. Defaults to a near-black that is not pure black. */
   background?: number
   /** Called after a resize, with the new CSS size. */
@@ -181,6 +184,7 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
   // scroll and zoom. The page-level guard in `shared/noZoom.ts` still applies;
   // this is the part that has to be on the element itself.
   canvas.style.touchAction = 'none'
+  if (options.label) nameCanvas(canvas, options.label)
   parent.appendChild(canvas)
 
   const overlay = document.createElement('div')

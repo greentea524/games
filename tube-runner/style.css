@@ -483,7 +483,7 @@
   gap: 8px;
   padding: 22px calc(20px + var(--tr-right)) calc(24px + var(--tr-bottom))
     calc(20px + var(--tr-left));
-  background: linear-gradient(to top, rgba(2, 4, 8, 0.94), rgba(2, 4, 8, 0.72) 75%, rgba(2, 4, 8, 0));
+  background: linear-gradient(to top, rgba(2, 4, 8, 0.94), rgba(2, 4, 8, 0.78) calc(100% - 20px), rgba(2, 4, 8, 0));
   text-align: center;
 }
 @media (max-width: 379px) {
@@ -553,7 +553,7 @@
 .tr-stage:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .tr-stage-number { font-size: 1.05rem; font-weight: 700; line-height: 1; }
 .tr-stars { display: inline-flex; gap: 1px; font-size: 0.68rem; line-height: 1; }
-.tr-star { color: rgba(206, 224, 245, 0.32); }
+.tr-star { color: rgba(206, 224, 245, 0.5); }
 .tr-star.lit { color: #ffc94d; }
 /* A padlock, drawn, so it needs no font and takes the tile's own colour. */
 .tr-lock {

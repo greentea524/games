@@ -4,6 +4,7 @@ import { COURSES, type Course } from './holes'
 import type { MinigolfGame } from './game'
 import { bestOn, loadGolfSave } from './save'
 import { TERRAINS } from './terrain'
+import { holdInDialog, letGoAt } from '../shared/pageControls'
 
 /**
  * A course's swatch: its turf, and the ground it is known by. The Courses
@@ -187,6 +188,7 @@ export function createHud(game: MinigolfGame, hooks: HudHooks): Hud {
     pickerShown = open
     picker.hidden = !open
     coursesBtn.setAttribute('aria-expanded', String(open))
+    holdInDialog(overlay, open ? picker : null)
     if (open) {
       game.cancelAim()
       const save = loadGolfSave()
@@ -214,7 +216,7 @@ export function createHud(game: MinigolfGame, hooks: HudHooks): Hud {
       )
       ;(pickerList.querySelector<HTMLButtonElement>('[aria-current="true"]') ?? pickerClose).focus()
     } else {
-      ;(document.activeElement as HTMLElement | null)?.blur()
+      letGoAt(coursesBtn)
     }
   }
   coursesBtn.onclick = () => setPicker(!pickerShown)
@@ -231,13 +233,14 @@ export function createHud(game: MinigolfGame, hooks: HudHooks): Hud {
     helpShown = open
     help.hidden = !open
     helpBtn.setAttribute('aria-expanded', String(open))
+    holdInDialog(overlay, open ? help : null)
     if (open) {
       game.cancelAim()
       helpClose.focus()
     } else {
       // Focus is let go, not handed back to the button: Space is the putt,
       // and on a focused button it would press it and open this again.
-      ;(document.activeElement as HTMLElement | null)?.blur()
+      letGoAt(helpBtn)
     }
   }
   helpBtn.onclick = () => setHelp(!helpShown)
@@ -254,8 +257,8 @@ export function createHud(game: MinigolfGame, hooks: HudHooks): Hud {
       setPicker(!pickerShown)
       e.preventDefault()
     } else if (e.code === 'Escape' && (helpShown || pickerShown)) {
-      setHelp(false)
-      setPicker(false)
+      if (helpShown) setHelp(false)
+      if (pickerShown) setPicker(false)
       e.preventDefault()
     }
   })

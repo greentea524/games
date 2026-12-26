@@ -30,6 +30,8 @@
 // direction and jump, and YouTube Playables needs the game playable by mouse
 // alone.
 
+import { pressOnPlainClick } from './pageControls'
+
 /** The four arrow codes, matching the `data-key` attributes in the markup. */
 export type DpadDirection = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight'
 
@@ -171,7 +173,16 @@ export function setupDpad(options: DpadOptions): void {
   const arms = new Map<DpadDirection, HTMLElement>()
   pad.querySelectorAll<HTMLElement>('.d-btn[data-key]').forEach((el) => {
     const key = el.getAttribute('data-key') as DpadDirection | null
-    if (key) arms.set(key, el)
+    if (!key) return
+    arms.set(key, el)
+    pressOnPlainClick(
+      el,
+      () => {
+        options.onPress?.()
+        options.dispatch('keydown', key)
+      },
+      () => options.dispatch('keyup', key),
+    )
   })
 
   // Only the first pointer to land on the pad drives it. A second finger on

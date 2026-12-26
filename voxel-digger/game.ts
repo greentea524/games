@@ -339,7 +339,7 @@ const CLODS = 5
 const CLOD_GRAVITY = 12
 
 export function createGame(parent: HTMLElement, seed = randomSeed()): VoxelGame {
-  const stage = createStage3D({ parent, background: BACKGROUND, drawOnChange: true })
+  const stage = createStage3D({ parent, label: 'A backyard with three caches buried in it, and a digger with a spade.', background: BACKGROUND, drawOnChange: true })
   const scene = new THREE.Scene()
   const sky = new THREE.Color(BACKGROUND)
   scene.background = sky

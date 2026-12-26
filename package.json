@@ -17,6 +17,7 @@
     "qa:painted": "node qa/painted/run.mjs",
     "qa:dist": "node qa/dist/run.mjs",
     "qa:motion": "node qa/motion/run.mjs",
+    "qa:a11y": "node qa/a11y/run.mjs",
     "qa:csp": "node qa/csp/run.mjs",
     "qa:playables": "node qa/playables/run.mjs",
     "thumbnail": "node scripts/thumbnail.mjs",

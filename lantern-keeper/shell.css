@@ -31,7 +31,7 @@ body.lk .a-btn:active, body.lk .a-btn.active-kb { transform: translateY(4px); }
 body.lk .lk-hidden { visibility: hidden; }
 body.lk .lk-bar { display: flex; align-items: center; justify-content: space-between; }
 body.lk .lk-bar-side { flex: 1; display: flex; justify-content: flex-start; }
-body.lk .lk-back { color: #777; text-decoration: none; font-family: sans-serif; font-weight: bold; font-size: 0.9rem; white-space: nowrap; }
+body.lk .lk-back { color: #555; text-decoration: none; font-family: sans-serif; font-weight: bold; font-size: 0.9rem; white-space: nowrap; }
 body.lk .lk-logo { font-family: 'Press Start 2P', monospace; font-style: normal; font-size: 11px; color: #555; text-shadow: -1px -1px 0px #222, 1px 1px 0px #ffffff; letter-spacing: 2px; margin: 0 !important; white-space: nowrap; }
 
 /* The pill is turned 20 degrees, so its corners stand 8 above it: the box is
@@ -49,6 +49,8 @@ body.lk-playables .d-center { background: #2b382e; color: #86b06a; }
 body.lk-playables .d-btn:active,
 body.lk-playables .d-btn.active-kb,
 body.lk-playables .d-btn.active-touch { background: #1b241d; color: #e0f8cf; }
+/* The dark frame's own, where the website's is dark on a pale shell. */
+body.lk-playables .s-btn-container span { color: #888; }
 body.lk-playables .a-btn { background: #2b382e; color: #e0f8cf; box-shadow: 0 4px 0 #161d18; }
 body.lk-playables .a-btn:active,
 body.lk-playables .a-btn.active-kb { background: #1b241d; box-shadow: none; }

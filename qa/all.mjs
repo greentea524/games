@@ -36,6 +36,7 @@ const BROWSER = {
   'playables-lantern-keeper': node('qa/playables/run.mjs', 'lantern-keeper'),
   dist: node('qa/dist/run.mjs'),
   contrast: node('qa/contrast/run.mjs'),
+  a11y: node('qa/a11y/run.mjs'),
   painted: node('qa/painted/run.mjs'),
 }
 const ALL = { ...QUICK, ...UNITS, ...BROWSER }

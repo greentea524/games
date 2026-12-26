@@ -187,7 +187,7 @@ export function createGame(parent: HTMLElement): TowerGame {
 
   // ---------------------------------------------------------------- renderer
 
-  const stage = createStage3D({ parent, background: SKY, onResize: fitFrustum })
+  const stage = createStage3D({ parent, label: 'A tower of slabs, with the next one sliding over the top.', background: SKY, onResize: fitFrustum })
   const size = stage.size()
   fitFrustum(size.width, size.height)
 

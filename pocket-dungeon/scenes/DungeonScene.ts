@@ -273,7 +273,7 @@ export class DungeonScene extends Phaser.Scene {
     // would look switched on while doing nothing at all.
     if (GameState.floorDepth === 1) {
       this.autoPlay = false
-      document.querySelector('#btn-auto')?.classList.remove('latched')
+      this.showAutoPlay()
     }
     this.nextAutoTurn = 0
     this.rng = new RNG(GameState.seed + GameState.floorDepth)
@@ -523,7 +523,14 @@ export class DungeonScene extends Phaser.Scene {
     // after the button press and read as an unresponsive button.
     this.nextAutoTurn = 0
     this.showDamageText(this.player.x, this.player.y - sx(12), banner, on ? '#88ffcc' : '#a0a0a0')
-    document.querySelector('#btn-auto')?.classList.toggle('latched', on)
+    this.showAutoPlay()
+  }
+
+  /** The AUTO button says whether it is on, to the eye and to a screen reader. */
+  private showAutoPlay() {
+    const button = document.querySelector('#btn-auto')
+    button?.classList.toggle('latched', this.autoPlay)
+    button?.setAttribute('aria-pressed', String(this.autoPlay))
   }
 
   /**

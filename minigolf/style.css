@@ -9,7 +9,7 @@
   gap: 12px;
   padding: 7px 14px;
   border-radius: 999px;
-  background: rgba(9, 20, 15, 0.6);
+  background: rgba(9, 20, 15, 0.78);
   border: 1px solid rgba(232, 241, 236, 0.18);
   backdrop-filter: blur(6px);
   font-size: 0.85rem;
@@ -61,14 +61,14 @@
   color: #9ec9b3;
   padding: 4px 12px;
   border-radius: 10px;
-  background: rgba(8, 20, 15, 0.68);
+  background: rgba(8, 20, 15, 0.82);
 }
 .mg-waiting {
   color: #f3dc8b;
   bottom: 52px;
   padding: 4px 12px;
   border-radius: 10px;
-  background: rgba(8, 20, 15, 0.68);
+  background: rgba(8, 20, 15, 0.82);
 }
 
 .mg-btn {
@@ -141,7 +141,7 @@
   padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid rgba(232, 241, 236, 0.24);
-  background: rgba(9, 20, 15, 0.6);
+  background: rgba(9, 20, 15, 0.78);
   color: #eaf3ee;
   font: inherit;
   font-size: 0.8rem;
@@ -152,7 +152,7 @@
 .mg-help-btn:hover, .mg-help-btn:focus-visible,
 .mg-courses-btn:hover, .mg-courses-btn:focus-visible,
 .mg-sound-btn:hover, .mg-sound-btn:focus-visible {
-  background: rgba(53, 214, 138, 0.22);
+  background: rgba(20, 74, 49, 0.88);
   border-color: rgba(53, 214, 138, 0.6);
 }
 .mg-sound-btn { top: 124px; }

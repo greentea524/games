@@ -179,6 +179,7 @@ export function createGame(parent: HTMLElement): PotionSortGame {
   let ready = false
   const stage = createStage3D({
     parent,
+    label: 'A rack of glass flasks holding layers of coloured potion.',
     background: WORKBENCH_BG_COLOR,
     onResize: () => {
       if (ready) reframe()
