@@ -33,6 +33,7 @@ const BROWSER = {
   'playables-self-test': node('qa/playables/run.mjs', '--self-test'),
   'playables-tube-runner': node('qa/playables/run.mjs', 'tube-runner'),
   'playables-potion-sort': node('qa/playables/run.mjs', 'potion-sort'),
+  'playables-lantern-keeper': node('qa/playables/run.mjs', 'lantern-keeper'),
   dist: node('qa/dist/run.mjs'),
   contrast: node('qa/contrast/run.mjs'),
   painted: node('qa/painted/run.mjs'),

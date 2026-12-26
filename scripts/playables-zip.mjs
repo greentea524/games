@@ -41,7 +41,15 @@ export const JS_URL_ALLOWLIST = new Set([
   'http://www.w3.org/1999/xlink',
   'http://www.w3.org/XML/1998/namespace',
   'https://phaser.io',
+  // The default for the link in Phaser's console banner. Nothing requests it.
+  'https://phaser.io/',
 ])
+
+/**
+ * Strings in bundled JS that look like an absolute path and are not one: the
+ * middle of a 1x1 image Phaser builds from base64 to test the canvas.
+ */
+const JS_NOT_A_PATH = new Set(['/wCKxvRF'])
 
 const ALLOWED_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/
 const TEXT_EXT_RE = /\.(html|css|js|mjs|txt|svg|json|map)$/i
@@ -405,6 +413,7 @@ function findAbsolutePaths(entries) {
     } else if (/\.(js|mjs)$/i.test(path)) {
       for (const lit of extractJsStringLiterals(content)) {
         const trimmed = lit.trim()
+        if (JS_NOT_A_PATH.has(trimmed)) continue
         if (JS_ABS_PATH_RE.test(trimmed) || JS_PARENT_PATH_RE.test(trimmed)) {
           hits.push(`${path}: ${JSON.stringify(trimmed.slice(0, 60))}`)
         }

@@ -80,6 +80,7 @@ check('no word of the story is lost in the wrapping', pageLines(STORY).filter(Bo
 }
 check('a phone is told about the pad and buttons, not keys', controls(false).every((l) => !/Arrows|Z |X:|Enter|Shift/.test(l)))
 check('and a desktop about its keys', controls(true).some((l) => l.startsWith('Arrows')) && controls(true).some((l) => l.startsWith('X:')))
+check('the sound key is named only where the game has a mute of its own (#224)', controls(true).includes('M: sound') && !controls(true, false).some((l) => /sound/.test(l)) && controls(true, false).length === controls(true).length - 1)
 
 // --- the forest path
 const m = mapLayout(W, H, STAGES.length)

@@ -928,6 +928,9 @@ export async function runGenericPlayablesSuite({
   gameQuery = '',
   interact,
   unmuteKey = 'KeyM',
+  // The picture keeps its own shape and is centred across the view, as
+  // Lantern Keeper's does. The others draw on the whole of it.
+  letterboxed = false,
   quiet = false,
 }) {
   const checks = []
@@ -1020,12 +1023,27 @@ export async function runGenericPlayablesSuite({
           const c = document.querySelector('canvas')
           if (!c) return null
           const r = c.getBoundingClientRect()
-          return { width: Math.round(r.width), height: Math.round(r.height) }
+          return {
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+            left: r.left,
+            top: r.top,
+            shape: c.width / c.height,
+          }
         })
-        const okSize =
+        const inView =
           canvasRect !== null &&
-          Math.abs(canvasRect.width - vp.width) <= 2 &&
-          Math.abs(canvasRect.height - vp.height) <= 2
+          canvasRect.width >= 100 &&
+          canvasRect.left >= 0 &&
+          canvasRect.top >= 0 &&
+          canvasRect.top + canvasRect.height <= vp.height &&
+          Math.abs(canvasRect.left * 2 + canvasRect.width - vp.width) <= 2 &&
+          Math.abs(canvasRect.width / canvasRect.height - canvasRect.shape) <= 0.02
+        const okSize = letterboxed
+          ? inView
+          : canvasRect !== null &&
+            Math.abs(canvasRect.width - vp.width) <= 2 &&
+            Math.abs(canvasRect.height - vp.height) <= 2
         if (!okSize) {
           badViewports.push(
             `${vp.label}: canvas=${canvasRect ? `${canvasRect.width}x${canvasRect.height}` : 'missing'}`,
@@ -1035,7 +1053,7 @@ export async function runGenericPlayablesSuite({
       check(
         'resizes cleanly across 390x844, 844x390, 700x700, 225x800 and 1600x450',
         badViewports.length === 0,
-        badViewports.length ? badViewports.join('; ') : 'all 5 viewports matched',
+        badViewports.length ? badViewports.join('; ') : letterboxed ? 'whole, centred and in shape in all 5' : 'all 5 viewports matched',
       )
 
       // Return to portrait phone size for interactive checks.

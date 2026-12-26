@@ -6,6 +6,7 @@
 // check in `qa/units/run.mjs`). Exercises HTML rewriting, bundled-package
 // licence collection, and every individual rule in `checkPlayablesFiles`,
 // including one failing control per rule.
+import { readFileSync } from 'node:fs'
 import {
   SDK_SCRIPT_TAG,
   checkPlayablesFiles,
@@ -13,6 +14,7 @@ import {
   listBuildableGames,
   packagesFromModuleIds,
   readPackageNotice,
+  siteFonts,
   transformPlayablesHtml,
 } from './build-playables.mjs'
 
@@ -78,6 +80,22 @@ const failedNames = (files: Record<string, string>) =>
 
   const keepCsp = transformPlayablesHtml(SOURCE_HTML, { stripCsp: false })
   check('stripCsp: false leaves meta CSP intact (control support)', keepCsp.includes('Content-Security-Policy'))
+}
+
+// A shell's page names the website's font and has a way back written in it.
+{
+  const page = readFileSync(new URL('../lantern-keeper/index.html', import.meta.url), 'utf8')
+  const fonts = siteFonts(page)
+  const out = transformPlayablesHtml(page)
+  check(
+    'the font a shell asks the website for is found, and asked for beside the page',
+    fonts.join() === 'press-start-2p-latin.woff2' && out.includes('./fonts/press-start-2p-latin.woff2') && !out.includes('/games/'),
+    fonts.join(),
+  )
+  check(
+    'what a page marks website-only is taken out, and nothing round it',
+    page.includes('class="lk-back"') && !out.includes('lk-back') && !out.includes('website-only') && out.includes('LANTERN KEEPER') && out.includes('id="overlay"'),
+  )
 }
 
 // --- 3. Package discovery & THIRD_PARTY_NOTICES formatting ----------------
