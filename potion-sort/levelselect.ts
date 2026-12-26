@@ -80,15 +80,21 @@ export function levelSelect(
   })
 }
 
+/** How many campaign levels the player has cleared. YouTube's score too. */
+export function levelsCleared(progress: CampaignProgress): number {
+  let cleared = 0
+  for (let i = 0; i < LEVELS.length; i++) {
+    if (progress.bestMoves[String(i)] !== undefined) cleared++
+  }
+  return cleared
+}
+
 /**
  * Campaign progress line for the Level Select header (#255).
  * Marks a finished campaign explicitly ("100 of 100 cleared · Campaign complete").
  */
 export function campaignSummary(progress: CampaignProgress): string {
-  let cleared = 0
-  for (let i = 0; i < LEVELS.length; i++) {
-    if (progress.bestMoves[String(i)] !== undefined) cleared++
-  }
+  const cleared = levelsCleared(progress)
   return progress.completed
     ? `${cleared} of ${LEVELS.length} cleared · Campaign complete`
     : `${cleared} of ${LEVELS.length} cleared`

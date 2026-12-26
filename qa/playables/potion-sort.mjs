@@ -525,6 +525,24 @@ export async function runGamePlayablesChecks({ dir, quiet = false }) {
         `moves=${l4Mouse.moves}, twoRows=${l4Mouse.twoRows} (${l4Mouse.rowSpreadPx.toFixed(0)}px), backClicks=${l4Mouse.backHits}, frontClicks=${l4Mouse.frontHits}, savedBest3=${l4Saved?.data.bestMoves?.['3']}`,
       )
 
+      // The score is the number of levels cleared: 1, then 2, though the
+      // second was level 4. Level 1 again, cleared again, sends nothing.
+      const scoresSent = async () => (await mouseSession.sdk.snapshot()).sendScoreCalls.map((c) => c.value)
+      const twoCleared = await scoresSent()
+      await mouseSession.frame.evaluate(() => {
+        window.__game.goTo(0)
+      })
+      await waitIdle(mouseSession.frame)
+      await mouseSession.page.waitForTimeout(150)
+      const replay = await solveCurrentLevelByInput(mouseSession, 'mouse')
+      await mouseSession.page.waitForTimeout(300)
+      const afterReplay = await scoresSent()
+      check(
+        'sendScore sends the number of levels cleared, once for each new one and never for a replay',
+        twoCleared.join() === '1,2' && replay.solved && replay.level === 0 && afterReplay.join() === '1,2',
+        `sent ${twoCleared.join(', ') || 'nothing'}; after a replay ${afterReplay.join(', ') || 'nothing'}`,
+      )
+
       // Advance back off the clear panel so HUD buttons are unobstructed for dialog checks.
       await mouseSession.frame.evaluate(() => {
         window.__game.goTo(0)
