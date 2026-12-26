@@ -2,9 +2,8 @@
 //
 // The miner is a box 0.6 cubes wide and 1.7 tall that walks, jumps, climbs
 // and crawls. It replaced the flying drill head of #207 in #212; the design
-// is "The miner" in `voxel-digger/DESIGN.md`. This file is the movement and
-// where descend puts the miner, with no three, so `walk_test.ts` runs it
-// under tsx.
+// is "The miner" in `voxel-digger/DESIGN.md`. This file is the movement, with
+// no three, so `walk_test.ts` runs it under tsx.
 //
 // Positions are in cube coordinates, as in `head.ts`: a cell's centre is its
 // own x, y and z, so cell i spans i − 0.5 to i + 0.5. The miner's position is
@@ -618,9 +617,9 @@ function stepOnce(m: Miner, input: WalkInput, h: number, space: Space, options: 
   m.aloft = m.grounded ? 0 : m.aloft + h
 }
 
-// --- where descend puts the miner (#212) ----------------------------------------
+// --- what an eye sees, and where a body fits ------------------------------------
 
-/** A face of a cube: the cube, and the way a drill in through that face goes. */
+/** A face of a cube: the cube, and the way a dig in through that face goes. */
 export interface Face {
   x: number
   y: number
@@ -633,19 +632,13 @@ export interface Face {
 export const canStand = (space: Space, x: number, y: number, z: number): boolean =>
   !cellSolid(space, x, y, z) && cellSolid(space, x, y - 1, z)
 
-/** Can a miner cling in this cell: open, and beside rock, standing or ducking? */
-export function canCling(space: Space, x: number, y: number, z: number): boolean {
-  if (cellSolid(space, x, y, z)) return false
-  return besideRock({ x, y: y - 0.5, z, ducked: cellSolid(space, x, y + 1, z) }, space)
-}
-
 /** The eye of a miner in the middle of a cell, ducking if there is no room to stand. */
 export function eyeIn(space: Space, x: number, y: number, z: number): Vec3 {
   const low = cellSolid(space, x, y + 1, z)
   return { x, y: y - 0.5 + (low ? DUCK_EYE : STAND_EYE), z }
 }
 
-/** The middle of the face a drill goes in by. */
+/** The middle of the face a dig goes in by. */
 export function faceMiddle(face: Face): Vec3 {
   const at = [face.x, face.y, face.z]
   at[face.axis] -= face.dir * 0.5
@@ -700,106 +693,6 @@ export function sightLine(space: Space, from: Vec3, dir: Vec3): Face | null {
 const sameFace = (a: Face | null, b: Face) =>
   !!a && a.x === b.x && a.y === b.y && a.z === b.z && a.axis === b.axis && a.dir === b.dir
 
-/**
- * Is the face first under the crosshair of an eye turned to its middle,
- * from here and from a tenth of a cube off it each way? The margin is so
- * that the renderer's ray, and a miner a hair off the middle, agree.
- */
-export function seesFace(space: Space, eye: Vec3, face: Face): boolean {
-  const middle = faceMiddle(face)
-  for (const [dx, dz] of [
-    [0, 0],
-    [0.1, 0],
-    [-0.1, 0],
-    [0, 0.1],
-    [0, -0.1],
-  ]) {
-    const from = { x: eye.x + dx, y: eye.y, z: eye.z + dz }
-    const look = aim(from, middle, 0)
-    if (!sameFace(sightLine(space, from, forwardOf(look.yaw, look.pitch)), face)) return false
-  }
-  return true
-}
-
-/**
- * Where an eye would see a face from best, in cubes out along its outward
- * side: about as far as the middle of the second cube out, which is where
- * #208's head went in, a little further so a face is not crowded.
- */
-export const ENTRY_OUT = 1.75
-/** What clinging costs against standing, in cubes of distance from the best place. */
-export const CLING_COST = 0.25
-/** What each cube nearer than one an eye is to the face costs: a face that near fills the screen. */
-export const CROWD_COST = 2
-
-/**
- * Where descend puts the miner (#212), looking at the face: in the middle
- * of a cell it can stand in or cling in, from which the face is first under
- * its crosshair, nearest by its eye to the place `ENTRY_OUT` out in front of
- * the face. Clinging costs a little more than standing, and an eye nearer
- * the face than a cube costs more. So a face on top is looked down on from
- * over it, one deep in a tunnel from the tunnel's floor, and one high on the
- * block's side from the cavern's wall across from it.
- *
- * With no face, on the middle of the top, or on whatever is under it once
- * that has been drilled, looking straight down; `yaw` is kept, so going in
- * keeps the survey's sense of which way is which. Null if no cell sees the
- * face, which the solver's faces never are (`walk_test.ts`).
- */
-export function entryFor(face: Face | null, space: Space, yaw: number): Placing | null {
-  const n = space.size
-  const { lo, hi } = boundsOf(space)
-  if (!face) {
-    const mid = (n - 1) / 2
-    let y = n
-    while (y > lo[1] && !cellSolid(space, mid, y - 1, mid)) y--
-    return { x: mid, y: y - 0.5, z: mid, yaw, pitch: -MAX_PITCH, ducked: cellSolid(space, mid, y + 1, mid) }
-  }
-  const middle = faceMiddle(face)
-  const best = { ...middle }
-  if (face.axis === 0) best.x -= face.dir * ENTRY_OUT
-  else if (face.axis === 1) best.y -= face.dir * ENTRY_OUT
-  else best.z -= face.dir * ENTRY_OUT
-  const places: { x: number; y: number; z: number; eye: Vec3; ducked: boolean; clinging: boolean; cost: number }[] = []
-  for (let x = lo[0]; x <= hi[0]; x++) {
-    for (let y = lo[1]; y <= hi[1]; y++) {
-      for (let z = lo[2]; z <= hi[2]; z++) {
-        const standing = canStand(space, x, y, z)
-        if (!standing && !canCling(space, x, y, z)) continue
-        const ducked = cellSolid(space, x, y + 1, z)
-        const eye = eyeIn(space, x, y, z)
-        let at = { x, z }
-        if (!standing) {
-          // Pressed against the rock it holds, so that pushing into it
-          // climbs at once: the rock most nearly behind it as it looks at
-          // the face.
-          const away = { x: eye.x - middle.x, z: eye.z - middle.z }
-          const [dx, dz] = rockBeside({ x, y: y - 0.5, z, ducked }, space).reduce((a, b) =>
-            b[0] * away.x + b[1] * away.z > a[0] * away.x + a[1] * away.z ? b : a,
-          )
-          const press = 0.5 - HALF_WIDTH
-          at = { x: x + dx * press, z: z + dz * press }
-          eye.x = at.x
-          eye.z = at.z
-        }
-        const near = Math.hypot(eye.x - middle.x, eye.y - middle.y, eye.z - middle.z)
-        const cost =
-          Math.hypot(eye.x - best.x, eye.y - best.y, eye.z - best.z) +
-          (standing ? 0 : CLING_COST) +
-          Math.max(0, 1 - near) * CROWD_COST
-        places.push({ x: at.x, y, z: at.z, eye, ducked, clinging: !standing, cost })
-      }
-    }
-  }
-  places.sort((a, b) => a.cost - b.cost)
-  for (const p of places) {
-    if (!seesFace(space, p.eye, face)) continue
-    const look = aim(p.eye, middle, yaw)
-    return { x: p.x, y: p.y - 0.5, z: p.z, ...look, ducked: p.ducked, clinging: p.clinging }
-  }
-  return null
-}
-
 // --- the spade's reach (#214) ----------------------------------------------------
 
 /**
@@ -841,8 +734,8 @@ export function canReach(space: Space, middle: Vec3, face: Face, reach = REACH):
 /**
  * Can a digger standing in this cell (its feet at the cell's floor, ducking
  * if there is no room to stand) dig this face? Planned with `REACH_MARGIN` in
- * hand, and from a tenth of a cube off the middle each way as well, as
- * `seesFace` is, so a digger walked there and standing a hair off still can.
+ * hand, and from a tenth of a cube off the middle each way as well, so a
+ * digger walked there and standing a hair off still can.
  */
 export function reachesFrom(space: Space, x: number, y: number, z: number, face: Face): boolean {
   const ducked = cellSolid(space, x, y + 1, z)

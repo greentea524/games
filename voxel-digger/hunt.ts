@@ -11,37 +11,18 @@
 // taken. The fairness solver in `solve.ts` is given a `View` and nothing else,
 // so it cannot aim at an answer it has not found.
 //
-// #214 added the scoop beside the drill, for the backyard: one cube a scoop,
-// dug from the lawn or beside a cube already dug, in a plot whose sides and
-// underside are underground. The game has played the scoop since #215.
+// A dig is a scoop (#214): one cube, from the lawn or beside a cube already
+// dug, in a plot whose sides and underside are underground. It replaced a
+// drill that took a 3×3 core four deep out of a block standing in the open,
+// twelve times a round. `DESIGN.md` keeps what was measured with it.
 //
-// The drill had a fixed number of charges, and the scoop had forty. A round in
-// the backyard has no limit now: the player digs until all three caches are
-// found, or gives up. The forty stayed as `PAR`, which a clear is scored
-// against.
-import { BLOCK, cellCount, inside, key, neighbours, onSurface, perShape, topOf, unkey, type Block } from './block'
-
-/** Drill charges a round starts with. One tap spends one. */
-export const CHARGES = 12
-
-/**
- * How many cubes one column of a drill takes before it stops.
- *
- * The old drill went clean through the block, which with three caches to
- * find would let a player who never reads the detector sweep most of it in a
- * dozen taps. A drill that bites four deep makes depth cost charges, so the
- * readings are what save them.
- */
-export const DRILL_DEPTH = 4
+// The scoop had a limit too, of forty. A round has none now: the player digs
+// until all three caches are found, or gives up. The forty stayed as `PAR`,
+// which a clear is scored against.
+import { cellCount, key, neighbours, onSurface, perShape, topOf, unkey, type Block } from './block'
 
 /** The furthest a reading reaches, in cells. Past it the detector reads nothing. */
 export const READING_RANGE = 6
-
-/** Added for each charge left when all three caches are found. */
-export const CLEAR_BONUS = 10
-
-/** How far a tap's patch reaches from the cube tapped: 1 makes it 3×3. */
-export const BRUSH = 1
 
 /**
  * The scoops a clear is scored against. It was the most a round could spend
@@ -54,9 +35,9 @@ export const BRUSH = 1
 export const PAR = 40
 
 /**
- * Added for each scoop under `PAR` when all three caches are found. The
- * drill's 10 a charge over 12 charges, spread over the scoops, so a clear in
- * three quarters of them is worth about what it was.
+ * Added for each scoop under `PAR` when all three caches are found. It is the
+ * old drill's 10 for each of 12 charges, spread over the scoops, so a clear in
+ * three quarters of them is worth about what one was then.
  */
 export const SCOOP_BONUS = 3
 
@@ -112,12 +93,12 @@ export interface Layout {
 }
 
 /** An empty layout: all soil, nothing buried. Tests and the generator start here. */
-export function blankLayout(block: Block = BLOCK): Layout {
+export function blankLayout(block: Block): Layout {
   return { block, rock: new Uint8Array(cellCount(block)), caches: [] }
 }
 
 export interface Reading {
-  /** The cell at the bottom of the core it was taken in, or the cube a scoop took. */
+  /** The cube the scoop took. */
   at: number
   /** Distance to the nearest unfound cache, or null for nothing in range. */
   value: number | null
@@ -137,15 +118,13 @@ export interface Hunt {
   /** The cells dug out, in order. */
   dug: number[]
   found: boolean[]
-  /** What is left of the charges, or of `PAR`; in a round with no limit it goes on below zero. */
+  /** What is left of `PAR`; in a round with no limit it goes on below zero. */
   charges: number
   /** Whether the round is over when the charges are gone. */
   limited: boolean
   /** The player gave the round up. */
   gaveUp: boolean
-  /** How deep a column bites: `DRILL_DEPTH`, unless a check stages another drill. */
-  depth: number
-  /** Added for each charge left on a clear: `CLEAR_BONUS`, or `SCOOP_BONUS` for scoops. */
+  /** Added for each charge left on a clear. */
   bonus: number
   /** Granite a scoop has cracked and not yet taken (#214). */
   cracked: Set<number>
@@ -155,19 +134,16 @@ export interface Hunt {
 export interface HuntOptions {
   charges?: number
   limited?: boolean
-  depth?: number
   bonus?: number
 }
 
 /**
- * A round on a layout. On a plot (#214) it is scored against `PAR` and has no
- * limit; on a block in the open it has the drill's charges and no more. The
- * solver's rounds on a plot are limited (`playScoops`), which is what makes a
- * rate of clearing them mean anything.
+ * A round on a layout: scored against `PAR`, with no limit. The solver's
+ * rounds are limited (`playScoops`), which is what makes a rate of clearing
+ * them mean anything.
  */
 export function createHunt(layout: Layout, options: HuntOptions = {}): Hunt {
-  const sunk = !!layout.block.sunk
-  const { charges = sunk ? PAR : CHARGES, limited = !sunk, depth = DRILL_DEPTH, bonus = sunk ? SCOOP_BONUS : CLEAR_BONUS } = options
+  const { charges = PAR, limited = false, bonus = SCOOP_BONUS } = options
   const cacheOf = new Map<number, number>()
   layout.caches.forEach((cache, i) => cache.cells.forEach((k) => cacheOf.set(k, i)))
   return {
@@ -179,16 +155,15 @@ export function createHunt(layout: Layout, options: HuntOptions = {}): Hunt {
     charges,
     limited,
     gaveUp: false,
-    depth,
     bonus,
     cracked: new Set(),
     readings: [],
   }
 }
 
-// --- what a drill meets ---------------------------------------------------------
+// --- what a scoop meets ---------------------------------------------------------
 //
-// The drill is written once, against `Ground`, so the round and the solver's
+// What can be dug is written once, against `Ground`, so the round and the solver's
 // predictions use the same rules. A hunt is ground as it truly is. A view is
 // ground as a player believes it to be: rock they have not seen is assumed to
 // be soil, and a cache they have not found is assumed not to be there.
@@ -196,9 +171,9 @@ export function createHunt(layout: Layout, options: HuntOptions = {}): Hunt {
 export interface Ground {
   block: Block
   removed: ReadonlySet<number>
-  /** The rock a column walking into this cell meets. */
+  /** The rock in this cell. */
   rock(k: number): Rock
-  /** True for a cell no drill can take: bedrock, or a cache. */
+  /** True for a cell no scoop can take: bedrock, or a cache. */
   solid(k: number): boolean
 }
 
@@ -223,7 +198,7 @@ export function isVisible(block: Block, removed: ReadonlySet<number>, k: number)
   return neighbours(block, k).some((n) => removed.has(n))
 }
 
-/** A cell a tap can start on: in sight, and not bedrock or a cache. */
+/** A cell a scoop can take: in sight, and not bedrock or a cache. */
 export function isDiggable(g: Ground, k: number): boolean {
   return isVisible(g.block, g.removed, k) && !g.solid(k)
 }
@@ -232,123 +207,6 @@ export function isDiggable(g: Ground, k: number): boolean {
 export type Axis = 0 | 1 | 2
 /** Which way along an axis: toward higher coordinates, or lower. */
 export type Dir = 1 | -1
-
-/**
- * The faces a cell shows, each as the way a drill tapped there travels:
- * `dir` points into the rock, away from the open side.
- */
-export function openFaces(g: Ground, k: number): { axis: Axis; dir: Dir }[] {
-  const c = unkey(g.block, k)
-  const at = [c.x, c.y, c.z]
-  const out: { axis: Axis; dir: Dir }[] = []
-  for (const axis of [0, 1, 2] as Axis[]) {
-    for (const step of [-1, 1] as Dir[]) {
-      const n = [...at]
-      n[axis] += step
-      if (!inside(g.block, n[0], n[1], n[2]) || g.removed.has(key(g.block, n[0], n[1], n[2]))) {
-        out.push({ axis, dir: -step as Dir })
-      }
-    }
-  }
-  return out
-}
-
-/**
- * The patch a tap covers on the tapped layer: the target and what surrounds
- * it across the face, within `radius`, grown outward so bedrock, a cache or
- * rock still out of sight stops it the way a wall would. Open cells are
- * included, because a column carries on through them.
- */
-function patch(g: Ground, target: number, axis: Axis, radius: number): number[] {
-  const b = g.block
-  if (!isDiggable(g, target)) return []
-  const t = unkey(b, target)
-  const origin = [t.x, t.y, t.z]
-  const [u, w] = ([0, 1, 2] as Axis[]).filter((a) => a !== axis)
-  const seen = new Set<number>([target])
-  const queue = [target]
-  for (let head = 0; head < queue.length; head++) {
-    const c = unkey(b, queue[head])
-    const at = [c.x, c.y, c.z]
-    for (const [du, dw] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ]) {
-      const n = [...at]
-      n[u] += du
-      n[w] += dw
-      if (Math.abs(n[u] - origin[u]) > radius || Math.abs(n[w] - origin[w]) > radius) continue
-      if (!inside(b, n[0], n[1], n[2])) continue
-      const nk = key(b, n[0], n[1], n[2])
-      if (seen.has(nk)) continue
-      seen.add(nk)
-      if (g.removed.has(nk) || isDiggable(g, nk)) queue.push(nk)
-    }
-  }
-  return queue
-}
-
-export interface Drill {
-  /** Every cube the tap takes, column by column, nearest first. */
-  cells: number[]
-  /** The deepest cube of the tapped cube's own column: where the reading is taken. */
-  end: number
-}
-
-/**
- * The cubes one tap takes.
- *
- * The 3×3 patch around `target`, and each of its columns carried along
- * `axis` in direction `dir`. A column takes at most `DRILL_DEPTH` cubes, and
- * stops before:
- *
- * - bedrock or a cache, which it can never take;
- * - granite it *meets*: walking from soil, or out of an open hole, into
- *   granite. A column that starts on granite drills through it, so going on
- *   past a vein costs exactly one more charge;
- * - the edge of the block.
- *
- * Open space is passed through and costs nothing. Null when the target
- * cannot be tapped.
- */
-export function drillCells(
-  g: Ground,
-  target: number,
-  axis: Axis,
-  dir: Dir,
-  depth = DRILL_DEPTH,
-  radius = BRUSH,
-): Drill | null {
-  const b = g.block
-  const starts = patch(g, target, axis, radius)
-  if (starts.length === 0) return null
-  const cells: number[] = []
-  let end = target
-  for (const start of starts) {
-    const c = unkey(b, start)
-    const at = [c.x, c.y, c.z]
-    let prev: 'start' | 'open' | 'soil' | 'granite' = 'start'
-    let taken = 0
-    while (taken < depth && inside(b, at[0], at[1], at[2])) {
-      const k = key(b, at[0], at[1], at[2])
-      if (g.removed.has(k)) {
-        prev = 'open'
-      } else {
-        if (g.solid(k)) break
-        const rock = g.rock(k)
-        if (rock === GRANITE && prev !== 'start' && prev !== 'granite') break
-        cells.push(k)
-        taken++
-        prev = rock === GRANITE ? 'granite' : 'soil'
-        if (start === target) end = k
-      }
-      at[axis] += dir
-    }
-  }
-  return { cells, end }
-}
 
 // --- the round -----------------------------------------------------------------
 
@@ -418,44 +276,6 @@ export function giveUp(hunt: Hunt): boolean {
   return true
 }
 
-export interface TapResult extends Drill {
-  reading: Reading
-  /** Indices of the caches this tap uncovered. */
-  newlyFound: number[]
-}
-
-/**
- * Spends a charge on a drill, and reads the detector at the bottom of it.
- *
- * A cache is found the moment any cube of it is in sight. The reading is
- * taken after that, so a drill that finds the coin points on to the next.
- * Null, and nothing spent, when the round is over or the target cannot be
- * tapped. There is no undo: it would let a player take a drill back after
- * seeing what it read.
- */
-export function tap(hunt: Hunt, target: number, axis: Axis, dir: Dir): TapResult | null {
-  if (isOver(hunt)) return null
-  const drill = drillCells(groundOf(hunt), target, axis, dir, hunt.depth)
-  if (!drill || drill.cells.length === 0) return null
-  for (const k of drill.cells) {
-    hunt.removed.add(k)
-    hunt.dug.push(k)
-  }
-  hunt.charges--
-  const b = hunt.layout.block
-  const newlyFound: number[] = []
-  hunt.layout.caches.forEach((cache, i) => {
-    if (hunt.found[i]) return
-    if (cache.cells.some((k) => isVisible(b, hunt.removed, k))) {
-      hunt.found[i] = true
-      newlyFound.push(i)
-    }
-  })
-  const reading: Reading = { at: drill.end, value: readingAt(hunt, drill.end), found: [...hunt.found] }
-  hunt.readings.push(reading)
-  return { ...drill, reading, newlyFound }
-}
-
 export interface ScoopResult {
   /** The cube struck. */
   cell: number
@@ -476,8 +296,10 @@ export interface ScoopResult {
  * plot the sides and underside are underground, so nothing is dug from them.
  * Granite takes two scoops: the first cracks it and takes nothing, so reads
  * nothing; the second takes it. Every cube taken is read from, after any
- * cache it uncovered is found, as a drill's end was. Null, and nothing counted,
- * when the round is over or the cube cannot be scooped.
+ * cache it uncovered is found, so a scoop that finds the coin points on to the
+ * next. Null, and nothing counted, when the round is over or the cube cannot be
+ * scooped. There is no undo: it would let a player take a scoop back after
+ * seeing what it read.
  *
  * Where the digger stands is not a rule here. The spade's reach is the
  * digger's (`walk.ts`), and the solver is held to it.
@@ -512,7 +334,7 @@ export function scoop(hunt: Hunt, target: number): ScoopResult | null {
 export interface Tally {
   /** The value of the caches found. */
   treasure: number
-  /** The round's bonus for each charge left, or scoop under `PAR`, when all three were found; else 0. */
+  /** The round's bonus for each scoop under `PAR`, when all three were found; else 0. */
   bonus: number
   total: number
 }
@@ -526,7 +348,7 @@ export function tally(hunt: Hunt): Tally {
   return { treasure, bonus, total: treasure + bonus }
 }
 
-/** The value of the caches found, and the bonus for charges left if all three were. */
+/** The value of the caches found, and the bonus for scoops under `PAR` if all three were. */
 export const score = (hunt: Hunt): number => tally(hunt).total
 
 // --- what a player knows ---------------------------------------------------------

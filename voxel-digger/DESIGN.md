@@ -103,9 +103,9 @@ The generator rejects a layout the solver cannot clear, and the test runs the
 solver over a fixed range of seeds. A seed with a cache sealed behind bedrock
 must fail.
 
-(The tests of the drill's rules, in this section and the next, went when the
-yard's scoops had replaced it in the game. The numbers below are as they were
-measured.)
+(The drill, its solver and their tests went once the yard's scoops had
+replaced it in the game. This section and the next describe it as it was, with
+the numbers as they were measured. The scoops' are under "The backyard".)
 
 A greedy player who ignores the readings — drilling evenly spaced cores
 without looking — must fail most rounds, or the detector is decoration. That
@@ -151,7 +151,7 @@ Daily board. Not in the first four tickets.
 
 | File | What it holds |
 |---|---|
-| `hunt.ts` | The rules: rock, caches, the drill, the reading, charges, score, and the `View` a player has |
+| `hunt.ts` | The rules: rock, caches, the scoop, the reading, par, score, and the `View` a player has |
 | `solve.ts` | The fairness solver, and the blind players that are its controls |
 | `generate.ts` | Seeded deals, reachability, and `generateLayout`, which keeps only fair deals |
 | `hunt_test.ts`, `solve_test.ts`, `generate_test.ts` | One each |
@@ -164,8 +164,8 @@ Daily board. Not in the first four tickets.
 | `thumbnail.mjs` | The hub card's pose: seed 7, a reading in each band and the chest found |
 | `head.ts`, `head_test.ts` | The first-person view's arithmetic: field of view, near plane, lamp, fog, line of sight, and a yaw and pitch as a direction (#206, #212) |
 | `frames.mjs` | Frame times in the survey, from behind the digger and through its eyes, with a GPU and without (#206, #210, #212) |
-| `faces.ts`, `faces_test.ts` | Which faces of the rock are drawn, kept as drills uncover them; the check that every drill leaves the faces in view (#210) |
-| `walk.ts`, `walk_test.ts` | The miner walking, jumping, climbing, crawling and clinging, and where descend puts it; the checks that every face the solver drills is walked to and seen, and gone in at (#211, #212) |
+| `faces.ts`, `faces_test.ts` | Which faces of the rock are drawn, kept as digging uncovers them; the check that every scoop leaves the faces in view (#210) |
+| `walk.ts`, `walk_test.ts` | The miner walking, jumping, climbing, crawling and clinging, and the spade's reach; the check that every cube the solver digs is walked to (#211, #212, #214) |
 | `figure.ts`, `figure_test.ts` | The digger's body and spade, in pieces with joints; the checks of every pose, vertex by vertex |
 | `hands.ts`, `hands_test.ts` | The spade and arms seen in first person, posed in the eye's frame; the checks that the spade goes in at the face, stays in the picture, and that no sleeve ends in it |
 | `soil.ts` | The ground's material: layers, stones, slab and turf, coloured by place (#216) |
@@ -724,7 +724,8 @@ needed, and the survey frames all of it.
   stepped, asked nothing, so it lands, or falls if a drill takes the rock
   from under it. `setHead` still holds the eye at a pose for checks of the
   view alone, and `setMiner` puts the miner somewhere for checks.
-- **Going in stands or clings (`entryFor`).** Every cell the miner could
+- **Going in stands or clings (`entryFor`, which went with the drill: a
+  round in the yard starts on the lawn).** Every cell the miner could
   stand in, or cling in beside rock, is costed by how far its eye is from
   the point 1.75 out in front of the face, plus 0.25 for clinging and 2 a
   cube for an eye nearer the face than one. The first, cheapest, from which
@@ -931,7 +932,7 @@ round's, and nothing on screen changes until #215.
   (0.61 and 0.82) and the top of the cube one ahead and one down (1.31). It
   does not reach the bottom of a hole one ahead (2.1): it steps down into the
   hole to dig its floor. A plan keeps 0.1 in hand, and from a tenth of a
-  cube off the middle each way, as `seesFace` does.
+  cube off the middle each way.
 - **The solver only scoops what the digger can reach** from somewhere it can
   stand (`reachableScoops`). Then it takes the cheapest run of scoops to the
   cells the most unexplained readings agree on, granite counted twice. Where

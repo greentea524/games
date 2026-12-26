@@ -23,7 +23,7 @@ const store = new Map<string, string>()
   },
 } as Storage
 
-const { CACHE_SPECS, CHARGES, CLEAR_BONUS, PAR, SCOOP_BONUS } = await import('./hunt')
+const { CACHE_SPECS, PAR, SCOOP_BONUS } = await import('./hunt')
 const { KEY, SCORE_UNIT, diggerBadge, loadDiggerSave, recordRound, reviveDiggerSave, scoreUnit } = await import('./save')
 const { readStatuses } = await import('../shared/completion')
 
@@ -77,12 +77,6 @@ check('the game shows no best from it', loadDiggerSave().best === 0, `best ${loa
 check('nor does the hub', hub().progress === null && !hub().completed, JSON.stringify(hub()))
 const drillRead = reviveDiggerSave(drilled, DRILL_UNIT)
 check('control: read in its own unit, the same save has a best', drillRead?.best === 140, JSON.stringify(drillRead))
-check(
-  "the drill's terms, rebuilt, are the unit written here",
-  scoreUnit(CACHE_SPECS, CLEAR_BONUS, CHARGES) === DRILL_UNIT,
-  scoreUnit(CACHE_SPECS, CLEAR_BONUS, CHARGES),
-)
-
 console.log('\na save from when forty digs were the limit')
 
 // Cleared in 28 digs, 12 under forty: worth the same now that a round goes on

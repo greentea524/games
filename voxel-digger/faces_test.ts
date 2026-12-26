@@ -1,16 +1,16 @@
-// The rock is drawn as the faces that can be seen, and drilling keeps them so
+// The rock is drawn as the faces that can be seen, and digging keeps them so
 // (#210).
 //
 //   npx tsx voxel-digger/faces_test.ts
 //
-// A drill takes cubes out, and the faces of the rock round them that faced
-// those cubes come into view. A face set that missed one would leave a hole
-// in a tunnel's wall, through which the player sees the sky. So after every
-// drill of every round the set kept by `drill` must be the set worked out
-// from scratch, and the slots it says changed must be enough to redraw it.
-// The control forgets the faces a drill uncovers, and must fail.
+// A scoop takes a cube out, and the faces of the rock round it that faced it
+// come into view. A face set that missed one would leave a hole in a pit's
+// wall, through which the player sees the sky. So after every scoop of every
+// round the set kept by `drill` must be the set worked out from scratch, and
+// the slots it says changed must be enough to redraw it. The control forgets
+// the faces a scoop uncovers, and must fail.
 
-import { BLOCK, PLOT, key } from './block'
+import { PLOT, cellCount, heightOf, inside, key, unkey } from './block'
 import {
   SIDES,
   across,
@@ -23,8 +23,8 @@ import {
   type Rock,
 } from './faces'
 import { generateLayout } from './generate'
-import { createHunt, isOver, scoop, tap, viewOf, type Hunt } from './hunt'
-import { planScoop, planTap } from './solve'
+import { createHunt, isOver, scoop, viewOf, type Hunt } from './hunt'
+import { planScoop } from './solve'
 
 const FULL = process.env.FULL === '1'
 
@@ -45,12 +45,14 @@ function seeded(seed: number): () => number {
   }
 }
 
-const size = BLOCK.size
+// A cube of cells, for the checks of the faces alone.
+const size = 13
 const CELLS = size ** 3
 
-/** The rock as the game draws it: not drilled out, and not a cache's cell. */
+/** The rock as the game draws it: not dug out, and not a cache's cell. */
 const rockOf = (hunt: Hunt): Rock => ({
-  size,
+  size: PLOT.size,
+  height: heightOf(PLOT),
   isRock: (cell) => !hunt.removed.has(cell) && !hunt.cacheOf.has(cell),
 })
 
@@ -73,8 +75,8 @@ function agrees(rock: Rock, kept: ReturnType<typeof createRockFaces>, drawn: num
   return null
 }
 
-/** Applies a drill to the faces and to the copy of the draw, as the game does. */
-function drillInto(kept: ReturnType<typeof createRockFaces>, drawn: number[], cells: readonly number[]) {
+/** Takes cells out of the faces and out of the copy of the draw, as the game does. */
+function digInto(kept: ReturnType<typeof createRockFaces>, drawn: number[], cells: readonly number[]) {
   for (const slot of kept.drill(cells)) drawn[slot] = kept.index.cellOf(slot)
 }
 
@@ -106,63 +108,49 @@ function drillInto(kept: ReturnType<typeof createRockFaces>, drawn: number[], ce
 
 // --------------------------------------------------------- rounds as played
 
-const cubeLayouts = new Map<number, ReturnType<typeof generateLayout>['layout']>()
-function cubeLayout(seed: number) {
-  let layout = cubeLayouts.get(seed)
-  if (!layout) {
-    layout = generateLayout(seed).layout
-    cubeLayouts.set(seed, layout)
-  }
-  return layout
-}
-
-/** Plays a round by the solver, checking the faces after every drill. */
+/** Plays a round by the solver, checking the faces after every scoop. */
 function playRound(seed: number, options: FaceOptions = {}) {
-  const layout = cubeLayout(seed)
-  const hunt = createHunt(layout)
+  const hunt = createHunt(generateLayout(seed, PLOT).layout)
   const rock = rockOf(hunt)
   const kept = createRockFaces(rock, options)
   const drawn = kept.index.live()
   let first = agrees(rock, kept, drawn)
-  let drills = 0
+  let scoops = 0
   let most = kept.index.count()
   while (!first && !isOver(hunt)) {
-    const plan = planTap(viewOf(hunt))
-    if (!plan) break
-    const result = tap(hunt, plan.target, plan.axis, plan.dir)
+    const plan = planScoop(viewOf(hunt))
+    const result = plan === null ? null : scoop(hunt, plan)
     if (!result) break
-    drills++
-    drillInto(kept, drawn, result.cells)
+    scoops++
+    if (!result.cracked) digInto(kept, drawn, [result.cell])
     most = Math.max(most, kept.index.count())
     first = agrees(rock, kept, drawn)
-    if (first) first = `drill ${drills}: ${first}`
+    if (first) first = `scoop ${scoops}: ${first}`
   }
-  const cubes = [...Array(CELLS).keys()].filter((c) => rock.isRock(c)).length
-  return { first, drills, most, cubes, end: kept.index.count() }
+  let cubes = 0
+  for (let c = 0; c < cellCount(PLOT); c++) if (rock.isRock(c)) cubes++
+  return { first, scoops, most, cubes }
 }
 
 const ROUNDS = FULL ? 60 : 16
 const CONTROL_ROUNDS = FULL ? 12 : 6
-const PLOT_ROUNDS = FULL ? 12 : 6
 const RANDOM_RUNS = FULL ? 200 : 40
 {
-  let drills = 0
+  let scoops = 0
   let most = 0
   let cubes = 0
-  let end = 0
   const wrong: string[] = []
   for (let seed = 0; seed < ROUNDS; seed++) {
     const r = playRound(seed)
-    drills += r.drills
+    scoops += r.scoops
     most = Math.max(most, r.most)
     cubes = Math.max(cubes, r.cubes)
-    end = Math.max(end, r.end)
     if (r.first) wrong.push(`seed ${seed}, ${r.first}`)
   }
   check(
-    `in ${ROUNDS} rounds played by the solver, after every drill the faces kept are the faces in view, and the slots rewritten draw them`,
-    wrong.length === 0 && drills > ROUNDS,
-    `${drills} drills${wrong.length ? '; ' + wrong.slice(0, 3).join('; ') : ''}`,
+    `in ${ROUNDS} rounds played by the solver, after every scoop the faces kept are the faces in view, and the slots rewritten draw them`,
+    wrong.length === 0 && scoops > ROUNDS * 10,
+    `${scoops} scoops${wrong.length ? '; ' + wrong.slice(0, 3).join('; ') : ''}`,
   )
   check(
     'and far fewer than whole cubes: at most a fifth of six faces a cube',
@@ -173,7 +161,7 @@ const RANDOM_RUNS = FULL ? 200 : 40
   let caught = 0
   for (let seed = 0; seed < CONTROL_ROUNDS; seed++) if (playRound(seed, { expose: false }).first) caught++
   check(
-    'the control, which forgets the faces a drill uncovers, is wrong in every round',
+    'the control, which forgets the faces a scoop uncovers, is wrong in every round',
     caught === CONTROL_ROUNDS,
     `${caught} of ${CONTROL_ROUNDS}`,
   )
@@ -210,37 +198,11 @@ const RANDOM_RUNS = FULL ? 200 : 40
     `${across(n, top, 2)}`,
   )
 
-  // Rounds scooped by the solver, the faces checked after every scoop.
-  const wrong: string[] = []
-  let scoops = 0
-  for (let seed = 0; seed < PLOT_ROUNDS; seed++) {
-    const { layout } = generateLayout(seed, PLOT)
-    const hunt = createHunt(layout)
-    const rock: Rock = { size: n, height: h, isRock: (c) => !hunt.removed.has(c) && !hunt.cacheOf.has(c) }
-    const kept = createRockFaces(rock)
-    const drawn = kept.index.live()
-    let first = agrees(rock, kept, drawn)
-    while (!first && !isOver(hunt)) {
-      const plan = planScoop(viewOf(hunt))
-      if (plan === null) break
-      const result = scoop(hunt, plan)
-      if (!result) break
-      scoops++
-      if (!result.cracked) drillInto(kept, drawn, [result.cell])
-      first = agrees(rock, kept, drawn)
-    }
-    if (first) wrong.push(`seed ${seed}: ${first}`)
-  }
-  check(
-    `in ${PLOT_ROUNDS} plots scooped by the solver, after every scoop the faces kept are the faces in view`,
-    wrong.length === 0 && scoops > PLOT_ROUNDS * 10,
-    `${scoops} scoops${wrong.length ? '; ' + wrong.slice(0, 3).join('; ') : ''}`,
-  )
 }
 
 // --------------------------------------------------------- any cells, any order
 
-// The solver drills from the outside in. Cells taken out anywhere, in batches
+// The solver digs from the top down. Cells taken out anywhere, in batches
 // of any size, cover the cases it does not: a pocket opened in the middle,
 // and a batch whose cells are neighbours of each other.
 {
@@ -255,7 +217,7 @@ const RANDOM_RUNS = FULL ? 200 : 40
     for (let b = 0; b < 40 && removed.size < CELLS; b++) {
       const batch: number[] = []
       const n = 1 + Math.floor(random() * 9)
-      // Half the batches are a run of neighbours, as a drill is.
+      // Half the cells are beside the one before, as a tunnel's are.
       let cell = Math.floor(random() * CELLS)
       for (let i = 0; i < n; i++) {
         if (!removed.has(cell)) {
@@ -269,7 +231,7 @@ const RANDOM_RUNS = FULL ? 200 : 40
           cell = Math.floor(random() * CELLS)
         }
       }
-      drillInto(kept, drawn, batch)
+      digInto(kept, drawn, batch)
       batches++
       const err = agrees(rock, kept, drawn)
       if (err) {
@@ -290,15 +252,14 @@ const RANDOM_RUNS = FULL ? 200 : 40
 // The claim the drawing rests on: the first rock a line of sight meets, from
 // open space or from outside, is entered through a face that is drawn.
 function linesThrough(options: FaceOptions) {
-  const { layout } = generateLayout(3)
-  const hunt = createHunt(layout)
+  const hunt = createHunt(generateLayout(3, PLOT).layout)
   const rock = rockOf(hunt)
   const kept = createRockFaces(rock, options)
-  for (let i = 0; i < 12 && !isOver(hunt); i++) {
-    const plan = planTap(viewOf(hunt))
-    const result = plan && tap(hunt, plan.target, plan.axis, plan.dir)
+  while (!isOver(hunt)) {
+    const plan = planScoop(viewOf(hunt))
+    const result = plan === null ? null : scoop(hunt, plan)
     if (!result) break
-    kept.drill(result.cells)
+    if (!result.cracked) kept.drill([result.cell])
   }
   const live = new Set(kept.index.live())
   const open = [...hunt.removed]
@@ -306,13 +267,13 @@ function linesThrough(options: FaceOptions) {
   let lines = 0
   let missing = 0
   for (let i = 0; i < 20000; i++) {
-    // From somewhere open: a drilled cube, or round the block.
+    // From somewhere open: a cube dug out, or round the plot.
     let from: number[]
     if (random() < 0.5) {
-      const c = open[Math.floor(random() * open.length)]
-      from = [Math.floor(c / (size * size)), Math.floor(c / size) % size, c % size].map((v) => v + random() - 0.5)
+      const c = unkey(PLOT, open[Math.floor(random() * open.length)])
+      from = [c.x, c.y, c.z].map((v) => v + random() - 0.5)
     } else {
-      from = [0, 1, 2].map(() => -2 + random() * (size + 4))
+      from = [PLOT.size, heightOf(PLOT), PLOT.size].map((n) => -2 + random() * (n + 4))
     }
     const d = [random() - 0.5, random() - 0.5, random() - 0.5]
     const len = Math.hypot(...d)
@@ -345,9 +306,9 @@ function linesThrough(options: FaceOptions) {
 function firstRockFace(rock: Rock, from: number[], d: number[]): number | null {
   // Cube coordinates put a cell's middle at its integers.
   const at = from.map((v) => Math.round(v))
-  const inside = (p: number[]) => p.every((v) => v >= 0 && v < size)
-  const cellAt = (p: number[]) => (p[0] * size + p[1]) * size + p[2]
-  if (inside(at) && rock.isRock(cellAt(at))) return null
+  const within = (p: number[]) => inside(PLOT, p[0], p[1], p[2])
+  const cellAt = (p: number[]) => key(PLOT, p[0], p[1], p[2])
+  if (within(at) && rock.isRock(cellAt(at))) return null
   const step = d.map((v) => (v > 0 ? 1 : -1))
   const next = from.map((v, i) => (d[i] === 0 ? Infinity : (at[i] + step[i] * 0.5 - v) / d[i]))
   const delta = d.map((v) => (v === 0 ? Infinity : Math.abs(1 / v)))
@@ -355,7 +316,7 @@ function firstRockFace(rock: Rock, from: number[], d: number[]): number | null {
     const axis = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : next[1] < next[2] ? 1 : 2
     at[axis] += step[axis]
     next[axis] += delta[axis]
-    if (inside(at) && rock.isRock(cellAt(at))) {
+    if (within(at) && rock.isRock(cellAt(at))) {
       // Entered moving `step` along `axis`: through the side facing back.
       const side = axis * 2 + (step[axis] > 0 ? 1 : 0)
       const face = cellAt(at) * SIDES + side
