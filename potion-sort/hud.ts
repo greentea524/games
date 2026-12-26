@@ -20,6 +20,7 @@ const DIFFICULTY_LABEL: Record<Difficulty, string> = {
   hard: 'Hard',
 }
 import { ensureCtx, isMuted } from './sound'
+import { holdInDialog, letGoAt } from '../shared/pageControls'
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -442,6 +443,7 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
     if (open) {
       if (helpShown) setHelp(false)
       if (completeShown) setComplete(false)
+      holdInDialog(overlay, levels)
       game.deselect()
       renderLevels()
       showTab(chapterOf(game.level()))
@@ -451,7 +453,8 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
     } else {
       // Let go of focus rather than hand it back to the label: Space is the
       // pour, and on a focused label it would open the dialog again (#185).
-      ;(document.activeElement as HTMLElement | null)?.blur()
+      holdInDialog(overlay, null)
+      letGoAt(status)
     }
   }
 
@@ -520,10 +523,12 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
     if (open) {
       if (levelsShown) setLevels(false)
       if (completeShown) setComplete(false)
+      holdInDialog(overlay, help)
       game.deselect()
       helpClose.focus()
     } else {
-      ;(document.activeElement as HTMLElement | null)?.blur()
+      holdInDialog(overlay, null)
+      letGoAt(helpBtn)
     }
   }
 
@@ -533,9 +538,11 @@ export function createHud(game: PotionSortGame, options: HudOptions): Hud {
     if (open) {
       if (helpShown) setHelp(false)
       if (levelsShown) setLevels(false)
+      holdInDialog(overlay, complete)
       game.deselect()
       focusIfAllowed(completeDailyBtn)
     } else {
+      holdInDialog(overlay, null)
       ;(document.activeElement as HTMLElement | null)?.blur()
     }
   }

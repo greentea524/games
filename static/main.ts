@@ -9,6 +9,7 @@ import { GameState } from './state'
 import { setupDpad } from '../shared/dpad'
 import { setupButtons } from '../shared/buttons'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
+import { leavePressKeysToControls, nameGame } from '../shared/pageControls'
 import { PHASER_START } from '../shared/phaserStart'
 import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/shell.css'
@@ -73,6 +74,7 @@ function createGame() {
     }
   })
   exposeForQA(game)
+  nameGame(game, 'Static, a top-down mystery adventure. The arrow keys are the pad, Z is A and X is B.')
   exposeSoundForQA({ muted: isMuted, effect: () => sfx.menuMove(), silence: () => music.stop() })
   ;(window as any).__music = music
 }
@@ -386,3 +388,4 @@ if (paletteBtn) {
 // Was three inline listeners here; the other four games needed the same and
 // three of them never got it, so it lives in shared/ now.
 preventZoomGestures()
+leavePressKeysToControls()

@@ -295,6 +295,7 @@ function App() {
           rel="noopener noreferrer"
         >
           <svg
+            aria-hidden="true"
             className="button-icon"
             viewBox="0 0 24 24"
             width="20"

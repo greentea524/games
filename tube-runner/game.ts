@@ -526,7 +526,7 @@ export function createGame(
   /** The stage being played, or null for Endless. */
   let playing: Stage | null = options.stage ? STAGES[options.stage - 1] : null
   let course = playing ? stageCourse(playing) : createCourse(currentTrack)
-  const stage = createStage3D({ parent })
+  const stage = createStage3D({ parent, label: 'A runner on a three-lane deck inside a lit tunnel.' })
 
   const scene = new THREE.Scene()
   // 62 degrees: at 4.4 back the deck's 3.6 width does not fit the frame, so

@@ -75,7 +75,7 @@
     <div class="gb-shell">
       <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; max-width: 400px; margin-bottom: 15px; padding: 0 10px; box-sizing: border-box;">
         <div style="flex: 1; display: flex; justify-content: flex-start;">
-          <a href="https://greentea524.github.io/games/" style="color: #777; text-decoration: none; font-family: sans-serif; font-weight: bold; font-size: 0.9rem;">&lt; Games</a>
+          <a href="https://greentea524.github.io/games/" style="color: #555; text-decoration: none; font-family: sans-serif; font-weight: bold; font-size: 0.9rem;">&lt; Games</a>
         </div>
         <div style="flex: 1; display: flex; justify-content: center;">
           <div class="gb-logo" style="font-family: 'Press Start 2P', monospace; font-size: 10px; color: #555; text-shadow: -1px -1px 0px #222, 1px 1px 0px #ffffff; letter-spacing: 1.5px; margin-bottom: 0; white-space: nowrap;">CART &amp; CRATE</div>
@@ -98,24 +98,24 @@
       <div class="gb-controls">
         <div class="d-pad">
           <div class="d-center"></div>
-          <div class="d-btn d-up" data-key="ArrowUp">▲</div>
-          <div class="d-btn d-down" data-key="ArrowDown">▼</div>
-          <div class="d-btn d-left" data-key="ArrowLeft">◀</div>
-          <div class="d-btn d-right" data-key="ArrowRight">▶</div>
+          <button type="button" tabindex="-1" class="d-btn d-up" data-key="ArrowUp" aria-label="Up">▲</button>
+          <button type="button" tabindex="-1" class="d-btn d-down" data-key="ArrowDown" aria-label="Down">▼</button>
+          <button type="button" tabindex="-1" class="d-btn d-left" data-key="ArrowLeft" aria-label="Left">◀</button>
+          <button type="button" tabindex="-1" class="d-btn d-right" data-key="ArrowRight" aria-label="Right">▶</button>
         </div>
         <div class="action-btns">
-          <div class="a-btn" data-key="KeyX">B</div>
-          <div class="a-btn" data-key="KeyZ">A</div>
+          <button type="button" tabindex="-1" class="a-btn" data-key="KeyX" aria-label="B button">B</button>
+          <button type="button" tabindex="-1" class="a-btn" data-key="KeyZ" aria-label="A button">A</button>
         </div>
       </div>
       <div class="sys-btns">
         <div class="s-btn-container">
-          <div class="s-btn" id="btn-select"></div>
-          <span>SELECT</span>
+          <button type="button" tabindex="-1" class="s-btn" id="btn-select" aria-label="Select: reset level"></button>
+          <span aria-hidden="true">SELECT</span>
         </div>
         <div class="s-btn-container">
-          <div class="s-btn" id="btn-start"></div>
-          <span>START</span>
+          <button type="button" tabindex="-1" class="s-btn" id="btn-start" aria-label="Start: pause menu"></button>
+          <span aria-hidden="true">START</span>
         </div>
       </div>
     </div>

@@ -11,6 +11,7 @@ import { ignoreInputWhilePaused, pauseWithHost, takeKeyboardOnPress } from './ho
 import { setupDpad } from '../shared/dpad'
 import { setupButtons } from '../shared/buttons'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
+import { leavePressKeysToControls, nameGame } from '../shared/pageControls'
 import { PHASER_START } from '../shared/phaserStart'
 import { installErrorReporting } from '../shared/playables'
 import { preventZoomGestures } from '../shared/noZoom'
@@ -97,6 +98,7 @@ function createGame() {
   window.addEventListener('resize', () => game.scale.setZoom(placeShell().scale))
   pauseWithHost(game)
   exposeForQA(game)
+  nameGame(game, 'Lantern Keeper, a platformer in a dark forest. The arrow keys are the pad, Z is A and X is B.')
   exposeSoundForQA({ muted: isMuted, effect: () => sfx.jump(), silence: () => music.stop() })
 }
 
@@ -293,6 +295,7 @@ window.addEventListener('keyup', (e) => {
 // This copy was missing the touchend guard, which is the part that actually
 // stops Safari zooming — so Lantern Keeper had the bug too, just unreported.
 preventZoomGestures()
+leavePressKeysToControls()
 
 const initAudio = () => {
   ensureCtx()

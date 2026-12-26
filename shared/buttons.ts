@@ -21,6 +21,8 @@
 // their own handlers — Windup's SELECT toggles the palette, Cart & Crate's
 // two drive reset and start. Those are behaviour, not duplication.
 
+import { pressOnPlainClick } from './pageControls'
+
 export interface ButtonOptions {
   /**
    * Sends the synthetic key event. Each game keeps its own dispatcher, for
@@ -87,5 +89,14 @@ export function setupButtons(options: ButtonOptions): void {
     // so is ignored with a console warning.
     btn.addEventListener('touchend', release, { passive: false })
     btn.addEventListener('touchcancel', release, { passive: false })
+
+    pressOnPlainClick(
+      btn,
+      () => {
+        options.onPress?.()
+        options.dispatch('keydown', code)
+      },
+      () => options.dispatch('keyup', code),
+    )
   })
 }

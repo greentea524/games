@@ -94,12 +94,14 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 22px 20px calc(24px + env(safe-area-inset-bottom));
-  background: linear-gradient(to top, rgba(6, 10, 18, 0.92), rgba(6, 10, 18, 0));
+  /* The words stand on the dark of it: the fade is all above the title, or a
+     pale tower shows through the letters. */
+  padding: 56px 20px calc(24px + env(safe-area-inset-bottom));
+  background: linear-gradient(to top, rgba(6, 10, 18, 0.94), rgba(6, 10, 18, 0.8) calc(100% - 52px), rgba(6, 10, 18, 0));
   text-align: center;
 }
 .ts-panel-title { margin: 0; font-size: clamp(1.5rem, 6vw, 2.2rem); font-weight: 700; }
-.ts-panel-body { margin: 0 0 4px; color: #93a8c6; font-size: 0.9rem; }
+.ts-panel-body { margin: 0 0 4px; color: #b9c9de; font-size: 0.9rem; }
 
 @media (prefers-reduced-motion: reduce) {
   .ts-score { backdrop-filter: none; }

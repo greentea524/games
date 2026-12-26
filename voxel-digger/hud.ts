@@ -30,6 +30,7 @@ import type { VoxelGame } from './game'
 import { CACHE_SPECS, PAR, READING_RANGE, SCOOP_BONUS, type CacheKind } from './hunt'
 import { CACHE, READING, bandOf, css, readingLabel } from './palette'
 import { loadDiggerSave, recordRound, type Recorded } from './save'
+import { holdInDialog, letGoAt } from '../shared/pageControls'
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -183,12 +184,13 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
       }
     }
     helpBtn.setAttribute('aria-expanded', String(open))
+    holdInDialog(overlay, open ? help : null)
     if (open) {
       helpClose.focus()
     } else {
       // Focus is let go, not handed back to the button: Space jumps, and on
       // a focused button it would press it and open this again (Minigolf).
-      ;(document.activeElement as HTMLElement | null)?.blur()
+      letGoAt(helpBtn)
     }
   }
   helpBtn.onclick = () => setHelp(!helpShown)

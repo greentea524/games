@@ -43,6 +43,7 @@ npm run qa:units   # pure-logic checks (floor modifiers, storage migration)
 npm run qa:csp     # the CSP's script hashes still match the scripts (#108)
 npm run qa:dist    # the site as it ships: every page loaded from dist/ (#135)
 npm run qa:motion  # prefers-reduced-motion is honoured, paired runs (#138)
+npm run qa:a11y    # names, contrast, keys and dialogs on every page
 ```
 
 `*_test.ts` files run under `tsx` and use `process.exit`, so they are excluded
@@ -1444,6 +1445,27 @@ the summary is up.
 
 All 32 levels were looked at in both palettes for this ticket, and nothing
 in the art left a platform edge or a hazard unclear.
+
+**The page round a game is held to WCAG 2.1 AA, and `shared/pageControls.ts` is
+what holds it.** `npm run qa:a11y` checks every page, and `qa/a11y/README.md`
+says what it cannot see. Five things from the work:
+
+- **Phaser cancels every key it captures, on `window`.** So Enter on a focused
+  "< Games" or palette switch did nothing. `leavePressKeysToControls` stops
+  those keys at `document`, which hears them first. A control clicked with a
+  pointer lets go of focus, or the game's next Space presses it again.
+- **The pad, A, B, SELECT and START are real buttons, out of the Tab order.**
+  Assistive technology clicks with no pointer events, so a click whose
+  `detail` is 0 is a press of 120 ms: one of none falls between frames.
+- **A dialog makes the rest of the overlay `inert`** (`holdInDialog`).
+  `aria-modal` only says so, and Tab went on to the buttons behind.
+- **Focus is still not handed back to a dialog's opener,** because Space is
+  the putt. `letGoAt` focuses it and lets go at once, and Tab goes on from it.
+- **Score text by its worst part, not its middle.** The hub's white titles
+  ran into the pale end of their button.
+
+Zoom is still blocked on the game pages, on purpose, and that is a failure
+left standing.
 
 **The band between the bezel and the picture is gone (#177).** `#game` had 15
 pixels of dark green padding. Three games' canvases used to overflow and cover
