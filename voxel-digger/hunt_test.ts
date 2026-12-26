@@ -5,10 +5,9 @@
 // Every rule in `hunt.ts`, on layouts built by hand so each check knows
 // exactly what is buried where. Where a rule has a way to be wrong that the
 // check would not otherwise see, the wrong version is staged next to it.
-import { BLOCK, PLOT, allCells, cellCount, heightOf, key, onSurface, unkey, type Block } from './block'
+import { PLOT, allCells, cellCount, heightOf, key, onSurface, unkey, type Block } from './block'
 import {
   BEDROCK,
-  DRILL_DEPTH,
   GRANITE,
   PAR,
   READING_RANGE,
@@ -22,7 +21,6 @@ import {
   score,
   scoop,
   specOf,
-  tap,
   viewOf,
   type Cache,
   type CacheKind,
@@ -30,7 +28,6 @@ import {
   type Layout,
 } from './hunt'
 import * as hunt from './hunt'
-import { } from './generate'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -38,9 +35,9 @@ const check = (name: string, pass: boolean, note?: string) => {
   console.log(`  ${pass ? 'ok  ' : 'FAIL'} ${name}${note ? ' — ' + note : ''}`)
 }
 
-const b = BLOCK
-const last = b.size - 1
-const mid = last / 2
+const b = PLOT
+const lawn = heightOf(b) - 1
+const mid = (b.size - 1) / 2
 const at = (x: number, y: number, z: number) => key(b, x, y, z)
 
 /**
@@ -59,77 +56,53 @@ function layoutWith(opts: {
   return { ...layout, caches: (opts.caches ?? [{ kind: 'gem', cells: [at(1, 1, 1)] }]) as Cache[] }
 }
 
-// Every drill below goes in from the top face, straight down the middle.
-const TOP = at(mid, last, mid)
-const down = (h: Hunt, target = TOP) => tap(h, target, 1, -1)
+// The first scoop of every round below: the middle of the lawn.
+const TOP = at(mid, lawn, mid)
 
 // --- what can be dug ------------------------------------------------------------
 
 {
-  const h = createHunt(layoutWith({ bedrock: [at(5, 5, 5)], caches: [{ kind: 'coin', cells: [at(3, 3, 3)] }] }))
+  // Bedrock and a cache where a dug cube has put them in reach.
+  const h = createHunt(layoutWith({ bedrock: [at(mid - 1, lawn, mid)], caches: [{ kind: 'coin', cells: [at(mid, lawn - 1, mid)] }, { kind: 'gem', cells: [at(1, 1, 1)] }] }))
+  scoop(h, TOP)
   const g = groundOf(h)
-  let diggable = 0
-  for (let k = 0; k < b.size ** 3; k++) if (isDiggable(g, k)) diggable++
-  check(
-    'only the block’s outer skin can be tapped to begin with',
-    diggable === b.size ** 3 - (b.size - 2) ** 3,
-    `${diggable} cells`,
-  )
-  check('bedrock and a cache are never tappable', !isDiggable(g, at(5, 5, 5)) && !isDiggable(g, at(3, 3, 3)))
+  check('bedrock and a cache can never be dug', !isDiggable(g, at(mid - 1, lawn, mid)) && !isDiggable(g, at(mid, lawn - 1, mid)) && isDiggable(g, at(mid + 1, lawn, mid)))
 }
 
 // --- the reading -----------------------------------------------------------------
 
 {
-  const end = at(mid, last - DRILL_DEPTH + 1, mid)
-  const reading = (cell: number) => {
-    const h = createHunt(layoutWith({ caches: [{ kind: 'gem', cells: [cell] }] }))
-    return down(h)!.reading.value
-  }
-  const endY = unkey(b, end).y
-  const six = at(mid, endY - READING_RANGE, mid)
-  check(
-    'a reading is the distance to the nearest buried cache, in cells',
-    reading(at(mid + 2, last - DRILL_DEPTH - 1, mid)) === 4,
-    `${reading(at(mid + 2, last - DRILL_DEPTH - 1, mid))}`,
-  )
-  check(`and reaches ${READING_RANGE}`, reading(six) === READING_RANGE, `${reading(six)}`)
-  check(
-    'and reads nothing one further',
-    reading(at(mid, endY - READING_RANGE - 1, mid)) === null,
-  )
+  const reading = (cell: number) => scoop(createHunt(layoutWith({ caches: [{ kind: 'gem', cells: [cell] }] })), TOP)!.reading!.value
+  const four = reading(at(mid + 2, lawn - 2, mid))
+  check('a reading is the distance to the nearest buried cache, in cells', four === 4, `${four}`)
+  const far = reading(at(mid + 1, lawn - (READING_RANGE - 1), mid))
+  check(`and reaches ${READING_RANGE}`, far === READING_RANGE, `${far}`)
+  check('and reads nothing one further', reading(at(mid + 2, lawn - (READING_RANGE - 1), mid)) === null)
 }
 
 {
-  // A coin found by this very tap, and a chest further down. The reading
-  // points past the coin to the chest.
-  const coin = at(mid + 2, last - 2, mid)
-  const chest = [at(mid, 4, mid), at(mid + 1, 4, mid), at(mid, 4, mid + 1), at(mid + 1, 4, mid + 1)]
+  // A coin found by this very scoop, and a gem further down. The reading
+  // points past the coin to the gem.
   const h = createHunt(
     layoutWith({
       caches: [
-        { kind: 'coin', cells: [coin] },
-        { kind: 'chest', cells: chest },
+        { kind: 'coin', cells: [at(mid, lawn - 1, mid)] },
+        { kind: 'gem', cells: [at(mid, lawn - 4, mid)] },
       ],
     }),
   )
-  const r = down(h)!
-  const toChest = last - DRILL_DEPTH + 1 - 4
-  check(
-    'a reading ignores a cache already found, even by the same tap',
-    h.found[0] && r.reading.value === toChest,
-    `${r.reading.value}`,
-  )
-  check('and records which caches were found when it was taken', r.reading.found.join() === 'true,false')
+  const r = scoop(h, TOP)!.reading!
+  check('a reading ignores a cache already found, even by the same scoop', h.found[0] && r.value === 4, `${r.value}`)
+  check('and records which caches were found when it was taken', r.found.join() === 'true,false')
 }
 
 {
   // A reading stays what it read. Find the coin it pointed at, and the
   // reading already on record is unchanged.
-  const coin = at(mid, last - DRILL_DEPTH - 2, mid)
-  const h = createHunt(layoutWith({ caches: [{ kind: 'coin', cells: [coin] }, { kind: 'gem', cells: [at(1, 1, 1)] }] }))
-  const first = down(h)!.reading.value
-  down(h, at(mid, last - DRILL_DEPTH, mid))
+  const h = createHunt(layoutWith({ caches: [{ kind: 'coin', cells: [at(mid, lawn - 3, mid)] }, { kind: 'gem', cells: [at(1, 1, 1)] }] }))
+  const first = scoop(h, TOP)!.reading!.value
+  scoop(h, at(mid, lawn - 1, mid))
+  scoop(h, at(mid, lawn - 2, mid))
   check(
     'a reading on record does not change when a cache is found later',
     h.found[0] && h.readings[0].value === first && first === 3,
@@ -142,16 +115,14 @@ const down = (h: Hunt, target = TOP) => tap(h, target, 1, -1)
 {
   // Two rounds that differ only in where a buried coin is. Before anything
   // finds it, a player's view of the two is identical.
-  const gem = at(mid, last - 2, mid)
-  const a = createHunt(layoutWith({ caches: [{ kind: 'coin', cells: [at(2, 2, 2)] }, { kind: 'gem', cells: [gem] }] }))
-  const z = createHunt(layoutWith({ caches: [{ kind: 'coin', cells: [at(10, 3, 9)] }, { kind: 'gem', cells: [gem] }] }))
+  const gem = at(mid, lawn - 1, mid)
+  const a = createHunt(layoutWith({ caches: [{ kind: 'coin', cells: [at(1, 1, 1)] }, { kind: 'gem', cells: [gem] }] }))
+  const z = createHunt(layoutWith({ caches: [{ kind: 'coin', cells: [at(11, 2, 10)] }, { kind: 'gem', cells: [gem] }] }))
   const snapshot = (h: Hunt) => {
     const v = viewOf(h)
-    const seen: (number | undefined)[] = []
-    for (let k = 0; k < b.size ** 3; k++) seen.push(v.seen(k))
     return JSON.stringify({
       removed: [...v.removed].sort((p, q) => p - q),
-      seen,
+      seen: allCells(b).map((k) => v.seen(k)),
       found: v.found,
       foundCells: v.foundCells,
       readings: v.readings,
@@ -159,39 +130,28 @@ const down = (h: Hunt, target = TOP) => tap(h, target, 1, -1)
     })
   }
   check('a player’s view of a round does not show a buried cache', snapshot(a) === snapshot(z))
-  down(a)
-  down(z)
-  check(
-    'nor after a tap that finds a different cache in both',
-    a.found[1] && z.found[1] && snapshot(a) === snapshot(z),
-  )
-  // The control: a tap that finds the coin in one round and not the other
-  // must show.
-  const c = createHunt(layoutWith({ caches: [{ kind: 'coin', cells: [at(mid + 2, last - 2, mid)] }, { kind: 'gem', cells: [gem] }] }))
-  down(c)
-  check('and does show one it has found', snapshot(c) !== snapshot(a))
+  scoop(a, TOP)
+  scoop(z, TOP)
+  check('nor after a scoop that finds a different cache in both', a.found[1] && z.found[1] && snapshot(a) === snapshot(z))
+  // The control: the same rounds, with the coin of one dug out.
+  scoop(a, at(1, lawn, 1))
+  scoop(z, at(1, lawn, 1))
+  for (let y = lawn - 1; y > 1; y--) {
+    scoop(a, at(1, y, 1))
+    scoop(z, at(1, y, 1))
+  }
+  check('and does show one it has found', a.found[0] && !z.found[0] && snapshot(a) !== snapshot(z))
   const v = viewOf(createHunt(layoutWith({ caches: [{ kind: 'coin', cells: [at(1, 1, 1)] }] })))
   check(
     'the view reports no rock for a cell out of sight, or for a buried cache',
-    v.seen(at(mid, mid, mid)) === undefined && v.seen(at(1, 1, 1)) === undefined && v.seen(TOP) === 0,
+    v.seen(at(mid, 1, mid)) === undefined && v.seen(at(1, 1, 1)) === undefined && v.seen(TOP) === 0,
   )
-}
-
-{
-  // The rules bury caches below the surface; a hand-made layout that did not
-  // would still play, so this is held by the generator's test. Here, only
-  // that `onSurface` agrees with the skin the first check counted.
-  let skin = 0
-  for (let k = 0; k < b.size ** 3; k++) if (onSurface(b, k)) skin++
-  check('the surface is the outer skin', skin === b.size ** 3 - (b.size - 2) ** 3)
 }
 
 // --- the plot and the scoop (#214) ---------------------------------------------------
 
 {
-  // The plot is a block shallower than it is wide, sunk in the lawn. Its
-  // cells pack and unpack like the cube's, and the cube's own keys are the
-  // ones they always were, so nothing saved or dealt for the cube moved.
+  // The plot is a block shallower than it is wide, sunk in the lawn.
   const p = PLOT
   const cells = allCells(p)
   const roundTrip = cells.every((k, i) => {

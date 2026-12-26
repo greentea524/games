@@ -1,6 +1,6 @@
-// The block (#115): a cube of cells, and how to walk it.
+// The block (#115): a box of cells, and how to walk it.
 //
-// Since #214 it can also be a plot: a box of cells sunk in a lawn, shallower
+// The game's is a plot (#214): a box of cells sunk in a lawn, shallower
 // than it is wide, with only its top open to the air. Its sides and underside
 // are underground, so "on the surface" means the top layer alone, and every
 // rule that asks it (what is in sight, where a cache may lie, where digging
@@ -40,17 +40,9 @@ export const cellCount = (b: Block): number => b.size * heightOf(b) * b.size
 export const topOf = (b: Block): number => heightOf(b) - 1
 
 /**
- * The block the game is played on: thirteen a side.
- *
- * Thirteen holds three caches with room between them for the readings to
- * tell apart, and puts the gem, which is always in the inner five, under four
- * cells of cover on every side (`hunt.ts`).
- */
-export const BLOCK: Block = { size: 13 }
-
-/**
- * The backyard's plot (#214): thirteen across, as the block was, and
- * shallower than it is wide, sunk in a lawn with only its top open. A pit
+ * The backyard's plot (#214): thirteen across, which holds three caches with
+ * room between them for the readings to tell apart, and shallower than it is
+ * wide, sunk in a lawn with only its top open. A pit
  * thirteen deep would be over seven times the digger's height; the depth is
  * measured, with the round's scoops, by `solve_test.ts`.
  */

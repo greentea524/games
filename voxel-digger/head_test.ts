@@ -6,7 +6,6 @@
 // The near plane stays inside the head's body, so a wall is never cut open.
 // The walk that decides whether a pin is seen through rock visits every cell
 // the line passes through. And the outside's light dims as the head goes in.
-import { BLOCK } from './block'
 import {
   DEEP_RAMP,
   DEEP_SHARE,
@@ -90,7 +89,7 @@ check(
 // included, or a pin behind the corner of a wall would be drawn as in plain
 // view.
 
-const N = BLOCK.size
+const N = 13
 const cellKey = (x: number, y: number, z: number) => `${x},${y},${z}`
 const cellOf = (p: Vec3) => [Math.round(p.x), Math.round(p.y), Math.round(p.z)]
 

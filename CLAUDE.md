@@ -525,8 +525,8 @@ keyboard, so the lock freezes there in every deal.
 
 **Deep Signal, in `voxel-digger/`, is a detector hunt (#202 to #205).** It
 shipped as Voxel Digger, one shape buried in a block to dig out and name.
-Three caches are buried now, a round has 12 charges, and each drill reads the
-distance to the nearest cache not yet found. `voxel-digger/DESIGN.md` has the
+Three caches are buried now, and each dig reads the distance to the nearest
+cache not yet found. `voxel-digger/DESIGN.md` has the
 design. The folder, the URL and the save's key keep the old name, so links and
 saves still work. Two lessons from the guessing round still hold:
 
@@ -550,8 +550,9 @@ to play, a keyboard sight and the hub card.
 - **The drill bites four deep.** The old drill went clean through the block,
   and with it a player who never read the detector cleared 67% of rounds with
   a 3×3 grid down the top. At four deep that player clears 11% and a reader
-  89%. The yard's scoops replaced it (#214), and its tests went with it. Its
-  code is still in `hunt.ts` and `solve.ts`, and no game uses it.
+  89%. The yard's scoops replaced it (#214), and its code and tests are gone:
+  the rules, solver and dealer know only the plot. Points about drills, taps
+  and charges below are lessons from it, not code to look for.
 - **The solver is given a `View`, never the layout.** A view is what has been
   dug, the rock in sight, the caches found and the readings. The test plays
   two rounds a player cannot tell apart side by side and requires the same
@@ -663,8 +664,8 @@ to play, a keyboard sight and the hub card.
     and went in under a sight it never saw. A check that wants the middle
     of the screen drills by finger first.
   - **The head went in two cubes out from the face, not one.** One out, a
-    single cube fills an upright phone's screen. #212's `entryFor` keeps
-    that as a cost: the miner's eye goes nearest a point 1.75 out.
+    single cube fills an upright phone's screen. #212 kept that as a cost:
+    the miner's eye went nearest a point 1.75 out.
   - **The crosshair is under the pins, as the sight is (#205).** Down a
     tunnel the next reading is pinned just above the middle of the screen.
     "Nothing covers it" is held against the HUD, at three shapes of screen.
