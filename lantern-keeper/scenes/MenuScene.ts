@@ -1,6 +1,7 @@
 import Phaser from 'phaser'
-import { GBC_HEIGHT, GBC_WIDTH } from '../constants'
-import { music, isMuted, setMuted } from '../audio'
+import { GBC_HEIGHT, GBC_WIDTH, PLAYABLES } from '../constants'
+import { ready } from '../../shared/playables'
+import { music, isMuted, ownMute, setMuted } from '../audio'
 import { hasProgress, loadProgress, startOver } from '../progress'
 import { RETURN, SCREEN_COLOURS, STORY, controls, pageLayout, pageLines, titleLayout, type Box } from '../screens'
 import { SIZE } from '../sprites'
@@ -69,7 +70,7 @@ export class MenuScene extends Phaser.Scene {
     this.menuView = this.add.container(0, 0, [panel(this, at.panel), heading(this, at.title, 'LANTERN KEEPER'), ...this.options])
 
     const desktop = isDesktop()
-    this.controlsView = this.page('CONTROLS', controls(desktop), RETURN(desktop), () => this.hideControls()).setVisible(false)
+    this.controlsView = this.page('CONTROLS', controls(desktop, ownMute), RETURN(desktop), () => this.hideControls()).setVisible(false)
     this.aboutView = this.page('STORY', pageLines(STORY), RETURN(desktop), () => this.hideAbout()).setVisible(false)
 
     this.input.keyboard!.on('keydown', this.handleKey, this);
@@ -84,8 +85,18 @@ export class MenuScene extends Phaser.Scene {
       })
     })
 
-    const mKey = this.input.keyboard!.addKey('M')
-    mKey.on('down', () => setMuted(!isMuted()))
+    if (ownMute) {
+      const mKey = this.input.keyboard!.addKey('M')
+      mKey.on('down', () => setMuted(!isMuted()))
+    }
+
+    // YouTube is told the game can be played once it can (#224): when the
+    // title takes a key as well as a tap. A tap before then has started the
+    // game, so leaving says it too; it is only ever sent once.
+    if (PLAYABLES) {
+      this.time.delayedCall(this.inputCooldownUntil - this.time.now, ready)
+      this.events.once('shutdown', ready)
+    }
   }
 
   /**

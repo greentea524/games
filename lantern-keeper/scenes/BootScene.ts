@@ -1,4 +1,6 @@
 import Phaser from 'phaser'
+import { firstFrame } from '../../shared/playables'
+import { storageReady } from '../../shared/storage'
 import { TILE_SIZE, PAL, GBC_WIDTH, GBC_HEIGHT } from '../constants'
 import { GROUND, SCREEN_COLOURS, TITLE } from '../screens'
 import { FONT, css, heading, screenForest } from './screenForest'
@@ -30,6 +32,14 @@ export class BootScene extends Phaser.Scene {
   }
 
   create() {
+    // On YouTube the save comes from its cloud (#223). Asked for now, so it
+    // has the time the bar takes to arrive in; the title waits for it below,
+    // because the title is the first thing that reads it. It settles however
+    // the load went, and at once on the website.
+    const saveLoaded = storageReady()
+    // This screen, drawn, is what YouTube takes its own cover off for (#224).
+    this.game.events.once(Phaser.Core.Events.POST_RENDER, firstFrame)
+
     // Generate procedural textures first so preview sprites can be used
     this.generateProceduralTextures()
 
@@ -72,9 +82,11 @@ export class BootScene extends Phaser.Scene {
         glow.setAlpha(Math.max(0, (val - 60) / 40) * WARM_GLOW.alpha * 1.5)
       },
       onComplete: () => {
-        this.cameras.main.fadeOut(300, 0, 0, 0)
-        this.cameras.main.once('camerafadeoutcomplete', () => {
-          this.scene.start('menu')
+        void saveLoaded.then(() => {
+          this.cameras.main.fadeOut(300, 0, 0, 0)
+          this.cameras.main.once('camerafadeoutcomplete', () => {
+            this.scene.start('menu')
+          })
         })
       },
     })

@@ -1,5 +1,6 @@
 import Phaser from 'phaser'
-import { sfx, music, isMuted, setMuted } from '../audio'
+import { sfx, music, isMuted, ownMute, setMuted } from '../audio'
+import { playNow } from '../clock'
 import {
   GBC_WIDTH,
   GBC_HEIGHT,
@@ -29,6 +30,7 @@ import { KEEPER_BODY, worldSize } from '../sprites'
 import { prefersReducedMotion } from '../../shared/motion'
 import { JUICE, hitStopMs, shakeFor, squashAt } from '../../shared/juice'
 import { loadProgress, saveProgress } from '../progress'
+import { flushSaves } from '../../shared/storage'
 import { showRunSummary, formatRunTime } from '../../shared/runSummary'
 import type { HudScene, HudToast } from './HudScene'
 
@@ -145,7 +147,7 @@ export class PlayScene extends Phaser.Scene {
     const saved = loadProgress()
     this.runElapsedMs = saved.elapsedMs
     this.deaths = saved.deaths
-    this.segmentStartedAt = Date.now()
+    this.segmentStartedAt = playNow()
     this.persist()
     music.play('adventure')
     // The forest is drawn at `VIEW_ZOOM`; nothing under the camera changes.
@@ -315,8 +317,10 @@ export class PlayScene extends Phaser.Scene {
     this.jumpKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.Z)
     this.enterKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.ENTER)
 
-    const mKey = this.input.keyboard!.addKey('M')
-    mKey.on('down', () => setMuted(!isMuted()))
+    if (ownMute) {
+      const mKey = this.input.keyboard!.addKey('M')
+      mKey.on('down', () => setMuted(!isMuted()))
+    }
     // Not captured (#218). Phaser cancels the default of every key it
     // captures, and Playables forbids cancelling Esc: on Safari it is how a
     // player leaves full screen. The key is still read here every frame.
@@ -762,6 +766,7 @@ export class PlayScene extends Phaser.Scene {
     } else if (lantern.name === 'heart_tree') {
       this.won = true
       this.persist(true)
+      void flushSaves()
       sfx.win()
       this.sparkParticles.emitParticleAt(lantern.sprite.x, lantern.sprite.y, 500)
       const treeToast = this.toast('THE HEART TREE IS RESTORED', 0)
@@ -865,7 +870,7 @@ export class PlayScene extends Phaser.Scene {
   private persist(completed = false) {
     // Bank the segment as we write, so `elapsedMs` is always the total played
     // and never double-counts: the marker resets on every call.
-    const now = Date.now()
+    const now = playNow()
     if (this.segmentStartedAt > 0) {
       this.runElapsedMs += now - this.segmentStartedAt
       this.segmentStartedAt = now
@@ -889,6 +894,9 @@ export class PlayScene extends Phaser.Scene {
     const from = this.levelKey
     this.levelKey = levelKey
     this.persist()
+    // A stage cleared is sent to YouTube's cloud at once, not when it next
+    // gathers its changes (#223).
+    void flushSaves()
     // Through the world map (#88) rather than straight into the next stage,
     // so the player sees the move they just earned.
     this.scene.start('map', {

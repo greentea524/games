@@ -98,9 +98,11 @@ export const STORY = [
  */
 // The pad's corners are two arrows (#219), which is how a mouse runs and
 // jumps at once, so both pages say so: on a desktop the pad is the mouse's.
-export const controls = (desktop: boolean): string[] =>
+// `sound` is whether the game has a mute of its own, which it does not on
+// YouTube (#224).
+export const controls = (desktop: boolean, sound = true): string[] =>
   desktop
-    ? ['Arrows: move', 'Z or Up: jump', 'X: dash', 'Enter: pause', 'M: sound', 'Pad corner: run+jump']
+    ? ['Arrows: move', 'Z or Up: jump', 'X: dash', 'Enter: pause', ...(sound ? ['M: sound'] : []), 'Pad corner: run+jump']
     : ['Pad: move', 'Pad corner: run+jump', 'A: jump', 'B: dash', 'START: pause']
 
 /** A page of text on a panel: the story, or the controls. */

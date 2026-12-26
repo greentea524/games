@@ -181,3 +181,10 @@ export const PAL = {
   lightest: 0xe0f8cf,
   warm: 0xffcc66,
 } as const
+
+/**
+ * Whether this is the YouTube Playables build. The website's leaves out what
+ * is behind it. Guarded, because the QA server's client defines no constants
+ * and a bare `__PLAYABLES__` stops the page there.
+ */
+export const PLAYABLES = typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__

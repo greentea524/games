@@ -37,3 +37,21 @@ body.lk .lk-logo { font-family: 'Press Start 2P', monospace; font-style: normal;
 /* The pill is turned 20 degrees, so its corners stand 8 above it: the box is
    padded by as much, and the turned pill stays inside it. */
 body.lk .s-btn-container { padding-top: 8px; justify-content: flex-start; }
+
+/* On YouTube Playables (#222): a plain dark frame with grey buttons. The
+   website's casing is drawn after a well-known handheld, which is a risk to
+   take on somebody else's platform. The parts stand where they always do. */
+body.lk-playables { background: #0b0f0c; }
+body.lk-playables #game { border-color: #1b241d; }
+body.lk-playables .lk-logo { color: #86b06a; text-shadow: none; }
+body.lk-playables .d-btn,
+body.lk-playables .d-center { background: #2b382e; color: #86b06a; }
+body.lk-playables .d-btn:active,
+body.lk-playables .d-btn.active-kb,
+body.lk-playables .d-btn.active-touch { background: #1b241d; color: #e0f8cf; }
+body.lk-playables .a-btn { background: #2b382e; color: #e0f8cf; box-shadow: 0 4px 0 #161d18; }
+body.lk-playables .a-btn:active,
+body.lk-playables .a-btn.active-kb { background: #1b241d; box-shadow: none; }
+body.lk-playables .s-btn { background: #2b382e; box-shadow: 0 2px 0 #161d18; transform: none; }
+body.lk-playables .s-btn:active,
+body.lk-playables .s-btn.active-kb { background: #1b241d; transform: translateY(2px); }

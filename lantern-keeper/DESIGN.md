@@ -68,3 +68,11 @@ at ground level; each wall-to-wall bounce gains ~21px.
   jump; ends at a wide chasm with L3 on a pedestal before it.
 - **Area 3 — Rootspire:** a great hollow tree. Dash gap at the entrance,
   wall-cling shaft to the summit where L5 (Crown) ends the game.
+
+## Natural breaks, if ads are ever added
+
+There are none now. Each of these is a moment with nothing to react to:
+
+- the forest path between two stages (`MapScene`), after the save is sent
+- the end screen, after the run's tally is dismissed
+- never on a death: the keeper is back at the last lantern in a moment

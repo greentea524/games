@@ -5,16 +5,25 @@ import { MenuScene } from './scenes/MenuScene'
 import { PlayScene } from './scenes/PlayScene'
 import { HudScene } from './scenes/HudScene'
 import { EndScene } from './scenes/EndScene'
-import { GBC_WIDTH, GBC_HEIGHT } from './constants'
-import { ensureCtx, isMuted, music, setMuted, sfx } from './audio'
+import { GBC_WIDTH, GBC_HEIGHT, PLAYABLES } from './constants'
+import { ensureCtx, isMuted, music, ownMute, setMuted, sfx } from './audio'
+import { ignoreInputWhilePaused, pauseWithHost, takeKeyboardOnPress } from './hostPause'
 import { setupDpad } from '../shared/dpad'
 import { setupButtons } from '../shared/buttons'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { PHASER_START } from '../shared/phaserStart'
+import { installErrorReporting } from '../shared/playables'
 import { preventZoomGestures } from '../shared/noZoom'
 import '../shared/shell.css'
 import './shell.css'
 import { shellLayout, type Box, type ShellLayout } from './shell'
+
+// YouTube Playables (#222 to #224). The website's build drops all of it. The
+// class takes the handheld's casing off: a plain dark frame is what is left.
+installErrorReporting()
+ignoreInputWhilePaused()
+takeKeyboardOnPress()
+if (PLAYABLES) document.body.classList.add('lk-playables')
 
 /** Puts an element on a box of `shellLayout`'s, in CSS pixels. */
 function place(el: Element | null, box: Box) {
@@ -37,8 +46,9 @@ function placeShell(): ShellLayout {
     // The picture is the content box; the frame is its border.
     place(game, { x: l.frame.x, y: l.frame.y, w: l.picture.w, h: l.picture.h })
     game.style.borderWidth = `${l.bezel}px`
-    // The inner corner keeps the 25 it had with the full frame.
-    game.style.borderRadius = `10px 10px ${l.bezel + 25}px 10px`
+    // The inner corner keeps the 25 it had with the full frame. It is the
+    // handheld's, so the plain frame has four alike.
+    game.style.borderRadius = PLAYABLES ? '10px' : `10px 10px ${l.bezel + 25}px 10px`
   }
   place(document.querySelector('.lk-bar'), l.bar)
   document.querySelector('.lk-logo')?.classList.toggle('lk-hidden', !l.title)
@@ -63,6 +73,10 @@ function createGame() {
     zoom: placeShell().scale,
     pixelArt: true,
     ...PHASER_START,
+    // Phaser opens an AudioContext no sound here goes through, and it would
+    // have to be stopped for YouTube's pause as well. And it takes the page's
+    // focus, which a frame from another origin is refused, with an error.
+    ...(PLAYABLES ? { audio: { noAudio: true }, autoFocus: false } : {}),
     backgroundColor: '#0f1a12',
     physics: {
       default: 'arcade',
@@ -81,6 +95,7 @@ function createGame() {
   // A resize changes the size of the picture and nothing in the game: the
   // stage, the keeper and the lanterns are as they were (#221).
   window.addEventListener('resize', () => game.scale.setZoom(placeShell().scale))
+  pauseWithHost(game)
   exposeForQA(game)
   exposeSoundForQA({ muted: isMuted, effect: () => sfx.jump(), silence: () => music.stop() })
 }
@@ -132,7 +147,7 @@ let pauseSelectedIndex = 0
  * keyboard navigation and its selection marker alike: the count was written
  * out as 3 in two places, which a fourth item (#143) would have left behind.
  */
-const PAUSE_BUTTONS = ['btn-pause-resume', 'btn-pause-controls', 'btn-pause-sound', 'btn-pause-menu']
+const PAUSE_BUTTONS = ['btn-pause-resume', 'btn-pause-controls', ...(ownMute ? ['btn-pause-sound'] : []), 'btn-pause-menu']
 /** Sound's label carries its state, as Static's does (#143). */
 const soundLabel = () => `Sound: ${isMuted() ? 'OFF' : 'ON'}`
 const updatePauseMenuSelection = () => {
@@ -168,7 +183,7 @@ function toggleOverlay(mode: 'pause' | 'info') {
         <div style="display:flex; flex-direction:column; gap:12px; margin-top:20px; align-items:center;">
           <button id="btn-pause-resume" class="overlay-btn">Resume</button>
           <button id="btn-pause-controls" class="overlay-btn">Controls</button>
-          <button id="btn-pause-sound" class="overlay-btn">${soundLabel()}</button>
+          ${ownMute ? `<button id="btn-pause-sound" class="overlay-btn">${soundLabel()}</button>` : ''}
           <button id="btn-pause-menu" class="overlay-btn">Main Menu</button>
         </div>
       `
@@ -210,7 +225,7 @@ function toggleOverlay(mode: 'pause' | 'info') {
         D-Pad corner: Run + Jump<br/>
         Z / A Button: Jump<br/>
         X / B Button: Dash<br/>
-        Sound: Pause menu, or M<br/><br/>
+        ${ownMute ? 'Sound: Pause menu, or M<br/>' : ''}<br/>
         Press SELECT or Shift to resume.</p>
         <div style="margin-top:15px;">
           <button id="btn-info-back" class="overlay-btn">Back</button>
