@@ -1306,6 +1306,34 @@ play. `qa/touch/lantern-keeper.mjs` holds what this game owes it.
   out, and the last line counts every check. Before that, a break that
   stranded both halves exited 0 with its failures printed.
 
+**Lantern Keeper's Playables bundle is built by `npm run build:playables --
+lantern-keeper` and played by `qa/playables/lantern-keeper.mjs` (#222 to
+#224).** It is the first Phaser game on the shared layer that Potion Sort and
+Deck Runner use. The website's page is unchanged. What was new:
+
+- **`loop.sleep()` is enough to stop Phaser.** Its handlers for the page being
+  hidden, shown, blurred or focused only move a clock, and cannot wake it. The
+  first draft took them off, and leaving them on failed no check.
+- **A sleeping loop still hears keys.** A scene's `keydown` and `pointerdown`
+  handlers run from the event, not from a frame, so Enter under a pause chose a
+  menu's option. The start of a press is stopped at the window. The end of one
+  is let through, or the pad would hold its arrow after the thumb had gone.
+- **The run is timed by `clock.ts`,** which stands still for a pause. It was a
+  difference of two `Date.now()`s.
+- **`website-only` comments mark what a bundle leaves out of a page,** here the
+  way back. A font a page names as `/games/fonts/...` is put beside it, and the
+  build refuses one whose licence is not in `FONT_NOTICES`.
+- **A click on the picture did not give the frame the keyboard.** That is a
+  press's default action, and Phaser and the pad cancel theirs, so the keys
+  stayed with YouTube's page. `takeKeyboardOnPress` asks for them. It was found
+  because a check's own keys were going nowhere: M and Enter had passed having
+  tested nothing. `takeKeys` clicks the picture and proves a key arrives.
+- **Phaser takes the page's focus as it starts,** which a frame from another
+  origin is refused with a console error. `autoFocus` is off in the bundle.
+- **Never write `__PLAYABLES__` bare.** The QA server's client defines no
+  constants, so it threw there and the game did not start, while the built site
+  and the bundle were fine. A game uses `PLAYABLES` from its `constants.ts`.
+
 **Windup is 240×216 by its camera, like Lantern Keeper (#166).** The world
 is untouched: a tile is 16 units, a level is 160 by 144 of them, and the toy
 runs at 80. `VIEW_ZOOM` is 1.5, the tile ratio and also what the screen grew
