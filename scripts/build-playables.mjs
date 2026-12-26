@@ -30,9 +30,28 @@ const FONT_EXT_RE = /\.(woff2?|ttf|otf)$/i
 
 /** Known bundled font licences, keyed by basename. */
 const FONT_NOTICES = {
-  // Press Start 2P is used only by the GBC shells (not bundled by 3D games).
-  // If a font-bearing game is ever built for Playables, its full OFL text must
-  // be registered here or the build fails rather than shipping without a notice.
+  // From github.com/google/fonts, ofl/pressstart2p/OFL.txt.
+  'press-start-2p-latin.woff2': { license: 'OFL-1.1', textFile: 'scripts/OFL-press-start-2p.txt' },
+}
+
+/**
+ * The shells name their font by the website's own path, `/games/fonts/...`,
+ * which Vite leaves alone (`shared/shell.css` says why). In a bundle it is a
+ * file beside the page.
+ */
+const SITE_FONT_RE = /\/games\/fonts\/([A-Za-z0-9_.-]+)/g
+
+/** The font files a page asks the website for. */
+export function siteFonts(html) {
+  return [...new Set([...html.matchAll(SITE_FONT_RE)].map((m) => m[1]))]
+}
+
+/**
+ * Takes out what a page marks `<!-- website-only -->`, such as a way back to
+ * the hub written in its HTML. Playables forbids a link out.
+ */
+export function stripWebsiteOnly(html) {
+  return html.replace(/<!-- website-only -->[\s\S]*?<!-- \/website-only -->/g, '')
 }
 
 const RESERVED_DIRS = new Set([
@@ -83,6 +102,8 @@ export function transformPlayablesHtml(html, { stripCsp = true, hasFavicon = tru
       '',
     )
   }
+
+  out = stripWebsiteOnly(out).replace(SITE_FONT_RE, './fonts/$1')
 
   // Remove any pre-existing icon link so only the local `./favicon.svg` remains.
   out = stripIconLinks(out)
@@ -355,6 +376,11 @@ export async function buildPlayables(
           fontFiles.push(fileName)
         }
       }
+      for (const name of siteFonts(readFileSync(join(gameRoot, 'index.html'), 'utf8'))) {
+        const fileName = `fonts/${name}`
+        this.emitFile({ type: 'asset', fileName, source: readFileSync(join(root, 'public', 'fonts', name)) })
+        fontFiles.push(fileName)
+      }
 
       const pkgNames = packagesFromModuleIds(moduleIds)
       const packages = pkgNames.map((name) => readPackageNotice(name, root))
@@ -366,7 +392,7 @@ export async function buildPlayables(
             `Bundled font "${file}" has no licence registered in scripts/build-playables.mjs`,
           )
         }
-        return { file, ...entry }
+        return { file, license: entry.license, text: readFileSync(join(root, entry.textFile), 'utf8').trim() }
       })
 
       this.emitFile({

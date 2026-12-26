@@ -56,12 +56,17 @@ if (!existsSync(targetDir)) {
   process.exit(1)
 }
 
+// A game's own suite, and what it says about the generic one.
+const gameSuitePath = game ? join(fileURLToPath(new URL('./', import.meta.url)), `${game}.mjs`) : ''
+const gameSuite = gameSuitePath && existsSync(gameSuitePath) ? await import(pathToFileURL(gameSuitePath).href) : null
+
 let generic
 try {
   generic = await runGenericPlayablesSuite({
     dir: targetDir,
     name: game ?? targetDir,
     gameQuery,
+    ...gameSuite?.genericOptions,
   })
 } catch (err) {
   console.error(`\nqa:playables aborted: ${err instanceof Error ? err.message : String(err)}`)
@@ -73,17 +78,11 @@ let extraPassed = 0
 let extraTotal = 0
 let extraOk = true
 
-if (game) {
-  const gameSuitePath = join(fileURLToPath(new URL('./', import.meta.url)), `${game}.mjs`)
-  if (existsSync(gameSuitePath)) {
-    const mod = await import(pathToFileURL(gameSuitePath).href)
-    if (typeof mod.runGamePlayablesChecks === 'function') {
-      const extra = await mod.runGamePlayablesChecks({ dir: targetDir })
-      extraPassed = extra.passed ?? 0
-      extraTotal = extra.total ?? 0
-      extraOk = Boolean(extra.ok)
-    }
-  }
+if (typeof gameSuite?.runGamePlayablesChecks === 'function') {
+  const extra = await gameSuite.runGamePlayablesChecks({ dir: targetDir })
+  extraPassed = extra.passed ?? 0
+  extraTotal = extra.total ?? 0
+  extraOk = Boolean(extra.ok)
 }
 
 const totalPassed = generic.passed + extraPassed
