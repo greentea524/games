@@ -5,12 +5,13 @@
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { preventZoomGestures } from '../shared/noZoom'
 import { isPaused } from '../shared/pausable'
-import { firstFrame, installErrorReporting, ready } from '../shared/playables'
+import { firstFrame, installErrorReporting, ready, sendScore } from '../shared/playables'
 import '../shared/stage3d.css'
 import { flushSaves, storageReady } from '../shared/storage'
 import { createGame } from './game'
 import { createHud } from './hud'
 import { chapterOf, LEVELS } from './levels'
+import { levelsCleared } from './levelselect'
 import {
   loadPotionSave,
   recordDailyClear,
@@ -97,8 +98,14 @@ game.onChange(() => {
       const levelIndex = game.level()
       if (recordedCampaignLevel !== levelIndex) {
         recordedCampaignLevel = levelIndex
+        const before = levelsCleared(save)
         save = recordLevelClear(levelIndex, game.state().moves)
         void flushSaves()
+        // YouTube's score is the levels cleared, as Level Select counts them.
+        // A replay clears nothing new, and the Daily is not a level: neither
+        // sends one.
+        const cleared = levelsCleared(save)
+        if (cleared > before) void sendScore({ value: cleared })
         hud.refresh()
       }
     }

@@ -6,7 +6,7 @@ Checklist and evidence for shipping Potion Sort (`potion-sort/`) to YouTube Play
 
 ```sh
 npm run build:playables -- potion-sort   # builds dist-playables/potion-sort/
-npm run qa:playables -- potion-sort      # 23 generic + 13 Potion Sort checks under YouTube CSP & mocked ytgame
+npm run qa:playables -- potion-sort      # 22 generic + 14 Potion Sort checks under YouTube CSP & mocked ytgame
 npm run playables:zip -- potion-sort     # 15 bundle checks + POSIX dist-playables/potion-sort.zip + 6 zip checks
 ```
 
@@ -45,7 +45,7 @@ Measured from `npm run playables:zip -- potion-sort`:
 | `onResume` restarts frame loop and audio | Verified | `qa:playables`: `onResume restarts frame loop and resumes AudioContext` (`rafFires > 0, states=running`) |
 | Respects YouTube platform mute (`isAudioEnabled` / `onAudioEnabledChange`); no in-game master mute button or `M` key | Verified | `potion-sort/hud.ts` & `potion-sort/main.ts` strip Sound button and `KeyM` under `__PLAYABLES__`; `qa:playables`: silent when YouTube muted (even after `KeyM`), muted-start unlocks AudioContext silently and produces sound on `onAudioEnabledChange(true)` without a second click; `shared/music_test.ts` |
 | Cloud save via `ytgame.game.loadData` / `saveData`; never touches `localStorage` or `sessionStorage`; no `saveData` before `loadData` resolves | Verified | `qa:playables` (generic): `0 Storage.prototype ops`, `0` saves while `loadData` held, boot completes with `0` saves when `loadData()` rejects; `qa:playables` (Potion Sort): verifies parsed `saveData` JSON after L1 (`5,746 B`, well under 500 KiB advisory / 3 MiB limit) and L4 clears; `shared/storage_test.ts` |
-| `sendScore` (when called) passes valid non-negative integers | Verified (not used) | Potion Sort is a level-based puzzle game without a single numeric high score and makes `0` `sendScore` calls (`qa:playables` verifies `0` invalid calls) |
+| `sendScore` passes valid non-negative integers | Verified | The score is the number of campaign levels cleared, 0 to 100, as Level Select counts them. `qa:playables` (Potion Sort): clearing levels 1 and 4 sends `1`, then `2`, and clearing level 1 again sends nothing. The Daily sends none |
 | Runtime errors reported via `ytgame.health.logError` / `logWarning` | Verified | `potion-sort/main.ts` calls `installErrorReporting()`; unit-tested in `shared/playables_test.ts` and `shared/pausable_test.ts` (WebGL context loss) |
 | WebGL context loss recovery | Verified (unit) / **untested** on real devices | `shared/stage3d.ts` handles `webglcontextlost` / `webglcontextrestored` (`shared/pausable_test.ts`); **untested** under real mobile GPU eviction (#242) |
 | No personal data collection or third-party analytics/trackers | Verified | Zero third-party scripts or network requests (`playables:zip` & `qa:playables`); only local puzzle progress (`reached`, `completed`, `bestMoves`, `daily`) stored in YouTube cloud save |
