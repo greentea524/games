@@ -39,7 +39,7 @@ export const IMAGE_DIR = 'src/assets/images'
  * picture again. It does not judge the illustration — nothing can — it only
  * makes the staleness visible. See `qa/painted/README.md`.
  *
- * `EXTERNAL` — three games are hosted elsewhere and have no directory in this
+ * `EXTERNAL` — five games are hosted elsewhere and have no directory in this
  * repo, so there is nothing here to photograph. Their cards are screenshots
  * taken by hand.
  *
@@ -56,7 +56,7 @@ export const PAINTED = [
   'cart-crate',
 ]
 
-export const EXTERNAL = ['invasion', 'platformer', 'big2']
+export const EXTERNAL = ['invasion', 'platformer', 'big2', 'lumibug', 'boxing']
 
 /**
  * The intrinsic size `App.tsx` puts on every card image.

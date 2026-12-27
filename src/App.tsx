@@ -20,6 +20,8 @@ import thumbPotionSort from './assets/images/potion-sort.webp'
 import thumbInvasion from './assets/images/invasion.webp'
 import thumbPlatformer from './assets/images/platformer.webp'
 import thumbBig2 from './assets/images/big2.webp'
+import thumbLumibug from './assets/images/lumibug.webp'
+import thumbBoxing from './assets/images/boxing.webp'
 
 interface HubGame {
   title: string
@@ -196,6 +198,19 @@ const GAME_SECTIONS: GameSection[] = [
         image: thumbBig2,
         href: "https://greentea524.github.io/vite-project/big2/",
         description: "Shed all 13 cards first in this classic climbing card game.",
+      },
+      {
+        title: "Lumibug",
+        image: thumbLumibug,
+        href: "https://greentea524.github.io/vite-project/lumibug/",
+        description:
+          "Guide a firefly through glowing 3D mazes, gather sparks, and dodge the bats.",
+      },
+      {
+        title: "Boxing RPG",
+        image: thumbBoxing,
+        href: "https://greentea524.github.io/vite-project/boxing/",
+        description: "A role-playing boxing game where you train and fight opponents.",
       },
     ],
   },

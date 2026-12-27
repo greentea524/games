@@ -68,7 +68,7 @@ suite can run beside `npm run dev`, another suite, and somebody editing. Point
 picture is a capture of the running game, produced by `npm run thumbnail` at
 the size `src/App.tsx` declares. There are exactly two sets of exceptions and
 both are *closed lists* in `qa/thumbnails.mjs`: five GameBoy games carry
-commissioned painted art, and three games are hosted elsewhere with nothing
+commissioned painted art, and five games are hosted elsewhere with nothing
 here to photograph. A new game is a capture — `src/thumbnails_test.ts` fails if
 one is neither on a list nor has a `thumbnail.mjs` exporting `pose(page)`.
 
