@@ -14,7 +14,7 @@ import { createPicture, type Show, type What } from './picture'
 import { HEARTS, createFight, roundOf, type Fight, type FightEvent } from './rules'
 import { furthest, isOpen, loadDingSave, recordFight } from './save'
 import { bellAt, newBoss, thingAt, type View } from './scene'
-import { STAGES, type StageId } from './stages'
+import { STAGES, type Level, type StageId } from './stages'
 
 const indexOf = (id: StageId) => STAGES.findIndex((stage) => stage.id === id)
 const capital = (words: string) => words[0].toUpperCase() + words.slice(1)
@@ -23,6 +23,10 @@ export interface GameOptions {
   canvas: HTMLCanvasElement
   band: Band
   view: View
+  /** The level it opens on. */
+  level: Level
+  /** Told as the title comes up, and as it goes. */
+  onTitle(on: boolean): void
   /** Asked every frame, because the preference can change while playing. */
   calm(): boolean
   /** For a player who cannot see the picture. */
@@ -30,7 +34,7 @@ export interface GameOptions {
 }
 export type Game = ReturnType<typeof createGame>
 
-export function createGame({ canvas, band, view, calm, say }: GameOptions) {
+export function createGame({ canvas, band, view, level, onTitle, calm, say }: GameOptions) {
   const picture = createPicture(canvas)
   let seed = (Date.now() % 1e6) + 1
   /** When the curtain comes down on a fight that is over. */
@@ -38,13 +42,14 @@ export function createGame({ canvas, band, view, calm, say }: GameOptions) {
   const save = loadDingSave()
   const show: Show = {
     view,
-    fight: createFight({ seed }),
+    fight: createFight({ seed, level }),
     act: ACTS.trunk,
     boss: newBoss(view),
     from: new Map(),
     puffed: new Set(),
     calm: calm(),
     mode: 'title',
+    level,
     clock: 0,
     modeAt: 0,
     paused: false,
@@ -57,7 +62,7 @@ export function createGame({ canvas, band, view, calm, say }: GameOptions) {
   }
 
   function start(withSeed = ++seed, stage: StageId = show.fight.stage.id) {
-    show.fight = createFight({ seed: withSeed, stage })
+    show.fight = createFight({ seed: withSeed, stage, level: show.level })
     show.act = ACTS[stage]
     show.boss = newBoss(show.view)
     show.from.clear()
@@ -71,6 +76,7 @@ export function createGame({ canvas, band, view, calm, say }: GameOptions) {
     curtain = 0
     show.record.opened = null
     band.restart(stage)
+    onTitle(false)
     const { place } = show.fight.stage
     say(`${show.act.shout} This is ${place}, and you are up against ${show.act.name}.`)
   }
@@ -195,7 +201,7 @@ export function createGame({ canvas, band, view, calm, say }: GameOptions) {
   /** Writes down how far this fight has got, and what that has opened. */
   function note(won: boolean) {
     const { fight, record, pick } = show
-    const now = recordFight(fight.stage.id, { round: fight.phase + 1, won, stars: fight.hearts, time: fight.since })
+    const now = recordFight(fight.stage.id, { level: fight.stage.level, round: fight.phase + 1, won, stars: fight.hearts, time: fight.since })
     show.record = { best: now.best, isBest: now.isBest, opened: now.opened ?? record.opened }
     pick.save = now.save
   }
@@ -307,11 +313,19 @@ export function createGame({ canvas, band, view, calm, say }: GameOptions) {
     record.opened = null
     curtain = 0
     band.rest()
+    onTitle(true)
     sayStage()
   }
   function sayStage() {
     const { save: now, i } = show.pick
-    say(`Stage ${i + 1} of ${STAGES.length}: ${STAGES[i].place}. ${capital(about(now, i).toLowerCase())}. Press Space to go in.`)
+    say(`Stage ${i + 1} of ${STAGES.length}, on ${capital(show.level)}: ${STAGES[i].place}. ${capital(about(now, i, show.level).toLowerCase())}. Press Space to go in.`)
+  }
+  /** For the next fight. One that is on goes on as it was. */
+  function setLevel(to: Level) {
+    if (to === show.level) return
+    show.level = to
+    void band.wake().then(() => band.play('hop'))
+    if (show.mode === 'title') sayStage()
   }
   /** Hops to a stage, if it is open. If not the bell stays, and says why. */
   function choose(i: number) {
@@ -400,6 +414,8 @@ export function createGame({ canvas, band, view, calm, say }: GameOptions) {
     leave() {
       if (show.paused || show.mode === 'over') toTitle()
     },
+    setLevel,
+    level: () => show.level,
     pause,
     paused: () => show.paused,
     mode: () => show.mode,

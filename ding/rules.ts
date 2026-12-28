@@ -7,7 +7,7 @@
 // The one rule: small things are rung back at the boss, big things are hopped
 // away from. Everything lands on a beat, and the beat is worked out from the
 // same clock the band plays to.
-import { BACK_BEATS, stageOf, type Kind, type Pattern, type Phase, type Stage, type StageId } from './stages'
+import { BACK_BEATS, DEFAULT_LEVEL, stageOf, type Bout, type Kind, type Level, type Pattern, type Phase, type StageId } from './stages'
 
 export const LANES = 3
 export const HEARTS = 3
@@ -16,9 +16,8 @@ export const HEARTS = 3
 export const HOP = 0.16
 const HOP_COUNTS = 0.05
 
-/** A ring meets a small thing landing up to this much after or before it. */
+/** A ring meets a small thing landing up to this much after it. How late one can be is the level's. */
 export const RING_EARLY = 0.3
-export const RING_LATE = 0.1
 /** Within this of the beat it is a perfect ring, and hits twice as hard. */
 export const PERFECT = 0.075
 /** A ring that meets nothing leaves the bell dizzy, or mashing would win. */
@@ -26,7 +25,6 @@ export const DIZZY = 0.66
 const RING_BUFFER = 0.12
 
 const BIG_LATE = 0.05
-export const SAFE_AFTER_HURT = 1.6
 /** From being rung back to hitting the boss. */
 export const RETURN = 0.3
 
@@ -81,7 +79,7 @@ type Happening =
 export type FightEvent = Happening & { time: number }
 
 export interface Fight {
-  stage: Stage
+  stage: Bout
   time: number
   beat: number
   phase: number
@@ -130,8 +128,8 @@ function dice(seed: number): () => number {
 /** The round it is in. */
 export const roundOf = (f: Fight): Phase => f.stage.phases[f.phase]
 
-export function createFight({ seed = 1, stage: id = 'trunk' }: { seed?: number; stage?: StageId } = {}): Fight {
-  const stage = stageOf(id)
+export function createFight({ seed = 1, stage: id = 'trunk', level = DEFAULT_LEVEL }: { seed?: number; stage?: StageId; level?: Level } = {}): Fight {
+  const stage = stageOf(id, level)
   const roll = dice(seed)
   let anchor = { time: 0, beat: 0 }
   let cursor = 0 // the beat the next pattern's first thing may land on
@@ -394,7 +392,7 @@ export function createFight({ seed = 1, stage: id = 'trunk' }: { seed?: number; 
   function small(t: Thing) {
     const here = f.lane === t.lane
     const r = f.ring
-    if (here && r && r.at >= t.land - RING_EARLY && r.at <= t.land + RING_LATE) {
+    if (here && r && r.at >= t.land - RING_EARLY && r.at <= t.land + stage.late) {
       r.met = true
       t.state = 'rung'
       t.rungAt = f.time
@@ -405,7 +403,7 @@ export function createFight({ seed = 1, stage: id = 'trunk' }: { seed?: number; 
       tell({ type: 'rung', thing: t })
       return
     }
-    if (f.time < t.land + RING_LATE) return
+    if (f.time < t.land + stage.late) return
     t.state = 'missed'
     t.missedAt = f.time
     t.gone = f.time + 0.8
@@ -427,7 +425,7 @@ export function createFight({ seed = 1, stage: id = 'trunk' }: { seed?: number; 
   }
 
   function hurt(t: Thing): boolean {
-    if (f.time < f.hurtAt + SAFE_AFTER_HURT) return false
+    if (f.time < f.hurtAt + stage.safe) return false
     f.hearts--
     f.hurtAt = f.time
     f.ring = null
@@ -462,7 +460,7 @@ export function createFight({ seed = 1, stage: id = 'trunk' }: { seed?: number; 
     f.phase++
     f.hits = roundOf(f).hits
     // A breather is worth a heart, or one bad half minute decides the fight.
-    f.hearts = Math.min(HEARTS, f.hearts + 1)
+    f.hearts = Math.min(HEARTS, f.hearts + stage.mends)
     enter('change')
     until = timeOf(Math.ceil(f.beat) + CHANGE_BEATS)
     tell({ type: 'change' })

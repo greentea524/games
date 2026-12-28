@@ -1452,7 +1452,7 @@ throws things at it. Small things are rung back and big ones hopped away from,
 on the beat. It is a plain 2D canvas with no engine and no picture, font or
 sound files: `main.ts` lists what each file does. It uses `shared/stage3d.css`
 for its page and none of the 3D stage. There are four stages, a room, a boss
-and a tune each. From the first fight:
+and a tune each, on Easy and on Hard. From the first fight:
 
 - **Size says what to do, never colour.** Small is rung and big is hopped. A
   colour rule would fail a colour-blind player, and the film's grain and
@@ -1565,6 +1565,28 @@ beats later, and from the second round some of it comes back big:
   had hopped there.
 - **A stage added is a game unfinished.** Whoever had beaten all three loses the
   hub's tick until they beat the fourth. Their stars and times are kept.
+
+From adding Easy, which is where a player starts. The owner played all four and
+found them hard, where the scripts had said a decent player wins most of them:
+
+- **A scripted win rate understates how hard a fight feels.** Tune a fight for
+  the beginner's script first. On Easy that one wins 70 to 75% of every stage,
+  and on Hard 3 to 23%.
+- **Hard is the fights as they shipped, to the digit.** The tables in
+  `stages.ts` are Hard's, and `stageOf(id, 'easy')` eases them, so every best
+  set before there was a choice is still one on Hard. Hard's best is kept where
+  the only one was, and Easy's beside it under `easy`.
+- **The patterns are the same on both.** Easy is 0.82 of the tempo, which puts
+  its last round at the pace of Hard's first. A ring can be later, a knock
+  wears off more slowly, and a round survived mends the bell.
+- **The hits are a list for each stage, not a share of Hard's.** At 0.55 of them
+  all, the lift let through 68% of players who never hop: its rounds were over
+  before enough big things had come. `rules_test.ts` holds the cheats on both.
+- **What is open and what is beaten are shared.** The hub counts a stage once,
+  by its better level. The title says a best on the other level is on that one,
+  or a returning player's stars would seem to have gone.
+- **The share of `rules_test.ts` that `qa:units` runs is dealt out by number.**
+  It was a share to a stage in three, and the fourth stage was in none of them.
 
 **The page round a game is held to WCAG 2.1 AA, and `shared/pageControls.ts` is
 what holds it.** `npm run qa:a11y` checks every page, and `qa/a11y/README.md`

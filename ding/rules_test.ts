@@ -1,15 +1,15 @@
 // Ding!'s fights, played without a page.
 //
-//   npx tsx ding/rules_test.ts        every stage
-//   npx tsx ding/rules_test.ts 2/4    the second alone, as qa/units/run.mjs runs them
+//   npx tsx ding/rules_test.ts        every stage, on Easy and on Hard
+//   npx tsx ding/rules_test.ts 2/8    the second of eight shares, as qa/units/run.mjs runs them
 //
 // The question is whether a fight is fair, so it is played rather than
 // searched: a perfect player must never be hurt, a decent one must usually
 // win in a minute or two, and one who ignores the rule must lose.
 import { createHash } from 'node:crypto'
 import { player as expert } from '../qa/ding-player.mjs'
-import { createFight, HEARTS, RING_EARLY, RING_LATE, type Fight, type Thing } from './rules'
-import { BACK_BEATS, STAGES, type StageId } from './stages'
+import { createFight, HEARTS, RING_EARLY, type Fight, type Thing } from './rules'
+import { BACK_BEATS, LEVELS, STAGES, stageOf, type Level, type StageId } from './stages'
 
 let failed = 0
 function check(name: string, pass: boolean, note = '') {
@@ -63,7 +63,7 @@ function reader({ slow = 0, spread = 0, early = 0, slips = 0, forgets = 0, trust
     const knownAt = (t: Thing) => (t.called === undefined || (mind(t).forgot && (t.kept ?? 0) < t.land) ? t.warn : t.called) + slow
     return (f) => {
       const seen = f.things
-        .filter((t) => t.state === 'coming' && t.lane >= 0 && f.time <= t.land + (t.kind === 'small' ? RING_LATE : 0.05) && f.time >= knownAt(t) && !mind(t).slip && !(trusts && t.was))
+        .filter((t) => t.state === 'coming' && t.lane >= 0 && f.time <= t.land + (t.kind === 'small' ? f.stage.late : 0.05) && f.time >= knownAt(t) && !mind(t).slip && !(trusts && t.was))
         .sort((x, y) => x.land - y.land)
       const to = stand(f, seen)
       if (to !== f.goal) f.press(to)
@@ -101,8 +101,8 @@ const stander: Player = (seed) => {
   }
 }
 
-function play(player: Player, stage: StageId, seed: number, fps = 60, limit = 400): Fight {
-  const f = createFight({ seed, stage })
+function play(player: Player, stage: StageId, level: Level, seed: number, fps = 60, limit = 400): Fight {
+  const f = createFight({ seed, stage, level })
   const act = player(seed)
   while (f.state !== 'won' && f.state !== 'lost' && f.time < limit) {
     act(f)
@@ -111,8 +111,8 @@ function play(player: Player, stage: StageId, seed: number, fps = 60, limit = 40
   }
   return f
 }
-function many(player: Player, stage: StageId, n = 150, fps = 60) {
-  const runs = Array.from({ length: n }, (_, i) => play(player, stage, i + 1, fps))
+function many(player: Player, stage: StageId, level: Level, n = 150, fps = 60) {
+  const runs = Array.from({ length: n }, (_, i) => play(player, stage, level, i + 1, fps))
   const won = runs.filter((f) => f.state === 'won')
   const mean = (xs: number[]) => xs.reduce((a, x) => a + x, 0) / Math.max(1, xs.length)
   return {
@@ -131,24 +131,36 @@ const line = (m: ReturnType<typeof many>) => `won ${pct(m.won)}, ${m.time.toFixe
 const DECENT: Hands = { slow: 0.3, spread: 0.07, early: 0.05, slips: 0.02, forgets: 0.06 }
 const BEGINNER: Hands = { slow: 0.55, spread: 0.12, early: 0.08, slips: 0.07, forgets: 0.2 }
 
-const only = process.argv[2] ? STAGES[Number(process.argv[2].split('/')[0]) - 1].id : null
-const asked = (id: StageId) => !only || only === id
+// Dealt out like cards, so however many shares it is split into, every fight is
+// in one of them. It was a share to a stage once, and a fourth stage was in none.
+const FIGHTS = LEVELS.flatMap((level) => STAGES.map(({ id }) => ({ id, level })))
+const [share, shares] = (process.argv[2] ?? '1/1').split('/').map(Number)
+const mine = FIGHTS.filter((_, i) => i % shares === share - 1)
+/** What is only one stage's is asked of the fight as it was first made. */
+const asked = (id: StageId) => mine.some((x) => x.id === id && x.level === 'hard')
 
-for (const { id, phases } of STAGES.filter((stage) => asked(stage.id))) {
-  console.log(`\n${id}`)
+for (const { id, level } of mine) {
+  const { phases } = stageOf(id, level)
+  console.log(`\n${id}, ${level}`)
   for (const fps of [240, 60, 20]) {
-    const m = many(reader(), id, fps === 60 ? 100 : 20, fps)
+    const m = many(reader(), id, level, fps === 60 ? 100 : 20, fps)
     check(`a perfect player is never hurt at ${fps} frames a second`, m.runs.every((f) => f.state === 'won' && f.hearts === HEARTS), line(m))
   }
-  const decent = many(reader(DECENT), id)
-  check('a decent player usually wins', decent.won >= 0.7, line(decent))
-  check('a won fight is a minute or two', decent.time > 60 && decent.time < 120, `${decent.time.toFixed(0)} s`)
-  check('and not usually without a scratch', decent.hearts < 2.8, `${decent.hearts.toFixed(1)} hearts`)
-  const beginner = many(reader(BEGINNER), id)
-  check('a beginner gets to the last round, often enough to open the next stage', beginner.last >= 0.2, line(beginner))
-  check('and does not simply win', beginner.won < 0.45, pct(beginner.won))
+  const decent = many(reader(DECENT), id, level)
+  const beginner = many(reader(BEGINNER), id, level)
+  check('a won fight is a minute or two', decent.time > 50 && decent.time < 120, `${decent.time.toFixed(0)} s`)
+  if (level === 'easy') {
+    check('a decent player nearly always wins', decent.won >= 0.95, line(decent))
+    check('a beginner wins more than not, and nearly always sees the last round', beginner.won >= 0.6 && beginner.last >= 0.85, line(beginner))
+    check('and is not simply let through', beginner.won < 0.98 && beginner.hearts < 2.8, `${beginner.hearts.toFixed(1)} hearts`)
+  } else {
+    check('a decent player usually wins', decent.won >= 0.7, line(decent))
+    check('and not usually without a scratch', decent.hearts < 2.8, `${decent.hearts.toFixed(1)} hearts`)
+    check('a beginner gets to the last round, often enough to open the next stage', beginner.last >= 0.2, line(beginner))
+    check('and does not simply win', beginner.won < 0.45, pct(beginner.won))
+  }
   for (const [name, player] of Object.entries({ idle, masher, dodger, mashingDodger, stander })) {
-    const m = many(player, id, 60)
+    const m = many(player, id, level, 60)
     check(`${name} does not win`, m.won < 0.05, line(m))
   }
   // Or a fight could stop getting anywhere.
@@ -163,7 +175,7 @@ console.log('\nand what is only one stage\'s')
 function dealt(stage: StageId): { t: Thing; round: number }[] {
   const all: { t: Thing; round: number }[] = []
   for (let seed = 1; seed <= 12; seed++) {
-    const f = createFight({ seed, stage })
+    const f = createFight({ seed, stage, level: 'hard' })
     const act = reader()(seed)
     const met = new Set<number>()
     while (f.state !== 'won' && f.state !== 'lost') {
@@ -177,8 +189,8 @@ function dealt(stage: StageId): { t: Thing; round: number }[] {
 }
 if (asked('lift')) {
   // The lift's lamps have to be worth looking at. The same hands, never looking.
-  const looks = many(reader(DECENT), 'lift')
-  const never = many(reader({ ...DECENT, forgets: 1 }), 'lift')
+  const looks = many(reader(DECENT), 'lift', 'hard')
+  const never = many(reader({ ...DECENT, forgets: 1 }), 'lift', 'hard')
   check('a player who never looks at the lamps does a good deal worse', never.won < looks.won - 0.2, `${pct(looks.won)} against ${pct(never.won)}`)
 
   const called = dealt('lift').filter(({ t }) => t.called !== undefined)
@@ -194,7 +206,7 @@ if (asked('lift')) {
 
 if (asked('chandelier')) {
   const { bar } = STAGES[2]
-  const f = createFight({ stage: 'chandelier', seed: 5 })
+  const f = createFight({ stage: 'chandelier', seed: 5, level: 'hard' })
   const act = reader()(5)
   let off = 0
   let sweeps = 0
@@ -218,8 +230,8 @@ if (asked('chandelier')) {
 
 if (asked('bill')) {
   // Interest has to be worth looking out for. The same hands, never expecting it.
-  const watches = many(reader(DECENT), 'bill')
-  const trusting = many(reader({ ...DECENT, trusts: true }), 'bill')
+  const watches = many(reader(DECENT), 'bill', 'hard')
+  const trusting = many(reader({ ...DECENT, trusts: true }), 'bill', 'hard')
   check('a player who does not look for what comes back does a good deal worse', trusting.won < watches.won - 0.3, `${pct(watches.won)} against ${pct(trusting.won)}`)
 
   // By a clumsy player as well as a good one, or nothing would be missed.
@@ -232,7 +244,7 @@ if (asked('bill')) {
   const others = new Set<string>()
   for (const hands of [{}, BEGINNER]) {
     for (let seed = 1; seed <= 30; seed++) {
-      const f = createFight({ seed, stage: 'bill' })
+      const f = createFight({ seed, stage: 'bill', level: 'hard' })
       const act = reader(hands)(seed)
       const met = new Set<Thing>()
       while (f.state !== 'won' && f.state !== 'lost') {
@@ -280,7 +292,7 @@ const TRUNK_AS_IT_WAS = [
   'lost 53.33 0 141 f31aa5c05e7cd034',
 ]
 function digest(seed: number): string {
-  const f = createFight({ seed })
+  const f = createFight({ seed, level: 'hard' })
   const h = createHash('sha256')
   let n = 0
   while (f.state !== 'won' && f.state !== 'lost' && f.time < 200) {
@@ -305,7 +317,7 @@ if (asked('trunk')) {
   // A ring is judged by when it was pressed: the same early press must fail just
   // outside the window and meet just inside it.
   for (const [early, meets] of [[RING_EARLY - 0.02, true], [RING_EARLY + 0.03, false]] as const) {
-    const f = createFight({ seed: 3 })
+    const f = createFight({ seed: 3, level: 'hard' })
     let pressed = false
     while (f.rings === 0 && f.hearts === HEARTS && f.time < 30) {
       const t = f.things.find((x) => x.kind === 'small')

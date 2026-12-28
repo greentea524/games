@@ -16,6 +16,7 @@ export async function pose(page) {
   const found = await page.evaluate(() => {
     const g = window.__game
     g.freeze()
+    g.setLevel('hard')
     for (let seed = 1; seed <= 40; seed++) {
       g.start(seed)
       for (let i = 0; i < 60 * 80; i++) {

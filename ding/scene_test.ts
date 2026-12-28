@@ -12,7 +12,7 @@ import { calledOn } from './lift'
 import { createFight } from './rules'
 import { layoutView, type Box } from './scene'
 import { type DingSave } from './save'
-import { STAGES } from './stages'
+import { LEVELS, STAGES } from './stages'
 import { player } from '../qa/ding-player.mjs'
 
 let ok = true
@@ -23,6 +23,12 @@ const check = (name: string, pass: boolean, note = '') => {
 const meet = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
 const back: Box = { x: 12, y: 12, w: 98, h: 35 }
+const buttonsAt = (w: number): Box => ({ x: w - 100, y: 8, w: 92, h: 44 })
+/** Easy and Hard, which are narrower on the narrowest phones. */
+const levelAt = (w: number): Box => {
+  const wide = w < 360 ? 96 : 116
+  return { x: w - 108 - wide, y: 8, w: wide, h: 44 }
+}
 const bad: string[] = []
 const titles: string[] = []
 let tried = 0
@@ -32,7 +38,9 @@ let smallest = Infinity
 const GO_IN = measure('RING TO GO IN', 28, 2.9) + 12
 for (let w = 320; w <= 2600; w += 20) {
   for (let h = 320; h <= 1600; h += 20) {
-    const v = layoutView(w, h, 2, back, { x: w - 100, y: 8, w: 92, h: 44 })
+    const buttons = buttonsAt(w)
+    const level = levelAt(w)
+    const v = layoutView(w, h, 2, back, buttons, level)
     const { hearts, strap } = v.hud
     const at = (x: number, y: number) => ({ x: (x + v.half) * v.s, y: y * v.s })
     // The trunk at rest with a case held up in each hand, as far as any boss
@@ -43,7 +51,8 @@ for (let w = 320; w <= 2600; w += 20) {
     const screen = (o: Box) => o.x >= 0 && o.y >= 0 && o.x + o.w <= w && o.y + o.h <= h
     const wrong = [
       [hearts, back], [strap, back], [hearts, strap],
-      [hearts, { x: w - 100, y: 8, w: 92, h: 44 }], [strap, { x: w - 100, y: 8, w: 92, h: 44 }],
+      [hearts, buttons], [strap, buttons],
+      [level, back], [level, buttons],
     ].some(([p, q]) => meet(p, q))
     tried++
     small = Math.min(small, strap.w)
@@ -60,9 +69,11 @@ for (let w = 320; w <= 2600; w += 20) {
     const { logo, how, cards, line, prompt, spots, prompts } = planTitle(v)
     const px = (o: Box): Box => ({ ...at(o.x, o.y), w: o.w * v.s, h: o.h * v.s })
     const wide = measure('DING!', logo.size, 4.4) / 2 + logo.size * 0.24
-    smallest = Math.min(smallest, logo.size * v.s)
+    // A window that is neither as wide as a phone on its side nor as tall as one
+    // upright has the parts clear of each other, and that is all.
+    if (w >= 480 || h >= 460) smallest = Math.min(smallest, logo.size * v.s)
     const parts: [string, Box][] = [
-      ['the name', px({ x: -wide, y: logo.y - logo.size * 0.24, w: wide * 2, h: logo.size * 1.68 })],
+      ['the name', px({ x: logo.x - wide, y: logo.y - logo.size * 0.24, w: wide * 2, h: logo.size * 1.68 })],
       ['how to play', px(how)],
       ...cards.map((c, i): [string, Box] => [`card ${i + 1}`, px(c)]),
       ['the line', px({ x: -430, y: line, w: 860, h: 27 })],
@@ -71,7 +82,7 @@ for (let w = 320; w <= 2600; w += 20) {
     ]
     // There is one bell, so what it is on spot 1 is never on the screen with spot 2's.
     const never = (a: string, b: string) => / on \d$/.test(a) && / on \d$/.test(b) && a.at(-1) !== b.at(-1)
-    const page: [string, Box][] = [['the way back', back], ['the buttons', { x: w - 100, y: 8, w: 92, h: 44 }]]
+    const page: [string, Box][] = [['the way back', back], ['the levels', level], ['the buttons', buttons]]
     for (const [i, [a, p]] of parts.entries()) {
       const over = 4 * v.s
       if (p.x < -over || p.x + p.w > w + over || p.y < 0 || p.y + p.h > h) titles.push(`${w}x${h} ${a} is off the screen`)
@@ -79,12 +90,13 @@ for (let w = 320; w <= 2600; w += 20) {
     }
   }
 }
-check('the title has room for all its parts on every one of them', titles.length === 0, titles.slice(0, 6).join(', ') || `its name ${smallest.toFixed(0)} px or more`)
+check('the title has room for all its parts on every one of them', titles.length === 0, titles.slice(0, 6).join(', '))
+check('and its name is large enough to be one, on any phone', smallest >= 20, `${smallest.toFixed(0)} px or more`)
 check('the hearts and the strap are clear of the page and of the trunk', bad.length === 0, bad.slice(0, 6).join(', ') || `${tried} screens, the strap ${small.toFixed(0)} px or more`)
 
 // Two rows on a phone, one on a tablet, and beside the trunk on a wide screen.
 const kind = (w: number, h: number) => {
-  const { hearts, strap } = layoutView(w, h, 2, back, { x: w - 100, y: 8, w: 92, h: 44 }).hud
+  const { hearts, strap } = layoutView(w, h, 2, back, buttonsAt(w), levelAt(w)).hud
   return strap.y > hearts.y + hearts.h ? 'beside' : hearts.x > back.x ? 'row' : 'under'
 }
 check('each of the three ways to lay them out is used', [kind(390, 844), kind(820, 1100), kind(1280, 720)].join() === 'under,row,beside', [kind(390, 844), kind(820, 1100), kind(1280, 720)].join())
@@ -96,12 +108,16 @@ for (const name of Object.values(NAMES)) fits(name, 22, 160)
 for (const words of [OVER.again, OVER.stages, ...STAGES.map((s) => openedLine(s.id))]) fits(words, 23, OVER.w - 60)
 
 // Everything the line under the cards can come to.
-const save = (of: Partial<DingSave['trunk']>) => Object.fromEntries(STAGES.map(({ id }) => [id, { round: 0, won: 0, best: null, ...of }])) as DingSave
+const save = (of: Partial<DingSave['trunk']>) => Object.fromEntries(STAGES.map(({ id }) => [id, { round: 0, won: 0, best: { easy: null, hard: null }, ...of }])) as DingSave
 const lines = STAGES.flatMap((_, i) => [
   ...(i ? [needs(i)] : []),
-  ...[{}, { round: 2 }, { won: 1 }, { won: 1, best: { stars: 3, time: 118 } }].map((of) => about(save(of), i)),
+  ...LEVELS.flatMap((level) => [
+    ...[{}, { round: 2 }, { won: 1 }].map((of) => about(save(of), i, level)),
+    ...LEVELS.map((won) => about(save({ won: 1, best: { easy: null, hard: null, [won]: { stars: 3, time: 118 } } }), i, level)),
+  ]),
 ])
 for (const words of new Set(lines)) fits(words, 23, 830)
+check("a best on the other level is said to be on it, and one's own is not", ['ON EASY: 3', 'ON HARD: 3', 'BEST: 3'].every((part) => lines.some((words) => words.includes(part))))
 
 // The lift says what it will throw and where, by a lamp. The scripted players
 // know a call from the rules, so none of them would miss one that was not lit.
@@ -109,7 +125,7 @@ let calls = 0
 let least = Infinity
 let twice = 0
 for (let seed = 1; seed <= 60; seed++) {
-  const fight = createFight({ seed, stage: 'lift' })
+  const fight = createFight({ seed, stage: 'lift', level: 'hard' })
   const { act } = player()
   const lit = new Map<number, number>()
   const thrown = new Set<number>()
