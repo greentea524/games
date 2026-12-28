@@ -183,7 +183,7 @@ async function tapFlask(page, hand, index) {
   await t.browser.close()
 }
 
-// ------------------------------------------------ every other three.js game
+// ----------------------------------- every other game with buttons on its page
 
 // One button each that is on screen and harmless to press twice. Deep
 // Signal (voxel-digger/) is not here: How to play covers itself with its panel
@@ -199,6 +199,7 @@ const GAMES = [
   { name: 'tilt-maze', button: '.tm-btn:not(.tm-btn-primary)' },
   { name: 'minigolf', button: '.mg-view-btn' },
   { name: 'anomaly-room', button: '.ar-show' },
+  { name: 'ding', button: '#mute' },
 ]
 
 for (const [i, { name, button }] of GAMES.entries()) {

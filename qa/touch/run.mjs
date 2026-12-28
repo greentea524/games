@@ -30,6 +30,7 @@ const SUITES = [
   './tube-crash.mjs',
   './voxel-yard.mjs',
   './voxel-eyes.mjs',
+  './ding.mjs',
   './sound.mjs',
   './clicks.mjs',
   './hints.mjs',

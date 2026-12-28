@@ -1,0 +1,272 @@
+// Ding!'s three fights, played without a page.
+//
+//   npx tsx ding/rules_test.ts        every stage
+//   npx tsx ding/rules_test.ts 2/3    the second alone, as qa/units/run.mjs runs them
+//
+// The question is whether a fight is fair, so it is played rather than
+// searched: a perfect player must never be hurt, a decent one must usually
+// win in a minute or two, and one who ignores the rule must lose.
+import { createHash } from 'node:crypto'
+import { player as expert } from '../qa/ding-player.mjs'
+import { createFight, HEARTS, RING_EARLY, RING_LATE, type Fight, type Thing } from './rules'
+import { STAGES, type StageId } from './stages'
+
+let failed = 0
+function check(name: string, pass: boolean, note = '') {
+  if (!pass) failed++
+  console.log(`  ${pass ? 'ok  ' : 'FAIL'} ${name}${note ? ` — ${note}` : ''}`)
+}
+
+type Act = (f: Fight) => void
+/** A player is dealt afresh for each fight, from the fight's own seed. */
+type Player = (seed: number) => Act
+
+function dice(seed: number): () => number {
+  let a = seed * 7919 + 13
+  return () => {
+    a = (Math.imul(a, 1664525) + 1013904223) >>> 0
+    return a / 4294967296
+  }
+}
+/** A bell curve, for how far off the beat a hand is. */
+const bell = (r: () => number) => Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(2 * Math.PI * r())
+
+const { stand } = expert() as { stand(f: Fight, seen: Thing[]): number }
+
+interface Hands {
+  /** How long a thing is in sight before it is acted on. */
+  slow?: number
+  /** How far off the beat a ring falls, and how far ahead of it they aim. */
+  spread?: number
+  early?: number
+  /** How often a thing is simply not noticed, and how often a call is forgotten. */
+  slips?: number
+  forgets?: number
+}
+function reader({ slow = 0, spread = 0, early = 0, slips = 0, forgets = 0 }: Hands = {}): Player {
+  return (seed) => {
+    const r = dice(seed)
+    const plan = new Map<number, { off: number; slip: boolean; forgot: boolean; rang?: boolean }>()
+    const mind = (t: Thing) => {
+      let m = plan.get(t.id)
+      if (!m) {
+        m = { off: bell(r) * spread - early, slip: r() < slips, forgot: false }
+        // Asked only of what is called, so the trunk's players are the ones it was tuned with.
+        if (t.called !== undefined) m.forgot = r() < forgets
+        plan.set(t.id, m)
+      }
+      return m
+    }
+    /** When it is known about: from its lamp, or from its mark if that was forgotten. */
+    const knownAt = (t: Thing) => (t.called === undefined || (mind(t).forgot && (t.kept ?? 0) < t.land) ? t.warn : t.called) + slow
+    return (f) => {
+      const seen = f.things
+        .filter((t) => t.state === 'coming' && t.lane >= 0 && f.time <= t.land + (t.kind === 'small' ? RING_LATE : 0.05) && f.time >= knownAt(t) && !mind(t).slip)
+        .sort((x, y) => x.land - y.land)
+      const to = stand(f, seen)
+      if (to !== f.goal) f.press(to)
+      const t = seen.find((x) => x.kind === 'small' && x.lane === f.goal)
+      if (t && !mind(t).rang && f.time >= t.land + mind(t).off) {
+        mind(t).rang = true
+        f.ringBell()
+      }
+    }
+  }
+}
+const idle: Player = () => () => {}
+const masher: Player = () => (f) => f.ringBell()
+const dodger: Player = () => (f) => {
+  const seen = f.things.filter((t) => t.state === 'coming' && t.lane >= 0 && t.kind !== 'small' && f.time >= (t.called ?? t.warn) && f.time <= t.land + 0.05)
+  const to = stand(f, seen.sort((x, y) => x.land - y.land))
+  if (to !== f.goal) f.press(to)
+}
+// Hops well and rings without looking, which is the lazy way to win if any is.
+const mashingDodger: Player = (seed) => {
+  const go = dodger(seed)
+  return (f) => {
+    go(f)
+    f.ringBell()
+  }
+}
+// Never moves, and rings well at whatever comes to it.
+const stander: Player = (seed) => {
+  const act = reader()(seed)
+  return (f) => {
+    const { press } = f
+    f.press = () => {}
+    act(f)
+    f.press = press
+  }
+}
+
+function play(player: Player, stage: StageId, seed: number, fps = 60, limit = 400): Fight {
+  const f = createFight({ seed, stage })
+  const act = player(seed)
+  while (f.state !== 'won' && f.state !== 'lost' && f.time < limit) {
+    act(f)
+    f.step(1 / fps)
+    f.events.length = 0
+  }
+  return f
+}
+function many(player: Player, stage: StageId, n = 150, fps = 60) {
+  const runs = Array.from({ length: n }, (_, i) => play(player, stage, i + 1, fps))
+  const won = runs.filter((f) => f.state === 'won')
+  const mean = (xs: number[]) => xs.reduce((a, x) => a + x, 0) / Math.max(1, xs.length)
+  return {
+    runs,
+    won: won.length / n,
+    time: mean(won.map((f) => f.time)),
+    hearts: mean(won.map((f) => f.hearts)),
+    phase: mean(runs.map((f) => f.phase + 1)),
+    // The next stage opens to whoever has seen this one's last round.
+    last: runs.filter((f) => f.phase === f.stage.phases.length - 1).length / n,
+  }
+}
+const pct = (x: number) => `${Math.round(x * 100)}%`
+const line = (m: ReturnType<typeof many>) => `won ${pct(m.won)}, ${m.time.toFixed(0)} s, ${m.hearts.toFixed(1)} hearts, ${pct(m.last)} saw the last round`
+
+const DECENT: Hands = { slow: 0.3, spread: 0.07, early: 0.05, slips: 0.02, forgets: 0.06 }
+const BEGINNER: Hands = { slow: 0.55, spread: 0.12, early: 0.08, slips: 0.07, forgets: 0.2 }
+
+const only = process.argv[2] ? STAGES[Number(process.argv[2].split('/')[0]) - 1].id : null
+const asked = (id: StageId) => !only || only === id
+
+for (const { id, phases } of STAGES.filter((stage) => asked(stage.id))) {
+  console.log(`\n${id}`)
+  for (const fps of [240, 60, 20]) {
+    const m = many(reader(), id, fps === 60 ? 100 : 20, fps)
+    check(`a perfect player is never hurt at ${fps} frames a second`, m.runs.every((f) => f.state === 'won' && f.hearts === HEARTS), line(m))
+  }
+  const decent = many(reader(DECENT), id)
+  check('a decent player usually wins', decent.won >= 0.7, line(decent))
+  check('a won fight is a minute or two', decent.time > 60 && decent.time < 120, `${decent.time.toFixed(0)} s`)
+  check('and not usually without a scratch', decent.hearts < 2.8, `${decent.hearts.toFixed(1)} hearts`)
+  const beginner = many(reader(BEGINNER), id)
+  check('a beginner gets to the last round, often enough to open the next stage', beginner.last >= 0.2, line(beginner))
+  check('and does not simply win', beginner.won < 0.45, pct(beginner.won))
+  for (const [name, player] of Object.entries({ idle, masher, dodger, mashingDodger, stander })) {
+    const m = many(player, id, 60)
+    check(`${name} does not win`, m.won < 0.05, line(m))
+  }
+  // Or a fight could stop getting anywhere.
+  for (const [i, p] of phases.entries()) {
+    check(`round ${i + 1}: every pattern has something to ring`, [p.opening, ...p.patterns].every((q) => q.some(([, k]) => k === 'small')))
+  }
+}
+
+console.log('\nand what is only one stage\'s')
+
+/** Every thing a stage deals, over a few fights played well, as it is first dealt. */
+function dealt(stage: StageId): { t: Thing; round: number }[] {
+  const all: { t: Thing; round: number }[] = []
+  for (let seed = 1; seed <= 12; seed++) {
+    const f = createFight({ seed, stage })
+    const act = reader()(seed)
+    const met = new Set<number>()
+    while (f.state !== 'won' && f.state !== 'lost') {
+      act(f)
+      f.step(1 / 60)
+      f.events.length = 0
+      for (const t of f.things) if (!met.has(t.id)) all.push((met.add(t.id), { t, round: f.phase }))
+    }
+  }
+  return all
+}
+if (asked('lift')) {
+  // The lift's lamps have to be worth looking at. The same hands, never looking.
+  const looks = many(reader(DECENT), 'lift')
+  const never = many(reader({ ...DECENT, forgets: 1 }), 'lift')
+  check('a player who never looks at the lamps does a good deal worse', never.won < looks.won - 0.2, `${pct(looks.won)} against ${pct(never.won)}`)
+
+  const called = dealt('lift').filter(({ t }) => t.called !== undefined)
+  const inOrder = called.every(({ t }, i) => {
+    const before = called[i - 1]?.t
+    return !before || t.id < before.id || (t.called! > before.called! && t.land > before.land)
+  })
+  check('things land in the order they are called', called.length > 200 && inOrder, `${called.length} called`)
+  check('and never before the whole call is over', called.every(({ t }) => t.land - t.called! > 0.9), `${Math.min(...called.map(({ t }) => t.land - t.called!)).toFixed(2)} s from lamp to landing, at the least`)
+  check('in the first round a lamp stays lit until its thing has landed', called.filter((x) => x.round === 0).every(({ t }) => t.kept === t.land))
+  check('and after it the lamps go out first', called.filter((x) => x.round > 0).every(({ t }) => t.kept! < t.thrown))
+}
+
+if (asked('chandelier')) {
+  const { bar } = STAGES[2]
+  const f = createFight({ stage: 'chandelier', seed: 5 })
+  const act = reader()(5)
+  let off = 0
+  let sweeps = 0
+  const met = new Set<number>()
+  while (f.state !== 'won') {
+    act(f)
+    f.step(1 / 60)
+    f.events.length = 0
+    let first = true
+    for (const t of f.things) {
+      if (met.has(t.id)) continue
+      met.add(t.id)
+      if (t.kind === 'sweep') sweeps++
+      // Patterns are dealt whole, and each begins on the first beat of a bar.
+      if (first && Math.abs(f.beatAt(t.land) / bar - Math.round(f.beatAt(t.land) / bar)) > 1e-6) off++
+      first = false
+    }
+  }
+  check('the chandelier begins every pattern on the first beat of a waltz bar', off === 0 && sweeps > 10, `${sweeps} dips, ${off} patterns off the bar`)
+}
+
+// The trunk is the fight that was here before the other two, and a best set
+// against it still stands. These are its events, digested by the code as it
+// was then, for a player who is not one of those above.
+const TRUNK_AS_IT_WAS = [
+  'lost 63.77 0 183 4bab89d59a3062c0',
+  'lost 68.22 0 210 4933a67ec9ab4e7b',
+  'lost 61.48 0 169 2c18d80013ad54b0',
+  'lost 61.23 0 177 7afdb85fb02e6165',
+  'won 64.68 1 201 b2357ce73a4b846a',
+  'won 68.25 1 208 d5406931906627c6',
+  'lost 56.38 0 146 35c25dcdf7e42234',
+  'lost 53.33 0 141 f31aa5c05e7cd034',
+]
+function digest(seed: number): string {
+  const f = createFight({ seed })
+  const h = createHash('sha256')
+  let n = 0
+  while (f.state !== 'won' && f.state !== 'lost' && f.time < 200) {
+    const next = f.things.filter((t) => t.state === 'coming' && t.lane >= 0 && f.time >= t.warn).sort((a, b) => a.land - b.land)[0]
+    if (next?.kind === 'small') {
+      if (next.lane !== f.goal) f.press(next.lane)
+      else if (f.time >= next.land - 0.02 && f.time < next.land) f.ringBell()
+    } else if (next && next.lane === f.goal) f.move(f.goal === 2 ? -1 : 1)
+    f.step(1 / 60)
+    for (const e of f.events) {
+      n++
+      h.update(`${e.type} ${e.time.toFixed(4)} ${'thing' in e ? `${e.thing.id} ${e.thing.kind} ${e.thing.look} ${e.thing.lane} ${e.thing.land.toFixed(4)}` : ''};`)
+    }
+    f.events.length = 0
+  }
+  return `${f.state} ${f.time.toFixed(2)} ${f.hearts} ${n} ${h.digest('hex').slice(0, 16)}`
+}
+if (asked('trunk')) {
+  const now = TRUNK_AS_IT_WAS.map((_, i) => digest(i + 1))
+  check('the trunk fights as it always has', now.join() === TRUNK_AS_IT_WAS.join(), `${now.filter((x, i) => x === TRUNK_AS_IT_WAS[i]).length} of ${now.length} fights the same`)
+
+  // A ring is judged by when it was pressed: the same early press must fail just
+  // outside the window and meet just inside it.
+  for (const [early, meets] of [[RING_EARLY - 0.02, true], [RING_EARLY + 0.03, false]] as const) {
+    const f = createFight({ seed: 3 })
+    let pressed = false
+    while (f.rings === 0 && f.hearts === HEARTS && f.time < 30) {
+      const t = f.things.find((x) => x.kind === 'small')
+      if (t && t.lane !== f.goal) f.press(t.lane)
+      if (t && !pressed && f.time >= t.land - early) {
+        pressed = true
+        f.ringBell()
+      }
+      f.step(1 / 240)
+    }
+    check(`a ring ${early.toFixed(2)} s early ${meets ? 'meets it' : 'does not'}`, (f.rings === 1) === meets)
+  }
+}
+
+console.log(failed ? '\nFAILURES ABOVE' : '\nall passed')
+process.exit(failed ? 1 : 0)

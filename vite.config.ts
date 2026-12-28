@@ -52,6 +52,9 @@ export default defineConfig({
         'potion-sort': fileURLToPath(
           new URL('./potion-sort/index.html', import.meta.url),
         ),
+        'ding': fileURLToPath(
+          new URL('./ding/index.html', import.meta.url),
+        ),
       },
       output: {
         // Rollup names a shared chunk after one of the modules inside it. The

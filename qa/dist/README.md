@@ -81,7 +81,7 @@ the two.
 
 #135 left the choice open. This loads and listens rather than re-running
 `qa:touch` against `dist/`, for two reasons: a 404 does not need a playthrough
-to show itself, and this way the pass covers **all twelve pages**. No existing
+to show itself, and this way the pass covers **every page**. No existing
 suite does — `qa:touch` drives ten games, `qa:contrast` four, `qa:painted`
 five, `qa:static` one, and the hub was checked by nothing at all.
 

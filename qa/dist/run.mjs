@@ -33,7 +33,7 @@
 // #135 left the choice open. This runs a load-and-listen pass over the hub and
 // every locally hosted game rather than re-running `qa:touch` against `dist/`,
 // for two reasons: the 404 class does not need a playthrough to show itself,
-// and this way the pass covers **all twelve pages**, which no existing suite
+// and this way the pass covers **every page**, which no existing suite
 // does — `qa:touch` drives ten games, `qa:contrast` four, `qa:painted` five,
 // and `qa:static` one. The hub itself was checked by nothing at all.
 //

@@ -17,6 +17,7 @@ import thumbMinigolf from './assets/images/minigolf.webp'
 import thumbAnomalyRoom from './assets/images/anomaly-room.webp'
 import thumbVoxelDigger from './assets/images/voxel-digger.webp'
 import thumbPotionSort from './assets/images/potion-sort.webp'
+import thumbDing from './assets/images/ding.webp'
 import thumbInvasion from './assets/images/invasion.webp'
 import thumbPlatformer from './assets/images/platformer.webp'
 import thumbBig2 from './assets/images/big2.webp'
@@ -172,6 +173,21 @@ const GAME_SECTIONS: GameSection[] = [
         href: `${import.meta.env.BASE_URL}potion-sort/`,
         description:
           "Sort layered colored potions across glass flasks until every vial holds one pure color. A hundred levels in five chapters, touch or keyboard.",
+      },
+    ],
+  },
+  {
+    id: 'cartoon',
+    title: 'Cartoon',
+    blurb: 'Drawn in code, in the style of a 1930s cartoon.',
+    games: [
+      {
+        title: "Ding!",
+        id: 'ding',
+        image: thumbDing,
+        href: `${import.meta.env.BASE_URL}ding/`,
+        description:
+          "You are a hotel desk bell, and the hotel has turned on you: a steamer trunk, a lift and a chandelier, each with its own tune. Ring small things back and hop away from big ones, on the beat.",
       },
     ],
   },
