@@ -1054,7 +1054,7 @@ const GAMES = [
       const out = await page.evaluate(() => {
         const g = window.__game
         g.freeze()
-        return ['trunk', 'lift', 'chandelier'].map((id) => {
+        return ['trunk', 'lift', 'chandelier', 'bill'].map((id) => {
           g.start(3, id)
           let jolt = 0
           let cloths = 0
@@ -1077,7 +1077,7 @@ const GAMES = [
       }
     },
     also: (moving, still) => [
-      ['ding: in every one of the three rooms', moving.each.every((o) => o.jolt > 0), moving.each.map((o) => o.jolt.toFixed(1)).join(', ')],
+      ['ding: in every one of the four rooms', moving.each.every((o) => o.jolt > 0), moving.each.map((o) => o.jolt.toFixed(1)).join(', ')],
       ['ding: each boss beaten throws up what it was full of', moving.each.every((o) => o.cloths > 0), moving.each.map((o) => `${o.cloths} pieces`).join(', ')],
       ['ding: and none of it under the preference', still.each.every((o) => o.cloths === 0), still.each.map((o) => `${o.cloths} pieces`).join(', ')],
     ],

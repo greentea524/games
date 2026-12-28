@@ -304,6 +304,12 @@ export function block(d: Desk, at: number, tone: number, gain: number) {
   again(d, knock(d, `block ${tone}`, [[midi, 1, 0.07, -1], [midi + 14.6, 0.5, 0.025, 0]]), at, gain, d.music)
 }
 
+/** A tom-tom, which drops as it is struck: `tone` as for a block. */
+export function tom(d: Desk, at: number, tone: number, gain: number) {
+  const midi = 43 + tone * 7
+  again(d, knock(d, `tom ${tone}`, [[midi, 1, 0.34, -7], [midi + 7.6, 0.5, 0.16, -5], [midi + 19, 0.22, 0.04, 0]]), at, gain, d.music)
+}
+
 export function cowbell(d: Desk, at: number, gain: number) {
   for (const m of [72.6, 79.8]) note(d, at, m, 0.13, { type: 'square', gain, cut: 2600, attack: 0.001, to: d.music })
 }

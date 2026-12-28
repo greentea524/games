@@ -7,7 +7,7 @@
 // The one rule: small things are rung back at the boss, big things are hopped
 // away from. Everything lands on a beat, and the beat is worked out from the
 // same clock the band plays to.
-import { stageOf, type Kind, type Pattern, type Phase, type Stage, type StageId } from './stages'
+import { BACK_BEATS, stageOf, type Kind, type Pattern, type Phase, type Stage, type StageId } from './stages'
 
 export const LANES = 3
 export const HEARTS = 3
@@ -50,6 +50,11 @@ export interface Thing {
   kept?: number
   /** Which of its call it is, from 1. */
   turn?: number
+  /**
+   * The thing this was, before it was rung and the boss sent it back. Until it
+   * has, nobody can know of this one, and `warn` and `thrown` are never.
+   */
+  was?: Thing
   /** When its mark shows on the floor. */
   warn: number
   thrown: number
@@ -314,7 +319,8 @@ export function createFight({ seed = 1, stage: id = 'trunk' }: { seed?: number; 
     const from = cursor
     if (call) cursor += turns.length * call.every + call.rest
     let end = 0
-    for (const [beat, kind, where] of pattern) {
+    const laid: { beat: number; t: Thing }[] = []
+    for (const [beat, kind, where, again] of pattern) {
       const land = cursor + beat
       const air = kind === 'sweep' ? SWEEP_BEATS : (call?.flight ?? FLIGHT_BEATS)
       const flight = kind === 'small' && where === 'you' ? air - 0.2 : air
@@ -339,6 +345,13 @@ export function createFight({ seed = 1, stage: id = 'trunk' }: { seed?: number; 
         t.kept = call.stay ? t.land : timeOf(lit + call.every * 0.9)
         t.warn = t.thrown
       }
+      if (again) {
+        t.was = laid.find((x) => x.beat === beat - BACK_BEATS && x.t.kind === 'small')?.t
+        if (!t.was) throw new Error(`nothing is there to come back on beat ${beat}`)
+        t.look = t.was.look
+        t.warn = t.thrown = Infinity
+      }
+      laid.push({ beat, t })
       f.things.push(t)
       end = Math.max(end, beat, kind === 'slam' ? beat + SLAM_LENGTH : 0)
     }
@@ -348,6 +361,11 @@ export function createFight({ seed = 1, stage: id = 'trunk' }: { seed?: number; 
   function landings() {
     for (const t of f.things) {
       if (f.state !== 'fight') return
+      if (t.was && t.thrown === Infinity && t.was.state !== 'coming' && t.was.state !== 'rung') {
+        // What it was got past the bell, and that is the end of it.
+        t.state = 'spent'
+        t.gone = f.time
+      }
       if (t.called !== undefined && !t.said && f.time >= t.called) {
         t.said = true
         tell({ type: 'call', thing: t })
@@ -424,7 +442,11 @@ export function createFight({ seed = 1, stage: id = 'trunk' }: { seed?: number; 
   function hitBoss(t: Thing) {
     f.hits = Math.max(0, f.hits - (t.perfect ? 2 : 1))
     tell({ type: 'hit', thing: t })
-    if (f.hits > 0) return
+    if (f.hits > 0) {
+      const again = f.things.find((o) => o.was === t)
+      if (again) again.warn = again.thrown = f.time
+      return
+    }
     for (const o of f.things) {
       if (o.state === 'coming' && f.time >= o.thrown && o.kind !== 'slam' && o.kind !== 'sweep') tell({ type: 'poof', thing: o })
     }

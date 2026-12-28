@@ -1,4 +1,4 @@
-// Ding!'s three tunes, read as a player of them would.
+// Ding!'s tunes, read as a player of them would.
 //
 //   npx tsx ding/songs_test.ts
 //

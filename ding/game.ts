@@ -1,4 +1,4 @@
-// The game: a title with three stages on it, a fight, an end card, and the clock
+// The game: a title with four stages on it, a fight, an end card, and the clock
 // they all run on.
 //
 // It knows nothing of the page. `main.ts` hands it a canvas, the band and the
@@ -6,7 +6,7 @@
 // `rules.ts`; what is here is what each thing in it looks and sounds like.
 import type { Band } from './band'
 import { ACTS } from './bosses'
-import { about, needs, planTitle } from './cards'
+import { about, needs, planTitle, titleSpots } from './cards'
 import { BRASS, CREAM, RED } from './ink'
 import { lettered } from './lettering'
 import { beatsIn } from './poses'
@@ -51,7 +51,7 @@ export function createGame({ canvas, band, view, calm, say }: GameOptions) {
     jolt: 0,
     iris: { from: 0, to: 1, at: 0, long: 0.8 },
     fx: [],
-    coach: { rung: 0, hopped: 0, called: 0 },
+    coach: { rung: 0, hopped: 0, called: 0, again: 0, grown: 0 },
     pick: { save, i: indexOf(furthest(save)), from: 0, at: -9, refused: null },
     record: { best: null, isBest: false, opened: null },
   }
@@ -72,7 +72,7 @@ export function createGame({ canvas, band, view, calm, say }: GameOptions) {
     show.record.opened = null
     band.restart(stage)
     const { place } = show.fight.stage
-    say(`${show.act.shout} You are in ${place}, up against ${show.act.name}.`)
+    say(`${show.act.shout} This is ${place}, and you are up against ${show.act.name}.`)
   }
 
   function add(x: number, y: number, long: number, what: What, wait = 0) {
@@ -93,7 +93,13 @@ export function createGame({ canvas, band, view, calm, say }: GameOptions) {
         show.from.set(t.id, from)
         boss.threwAt = fight.time
         boss.threw = t
-        if (t.kind === 'small') {
+        if (t.was) {
+          // Straight off the stamp, and nothing puffs.
+          band.play('stamp')
+          band.play(t.kind === 'small' ? 'back' : 'heave')
+          if (t.kind === 'small') coach.again++
+          else add(from.x, from.y - 210, 0.7, { kind: 'word', text: 'INTEREST!', size: 50, fill: CREAM })
+        } else if (t.kind === 'small') {
           band.play('spit')
           add(from.x, from.y, 0.3, { kind: 'puff', size: 70 })
         } else if (t.kind === 'sweep') band.play('swoop')
@@ -144,7 +150,7 @@ export function createGame({ canvas, band, view, calm, say }: GameOptions) {
         shake(t.kind === 'slam' ? 26 : 15)
         for (const side of [-90, 90]) add(spots[t.lane] + side, bellY + 6, 0.42, { kind: 'puff', size: 95 })
         if (t.kind === 'slam') boss.landedAt = fight.time
-        else if (fight.lane !== t.lane) coach.hopped++
+        else if (fight.lane !== t.lane) coach[t.was ? 'grown' : 'hopped']++
         break
       }
       case 'hit': {
@@ -334,6 +340,9 @@ export function createGame({ canvas, band, view, calm, say }: GameOptions) {
     else void band.wake()
   }
 
+  /** The title has a spot for every stage, and a fight has three. */
+  const spotsNow = () => (show.mode === 'title' ? titleSpots(show.view) : show.view.spots)
+
   /** The end card comes up under a player who may still be ringing. */
   const ready = () => show.clock - show.modeAt > 0.7
 
@@ -361,7 +370,8 @@ export function createGame({ canvas, band, view, calm, say }: GameOptions) {
   return {
     /** A tap or a click, at a place on the screen. */
     tap(x: number) {
-      const { spots, w, s } = show.view
+      const { w, s } = show.view
+      const spots = spotsNow()
       const at = (x - w / 2) / s
       const near = spots.reduce((best, spot, i) => (Math.abs(spot - at) < Math.abs(spots[best] - at) ? i : best), 0)
       if (!show.paused) {
@@ -408,6 +418,8 @@ export function createGame({ canvas, band, view, calm, say }: GameOptions) {
     /** Which stage the title is on, and where its parts are. */
     pick: () => show.pick,
     plan: () => planTitle(show.view),
+    /** The spots on the floor of whatever is on the screen. */
+    spots: spotsNow,
     /** The words on the screen, and where, in CSS pixels. */
     words: () => lettered.map((l) => ({ ...l, x: l.x / show.view.dpr, y: l.y / show.view.dpr, width: l.width / show.view.dpr, size: l.size / show.view.dpr })),
     /** What there is on the screen that is only for show. */

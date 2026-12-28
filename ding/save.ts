@@ -9,7 +9,7 @@
 // the boss was beaten is not undone by retuning it, and nor is what it opened.
 //
 // Every stage's record is filed under its id. The trunk's was there before the
-// other two, so a save from then reads as one that has not met them. The game
+// others, so a save from then reads as one that has not met them. The game
 // and the hub both read through `reviveDingSave`, so they cannot disagree.
 import { loadSave, saveSave } from '../shared/storage'
 import { HEARTS } from './rules'

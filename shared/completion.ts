@@ -246,7 +246,7 @@ function potionSortStatus(): GameStatus {
 }
 
 /**
- * Ding!: the stars of its three stages out of nine, with a tick once all three
+ * Ding!: the stars of its four stages out of twelve, with a tick once all four
  * bosses have been beaten. Before any star, the furthest round reached. A best
  * set against a boss that has since been retuned is set aside, and the win it
  * was set in is not (#141).

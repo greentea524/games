@@ -1,4 +1,5 @@
 // The other rooms, and which room is whose.
+import { checkout } from './desk'
 import { lobby } from './lobby'
 import { dry, easel, inlay, type Easel, type Points } from './paint'
 import type { View } from './scene'
@@ -236,7 +237,7 @@ function ballroom(e: Easel): void {
   }
 }
 
-const ROOMS: Record<StageId, (e: Easel) => void> = { trunk: lobby, lift: liftHall, chandelier: ballroom }
+const ROOMS: Record<StageId, (e: Easel) => void> = { trunk: lobby, lift: liftHall, chandelier: ballroom, bill: checkout }
 
 export function paintRoom(view: View, id: StageId): HTMLCanvasElement {
   const e = easel(view)
