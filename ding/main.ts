@@ -17,6 +17,7 @@ import { createBand } from './band'
 import { createGame } from './game'
 import type { Fight } from './rules'
 import { layoutView, type Box } from './scene'
+import { DEFAULT_LEVEL, LEVELS } from './stages'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { prefersReducedMotion } from '../shared/motion'
 import { preventZoomGestures } from '../shared/noZoom'
@@ -37,23 +38,29 @@ const buttons = part<HTMLElement>('.ding-buttons')
 const muteButton = part<HTMLButtonElement>('#mute')
 const pauseButton = part<HTMLButtonElement>('#pause')
 const leaveButton = part<HTMLButtonElement>('#leave')
+const levels = part<HTMLElement>('#level')
+const levelButtons = LEVELS.map((level) => ({ level, button: part<HTMLButtonElement>(`#level [data-level=${level}]`) }))
 const said = part<HTMLElement>('#said')
 const grain = part<HTMLElement>('#grain')
 
 const MUTED_KEY = 'ding_muted'
 const band = createBand(readSetting(MUTED_KEY) === '1')
+const LEVEL_KEY = 'ding_level'
 
 const box = (el: Element): Box => {
   const r = el.getBoundingClientRect()
   return { x: r.x, y: r.y, w: r.width, h: r.height }
 }
 const look = () =>
-  layoutView(Math.max(1, stage.clientWidth), Math.max(1, stage.clientHeight), window.devicePixelRatio, box(back), box(buttons))
+  layoutView(Math.max(1, stage.clientWidth), Math.max(1, stage.clientHeight), window.devicePixelRatio, box(back), box(buttons), box(levels))
 
 const game = createGame({
   canvas,
   band,
   view: look(),
+  level: LEVELS.find((level) => level === readSetting(LEVEL_KEY)) ?? DEFAULT_LEVEL,
+  // Out of sight but still laid out, because the title is planned round it.
+  onTitle: (on) => (levels.style.visibility = on ? '' : 'hidden'),
   calm: prefersReducedMotion,
   say: (words) => (said.textContent = words),
 })
@@ -86,6 +93,7 @@ function showButtons() {
   muteButton.setAttribute('aria-pressed', String(band.muted()))
   pauseButton.setAttribute('aria-pressed', String(game.paused()))
   pauseButton.setAttribute('aria-label', game.paused() ? 'Go on' : 'Pause')
+  for (const { level, button } of levelButtons) button.setAttribute('aria-pressed', String(level === game.level()))
   // Under the words that are drawn on the canvas, wherever they have come.
   leaveButton.hidden = !game.paused()
   leaveButton.style.top = `${Math.round(stage.clientHeight / 2 + 118 * game.view().s)}px`
@@ -137,6 +145,13 @@ window.addEventListener('keydown', (e) => {
 
 muteButton.addEventListener('click', mute)
 pauseButton.addEventListener('click', () => pause(!game.paused()))
+for (const { level, button } of levelButtons) {
+  button.addEventListener('click', () => {
+    game.setLevel(level)
+    writeSetting(LEVEL_KEY, level)
+    showButtons()
+  })
+}
 leaveButton.addEventListener('click', () => {
   game.leave()
   // It has gone, and the keys are the game's again.

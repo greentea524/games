@@ -16,7 +16,7 @@ const store = new Map<string, string>()
 } as Storage
 
 const { recordFight, loadDingSave, clockTime, isOpen, furthest } = await import('./save')
-const { STAGES, fightKey, stageOf } = await import('./stages')
+const { LEVELS, STAGES, fightKey, stageOf } = await import('./stages')
 const { readStatuses } = await import('../shared/completion')
 
 let ok = true
@@ -27,14 +27,18 @@ const check = (name: string, pass: boolean, note = '') => {
 const put = (stages: Record<string, unknown>) => store.set('ding_save', JSON.stringify({ v: 1, d: stages }))
 const card = () => readStatuses().ding
 const open = () => STAGES.filter(({ id }) => isOpen(loadDingSave(), id)).map(({ id }) => id).join()
-const lost = (round: number) => ({ round, won: false, stars: 0, time: 30 })
-const win = (stars: number, time: number) => ({ round: 3, won: true, stars, time })
+const lost = (round: number) => ({ level: 'hard' as const, round, won: false, stars: 0, time: 30 })
+const win = (stars: number, time: number) => ({ level: 'hard' as const, round: 3, won: true, stars, time })
+/** The same fight, on Easy. */
+const eased = <T extends object>(end: T) => ({ ...end, level: 'easy' as const })
 
 // Pinned by value. A best is kept with this string, so a change to it sets
 // every best aside: right when the fight is retuned, and an accident otherwise.
 const KEY = '11 hits at 108, 4 apart; 20 hits at 120, 4 apart; 28 hits at 132, 3 apart'
-check("the key of the trunk's best is the one that shipped", fightKey(stageOf('trunk').phases) === KEY, fightKey(stageOf('trunk').phases))
-check('and no two stages share one', new Set(STAGES.map((s) => fightKey(s.phases))).size === STAGES.length)
+const hardKey = (id: (typeof STAGES)[number]['id']) => fightKey(stageOf(id, 'hard').phases)
+check("the key of the trunk's best is the one that shipped", hardKey('trunk') === KEY, hardKey('trunk'))
+const keys = STAGES.flatMap(({ id }) => LEVELS.map((level) => fightKey(stageOf(id, level).phases)))
+check('and no two fights share one, on either level', keys.length === 8 && new Set(keys).size === 8, `${new Set(keys).size} of ${keys.length}`)
 
 check('a game never opened has no badge', card().progress === null && !card().completed)
 check('and only its first stage is open', open() === 'trunk' && furthest(loadDingSave()) === 'trunk', open())
@@ -74,19 +78,40 @@ check('all four beaten is', card().completed && card().progress === '10 of 12 st
 // A save from when the trunk was the only stage, as that game wrote it.
 put({ trunk: { round: 3, won: 2, stars: 3, time: 61, key: KEY } })
 const old = loadDingSave()
-check('a best from the one-stage game carries over', old.trunk.best?.stars === 3 && old.trunk.best.time === 61 && card().progress === '3 of 12 stars', JSON.stringify(old.trunk))
+check('a best from the one-stage game carries over', old.trunk.best.hard?.stars === 3 && old.trunk.best.hard.time === 61 && card().progress === '3 of 12 stars', JSON.stringify(old.trunk))
 check('and it has the lift open and nothing more', open() === 'trunk,lift' && !card().completed, open())
+
+// That save is from before there was a choice, so it was won on Hard.
+check('it is a best on Hard, and there is none on Easy yet', old.trunk.best.easy === null)
+const gentle = recordFight('trunk', eased(win(2, 50)))
+const both = loadDingSave().trunk.best
+check('a win on Easy is a best of its own', gentle.isBest && gentle.best?.stars === 2 && both.easy?.time === 50, JSON.stringify(both))
+check('and leaves the one on Hard as it was', both.hard?.stars === 3 && both.hard.time === 61, JSON.stringify(both))
+check('a stage counts once on the card, by its better level', card().progress === '3 of 12 stars', `${card().progress}`)
+const harder = recordFight('trunk', win(3, 58))
+check('and a win on Hard leaves the one on Easy', harder.isBest && loadDingSave().trunk.best.easy?.stars === 2, JSON.stringify(loadDingSave().trunk.best))
+check('a loss on either costs neither', !recordFight('trunk', eased(lost(1))).isBest && JSON.stringify(loadDingSave().trunk.best) === JSON.stringify(harder.save.trunk.best))
+const lifted = recordFight('lift', eased(lost(3)))
+check('round 3 on Easy opens the next stage, on both', lifted.opened === 'chandelier' && open() === 'trunk,lift,chandelier', open())
+// Easy retuned since: only Easy's best is set aside.
+const raw = JSON.parse(store.get('ding_save') ?? '')
+raw.d.trunk.easy.key = '1 hits at 60, 4 apart'
+store.set('ding_save', JSON.stringify(raw))
+check('a best against another Easy is set aside, and Hard keeps its own', loadDingSave().trunk.best.easy === null && loadDingSave().trunk.best.hard?.time === 58, JSON.stringify(loadDingSave().trunk.best))
+store.clear()
+for (const { id } of STAGES) recordFight(id, eased(win(3, 60)))
+check('the whole game can be finished on Easy', card().completed && card().progress === '12 of 12 stars', `${card().progress}`)
 
 // And one from the three-stage game, which had the ballroom as its last.
 const THREE = { round: 3, won: 1, stars: 2, time: 80 }
-put(Object.fromEntries((['trunk', 'lift', 'chandelier'] as const).map((id) => [id, { ...THREE, key: fightKey(stageOf(id).phases) }])))
+put(Object.fromEntries((['trunk', 'lift', 'chandelier'] as const).map((id) => [id, { ...THREE, key: hardKey(id) }])))
 const was = loadDingSave()
-check('a save from the three-stage game keeps its bests and has the checkout open', card().progress === '6 of 12 stars' && was.chandelier.best?.time === 80 && was.bill.round === 0 && furthest(was) === 'bill', `${card().progress}, ${open()}`)
+check('a save from the three-stage game keeps its bests and has the checkout open', card().progress === '6 of 12 stars' && was.chandelier.best.hard?.time === 80 && was.bill.round === 0 && furthest(was) === 'bill', `${card().progress}, ${open()}`)
 
 // A trunk retuned since: the time is set aside and the win is not.
-const [one, ...rest] = stageOf('trunk').phases
+const [one, ...rest] = stageOf('trunk', 'hard').phases
 put({ trunk: { round: 3, won: 2, stars: 3, time: 61, key: fightKey([{ ...one, hits: 5 }, ...rest]) } })
-check('a best against another trunk is set aside', loadDingSave().trunk.best === null && card().progress === '1 of 4 beaten', `${card().progress}`)
+check('a best against another trunk is set aside', loadDingSave().trunk.best.hard === null && card().progress === '1 of 4 beaten', `${card().progress}`)
 check('what it opened is not', open() === 'trunk,lift', open())
 check('and the next win is a best again', recordFight('trunk', win(1, 99)).isBest)
 
@@ -94,11 +119,12 @@ for (const [name, raw] of Object.entries({
   'half a string': '{"v":1,"d":{"tru',
   'no trunk in it': JSON.stringify({ v: 1, d: {} }),
   'a list': JSON.stringify({ v: 1, d: { trunk: [] } }),
+  'words for a level': JSON.stringify({ v: 1, d: { trunk: { round: 0, won: 0, easy: 'three' } } }),
   'words for numbers': JSON.stringify({ v: 1, d: { trunk: { round: 'three', won: null, stars: '3', time: {}, key: KEY } } }),
 })) {
   store.set('ding_save', raw)
   const s = loadDingSave()
-  check(`a save that is ${name} is no save`, STAGES.every(({ id }) => s[id].round === 0 && s[id].won === 0 && s[id].best === null) && card().progress === null, JSON.stringify(s))
+  check(`a save that is ${name} is no save`, STAGES.every(({ id }) => s[id].round === 0 && s[id].won === 0 && LEVELS.every((level) => s[id].best[level] === null)) && card().progress === null, JSON.stringify(s))
 }
 put({ trunk: { round: 99, won: 1, stars: 9, time: 50, key: KEY } })
 check('a count past what there is to win is held to it', card().progress === '3 of 12 stars' && loadDingSave().trunk.round === 3, `${card().progress}`)

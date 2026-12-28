@@ -24,7 +24,8 @@ async function open(options) {
   return t
 }
 /** What a player has done before, written as the game writes it, and the page opened on it. */
-async function withSave(page, rounds) {
+async function withSave(page, rounds, level = 'easy') {
+  await page.evaluate((l) => localStorage.setItem('ding_level', l), level)
   await page.evaluate((r) => localStorage.setItem('ding_save', JSON.stringify({ v: 1, d: r })), Object.fromEntries(Object.entries(rounds).map(([id, round]) => [id, { round, won: 0 }])))
   await page.reload()
   await page.waitForFunction(() => window.__game)
@@ -38,7 +39,7 @@ const read = (page) =>
   page.evaluate(() => {
     const g = window.__game
     const f = g.fight()
-    return { stage: f.stage.id, chosen: g.pick().i, locked: g.pick().refused?.i ?? null, mode: g.mode(), state: f.state, phase: f.phase, hearts: f.hearts, rang: f.ring?.at ?? null, goal: f.goal, time: f.time, paused: g.paused(), words: g.words().map((w) => w.text) }
+    return { stage: f.stage.id, on: f.stage.level, chosen: g.pick().i, locked: g.pick().refused?.i ?? null, mode: g.mode(), state: f.state, phase: f.phase, hearts: f.hearts, rang: f.ring?.at ?? null, goal: f.goal, time: f.time, paused: g.paused(), words: g.words().map((w) => w.text) }
   })
 const run = (page, seconds, play = false) =>
   page.evaluate(([s, p]) => window.__game.run(s, p ? window.__player.act : undefined), [seconds, play])
@@ -79,6 +80,12 @@ async function playOn(page, press, seconds = 140) {
   return presses
 }
 
+/** Which level the page's two buttons say is chosen, and whether they are there to be pressed. */
+const levels = async (page) => ({
+  shown: await page.isVisible('#level'),
+  chosen: await page.evaluate(() => [...document.querySelectorAll('#level [aria-pressed=true]')].map((b) => b.dataset.level).join()),
+})
+
 const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
 // --------------------------------------------------------- a phone, by thumb
@@ -98,6 +105,8 @@ async function phone() {
       await hand.up(PAD)
     }
     check('with the bell on the first of four stages', now.chosen === 0 && ['LOBBY', 'LIFT HALL', 'BALLROOM', 'CHECKOUT'].every((w) => now.words.includes(w)), now.words.join(' / '))
+    let level = await levels(page)
+    check('and Easy chosen, by a player who has chosen nothing', level.shown && level.chosen === 'easy', JSON.stringify(level))
     await thumb({ to: 1 })
     await run(page, 0.4)
     now = await read(page)
@@ -107,6 +116,7 @@ async function phone() {
     now = await read(page)
     check('a tap on the bell starts the fight it is on', now.mode === 'play' && now.state === 'intro' && now.stage === 'trunk', `${now.mode}, ${now.state}, ${now.stage}`)
     check('and is not itself a ring', now.rang === null, `rang at ${now.rang}`)
+    check('it is on Easy, and the choice is put away', now.on === 'easy' && !(await levels(page)).shown, now.on)
 
     const presses = await playOn(page, thumb)
     now = await read(page)
@@ -115,6 +125,7 @@ async function phone() {
     now = await read(page)
     check('the end card says so, and that it is the best', now.words.includes('CLAIMED!') && now.words.includes('YOUR BEST YET!'), now.words.join(' / '))
     check('and what it has opened', now.words.includes('THE LIFT HALL IS OPEN!'))
+    check('and which level it was on', now.words.some((w) => /^TIME \d:\d\d ON EASY$/.test(w)), now.words.join(' / '))
     const said = await page.textContent('#said')
     check('and says it to a screen reader', /claimed/i.test(said) && /best/i.test(said) && /lift hall is open/i.test(said), `"${said}"`)
 
@@ -152,6 +163,29 @@ async function phone() {
     now = await read(page)
     const best = now.words.find((w) => w.startsWith('YOUR BEST'))
     check('and the best is kept with its own stage', /^YOUR BEST: 3 STARS IN \d:\d\d$/.test(best ?? ''), best ?? 'not shown')
+
+    // The other level: its own bests, and a harder fight, by thumb.
+    const tap = async (selector) => {
+      const r = await (await page.$(selector)).boundingBox()
+      await hand.down(PAD, r.x + r.width / 2, r.y + r.height / 2)
+      await hand.up(PAD)
+      await until(() => page.getAttribute(selector, 'aria-pressed'), (s) => s === 'true', 2000)
+      await run(page, 0.1)
+    }
+    await tap('#level [data-level=hard]')
+    now = await read(page)
+    level = await levels(page)
+    check('a tap on Hard chooses it, and goes nowhere', level.chosen === 'hard' && now.mode === 'title' && now.chosen === 0, `${level.chosen}, ${now.mode}`)
+    check('the best on Easy is still told, as that', now.words.some((w) => /^YOUR BEST ON EASY: 3 STARS IN \d:\d\d$/.test(w)), now.words.join(' / '))
+    const slow = await page.evaluate(() => window.__game.fight().stage.phases.map((p) => p.bpm))
+    await thumb({ to: 0 })
+    const fast = await page.evaluate(() => window.__game.fight().stage.phases.map((p) => p.bpm))
+    now = await read(page)
+    check('and the next fight is on it, and faster', now.mode === 'play' && now.on === 'hard' && fast.every((b, i) => b > slow[i]), `${slow.join()} then ${fast.join()}`)
+    await page.reload()
+    await page.waitForFunction(() => window.__game)
+    level = await levels(page)
+    check('the level is kept', level.shown && level.chosen === 'hard', JSON.stringify(level))
     await page.goto(new URL('../', gameUrl('ding')).toString())
     const badge = await until(
       () => page.evaluate(() => document.querySelector('a[href$="/ding/"]')?.closest('.game-card')?.textContent ?? document.querySelector('a[href$="/ding/"]')?.textContent ?? ''),
@@ -183,9 +217,11 @@ async function desktop() {
     }
     now = await read(page)
     check('the arrows hop from stage to stage, and stop at the end', now.mode === 'title' && now.chosen === 0, `on ${now.chosen}`)
+    // Clicked, and then Space: the button must not take it.
+    await page.click('#level [data-level=hard]')
     await page.keyboard.press('Space')
     now = await read(page)
-    check('Space goes in', now.mode === 'play' && now.stage === 'trunk', `${now.mode}, ${now.stage}`)
+    check('Hard can be clicked, and Space goes in on it', now.mode === 'play' && now.stage === 'trunk' && now.on === 'hard', `${now.mode}, ${now.stage}, ${now.on}`)
     const keys = async (what) => {
       if (what.ring) return page.keyboard.press('Space')
       const from = (await read(page)).goal
@@ -197,7 +233,7 @@ async function desktop() {
     }
     await playOn(page, keys)
     now = await read(page)
-    check('a whole fight is won by keyboard', now.state === 'won', `${now.state} in ${now.time.toFixed(0)} s, ${now.hearts} hearts`)
+    check('a whole fight on Hard is won by keyboard', now.state === 'won', `${now.state} in ${now.time.toFixed(0)} s, ${now.hearts} hearts`)
     await run(page, 1.5)
 
     const mouse = async (what) => {
@@ -246,6 +282,11 @@ async function desktop() {
     await run(page, 0.6)
     now = await read(page)
     check('and goes back to them', now.mode === 'title' && !now.paused && now.chosen === 0 && !(await page.isVisible('#leave')), `${now.mode}, on ${now.chosen}`)
+    await page.focus('#level [data-level=easy]')
+    await page.keyboard.press('Space')
+    now = await read(page)
+    const eased = await levels(page)
+    check('Easy is reached with Tab, and Space there only chooses it', eased.shown && eased.chosen === 'easy' && now.mode === 'title', `${eased.chosen}, ${now.mode}`)
     await mouse({ to: 2 })
     await run(page, 0.5)
     await mouse({ to: 2 })
@@ -294,10 +335,13 @@ async function stages() {
 
     // The call, for a player with the sound off: each lamp is over its spot
     // with its place in the order, before the thing it stands for is thrown.
-    // This deal calls one spot twice running, with both lamps lit at once.
+    // This deal calls one spot twice running, with both lamps lit at once. On
+    // Hard, where a lamp is lit for the least time.
     const calls = await page.evaluate(() => {
       const g = window.__game
+      g.setLevel('hard')
       g.start(5, 'lift')
+      g.setLevel('easy')
       const seen = new Map()
       const flown = new Set()
       for (let i = 0; i < 60 * 30 && flown.size < 8; i++) {
@@ -331,7 +375,7 @@ async function stages() {
     await playOn(page, thumb)
     await run(page, 1.5)
     now = await read(page)
-    check('the chandelier is beaten by thumb', now.state === 'won' && now.stage === 'chandelier' && now.words.includes('LIGHTS') && now.words.includes('THE CHECKOUT IS OPEN!'), `${now.state} in ${now.time.toFixed(0)} s, ${now.hearts} hearts: ${now.words.join(' / ')}`)
+    check('the chandelier is beaten by thumb, on Easy', now.on === 'easy' && now.state === 'won' && now.stage === 'chandelier' && now.words.includes('LIGHTS') && now.words.includes('THE CHECKOUT IS OPEN!'), `${now.state} in ${now.time.toFixed(0)} s, ${now.hearts} hearts: ${now.words.join(' / ')}`)
 
     // A fight left in round 3 has still reached it.
     await withSave(page, { trunk: 2 })
@@ -411,7 +455,7 @@ async function checkout() {
   const t = await open()
   const { page, hand } = t
   try {
-    await withSave(page, { trunk: 3, lift: 3, chandelier: 3 })
+    await withSave(page, { trunk: 3, lift: 3, chandelier: 3 }, 'hard')
     const thumb = async (what) => {
       const at = await spotAt(page, what.ring ? (await read(page)).goal : what.to)
       await hand.down(PAD, at.x, at.y)
@@ -469,7 +513,7 @@ async function checkout() {
     await thumb({ to: 3 })
     const presses = await playOn(page, thumb)
     now = await read(page)
-    check('the bill is beaten by thumb', now.mode === 'over' && now.state === 'won' && now.stage === 'bill', `${now.stage}: ${now.state} in ${now.time.toFixed(0)} s, ${presses} taps, ${now.hearts} hearts`)
+    check('the bill is beaten by thumb, on Hard', now.on === 'hard' && now.mode === 'over' && now.state === 'won' && now.stage === 'bill', `${now.stage}: ${now.state} in ${now.time.toFixed(0)} s, ${presses} taps, ${now.hearts} hearts`)
     await run(page, 1.5)
     now = await read(page)
     check('and is paid in full, with nothing left to open', now.words.includes('PAID') && now.words.includes('IN FULL!') && !now.words.some((l) => l.endsWith('IS OPEN!')), now.words.join(' / '))
@@ -530,11 +574,15 @@ async function shapes() {
       await page.reload()
       await page.waitForFunction(() => window.__game)
       await teach(page)
-      const cards = await page.evaluate(() => {
+      const { cards, page: parts } = await page.evaluate(() => {
         const g = window.__game
         g.freeze()
         g.run(1)
         const cards = { title: g.words() }
+        const page = ['#level', '.stage3d-back', '#mute', '#pause'].map((s) => {
+          const r = document.querySelector(s).getBoundingClientRect()
+          return { s, x: r.x, y: r.y, w: r.width, h: r.height }
+        })
         // The most a card can have to say: each win but the last opens a stage.
         for (const id of ['trunk', 'lift', 'chandelier', 'bill']) {
           g.start(3, id)
@@ -551,9 +599,17 @@ async function shapes() {
         g.leave()
         g.run(1)
         cards['every stage open'] = g.words()
-        return cards
+        return { cards, page }
       })
       const bad = []
+      const boxOf = (l) => ({ x: l.x, y: l.y, w: l.width, h: l.size })
+      for (const [i, p] of parts.entries()) {
+        for (const q of parts.slice(i + 1)) if (overlap(p, q)) bad.push(`${p.s} is over ${q.s}`)
+        for (const card of ['title', 'every stage open']) for (const l of cards[card]) if (overlap(boxOf(l), p)) bad.push(`${card}: ${l.text} is under ${p.s}`)
+      }
+      // The size ding/scene_test.ts takes it to be, on every screen it tries.
+      const [level] = parts
+      if (level.w !== (w < 360 ? 96 : 116) || level.h !== 44 || Math.abs(level.x + level.w - (w - 108)) > 0.5) bad.push(`the levels are ${JSON.stringify(level)}`)
       for (const [card, words] of Object.entries(cards)) {
         for (const l of words) {
           if (l.x < 0 || l.x + l.width > w || l.y < 0 || l.y + l.size > h) bad.push(`${card}: ${l.text}`)
@@ -561,8 +617,7 @@ async function shapes() {
         }
         for (const [i, a] of words.entries()) {
           for (const b of words.slice(i + 1)) {
-            const box = (l) => ({ x: l.x, y: l.y, w: l.width, h: l.size })
-            if (overlap(box(a), box(b))) bad.push(`${card}: ${a.text} is over ${b.text}`)
+            if (overlap(boxOf(a), boxOf(b))) bad.push(`${card}: ${a.text} is over ${b.text}`)
           }
         }
       }

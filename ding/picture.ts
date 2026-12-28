@@ -9,9 +9,9 @@ import { BLUE, BRASS, CREAM, INK, RED, newDrawing, wob } from './ink'
 import { letter, lettered } from './lettering'
 import { bellPose } from './poses'
 import { paintRoom } from './rooms'
-import { HEARTS, SAFE_AFTER_HURT, roundOf, type Thing } from './rules'
+import { HEARTS, roundOf, type Thing } from './rules'
 import { MEETS, TAU, bellAt, clamp, ease, held, mix, thingAt, type Scene, type View } from './scene'
-import type { StageId } from './stages'
+import type { Level, StageId } from './stages'
 
 export type What =
   | { kind: 'puff'; size: number }
@@ -27,6 +27,8 @@ const BOSS = 0.95
 /** All there is to see. */
 export interface Show extends Scene {
   mode: 'title' | 'play' | 'over'
+  /** The level chosen, which the next fight will be on. */
+  level: Level
   /** Seconds the page has been playing, and when the mode last changed. */
   clock: number
   modeAt: number
@@ -254,7 +256,7 @@ export function createPicture(canvas: HTMLCanvasElement) {
 
     for (const t of f.things) if (t.told && t.state === 'rung') thing(show, t)
     const safe = f.time - f.hurtAt
-    const blink = safe > 0.6 && safe < SAFE_AFTER_HURT && f.state === 'fight' && Math.floor(f.time * 12) % 2
+    const blink = safe > 0.6 && safe < f.stage.safe && f.state === 'fight' && Math.floor(f.time * 12) % 2
     const behind = (e: Effect) => e.kind === 'star' && !!e.behind
     for (const e of fx) if (behind(e)) effect(show, e)
     if (blink) c.globalAlpha = 0.45

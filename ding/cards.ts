@@ -12,7 +12,7 @@ import { endPose } from './poses'
 import { HEARTS, HOP } from './rules'
 import { clockTime, isOpen, type Best, type DingSave } from './save'
 import { TAU, clamp, ease, held, mix, type Box, type View } from './scene'
-import { STAGES, type StageId } from './stages'
+import { LEVELS, STAGES, type Level, type StageId } from './stages'
 
 /** Card that has nothing on it: a star not won, a bar not filled. */
 const BLANK = '#d8c39a'
@@ -45,18 +45,24 @@ export const HOW_SIZES = [28, 21, 21] as const
 export const NAMES: Record<StageId, string> = { trunk: 'LOBBY', lift: 'LIFT HALL', chandelier: 'BALLROOM', bill: 'CHECKOUT' }
 
 const stars = (n: number) => `${n} STAR${n === 1 ? '' : 'S'}`
-const bestLine = (best: Best) => `YOUR BEST: ${stars(best.stars)} IN ${clockTime(best.time)}`
+const bestLine = (best: Best, on = '') => `YOUR BEST${on}: ${stars(best.stars)} IN ${clockTime(best.time)}`
 
 /** What has to be done before a locked stage opens. */
 export function needs(i: number): string {
   const before = STAGES[i - 1]
   return `REACH ROUND ${before.phases.length} IN ${before.place.toUpperCase()} FIRST`
 }
-/** What there is to say of the stage the bell is on. */
-export function about(save: DingSave, i: number): string {
+/** What there is to say of the stage the bell is on, on the level chosen. */
+export function about(save: DingSave, i: number, level: Level): string {
   const { id, phases } = STAGES[i]
   const { best, won, round } = save[id]
-  if (best) return bestLine(best)
+  const mine = best[level]
+  if (mine) return bestLine(mine)
+  // Its stars are not on the card, and it should not look as if they had gone.
+  for (const other of LEVELS) {
+    const theirs = best[other]
+    if (theirs) return bestLine(theirs, ` ON ${other.toUpperCase()}`)
+  }
   if (won) return 'BEATEN, WITH NO TIME SET YET'
   if (round) return `YOU REACHED ROUND ${round} OF ${phases.length}`
   return `MEET ${ACTS[id].name.toUpperCase()}`
@@ -70,7 +76,7 @@ export function titleSpots({ half }: View): number[] {
 }
 
 export interface TitlePlan {
-  logo: { y: number; size: number }
+  logo: { x: number; y: number; size: number }
   how: Box
   cards: Box[]
   /** The tops of the two lines under the cards and under the bell. */
@@ -92,15 +98,17 @@ export function planTitle(view: View): TitlePlan {
   const top = how.y + how.h + 24 + free * 0.1
   const wide = Math.min(236, spots[1] - spots[0] - 13)
   // The name goes between the page's buttons or under them, wherever it can be
-  // the larger: between on a wide screen, and under on a phone.
+  // the larger: between on a wide screen, and under on a phone. It is in the
+  // middle if it fits there, and only as far to one side as it has to be.
   const foot = how.y - 5 - free * 0.04
-  const name = (from: number, side: number) => {
-    const size = Math.max(0, Math.min(178, (foot - from) / (NAME.up + NAME.down), side / NAME.side))
+  const name = (from: number, [left, right]: readonly [number, number]) => {
+    const size = Math.max(0, Math.min(178, (foot - from) / (NAME.up + NAME.down), (right - left) / 2 / NAME.side))
     const spare = foot - from - size * (NAME.up + NAME.down)
-    return { size, y: from + spare / 2 + size * NAME.up }
+    const reach = size * NAME.side
+    return { size, x: Math.min(Math.max(0, left + reach), right - reach), y: from + spare / 2 + size * NAME.up }
   }
   const between = name(8, aisle)
-  const below = name(under, 424)
+  const below = name(under, [-424, 424])
   return {
     logo: below.size > between.size ? below : between,
     how,
@@ -143,7 +151,7 @@ function outline(id: StageId): HTMLCanvasElement {
 }
 
 function stageCard(c: Ctx, show: Show, i: number, { x, y, w, h }: Box): void {
-  const { pick, clock, calm } = show
+  const { pick, clock, calm, level } = show
   const { id } = STAGES[i]
   const open = isOpen(pick.save, id)
   const on = i === pick.i
@@ -170,7 +178,7 @@ function stageCard(c: Ctx, show: Show, i: number, { x, y, w, h }: Box): void {
   letter(c, String(i + 1), 36, 24, 24, { weight: 2.4, fill: CREAM })
   letter(c, NAMES[id], w / 2, 184, 22, { weight: 2.1 })
   if (open) {
-    const got = pick.save[id].best?.stars ?? 0
+    const got = pick.save[id].best[level]?.stars ?? 0
     for (let k = 0; k < HEARTS; k++) art.star(c, w / 2 + (k - 1) * 34, 226, 15, 5, -Math.PI / 2, k < got ? BRASS : BLANK, 0.5)
   } else {
     const since = pick.refused?.i === i ? held(clock - pick.refused.at) : 9
@@ -193,7 +201,7 @@ export function drawTitle(c: Ctx, show: Show): void {
   const { bellY } = view
   const { logo, how, cards, line: lineY, prompt, prompts } = planTitle(view)
   const t = calm ? 0 : held(clock)
-  letter(c, 'DING!', 0, logo.y, logo.size, {
+  letter(c, 'DING!', logo.x, logo.y, logo.size, {
     weight: 3.5, edge: 0.75, spacing: 4.4, fill: CREAM, drop: RED, dropBy: 1.1,
     each: (i) => ({ turn: [-0.09, 0.05, -0.04, 0.05, 0.11][i], y: ([16, -6, 4, -4, 10][i] * logo.size) / 178 + Math.sin(t * 4 + i * 1.1) * 6 }),
   })
@@ -214,7 +222,7 @@ export function drawTitle(c: Ctx, show: Show): void {
   // The one that is chosen last, for its edge to be over the others.
   for (const i of STAGES.map((_, k) => k).sort((a, b) => Number(a === pick.i) - Number(b === pick.i))) stageCard(c, show, i, cards[i])
   const no = pick.refused && clock - pick.refused.at < REFUSED ? pick.refused.i : -1
-  letter(c, no < 0 ? about(pick.save, pick.i) : needs(no), 0, lineY, 23, { weight: 2.2, edge: 0.95, spacing: 2.9, fill: no < 0 ? BRASS : CREAM })
+  letter(c, no < 0 ? about(pick.save, pick.i, show.level) : needs(no), 0, lineY, 23, { weight: 2.2, edge: 0.95, spacing: 2.9, fill: no < 0 ? BRASS : CREAM })
 
   const at = titleBell(show)
   art.shadow(c, at.x, bellY + 4, 98 * (1 - (bellY - at.y) / 200))
@@ -266,7 +274,7 @@ export function drawOver(c: Ctx, { view, fight, act, clock, modeAt, calm, record
       art.star(c, (i - 1) * 138, 300 + (i === 1 ? -8 : 0), on ? 56 : 42, 5, -Math.PI / 2, on ? BRASS : BLANK, 0.5)
     }
     const { best, isBest } = record
-    letter(c, `TIME ${clockTime(fight.since)}`, 0, 370, 27, { weight: 2 })
+    letter(c, `TIME ${clockTime(fight.since)} ON ${fight.stage.level.toUpperCase()}`, 0, 370, 27, { weight: 2 })
     if (isBest) letter(c, 'YOUR BEST YET!', 0, 409, 21, { weight: 2, fill: RED })
     else if (best) letter(c, bestLine(best), 0, 409, 21, { weight: 1.8 })
   } else {

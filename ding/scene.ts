@@ -36,8 +36,8 @@ export interface View {
   bossY: number
   bellY: number
   spots: readonly number[]
-  /** The page's own controls: how far either side of the middle is clear of them, and where they end. */
-  aisle: number
+  /** The gap in the page's own controls, from its left to its right, and where they end. */
+  aisle: readonly [number, number]
   under: number
   hud: Hud
 }
@@ -81,7 +81,8 @@ export function planHud(w: number, h: number, s: number, back: Box, buttons: Box
   return { u, hearts, strap }
 }
 
-export function layoutView(w: number, h: number, ratio: number, back: Box, buttons: Box): View {
+/** `level` is the page's too, but only on the title, so nothing in a fight keeps clear of it. */
+export function layoutView(w: number, h: number, ratio: number, back: Box, buttons: Box, level: Box): View {
   const s = Math.min(w / 860, h / 980)
   const half = w / 2 / s
   const bottom = h / s
@@ -97,7 +98,7 @@ export function layoutView(w: number, h: number, ratio: number, back: Box, butto
     bossY: 555 + extra * 0.45,
     bellY: 880 + extra * 0.67,
     spots: [-gap, 0, gap],
-    aisle: Math.min(w / 2 - back.x - back.w, buttons.x - w / 2) / s - 8,
+    aisle: [(back.x + back.w - w / 2) / s + 8, (Math.min(buttons.x, level.x) - w / 2) / s - 8],
     under: Math.max(back.y + back.h, buttons.y + buttons.h) / s + 6,
     hud: planHud(w, h, s, back, buttons),
   }

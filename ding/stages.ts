@@ -13,10 +13,17 @@
 //                after it was rung. Small, it is rung again. If it has grown
 //                big on the way, it is hopped away from.
 //
+// These tables are the fights on Hard. Easy is the same fights, eased: see
+// `EASY`, under them.
+//
 // The hub reads the save and the save reads this, so nothing here may touch
 // the page.
 
 export type StageId = 'trunk' | 'lift' | 'chandelier' | 'bill'
+/** How hard it hits. Easy is where a player starts. */
+export type Level = 'easy' | 'hard'
+export const LEVELS: readonly Level[] = ['easy', 'hard']
+export const DEFAULT_LEVEL: Level = 'easy'
 export type Kind = 'small' | 'big' | 'slam' | 'sweep'
 /**
  * Which spot. 'a', 'b' and 'c' are dealt afresh for each pattern, 'a' most
@@ -58,6 +65,18 @@ export interface Stage {
   /** Beats to a bar. Patterns begin on the first of one. */
   bar: number
   phases: readonly Phase[]
+  /** The hits to beat each round of it on Easy. */
+  easy: readonly number[]
+}
+/** A stage as it is fought: its table, and how much it lets go by. */
+export interface Bout extends Stage {
+  level: Level
+  /** A ring meets a small thing up to this many seconds after it landed. */
+  late: number
+  /** Hearts given back between one round and the next. */
+  mends: number
+  /** Seconds after a knock in which there cannot be another. */
+  safe: number
 }
 
 const s = 'small'
@@ -70,6 +89,7 @@ const TRUNK: Stage = {
   place: 'the lobby',
   // Four beats to its music, but it throws on any of them.
   bar: 1,
+  easy: [6, 11, 15],
   phases: [
     {
       bpm: 108,
@@ -121,6 +141,7 @@ const LIFT: Stage = {
   id: 'lift',
   place: 'the lift hall',
   bar: 4,
+  easy: [7, 13, 19],
   phases: [
     {
       // Two at a time, and the lamps stay lit: this is how it is learnt.
@@ -174,6 +195,7 @@ const CHANDELIER: Stage = {
   id: 'chandelier',
   place: 'the ballroom',
   bar: 3,
+  easy: [5, 9, 13],
   phases: [
     {
       bpm: 120,
@@ -224,6 +246,7 @@ const BILL: Stage = {
   id: 'bill',
   place: 'the checkout',
   bar: 4,
+  easy: [7, 13, 17],
   phases: [
     {
       // It comes back the size it went.
@@ -272,7 +295,24 @@ const BILL: Stage = {
 
 /** In the order they are played. The next opens once this one's last round is reached. */
 export const STAGES: readonly Stage[] = [TRUNK, LIFT, CHANDELIER, BILL]
-export const stageOf = (id: StageId): Stage => STAGES.find((stage) => stage.id === id) ?? TRUNK
+
+/**
+ * What Easy does to every fight. The patterns are the same, so what is learnt
+ * on it is worth having on Hard. They come slower, by enough that its last
+ * round goes at the pace of Hard's first. Each round takes fewer hits, a ring
+ * can be later, a knock is longer in wearing off, and a round survived mends
+ * the bell altogether.
+ */
+const EASY = { tempo: 0.82, late: 0.15, mends: 3, safe: 2.4 }
+const HARD = { tempo: 1, late: 0.1, mends: 1, safe: 1.6 }
+
+export function stageOf(id: StageId, level: Level): Bout {
+  const stage = STAGES.find((s) => s.id === id) ?? TRUNK
+  const easy = level === 'easy'
+  const { tempo, late, mends, safe } = easy ? EASY : HARD
+  const phases = stage.phases.map((p, i) => ({ ...p, bpm: Math.round(p.bpm * tempo), hits: easy ? stage.easy[i] : p.hits }))
+  return { ...stage, phases, level, late, mends, safe }
+}
 
 /**
  * What a time to win a stage is a time *of*. A best set against a boss that
