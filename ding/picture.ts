@@ -4,7 +4,7 @@
 // for each size of screen. Nothing here changes the game: `game.ts` decides
 // what there is to see.
 import * as art from './art'
-import { drawOver, drawTitle, titleBell, type LastFight, type Pick } from './cards'
+import { drawOver, drawTitle, titleBell, titleSpots, type LastFight, type Pick } from './cards'
 import { BLUE, BRASS, CREAM, INK, RED, newDrawing, wob } from './ink'
 import { letter, lettered } from './lettering'
 import { bellPose } from './poses'
@@ -36,7 +36,7 @@ export interface Show extends Scene {
   iris: { from: number; to: number; at: number; long: number }
   fx: Effect[]
   /** How many of each the player has done, until they need no telling. */
-  coach: { rung: number; hopped: number; called: number }
+  coach: { rung: number; hopped: number; called: number; again: number; grown: number }
   /** Which stage the title is on, and what the last fight came to. */
   pick: Pick
   record: LastFight
@@ -46,15 +46,17 @@ export function createPicture(canvas: HTMLCanvasElement) {
   const context = canvas.getContext('2d')
   if (!context) throw new Error('this browser gives no 2D canvas')
   const c = context
-  const rooms = new Map<StageId, HTMLCanvasElement>()
+  const rooms = new Map<StageId | 'title', HTMLCanvasElement>()
 
   function resize(view: View) {
     canvas.width = Math.round(view.w * view.dpr)
     canvas.height = Math.round(view.h * view.dpr)
     rooms.clear()
   }
-  function room(view: View, id: StageId): HTMLCanvasElement {
-    const painted = rooms.get(id) ?? paintRoom(view, id)
+  function room(view: View, id: StageId | 'title'): HTMLCanvasElement {
+    // The title is always in the lobby, which is where anybody comes in, with a
+    // spot set into its floor for every stage.
+    const painted = rooms.get(id) ?? (id === 'title' ? paintRoom({ ...view, spots: titleSpots(view) }, 'trunk') : paintRoom(view, id))
     rooms.set(id, painted)
     return painted
   }
@@ -127,7 +129,8 @@ export function createPicture(canvas: HTMLCanvasElement) {
         c.scale(1 + k * 0.5, 1 - k)
         c.translate(0, -74)
       }
-      act.big(c, t.look, a > 0 ? 0 : p.spin)
+      const draw = (t.was && act.grown) || act.big
+      draw(c, t.look, a > 0 ? 0 : p.spin)
       c.restore()
       return
     }
@@ -261,12 +264,17 @@ export function createPicture(canvas: HTMLCanvasElement) {
     for (const e of fx) if (!behind(e)) effect(show, e)
 
     // Until each has been done twice, say which it is.
-    if (f.state === 'fight' && f.phase === 0) {
-      const t = marks.filter((x) => x.lane === f.goal && x.told).at(-1)
-      const say = !t ? '' : t.kind === 'small' ? (coach.rung < 2 && t.land - f.time < 0.3 ? 'RING!' : '') : coach.hopped < 2 ? 'HOP!' : ''
-      const x = clamp(spots[f.goal], -view.half + 110, view.half - 110)
+    if (f.state === 'fight') {
+      const told = marks.filter((x) => x.told)
+      const again = coach.again <= 3 ? told.filter((x) => x.was && x.kind === 'small').at(-1) : undefined
+      const t = again ?? told.filter((x) => x.lane === f.goal).at(-1)
+      const say = !t ? '' : t === again ? 'AGAIN!'
+        : t.was ? (t.kind === 'big' && coach.grown < 2 ? 'HOP!' : '')
+        : f.phase ? ''
+        : t.kind === 'small' ? (coach.rung < 2 && t.land - f.time < 0.3 ? 'RING!' : '') : coach.hopped < 2 ? 'HOP!' : ''
+      const x = clamp(spots[again?.lane ?? f.goal], -view.half + 110, view.half - 110)
       // A call has to be told apart from a throw, the first few times.
-      const heard = coach.called <= 4 && f.things.some((x) => x.said && !x.told)
+      const heard = f.phase === 0 && coach.called <= 4 && f.things.some((x) => x.said && !x.told)
       if (heard && !say) letter(c, 'REMEMBER THE ORDER!', 0, bellY + 46, 32, { weight: 2.3, edge: 1, spacing: 3, fill: CREAM })
       if (say) letter(c, say, x, bellY + 46, 40, { weight: 2.5, edge: 1, spacing: 3.2, fill: say === 'HOP!' ? CREAM : BRASS })
     }
@@ -297,8 +305,7 @@ export function createPicture(canvas: HTMLCanvasElement) {
     const world = () => c.setTransform(dpr * s, 0, 0, dpr * s, dpr * s * (half + jx), dpr * s * jy)
     // A little larger than the screen, so a jolt never shows an edge.
     const m = 14
-    // The title is always in the lobby, which is where anybody comes in.
-    c.drawImage(room(view, mode === 'title' ? 'trunk' : show.fight.stage.id), (jx * s - m) * dpr, (jy * s - m) * dpr, (w + m * 2) * dpr, (h + m * 2) * dpr)
+    c.drawImage(room(view, mode === 'title' ? 'title' : show.fight.stage.id), (jx * s - m) * dpr, (jy * s - m) * dpr, (w + m * 2) * dpr, (h + m * 2) * dpr)
     world()
     if (mode === 'title') drawTitle(c, show)
     else if (mode === 'play') drawFight(show)

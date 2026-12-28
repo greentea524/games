@@ -9,11 +9,14 @@
 //                leaves, so the call is most of the warning there is.
 //   chandelier   a sweep: it comes down on one spot after another, a beat
 //                apart, so a player goes past it as it lifts.
+//   bill         interest: what is rung back at it comes back, two beats
+//                after it was rung. Small, it is rung again. If it has grown
+//                big on the way, it is hopped away from.
 //
 // The hub reads the save and the save reads this, so nothing here may touch
 // the page.
 
-export type StageId = 'trunk' | 'lift' | 'chandelier'
+export type StageId = 'trunk' | 'lift' | 'chandelier' | 'bill'
 export type Kind = 'small' | 'big' | 'slam' | 'sweep'
 /**
  * Which spot. 'a', 'b' and 'c' are dealt afresh for each pattern, 'a' most
@@ -22,8 +25,14 @@ export type Kind = 'small' | 'big' | 'slam' | 'sweep'
  * is that spot.
  */
 export type Where = 'a' | 'b' | 'c' | 'near' | 'far' | 'you' | number
-/** What lands, on which beat of its pattern, and where. */
-export type Step = readonly [beat: number, kind: Kind, where: Where]
+/**
+ * What lands, on which beat of its pattern, and where. One that is 'back' is
+ * the small thing of `BACK_BEATS` before, sent again: it is on its way only if
+ * that was rung, and from the moment that reaches the boss.
+ */
+export type Step = readonly [beat: number, kind: Kind, where: Where, again?: 'back']
+/** From a thing being rung to the same thing landing again. */
+export const BACK_BEATS = 2
 export type Pattern = readonly Step[]
 
 export interface Phase {
@@ -208,8 +217,61 @@ const CHANDELIER: Stage = {
   ],
 }
 
+// It always comes back on the second beat after, so that a rally is a rhythm. A
+// thing that lands between two of them is what makes that hard to keep.
+const back = 'back'
+const BILL: Stage = {
+  id: 'bill',
+  place: 'the checkout',
+  bar: 4,
+  phases: [
+    {
+      // It comes back the size it went.
+      bpm: 112,
+      hits: 14,
+      gap: 2,
+      opening: [[0, s, 'a'], [2, s, 'b', back]],
+      patterns: [
+        [[0, s, 'a'], [2, s, 'b', back]],
+        [[0, s, 'a'], [2, s, 'a', back]],
+        [[0, b, 'a'], [2, s, 'b'], [4, s, 'a', back]],
+        [[0, s, 'a'], [2, b, 'a'], [3, s, 'b']],
+        [[0, s, 'a'], [2, s, 'b', back], [4, s, 'a', back]],
+      ],
+    },
+    {
+      // And now with interest.
+      bpm: 128,
+      hits: 24,
+      gap: 2,
+      opening: [[0, s, 'a'], [2, b, 'a', back], [4, s, 'b']],
+      patterns: [
+        [[0, s, 'a'], [2, b, 'a', back], [4, s, 'b']],
+        [[0, s, 'a'], [2, s, 'b', back], [4, b, 'b', back], [5, s, 'a']],
+        [[0, s, 'a'], [2, s, 'b', back], [4, s, 'c', back]],
+        [[0, b, 'a'], [0, b, 'b'], [1, s, 'c'], [3, b, 'c', back], [4, s, 'b']],
+        [[0, s, 'a'], [1, s, 'a'], [2, s, 'b', back], [3, s, 'b', back]],
+      ],
+    },
+    {
+      // It folds itself into a dart, and two things are in the air at once.
+      bpm: 138,
+      hits: 34,
+      gap: 2,
+      opening: [[0, S, 'you'], [2, s, 'you'], [4, s, 'you', back]],
+      patterns: [
+        [[0, S, 'you'], [2, s, 'you'], [4, s, 'you', back]],
+        [[0, s, 'a'], [1, s, 'a'], [2, s, 'b', back], [3, s, 'b', back]],
+        [[0, s, 'a'], [1, s, 'b'], [2, s, 'b', back], [3, b, 'b', back], [4, s, 'a', back]],
+        [[0, s, 'a'], [2, s, 'b', back], [4, s, 'c', back], [6, b, 'c', back]],
+        [[0, b, 'a'], [0, b, 'b'], [1, s, 'c'], [2, s, 'c'], [3, b, 'c', back], [4, s, 'b', back]],
+      ],
+    },
+  ],
+}
+
 /** In the order they are played. The next opens once this one's last round is reached. */
-export const STAGES: readonly Stage[] = [TRUNK, LIFT, CHANDELIER]
+export const STAGES: readonly Stage[] = [TRUNK, LIFT, CHANDELIER, BILL]
 export const stageOf = (id: StageId): Stage => STAGES.find((stage) => stage.id === id) ?? TRUNK
 
 /**

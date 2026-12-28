@@ -70,16 +70,17 @@ export function easel(view: View) {
   return { canvas, c, r, wash, box, ring, glow, view, hz: bossY - 66 /* where the wall meets the floor */ }
 }
 
-/** The three spots: brass set into the floor. */
+/** The spots: brass set into the floor, and smaller where four share it. */
 export function inlay({ wash, ring, view: { spots, bellY } }: Easel): void {
+  const k = Math.min(1, ((spots[1] - spots[0]) * 0.46) / 122)
   for (const x of spots) {
-    wash(ring(x, bellY, 122, 35), '#3f4744', 0.5, 2)
-    wash(ring(x, bellY, 111, 31), '#c3a15a', 0.72, 2)
-    wash(ring(x, bellY, 94, 26), '#6b6b58', 0.85, 2)
+    wash(ring(x, bellY, 122 * k, 35 * k), '#3f4744', 0.5, 2)
+    wash(ring(x, bellY, 111 * k, 31 * k), '#c3a15a', 0.72, 2)
+    wash(ring(x, bellY, 94 * k, 26 * k), '#6b6b58', 0.85, 2)
     const pts = Array.from({ length: 16 }, (_, i): [number, number] => {
       const a = (i * Math.PI) / 8
       const q = i % 2 ? 0.34 : i % 4 ? 0.7 : 1
-      return [x + Math.cos(a) * 88 * q, bellY + Math.sin(a) * 24 * q]
+      return [x + Math.cos(a) * 88 * q * k, bellY + Math.sin(a) * 24 * q * k]
     })
     wash(pts, '#d5b66c', 0.7, 1)
   }

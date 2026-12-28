@@ -1451,7 +1451,7 @@ hotel desk bell stands on one of three spots and one of the hotel's furnishings
 throws things at it. Small things are rung back and big ones hopped away from,
 on the beat. It is a plain 2D canvas with no engine and no picture, font or
 sound files: `main.ts` lists what each file does. It uses `shared/stage3d.css`
-for its page and none of the 3D stage. There are three stages, a room, a boss
+for its page and none of the 3D stage. There are four stages, a room, a boss
 and a tune each. From the first fight:
 
 - **Size says what to do, never colour.** Small is rung and big is hopped. A
@@ -1481,8 +1481,8 @@ and a tune each. From the first fight:
 - **`qa/ding-player.mjs` is the good player** for the rules test, the touch
   suite, the motion pair and the hub's picture. The suite holds the page's
   frames and hands them out, so a whole fight by thumb takes seconds and does
-  not depend on the machine. `QA_PART=phone|desktop|stages|shapes` runs one
-  part.
+  not depend on the machine. `QA_PART=phone|desktop|stages|checkout|shapes`
+  runs one part.
 
 From making it three stages:
 
@@ -1510,8 +1510,8 @@ From making it three stages:
 - **Each stage's record is written with the other two.** Losing one is the
   defect to test for. The trunk's is where the one-stage game kept it, so its
   bests carry over.
-- **The title is the controls.** Its three spots are the three stages: hop to
-  one and ring to go in. The name goes between the page's buttons or under
+- **The title is the controls.** It has a spot for every stage: hop to one and
+  ring to go in. The name goes between the page's buttons or under
   them, whichever lets it be larger; on a small square screen it was under them.
 
 From giving it a band of its year (`songs.ts`, `instruments.ts`, `band.ts`):
@@ -1538,6 +1538,33 @@ From giving it a band of its year (`songs.ts`, `instruments.ts`, `band.ts`):
   suspend that every 0.1 s to call `follow`. The tune can be taken out that way
   to weigh it against the band. Import `songs.ts` by the path `band.ts` names,
   or Vite hands over a second copy and nothing changes.
+
+From adding The Bill, the fourth and last. It bats back what is rung at it, two
+beats later, and from the second round some of it comes back big:
+
+- **The rules had to stay one rule.** What comes back is small or big like
+  anything else, so nothing new is asked of the hands. What is new is that a
+  ring is not the end of a thing: a player who never expects one back wins 0%
+  of fights against 77%.
+- **What will come back is never shown early.** A follower has no throwing time
+  until the thing it was reaches the boss, so `warn` and `thrown` are
+  `Infinity` until then. Anything sorting or subtracting them must allow for
+  it. If the thing it was is not rung, it never comes.
+- **Speed was the limit, not the pattern.** The third round at 142 beats a
+  minute left 0.44 s to see what size a thing had come back, and at 146 the
+  perfect player was hit at 20 frames a second. It is 138.
+- **The title has its own spots, and a fight still has three.** `titleSpots`
+  is spaced by the number of stages. `__game.spots()` is whichever are on the
+  screen, and a check that taps must use it.
+- **The layout test could not see the right-hand edge.** It cut every box to
+  the screen's width before asking whether it was on the screen, so the last
+  prompt ran off a phone with the test green. A screenshot showed it.
+- **A coaching word is checked at the moment it is due.** "AGAIN!" goes over
+  the spot a thing will land on. Asked at any time before the landing, the
+  check passed with the word over the bell instead, because by then the bell
+  had hopped there.
+- **A stage added is a game unfinished.** Whoever had beaten all three loses the
+  hub's tick until they beat the fourth. Their stars and times are kept.
 
 **The page round a game is held to WCAG 2.1 AA, and `shared/pageControls.ts` is
 what holds it.** `npm run qa:a11y` checks every page, and `qa/a11y/README.md`

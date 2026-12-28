@@ -22,7 +22,7 @@ const AHEAD = 0.2
 const A_FRAME = 4
 const DUE = 0.12
 
-export type Noise = 'call' | 'chime' | 'swoop' | 'ring' | 'rung' | 'dizzy' | 'hop' | 'bump' | 'spit' | 'heave' | 'thud' | 'hit' | 'hurt' | 'roar' | 'poof' | 'won' | 'lost'
+export type Noise = 'stamp' | 'back' | 'call' | 'chime' | 'swoop' | 'ring' | 'rung' | 'dizzy' | 'hop' | 'bump' | 'spit' | 'heave' | 'thud' | 'hit' | 'hurt' | 'roar' | 'poof' | 'won' | 'lost'
 /** What a noise may need to know: the beat it is on, to be in tune with, and whose it is. */
 interface About {
   beat?: number
@@ -57,6 +57,7 @@ export function createBand(muted = false) {
   const bones = seated(made.bones)
   const block = seated(made.block)
   const cowbell = seated(made.cowbell)
+  const tom = seated(made.tom)
   const choke = seated(made.choke)
   const brush = seated(made.brush)
 
@@ -222,6 +223,32 @@ export function createBand(muted = false) {
         if (bar % 4 === 3 && q === 0) slide(d, at, chord.root + 12, song.bars[(bar + 1) % song.bars.length][0].root + 12, long * 2.8, 0.18)
       }
     },
+    // Toms all the way through, and somebody adding it all up.
+    stomp({ d, bar, q, at, off, long, phase, chord }) {
+      const low = q >= 2 && chord === song.bars[bar][0] ? chord.fifth : chord.root
+      tom(d, at, q % 2, q % 2 ? 0.5 : 0.62)
+      if (q === 3 || phase >= 1) tom(d, off, q === 3 ? 1.6 : 0, q === 3 ? 0.4 : 0.24)
+      if (q % 2 === 0) tuba(d, at, low, long * 0.6, 0.46)
+      else {
+        strum(d, at, chord.notes, 0.2, 0.34)
+        choke(d, at, 0.1)
+      }
+      // The adding machine: three keys and a pull of the handle.
+      if (phase >= 1 && bar % 2) {
+        if (q < 3) for (const k of q === 1 ? [0, 0.5] : [0]) block(d, at + k * (off - at), 1.7, 0.17)
+        else {
+          block(d, at, 0.4, 0.26)
+          brush(d, at + 0.03, long * 0.5, 0.2, 1700, 3600)
+        }
+      }
+      if (phase === 2) {
+        if (q % 2) tuba(d, at, low + 12, long * 0.4, 0.26)
+        strum(d, off, chord.notes, 0.1, 0.16, true)
+        // Two clarinets who have seen the total.
+        for (const m of [chord.notes[2], chord.notes[1]]) reed(d, off, m + 12, long * 0.26, 0.036)
+        if (bar % 4 === 3 && q === 2) slide(d, at, chord.root + 19, chord.root + 7, long * 1.8, 0.18)
+      }
+    },
   }
 
   interface Line {
@@ -274,6 +301,17 @@ export function createBand(muted = false) {
         horn(d, when, under(line), held, 0.18 * loud, { plain: true })
       }
     },
+    // A growl from the bottom of the trumpet, and the clarinet for the middle.
+    // It climbs an octave when it loses its temper.
+    stomp(line) {
+      const { d, tone, bar, phase, when, held, loud } = line
+      const middle = Math.floor(bar / 8) === 2
+      const growl = held > 0.25
+      if (!middle || phase === 2) horn(d, when, tone.midi - (phase === 2 ? 0 : 12), held, (phase === 2 ? 0.4 : 0.6) * loud, { growl, fall: tone.halves >= 3 ? 2 : 0 })
+      if (middle || phase >= 1) reed(d, when, tone.midi, held, (middle ? 0.085 : 0.05) * loud)
+      if (middle && phase >= 1) horn(d, when, under(line), held, 0.24 * loud, { plain: true })
+      if (phase === 2) bones(d, when, tone.midi + 12, 0.1, 0.15 * loud)
+    },
   }
 
   const now = (d: Desk) => d.ctx.currentTime + 0.004
@@ -300,6 +338,13 @@ export function createBand(muted = false) {
     swoop(d) {
       hiss(d, now(d), 0.34, 0.34, 500, { sweep: 2600, q: 1.6 })
     },
+    // Rubber on wood, and whatever it hit on its way back.
+    stamp(d) {
+      note(d, now(d), 52, 0.11, { type: 'square', gain: 0.3, cut: 900, bend: -9 })
+      hiss(d, now(d), 0.05, 0.5, 700)
+      hiss(d, now(d) + 0.035, 0.03, 0.2, 2600)
+    },
+    back: (d) => note(d, now(d) + 0.03, 60, 0.2, { type: 'square', gain: 0.17, cut: 1700, bend: 12 }),
     dizzy: (d) => note(d, now(d), 67, 0.3, { type: 'triangle', gain: 0.14, bend: -7, wobble: 60 }),
     hop: (d) => note(d, now(d), 72, 0.13, { type: 'sine', gain: 0.16, bend: 11 }),
     bump: (d) => note(d, now(d), 48, 0.12, { type: 'square', gain: 0.18, cut: 700 }),

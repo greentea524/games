@@ -42,11 +42,11 @@ const read = (page) =>
   })
 const run = (page, seconds, play = false) =>
   page.evaluate(([s, p]) => window.__game.run(s, p ? window.__player.act : undefined), [seconds, play])
-/** Where a spot on the floor is, on the screen. */
+/** Where a spot on the floor is, on the screen: one for each stage on the title, and three after. */
 const spotAt = (page, lane) =>
   page.evaluate((i) => {
     const v = window.__game.view()
-    return { x: v.w / 2 + v.spots[i] * v.s, y: (v.bellY - 60) * v.s }
+    return { x: v.w / 2 + window.__game.spots()[i] * v.s, y: (v.bellY - 60) * v.s }
   }, lane)
 
 /**
@@ -97,7 +97,7 @@ async function phone() {
       await hand.down(PAD, at.x, at.y)
       await hand.up(PAD)
     }
-    check('with the bell on the first of three stages', now.chosen === 0 && ['LOBBY', 'LIFT HALL', 'BALLROOM'].every((w) => now.words.includes(w)), now.words.join(' / '))
+    check('with the bell on the first of four stages', now.chosen === 0 && ['LOBBY', 'LIFT HALL', 'BALLROOM', 'CHECKOUT'].every((w) => now.words.includes(w)), now.words.join(' / '))
     await thumb({ to: 1 })
     await run(page, 0.4)
     now = await read(page)
@@ -155,10 +155,10 @@ async function phone() {
     await page.goto(new URL('../', gameUrl('ding')).toString())
     const badge = await until(
       () => page.evaluate(() => document.querySelector('a[href$="/ding/"]')?.closest('.game-card')?.textContent ?? document.querySelector('a[href$="/ding/"]')?.textContent ?? ''),
-      (s) => /3 of 9 stars/.test(s),
+      (s) => /3 of 12 stars/.test(s),
       10_000,
     )
-    check("the stars are on the hub's card", /3 of 9 stars/.test(badge), badge.slice(0, 90))
+    check("the stars are on the hub's card", /3 of 12 stars/.test(badge), badge.slice(0, 90))
   } catch (e) {
     check('the phone half ran to its end', false, e.stack)
   } finally {
@@ -277,7 +277,7 @@ async function desktop() {
   }
 }
 
-// ---------------------------------------------------- the other two, one each
+// ------------------------------------------- the lift and the ballroom, and all the rooms
 
 async function stages() {
   const { check, finish } = checker()
@@ -331,7 +331,7 @@ async function stages() {
     await playOn(page, thumb)
     await run(page, 1.5)
     now = await read(page)
-    check('the chandelier is beaten by thumb', now.state === 'won' && now.stage === 'chandelier' && now.words.includes('LIGHTS'), `${now.state} in ${now.time.toFixed(0)} s, ${now.hearts} hearts: ${now.words.join(' / ')}`)
+    check('the chandelier is beaten by thumb', now.state === 'won' && now.stage === 'chandelier' && now.words.includes('LIGHTS') && now.words.includes('THE CHECKOUT IS OPEN!'), `${now.state} in ${now.time.toFixed(0)} s, ${now.hearts} hearts: ${now.words.join(' / ')}`)
 
     // A fight left in round 3 has still reached it.
     await withSave(page, { trunk: 2 })
@@ -350,13 +350,13 @@ async function stages() {
     now = await read(page)
     check('a fight left in round 3 has opened the next stage', now.mode === 'title' && now.chosen === 1, `${now.mode}, on ${now.chosen}`)
 
-    // Three rooms, by what is on the walls: the same patches of each.
+    // Four rooms, by what is on the walls: the same patches of each.
     const rooms = await page.evaluate(() => {
       const g = window.__game
       const canvas = document.querySelector('#game')
       const small = Object.assign(document.createElement('canvas'), { width: 40, height: 86 })
       const c = small.getContext('2d', { willReadFrequently: true })
-      return ['trunk', 'lift', 'chandelier', 'trunk'].map((id) => {
+      return ['trunk', 'lift', 'chandelier', 'bill', 'trunk'].map((id) => {
         g.start(1, id)
         g.run(0.9)
         c.drawImage(canvas, 0, 0, 40, 86)
@@ -364,13 +364,14 @@ async function stages() {
       })
     })
     const apart = (a, b) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / (40 * 86 * 3)
-    const [one, two, three, again] = rooms
-    const gaps = [apart(one, two), apart(two, three), apart(one, three)]
-    check('the three rooms are three places', Math.min(...gaps) > 14 && apart(one, again) < 0.5, `${gaps.map((g) => g.toFixed(0)).join(', ')} levels apart, ${apart(one, again).toFixed(1)} from itself`)
+    const again = rooms.pop()
+    const one = rooms[0]
+    const gaps = rooms.flatMap((a, i) => rooms.slice(i + 1).map((b) => apart(a, b)))
+    check('the four rooms are four places', Math.min(...gaps) > 14 && apart(one, again) < 0.5, `${gaps.map((g) => g.toFixed(0)).join(', ')} levels apart, ${apart(one, again).toFixed(1)} from itself`)
 
-    // And three tunes: every room has a band in it, and the lift can be heard.
+    // And four tunes: every room has a band in it, and the lift can be heard.
     await page.keyboard.press('Space')
-    for (const id of ['trunk', 'lift', 'chandelier']) {
+    for (const id of ['trunk', 'lift', 'chandelier', 'bill']) {
       await page.evaluate((id) => {
         window.__game.start(1, id)
         window.__game.freeze(false)
@@ -397,6 +398,83 @@ async function stages() {
     check('a call is heard with the band stopped', quiet.peak < AUDIBLE && call.peak >= AUDIBLE, `peak ${quiet.peak.toExponential(1)}, then ${call.peak.toFixed(4)}`)
   } catch (e) {
     check('the other two stages ran to their end', false, e.stack)
+  } finally {
+    ok = finish(t.log) && ok
+    await t.browser.close()
+  }
+}
+
+// ------------------------------------------------------ the last, and its twist
+
+async function checkout() {
+  const { check, finish } = checker()
+  const t = await open()
+  const { page, hand } = t
+  try {
+    await withSave(page, { trunk: 3, lift: 3, chandelier: 3 })
+    const thumb = async (what) => {
+      const at = await spotAt(page, what.ring ? (await read(page)).goal : what.to)
+      await hand.down(PAD, at.x, at.y)
+      await hand.up(PAD)
+    }
+    // Four spots across a phone, and a thumb for each.
+    const chose = []
+    for (const i of [0, 2, 1, 3]) {
+      await thumb({ to: i })
+      await run(page, 0.5)
+      chose.push((await read(page)).chosen)
+    }
+    check('each of the four can be tapped, on a phone', chose.join() === '0,2,1,3', chose.join())
+    await page.keyboard.press('ArrowRight')
+    await run(page, 0.5)
+    let now = await read(page)
+    check('and there is nothing past the last', now.mode === 'title' && now.chosen === 3 && now.words.includes('MEET THE BILL'), `on ${now.chosen}`)
+
+    // What it bats back is new here, so the first few are named where they will
+    // land, and the first to grow is told to be hopped.
+    const told = await page.evaluate(() => {
+      const g = window.__game
+      g.start(3, 'bill')
+      const seen = new Map()
+      let hop = false
+      let interest = false
+      for (let i = 0; i < 60 * 90 && !(hop && interest); i++) {
+        window.__player.act(g.fight())
+        g.advance(1 / 60)
+        const f = g.fight()
+        const back = f.things.filter((x) => x.was && x.told && x.state === 'coming')
+        if (!back.length) continue
+        g.draw()
+        const { s, w } = g.view()
+        const at = (word, lane) => g.words().some((l) => l.text === word && Math.abs(l.x + l.width / 2 - w / 2 - g.spots()[lane] * s) < 60 * s)
+        for (const x of back) {
+          // As it is batted, while the bell is still where the last one landed.
+          if (x.kind === 'small' && seen.size < 3 && !seen.has(x.id)) seen.set(x.id, at('AGAIN!', x.lane))
+          if (x.kind === 'big') {
+            hop ||= g.words().some((l) => l.text === 'HOP!')
+            interest ||= g.words().some((l) => l.text === 'INTEREST!')
+          }
+        }
+      }
+      return { again: [...seen.values()], hop, interest }
+    })
+    check('the first three it bats back are named, over where they will land', told.again.length === 3 && told.again.every(Boolean), told.again.join())
+    check('and the first with interest says so, and to hop', told.hop && told.interest, `hop ${told.hop}, interest ${told.interest}`)
+
+    await page.evaluate(() => {
+      window.__game.pause(true)
+      window.__game.leave()
+    })
+    await run(page, 0.6)
+    await thumb({ to: 3 })
+    const presses = await playOn(page, thumb)
+    now = await read(page)
+    check('the bill is beaten by thumb', now.mode === 'over' && now.state === 'won' && now.stage === 'bill', `${now.stage}: ${now.state} in ${now.time.toFixed(0)} s, ${presses} taps, ${now.hearts} hearts`)
+    await run(page, 1.5)
+    now = await read(page)
+    check('and is paid in full, with nothing left to open', now.words.includes('PAID') && now.words.includes('IN FULL!') && !now.words.some((l) => l.endsWith('IS OPEN!')), now.words.join(' / '))
+  } catch (e) {
+    check('the last stage ran to its end', false, e.stack)
   } finally {
     ok = finish(t.log) && ok
     await t.browser.close()
@@ -458,7 +536,7 @@ async function shapes() {
         g.run(1)
         const cards = { title: g.words() }
         // The most a card can have to say: each win but the last opens a stage.
-        for (const id of ['trunk', 'lift', 'chandelier']) {
+        for (const id of ['trunk', 'lift', 'chandelier', 'bill']) {
           g.start(3, id)
           for (let i = 0; i < 60 * 120 && g.mode() === 'play'; i++) {
             window.__player.act(g.fight())
@@ -489,7 +567,7 @@ async function shapes() {
         }
       }
       const all = Object.values(cards).flat()
-      check(`${w} by ${h}: every word is on the screen, and none is over another`, !bad.length && all.length >= 57, bad.join('; ') || `${all.length} lines, the smallest ${Math.min(...all.map((l) => l.size)).toFixed(1)} px`)
+      check(`${w} by ${h}: every word is on the screen, and none is over another`, !bad.length && all.length >= 68, bad.join('; ') || `${all.length} lines, the smallest ${Math.min(...all.map((l) => l.size)).toFixed(1)} px`)
     }
 
     // Sound: the tune, then a noise with the tune stopped (#142).
@@ -530,7 +608,7 @@ async function shapes() {
   }
 }
 
-const PARTS = { phone, desktop, stages, shapes }
+const PARTS = { phone, desktop, stages, checkout, shapes }
 // `QA_PART=phone node qa/touch/ding.mjs` runs one of them.
 const only = process.env.QA_PART
 if (only && !PARTS[only]) throw new Error(`no part called ${only}`)

@@ -49,13 +49,13 @@ recordFight('trunk', lost(1))
 check('the furthest is kept, not the last', card().progress === 'Stage 1, round 3', `${card().progress}`)
 
 const first = recordFight('trunk', win(1, 71.6))
-check('the first win is the best', first.isBest && first.best?.time === 72 && card().progress === '1 of 9 stars', `${card().progress}`)
-check('one boss of three is not the game finished', !card().completed)
+check('the first win is the best', first.isBest && first.best?.time === 72 && card().progress === '1 of 12 stars', `${card().progress}`)
+check('one boss of four is not the game finished', !card().completed)
 check('more stars beat a faster time', recordFight('trunk', win(3, 95)).isBest)
 check('a faster time does not beat more stars', !recordFight('trunk', win(2, 60)).isBest)
 check('with the same stars the faster wins', recordFight('trunk', win(3, 90)).isBest)
 check('and an equal one is not a new best', !recordFight('trunk', win(3, 90)).isBest)
-check('losing afterwards costs nothing', !recordFight('trunk', lost(1)).isBest && card().progress === '3 of 9 stars', `${card().progress}`)
+check('losing afterwards costs nothing', !recordFight('trunk', lost(1)).isBest && card().progress === '3 of 12 stars', `${card().progress}`)
 check('every win was counted', loadDingSave().trunk.won === 5, `${loadDingSave().trunk.won}`)
 
 // Each stage writes the whole save, so the thing to get wrong is the others.
@@ -63,20 +63,30 @@ const trunk = JSON.stringify(loadDingSave().trunk)
 const lift = recordFight('lift', win(2, 88))
 check('a win in the lift hall leaves the lobby as it was', JSON.stringify(loadDingSave().trunk) === trunk && lift.best?.stars === 2, JSON.stringify(loadDingSave()))
 check('it opens the ballroom', lift.opened === 'chandelier' && open() === 'trunk,lift,chandelier', open())
-check('and the card adds the stars up', card().progress === '5 of 9 stars' && !card().completed, `${card().progress}`)
-recordFight('chandelier', win(3, 70))
-check('all three beaten is the game finished', card().completed && card().progress === '8 of 9 stars', `${card().progress}`)
+check('and the card adds the stars up', card().progress === '5 of 12 stars' && !card().completed, `${card().progress}`)
+const three = recordFight('chandelier', win(3, 70))
+check('the ballroom opens the checkout', three.opened === 'bill' && open() === 'trunk,lift,chandelier,bill' && furthest(loadDingSave()) === 'bill', open())
+// It was, until there was a fourth: whoever had finished has one more to beat.
+check('three beaten is not the game finished', !card().completed && card().progress === '8 of 12 stars', `${card().progress}`)
+const all = recordFight('bill', win(2, 80))
+check('all four beaten is', card().completed && card().progress === '10 of 12 stars' && all.opened === null, `${card().progress}`)
 
 // A save from when the trunk was the only stage, as that game wrote it.
 put({ trunk: { round: 3, won: 2, stars: 3, time: 61, key: KEY } })
 const old = loadDingSave()
-check('a best from the one-stage game carries over', old.trunk.best?.stars === 3 && old.trunk.best.time === 61 && card().progress === '3 of 9 stars', JSON.stringify(old.trunk))
+check('a best from the one-stage game carries over', old.trunk.best?.stars === 3 && old.trunk.best.time === 61 && card().progress === '3 of 12 stars', JSON.stringify(old.trunk))
 check('and it has the lift open and nothing more', open() === 'trunk,lift' && !card().completed, open())
+
+// And one from the three-stage game, which had the ballroom as its last.
+const THREE = { round: 3, won: 1, stars: 2, time: 80 }
+put(Object.fromEntries((['trunk', 'lift', 'chandelier'] as const).map((id) => [id, { ...THREE, key: fightKey(stageOf(id).phases) }])))
+const was = loadDingSave()
+check('a save from the three-stage game keeps its bests and has the checkout open', card().progress === '6 of 12 stars' && was.chandelier.best?.time === 80 && was.bill.round === 0 && furthest(was) === 'bill', `${card().progress}, ${open()}`)
 
 // A trunk retuned since: the time is set aside and the win is not.
 const [one, ...rest] = stageOf('trunk').phases
 put({ trunk: { round: 3, won: 2, stars: 3, time: 61, key: fightKey([{ ...one, hits: 5 }, ...rest]) } })
-check('a best against another trunk is set aside', loadDingSave().trunk.best === null && card().progress === '1 of 3 beaten', `${card().progress}`)
+check('a best against another trunk is set aside', loadDingSave().trunk.best === null && card().progress === '1 of 4 beaten', `${card().progress}`)
 check('what it opened is not', open() === 'trunk,lift', open())
 check('and the next win is a best again', recordFight('trunk', win(1, 99)).isBest)
 
@@ -91,7 +101,7 @@ for (const [name, raw] of Object.entries({
   check(`a save that is ${name} is no save`, STAGES.every(({ id }) => s[id].round === 0 && s[id].won === 0 && s[id].best === null) && card().progress === null, JSON.stringify(s))
 }
 put({ trunk: { round: 99, won: 1, stars: 9, time: 50, key: KEY } })
-check('a count past what there is to win is held to it', card().progress === '3 of 9 stars' && loadDingSave().trunk.round === 3, `${card().progress}`)
+check('a count past what there is to win is held to it', card().progress === '3 of 12 stars' && loadDingSave().trunk.round === 3, `${card().progress}`)
 check('a time is said as a clock says it', clockTime(59.6) === '1:00' && clockTime(125) === '2:05', `${clockTime(59.6)}, ${clockTime(125)}`)
 
 console.log(ok ? '\nall passed' : '\nFAILURES ABOVE')

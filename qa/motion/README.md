@@ -41,7 +41,7 @@ later arrives after the decision has been made.
 | potion-sort | a lifted flask's liquid sloshes | lean 0.203 | **0.000**, lifted alike |
 | potion-sort | bubbles rise; the resting flasks change on screen | 7 bubbles, 35 frames changed | **0**, **0** |
 | ding | the title is redrawn nine times a second, and its grain moves | 2197 of 36400 pixels, 12 places | **0**, **0** |
-| ding | what lands shakes the picture, and a win throws up what the boss held, in each of its three rooms | peaks 26.0, 26.0 and 24.0 units, 46 pieces each | **0.0**, **0**, over the same fights |
+| ding | what lands shakes the picture, and a win throws up what the boss held, in each of its four rooms | peaks 26.0, 26.0, 24.0 and 26.0 units, 46 pieces each | **0.0**, **0**, over the same fights |
 
 Lantern Keeper's fireflies are still *there* under the preference, and must be:
 its own comment says the sprites carry where the lanterns are and only the

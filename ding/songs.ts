@@ -1,5 +1,5 @@
 // What the band plays in each room, in the manner of the dance bands that
-// played for cartoons around 1930. All three tunes are original.
+// played for cartoons around 1930. All four tunes are original.
 //
 // Each is 32 bars. A bar is written as its chord, or two for half a bar each,
 // and its tune in halves of a beat: a note, '-' to hold it and '.' for a rest.
@@ -27,7 +27,7 @@ export interface Tone {
 export interface Song {
   /** Beats to a bar, as it is counted. */
   bar: number
-  style: 'foxtrot' | 'softshoe' | 'waltz'
+  style: 'foxtrot' | 'softshoe' | 'waltz' | 'stomp'
   /** The note it comes home to, for the tag at the end of a fight. */
   home: number
   bars: readonly (readonly Chord[])[]
@@ -51,6 +51,8 @@ const CHORDS: Record<string, Chord> = {
   'Gm': { root: 43, fifth: 50, notes: [58, 62, 67, 70] },
   'G7': { root: 43, fifth: 50, notes: [59, 62, 65, 67] },
   'A7': { root: 45, fifth: 40, notes: [57, 61, 67, 69] },
+  'Am6': { root: 45, fifth: 40, notes: [60, 64, 66, 69] },
+  'B7': { root: 47, fifth: 42, notes: [57, 63, 66, 71] },
   'Bb6': { root: 46, fifth: 41, notes: [58, 62, 65, 67] },
   'Bo': { root: 47, fifth: 41, notes: [59, 62, 65, 68] },
 }
@@ -177,4 +179,31 @@ const BALL = song({ bar: 3, style: 'waltz', home: 62 }, [
   ['A7', '. E5 F5 F#5 G5 G#5'],
 ])
 
-export const SONGS: Record<StageId, Song> = { trunk: TROT, lift: SHOE, chandelier: BALL }
+// The checkout: a stomp in A minor, on the toms, for somebody who is owed.
+const LEDGER: readonly Bar[] = [
+  ['Am6', 'A4 C5 E5 . E5 . C5 .'],
+  ['Am6', 'D5 C5 D5 E5 - - . .'],
+  ['Am6', 'A4 C5 E5 . E5 . C5 .'],
+  ['Am6', 'D5 C5 B4 A4 - - . .'],
+  ['Dm', 'D5 F5 A5 . A5 . F5 .'],
+  ['Am6', 'E5 . D#5 E5 - - C5 .'],
+  ['B7 E7', 'D#5 . F#5 . G#5 . B5 .'],
+]
+const STOMP = song({ bar: 4, style: 'stomp', home: 57, breaks: [22, 23] }, [
+  ...LEDGER,
+  ['Am6', 'A5 . . . E5 . E5 .'],
+  ...LEDGER,
+  ['Am6', 'A5 . E5 . A4 . . .'],
+  ['C6', 'C6 - - B5 C6 - G5 -'],
+  ['C6', 'E5 - - F5 G5 - - .'],
+  ['G7', 'B5 - - A5 B5 - F5 -'],
+  ['G7', 'D5 - - E5 F5 - - .'],
+  ['F6', 'A5 - - G#5 A5 - F5 -'],
+  ['Dm', 'D5 - - E5 F5 - A5 -'],
+  ['E7', 'B5 . B5 . G#5 . E5 .'],
+  ['E7', 'E5 F5 F#5 G5 G#5 A5 A#5 B5'],
+  ...LEDGER,
+  ['Am6', 'A4 . E5 . A5 . . .'],
+])
+
+export const SONGS: Record<StageId, Song> = { trunk: TROT, lift: SHOE, chandelier: BALL, bill: STOMP }

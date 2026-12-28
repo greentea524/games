@@ -28,6 +28,8 @@ const titles: string[] = []
 let tried = 0
 let small = Infinity
 let smallest = Infinity
+/** 'RING TO GO IN', with its edge. */
+const GO_IN = measure('RING TO GO IN', 28, 2.9) + 12
 for (let w = 320; w <= 2600; w += 20) {
   for (let h = 320; h <= 1600; h += 20) {
     const v = layoutView(w, h, 2, back, { x: w - 100, y: 8, w: 92, h: 44 })
@@ -55,7 +57,7 @@ for (let w = 320; w <= 2600; w += 20) {
 
     // The title: each part under the last, and clear of the page's buttons and
     // of the bell, whichever stage it is on.
-    const { logo, how, cards, line, prompt } = planTitle(v)
+    const { logo, how, cards, line, prompt, spots, prompts } = planTitle(v)
     const px = (o: Box): Box => ({ ...at(o.x, o.y), w: o.w * v.s, h: o.h * v.s })
     const wide = measure('DING!', logo.size, 4.4) / 2 + logo.size * 0.24
     smallest = Math.min(smallest, logo.size * v.s)
@@ -64,13 +66,16 @@ for (let w = 320; w <= 2600; w += 20) {
       ['how to play', px(how)],
       ...cards.map((c, i): [string, Box] => [`card ${i + 1}`, px(c)]),
       ['the line', px({ x: -430, y: line, w: 860, h: 27 })],
-      ...v.spots.map((x, i): [string, Box] => [`the bell on ${i + 1}`, px({ x: x - 120, y: v.bellY - 216, w: 240, h: 228 })]),
-      ...v.spots.map((x, i): [string, Box] => [`the prompt on ${i + 1}`, px({ x: x - 130, y: prompt - 2, w: 260, h: 34 })]),
+      ...spots.map((x, i): [string, Box] => [`the bell on ${i + 1}`, px({ x: x - 120, y: v.bellY - 216, w: 240, h: 228 })]),
+      ...prompts.map((x, i): [string, Box] => [`the prompt on ${i + 1}`, px({ x: x - GO_IN / 2, y: prompt - 2, w: GO_IN, h: 34 })]),
     ]
+    // There is one bell, so what it is on spot 1 is never on the screen with spot 2's.
+    const never = (a: string, b: string) => / on \d$/.test(a) && / on \d$/.test(b) && a.at(-1) !== b.at(-1)
     const page: [string, Box][] = [['the way back', back], ['the buttons', { x: w - 100, y: 8, w: 92, h: 44 }]]
     for (const [i, [a, p]] of parts.entries()) {
-      if (!screen({ ...p, x: Math.max(0, p.x), w: Math.min(p.w, w - Math.max(0, p.x)) }) || p.x < -4 * v.s) titles.push(`${w}x${h} ${a} is off the screen`)
-      for (const [b, q] of [...parts.slice(i + 1), ...page]) if (meet(p, q)) titles.push(`${w}x${h} ${a} is on ${b}`)
+      const over = 4 * v.s
+      if (p.x < -over || p.x + p.w > w + over || p.y < 0 || p.y + p.h > h) titles.push(`${w}x${h} ${a} is off the screen`)
+      for (const [b, q] of [...parts.slice(i + 1), ...page]) if (meet(p, q) && !never(a, b)) titles.push(`${w}x${h} ${a} is on ${b}`)
     }
   }
 }
@@ -87,7 +92,7 @@ check('each of the three ways to lay them out is used', [kind(390, 844), kind(82
 const fits = (words: string, size: number, room: number) =>
   check(`"${words}" fits, and has all its letters`, canLetter(words) && measure(words, size) <= room, `${measure(words, size).toFixed(0)} of ${room}`)
 for (const lines of [HOW.small, HOW.big]) lines.forEach((words, i) => fits(words, HOW_SIZES[i], 246))
-for (const name of Object.values(NAMES)) fits(name, 22, 200)
+for (const name of Object.values(NAMES)) fits(name, 22, 160)
 for (const words of [OVER.again, OVER.stages, ...STAGES.map((s) => openedLine(s.id))]) fits(words, 23, OVER.w - 60)
 
 // Everything the line under the cards can come to.

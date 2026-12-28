@@ -1,7 +1,7 @@
-// Ding!'s three fights, played without a page.
+// Ding!'s fights, played without a page.
 //
 //   npx tsx ding/rules_test.ts        every stage
-//   npx tsx ding/rules_test.ts 2/3    the second alone, as qa/units/run.mjs runs them
+//   npx tsx ding/rules_test.ts 2/4    the second alone, as qa/units/run.mjs runs them
 //
 // The question is whether a fight is fair, so it is played rather than
 // searched: a perfect player must never be hurt, a decent one must usually
@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto'
 import { player as expert } from '../qa/ding-player.mjs'
 import { createFight, HEARTS, RING_EARLY, RING_LATE, type Fight, type Thing } from './rules'
-import { STAGES, type StageId } from './stages'
+import { BACK_BEATS, STAGES, type StageId } from './stages'
 
 let failed = 0
 function check(name: string, pass: boolean, note = '') {
@@ -42,8 +42,10 @@ interface Hands {
   /** How often a thing is simply not noticed, and how often a call is forgotten. */
   slips?: number
   forgets?: number
+  /** They take a thing that is rung back to be gone for good. */
+  trusts?: boolean
 }
-function reader({ slow = 0, spread = 0, early = 0, slips = 0, forgets = 0 }: Hands = {}): Player {
+function reader({ slow = 0, spread = 0, early = 0, slips = 0, forgets = 0, trusts = false }: Hands = {}): Player {
   return (seed) => {
     const r = dice(seed)
     const plan = new Map<number, { off: number; slip: boolean; forgot: boolean; rang?: boolean }>()
@@ -61,7 +63,7 @@ function reader({ slow = 0, spread = 0, early = 0, slips = 0, forgets = 0 }: Han
     const knownAt = (t: Thing) => (t.called === undefined || (mind(t).forgot && (t.kept ?? 0) < t.land) ? t.warn : t.called) + slow
     return (f) => {
       const seen = f.things
-        .filter((t) => t.state === 'coming' && t.lane >= 0 && f.time <= t.land + (t.kind === 'small' ? RING_LATE : 0.05) && f.time >= knownAt(t) && !mind(t).slip)
+        .filter((t) => t.state === 'coming' && t.lane >= 0 && f.time <= t.land + (t.kind === 'small' ? RING_LATE : 0.05) && f.time >= knownAt(t) && !mind(t).slip && !(trusts && t.was))
         .sort((x, y) => x.land - y.land)
       const to = stand(f, seen)
       if (to !== f.goal) f.press(to)
@@ -214,7 +216,57 @@ if (asked('chandelier')) {
   check('the chandelier begins every pattern on the first beat of a waltz bar', off === 0 && sweeps > 10, `${sweeps} dips, ${off} patterns off the bar`)
 }
 
-// The trunk is the fight that was here before the other two, and a best set
+if (asked('bill')) {
+  // Interest has to be worth looking out for. The same hands, never expecting it.
+  const watches = many(reader(DECENT), 'bill')
+  const trusting = many(reader({ ...DECENT, trusts: true }), 'bill')
+  check('a player who does not look for what comes back does a good deal worse', trusting.won < watches.won - 0.3, `${pct(watches.won)} against ${pct(trusting.won)}`)
+
+  // By a clumsy player as well as a good one, or nothing would be missed.
+  let sent = 0
+  let grown = 0
+  let kept = 0
+  let early = 0
+  let offBeat = 0
+  let least = Infinity
+  const others = new Set<string>()
+  for (const hands of [{}, BEGINNER]) {
+    for (let seed = 1; seed <= 30; seed++) {
+      const f = createFight({ seed, stage: 'bill' })
+      const act = reader(hands)(seed)
+      const met = new Set<Thing>()
+      while (f.state !== 'won' && f.state !== 'lost') {
+        act(f)
+        f.step(1 / 60)
+        f.events.length = 0
+        const inAir = f.things.filter((t) => t.was && t.told && t.state === 'coming').length
+        if (inAir > 1) others.add('two at once')
+        for (const t of f.things) {
+          if (!t.was || met.has(t)) continue
+          if (!t.told) {
+            // Nothing a player can see says that it is coming.
+            if (t.state === 'coming' && t.was.hitAt === undefined && f.time >= t.warn) early++
+            if (t.state === 'spent') met.add(t)
+            continue
+          }
+          met.add(t)
+          sent++
+          if (t.kind === 'big') grown++
+          if (t.was.hitAt === undefined) kept++
+          if (Math.abs(f.beatAt(t.land) - f.beatAt(t.was.land) - BACK_BEATS) > 1e-6 || t.look !== t.was.look) offBeat++
+          least = Math.min(least, t.land - t.warn)
+        }
+      }
+    }
+  }
+  check('what is rung comes back two beats after it was', sent > 500 && offBeat === 0, `${sent} came back, ${grown} of them grown`)
+  check('some of it big', grown > sent * 0.2 && grown < sent * 0.6)
+  check('nothing comes back that was not rung, or shows before it has been', kept === 0 && early === 0, `${kept} and ${early}`)
+  check('and there is time to see which it is', least > 0.45, `${least.toFixed(2)} s at the least`)
+  check('two are in the air at once by the end', others.has('two at once'))
+}
+
+// The trunk is the fight that was here before the others, and a best set
 // against it still stands. These are its events, digested by the code as it
 // was then, for a player who is not one of those above.
 const TRUNK_AS_IT_WAS = [

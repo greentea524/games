@@ -165,6 +165,8 @@ export interface Act {
   portrait(c: Ctx): void
   small(c: Ctx, look: number, spin: number): void
   big(c: Ctx, look: number, spin: number): void
+  /** A small thing it has sent back big, for one that does. */
+  grown?(c: Ctx, look: number, spin: number): void
   /** One of the things it is full of, for when it is beaten. */
   litter(c: Ctx, look: number): void
 }

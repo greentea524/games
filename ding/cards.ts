@@ -1,6 +1,6 @@
 // The title, where a stage is chosen, and the card at the end of a fight.
 //
-// The title's three spots are the three stages. The bell stands on the one that
+// The title's floor has a spot for every stage. The bell stands on the one that
 // is chosen and hops from one to another as it does in a fight, so choosing is
 // the controls being learnt.
 import * as art from './art'
@@ -42,7 +42,7 @@ export const HOW = {
   big: ['BIG? HOP!', 'TAP A SPOT', 'OR ARROW KEYS'],
 } as const
 export const HOW_SIZES = [28, 21, 21] as const
-export const NAMES: Record<StageId, string> = { trunk: 'LOBBY', lift: 'LIFT HALL', chandelier: 'BALLROOM' }
+export const NAMES: Record<StageId, string> = { trunk: 'LOBBY', lift: 'LIFT HALL', chandelier: 'BALLROOM', bill: 'CHECKOUT' }
 
 const stars = (n: number) => `${n} STAR${n === 1 ? '' : 'S'}`
 const bestLine = (best: Best) => `YOUR BEST: ${stars(best.stars)} IN ${clockTime(best.time)}`
@@ -62,6 +62,13 @@ export function about(save: DingSave, i: number): string {
   return `MEET ${ACTS[id].name.toUpperCase()}`
 }
 
+/** Where each stage's spot is on the title's floor. */
+export function titleSpots({ half }: View): number[] {
+  const last = STAGES.length - 1
+  const step = Math.min(250, ((half - 138) * 2) / last)
+  return STAGES.map((_, i) => (i - last / 2) * step)
+}
+
 export interface TitlePlan {
   logo: { y: number; size: number }
   how: Box
@@ -69,16 +76,21 @@ export interface TitlePlan {
   /** The tops of the two lines under the cards and under the bell. */
   line: number
   prompt: number
+  /** Where the bell stands for each stage, and the middle of the prompt under it. */
+  spots: number[]
+  prompts: number[]
 }
 /** The name's reach, in its own sizes: to each side, up from its top, and down. */
 const NAME = { side: 2.2, up: 0.26, down: 1.48 }
 
 /** Where the title's parts go. A taller screen gives each of them more room. */
-export function planTitle({ bellY, spots, aisle, under }: View): TitlePlan {
+export function planTitle(view: View): TitlePlan {
+  const { bellY, half, aisle, under } = view
+  const spots = titleSpots(view)
   const free = bellY - 880
   const how: Box = { x: -392, y: 202 + free * 0.48, w: 784, h: 132 }
   const top = how.y + how.h + 24 + free * 0.1
-  const wide = Math.min(268, spots[2] - 14)
+  const wide = Math.min(236, spots[1] - spots[0] - 13)
   // The name goes between the page's buttons or under them, wherever it can be
   // the larger: between on a wide screen, and under on a phone.
   const foot = how.y - 5 - free * 0.04
@@ -95,11 +107,15 @@ export function planTitle({ bellY, spots, aisle, under }: View): TitlePlan {
     cards: spots.map((x) => ({ x: x - wide / 2, y: top, w: wide, h: 252 })),
     line: top + 252 + 15 + free * 0.03,
     prompt: bellY + 48,
+    spots,
+    prompts: spots.map((x) => clamp(x, 148 - half, half - 148)),
   }
 }
 
 /** Where the bell is on the title, part way through a hop or not. */
-export function titleBell({ view: { spots, bellY }, pick, clock }: Show): { x: number; y: number; going: number } {
+export function titleBell({ view, pick, clock }: Show): { x: number; y: number; going: number } {
+  const spots = titleSpots(view)
+  const { bellY } = view
   const u = clamp((clock - pick.at) / HOP)
   return { x: mix(spots[pick.from], spots[pick.i], ease(u)), y: bellY - Math.sin(u * Math.PI) * 58, going: u < 1 ? Math.sign(pick.i - pick.from) : 0 }
 }
@@ -175,7 +191,7 @@ const REFUSED = 2.8
 export function drawTitle(c: Ctx, show: Show): void {
   const { view, clock, calm, pick } = show
   const { bellY } = view
-  const { logo, how, cards, line: lineY, prompt } = planTitle(view)
+  const { logo, how, cards, line: lineY, prompt, prompts } = planTitle(view)
   const t = calm ? 0 : held(clock)
   letter(c, 'DING!', 0, logo.y, logo.size, {
     weight: 3.5, edge: 0.75, spacing: 4.4, fill: CREAM, drop: RED, dropBy: 1.1,
@@ -196,7 +212,7 @@ export function drawTitle(c: Ctx, show: Show): void {
   }
 
   // The one that is chosen last, for its edge to be over the others.
-  for (const i of [0, 1, 2].sort((a, b) => Number(a === pick.i) - Number(b === pick.i))) stageCard(c, show, i, cards[i])
+  for (const i of STAGES.map((_, k) => k).sort((a, b) => Number(a === pick.i) - Number(b === pick.i))) stageCard(c, show, i, cards[i])
   const no = pick.refused && clock - pick.refused.at < REFUSED ? pick.refused.i : -1
   letter(c, no < 0 ? about(pick.save, pick.i) : needs(no), 0, lineY, 23, { weight: 2.2, edge: 0.95, spacing: 2.9, fill: no < 0 ? BRASS : CREAM })
 
@@ -205,11 +221,14 @@ export function drawTitle(c: Ctx, show: Show): void {
   const b = calm ? 0 : Math.cos(t * 6)
   const pose: art.BellPose = {
     sy: 1 + b * 0.04, sx: 1 - b * 0.035, look: [Math.sin(t * 0.9), -0.3], lips: 'smile',
-    left: [-92, -14 + b * 5, 2.2, 'fist', 26], right: [106, -96 + b * 10, -1 + b * 0.25, 'open', -30], footL: [-28, 0, b > 0.4 ? 0.28 : 0],
+    left: [-92, -14 + b * 5, 2.2, 'fist', 26], right: [92, -14 + b * 5, 0.9, 'fist', -26], footL: [-28, 0, b > 0.4 ? 0.28 : 0],
   }
+  // It waves with its inside hand. On the last spot the other one was off a phone.
+  if (at.x > 0) pose.left = [-106, -96 + b * 10, -2.14 - b * 0.25, 'open', 30]
+  else pose.right = [106, -96 + b * 10, -1 + b * 0.25, 'open', -30]
   if (at.going) Object.assign(pose, { sy: 1.12, sx: 0.9, lean: at.going * 0.22, left: [-104, -84, -2.6, 'open', 22], right: [104, -84, -0.5, 'open', -22], footL: [-28 - at.going * 24, -6, at.going * 0.5], footR: [28 - at.going * 24, -6, at.going * 0.5] })
   art.standing(c, at.x, at.y, 1.12, pose, calm)
-  letter(c, 'RING TO GO IN', view.spots[pick.i], prompt, 28, { weight: 2.3, edge: 0.95, spacing: 2.9, fill: CREAM })
+  letter(c, 'RING TO GO IN', prompts[pick.i], prompt, 28, { weight: 2.3, edge: 0.95, spacing: 2.9, fill: CREAM })
 }
 
 /** The end card's lines, from its top: what it says is the same for every boss. */
