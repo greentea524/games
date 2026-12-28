@@ -1,4 +1,4 @@
-// The six standalone 3D games tell a desktop player their keys (#140).
+// The games outside the GameBoy shell tell a desktop player their keys (#140).
 //
 // Every one of them has a full keyboard scheme, and until #140 five of the six
 // hints said only "tap", "drag" or "hold the side of the screen". A player at a
@@ -52,7 +52,7 @@ const KEYS = [
   // Before V too: in the survey there is no digger to look out of.
   { phrase: /\bC for first person\b/i, name: 'C', codes: ['KeyC'] },
   { phrase: /\bV to switch view\b/i, name: 'V', codes: ['KeyV'] },
-  { phrase: /\bSpace(bar)?\b/, name: 'Space', codes: ['Space'] },
+  { phrase: /\b(Space(bar)?|SPACE)\b/, name: 'Space', codes: ['Space'] },
   { phrase: /\bEnter\b/, name: 'Enter', codes: ['Enter'] },
   // Minigolf's and Deep Signal's How to play. Last, because it opens a panel
   // that the keys after it would be pressed behind.
@@ -92,6 +92,9 @@ const GAMES = [
   // Deep Signal, in voxel-digger/.
   { name: 'voxel-digger', hint: '.vd-hint' },
   { name: 'potion-sort', hint: '.ps-hint' },
+  // Ding! draws its words, so they are read off the picture. Its title is the
+  // hint, and Space is pressed last because it begins the fight.
+  { name: 'ding', words: () => window.__game?.words?.().map((w) => w.text).join(' ') ?? '' },
 ]
 
 /**
@@ -123,14 +126,19 @@ async function run(game) {
     if (game.before) await game.before(page)
     if (game.start) await page.locator(game.start).click()
     if (game.after) await game.after(page)
-    const hint = page.locator(game.hint)
     let shown = true
+    let text = ''
     try {
-      await hint.waitFor({ state: 'visible', timeout: 8000 })
+      if (game.words) {
+        text = await (await page.waitForFunction(game.words, null, { timeout: 8000 })).jsonValue()
+      } else {
+        const hint = page.locator(game.hint)
+        await hint.waitFor({ state: 'visible', timeout: 8000 })
+        text = ((await hint.textContent()) ?? '').trim()
+      }
     } catch {
       shown = false
     }
-    const text = shown ? ((await hint.textContent()) ?? '').trim() : ''
     check(`${game.name}: the hint is on screen`, shown && text.length > 0, shown ? `"${text}"` : 'never shown')
     if (!shown) return
 

@@ -41,6 +41,7 @@
 // a question for whoever writes it rather than a gap here.
 import { launchTouch, gameUrl, controls, canvasPoint, checker, PAD, ACT } from '../touch/driver.mjs'
 import { startDevServer } from '../harness.mjs'
+import { teach } from '../ding-player.mjs'
 
 const { check, finish } = checker()
 
@@ -992,6 +993,94 @@ const GAMES = [
         busy: out.distance,
       }
     },
+  },
+  {
+    // Everything on Ding!'s title is for show: the letters rock, the bell waves,
+    // and the ink of every line is drawn afresh nine times a second. Read off the
+    // canvas, so anything left moving is seen. The page's clock is the
+    // denominator: it runs under the preference too.
+    game: 'ding',
+    what: 'the title is alive, drawn nine times a second',
+    async measure({ page }) {
+      await page.waitForFunction(() => window.__game)
+      const out = await page.evaluate(async () => {
+        const g = window.__game
+        const canvas = document.querySelector('#game')
+        const small = Object.assign(document.createElement('canvas'), { width: 130, height: 280 })
+        const c = small.getContext('2d', { willReadFrequently: true })
+        const look = () => {
+          g.draw()
+          c.drawImage(canvas, 0, 0, 130, 280)
+          return c.getImageData(0, 0, 130, 280).data
+        }
+        const grain = document.querySelector('#grain')
+        // The picture opens from black first, which it does either way.
+        while (g.motionSample().clock < 1.2) await new Promise((r) => requestAnimationFrame(r))
+        const from = g.motionSample().clock
+        const first = look()
+        const places = new Set([grain.style.transform])
+        let changed = 0
+        for (let i = 0; i < 12; i++) {
+          await new Promise((r) => setTimeout(r, 110))
+          const now = look()
+          let n = 0
+          for (let p = 0; p < now.length; p += 4) if (Math.abs(now[p] - first[p]) > 12) n++
+          changed = Math.max(changed, n)
+          places.add(grain.style.transform)
+        }
+        return { changed, grain: places.size - 1, ran: g.motionSample().clock - from }
+      })
+      return {
+        value: out.changed,
+        note: `${out.changed} of 36400 pixels changed in ${out.ran.toFixed(1)} s`,
+        busy: out.ran,
+        grain: out.grain,
+      }
+    },
+    also: (moving, still) => [
+      ['ding: the grain over it moves', moving.grain > 0, `${moving.grain} places`],
+      ['ding: and holds still under the preference', still.grain === 0, `${still.grain} places`],
+    ],
+  },
+  {
+    // A whole fight in each room, played by the same hand from the same seed
+    // both times. The picture is shaken as things land, and a beaten boss throws
+    // up what it was full of.
+    game: 'ding',
+    what: 'what lands shakes the picture',
+    async measure({ page }) {
+      await page.waitForFunction(() => window.__game)
+      await teach(page)
+      const out = await page.evaluate(() => {
+        const g = window.__game
+        g.freeze()
+        return ['trunk', 'lift', 'chandelier'].map((id) => {
+          g.start(3, id)
+          let jolt = 0
+          let cloths = 0
+          for (let i = 0; i < 60 * 90 && g.mode() === 'play'; i++) {
+            window.__player.act(g.fight())
+            g.advance(1 / 60)
+            const s = g.motionSample()
+            jolt = Math.max(jolt, s.jolt)
+            cloths = Math.max(cloths, s.cloths)
+          }
+          const f = g.fight()
+          return { id, jolt, cloths, rings: f.state === 'won' ? f.rings : 0 }
+        })
+      })
+      return {
+        value: Math.max(...out.map((o) => o.jolt)),
+        note: out.map((o) => `${o.id} ${o.jolt.toFixed(1)} units over ${o.rings} rings`).join(', '),
+        busy: Math.min(...out.map((o) => o.rings)),
+        each: out,
+      }
+    },
+    also: (moving, still) => [
+      ['ding: in every one of the three rooms', moving.each.every((o) => o.jolt > 0), moving.each.map((o) => o.jolt.toFixed(1)).join(', ')],
+      ['ding: each boss beaten throws up what it was full of', moving.each.every((o) => o.cloths > 0), moving.each.map((o) => `${o.cloths} pieces`).join(', ')],
+      ['ding: and none of it under the preference', still.each.every((o) => o.cloths === 0), still.each.map((o) => `${o.cloths} pieces`).join(', ')],
+    ],
   },
 ]
 

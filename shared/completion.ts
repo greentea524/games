@@ -6,6 +6,8 @@
 //
 // Kept out of App.tsx because the interesting part is not the rendering, it is
 // deciding what "progress" means per game, and that is worth testing.
+import { beaten, dingBadge, KEY as DING_KEY, reviveDingSave } from '../ding/save'
+import { STAGES as DING_STAGES } from '../ding/stages'
 import { golfBadge, reviveGolfSave } from '../minigolf/save'
 import { LEVELS } from '../potion-sort/levels'
 import { reviveProgress } from '../potion-sort/progress'
@@ -244,6 +246,19 @@ function potionSortStatus(): GameStatus {
 }
 
 /**
+ * Ding!: the stars of its three stages out of nine, with a tick once all three
+ * bosses have been beaten. Before any star, the furthest round reached. A best
+ * set against a boss that has since been retuned is set aside, and the win it
+ * was set in is not (#141).
+ */
+function dingStatus(): GameStatus {
+  const save = reviveDingSave(readPayload(DING_KEY))
+  const badge = save ? dingBadge(save) : null
+  if (!save || !badge) return NONE
+  return { completed: beaten(save) === DING_STAGES.length, progress: badge }
+}
+
+/**
  * Status for each local game, keyed by the id used on the hub. Games hosted
  * elsewhere are absent — the hub cannot read another origin's storage, and
  * pretending otherwise would badge them permanently unplayed.
@@ -262,5 +277,6 @@ export function readStatuses(): Record<string, GameStatus> {
     'anomaly-room': anomalyRoomStatus(),
     'voxel-digger': voxelDiggerStatus(),
     'potion-sort': potionSortStatus(),
+    ding: dingStatus(),
   }
 }

@@ -1,7 +1,7 @@
 // What a player who does not see well, or does not use a mouse, needs from
 // the page round each game.
 //
-//   npm run qa:a11y                  # the hub and all twelve games
+//   npm run qa:a11y                  # the hub and all thirteen games
 //   npm run qa:a11y -- hub minigolf  # some of them
 //   QA_SHOTS=folder npm run qa:a11y  # and a picture of each page
 //
@@ -13,7 +13,7 @@ import { chromium } from 'playwright-core'
 import { browserLaunchOptions, startDevServer } from '../harness.mjs'
 
 const SHELL = ['static', 'cart-crate', 'pocket-dungeon', 'windup', 'lantern-keeper']
-const STAGE = ['tower-stacker', 'minigolf', 'voxel-digger', 'anomaly-room', 'tilt-maze', 'tube-runner', 'potion-sort']
+const STAGE = ['tower-stacker', 'minigolf', 'voxel-digger', 'anomaly-room', 'tilt-maze', 'tube-runner', 'potion-sort', 'ding']
 const PALETTE = { static: '#palette-toggle', 'cart-crate': '#palette-toggle', 'pocket-dungeon': '#palette-toggle', windup: '#btn-palette' }
 const DIALOGS = [
   ['minigolf', '.mg-help-btn'],

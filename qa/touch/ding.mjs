@@ -1,0 +1,542 @@
+// Ding!, played through its page.
+//
+// ding/rules_test.ts plays the fight itself, hundreds of times over, and
+// ding/scene_test.ts holds the layout by arithmetic. What is left is what only
+// a page can get wrong: that a thumb, a mouse and a key each do what they say,
+// that a stage can be chosen by each of them and a locked one cannot, that the
+// words and the hearts are where a player can see them, that a fight is kept,
+// and that there is sound.
+//
+// The page's own frames are held, and the suite hands them out through
+// `__game.run`. So nothing here depends on how fast this machine draws. Every
+// press is a real one: the suite asks `ding-player.mjs` what a good player
+// would do now, does it with a thumb or a key, and lets the game move on.
+import { launchTouch, gameUrl, checker, checkSound, audioPeak, heard, resetAudio, until, AUDIBLE, PAD } from './driver.mjs'
+import { teach } from '../ding-player.mjs'
+
+let ok = true
+
+async function open(options) {
+  const t = await launchTouch(gameUrl('ding'), options)
+  await t.page.waitForFunction(() => window.__game)
+  await teach(t.page)
+  await t.page.evaluate(() => window.__game.freeze())
+  return t
+}
+/** What a player has done before, written as the game writes it, and the page opened on it. */
+async function withSave(page, rounds) {
+  await page.evaluate((r) => localStorage.setItem('ding_save', JSON.stringify({ v: 1, d: r })), Object.fromEntries(Object.entries(rounds).map(([id, round]) => [id, { round, won: 0 }])))
+  await page.reload()
+  await page.waitForFunction(() => window.__game)
+  await teach(page)
+  await page.evaluate(() => {
+    window.__game.freeze()
+    window.__game.run(1)
+  })
+}
+const read = (page) =>
+  page.evaluate(() => {
+    const g = window.__game
+    const f = g.fight()
+    return { stage: f.stage.id, chosen: g.pick().i, locked: g.pick().refused?.i ?? null, mode: g.mode(), state: f.state, phase: f.phase, hearts: f.hearts, rang: f.ring?.at ?? null, goal: f.goal, time: f.time, paused: g.paused(), words: g.words().map((w) => w.text) }
+  })
+const run = (page, seconds, play = false) =>
+  page.evaluate(([s, p]) => window.__game.run(s, p ? window.__player.act : undefined), [seconds, play])
+/** Where a spot on the floor is, on the screen. */
+const spotAt = (page, lane) =>
+  page.evaluate((i) => {
+    const v = window.__game.view()
+    return { x: v.w / 2 + v.spots[i] * v.s, y: (v.bellY - 60) * v.s }
+  }, lane)
+
+/**
+ * Plays on until the end card, or for `seconds`, with `press` for a hand. The
+ * game stops wherever a good player would act, and nothing moves until the
+ * press has been made.
+ */
+async function playOn(page, press, seconds = 140) {
+  let presses = 0
+  for (let spent = 0; spent < seconds; ) {
+    const now = await page.evaluate(() => {
+      const g = window.__game
+      let t = 0
+      while (t < 2) {
+        if (g.mode() !== 'play') return { t, over: true }
+        const what = window.__player.next(g.fight())
+        if (what) return { t, what }
+        g.advance(1 / 60)
+        t += 1 / 60
+      }
+      return { t }
+    })
+    spent += now.t
+    if (now.over) break
+    if (!now.what) continue
+    await press(now.what)
+    presses++
+    await run(page, 1 / 60)
+  }
+  return presses
+}
+
+const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+
+// --------------------------------------------------------- a phone, by thumb
+
+async function phone() {
+  const { check, finish } = checker()
+  const t = await open()
+  const { page, hand } = t
+  try {
+    await run(page, 1)
+    let now = await read(page)
+    check('it opens on its title', now.mode === 'title' && now.words.includes('DING!'), now.words.join(' / '))
+    const thumb = async (what) => {
+      const lane = what.ring ? (await read(page)).goal : what.to
+      const at = await spotAt(page, lane)
+      await hand.down(PAD, at.x, at.y)
+      await hand.up(PAD)
+    }
+    check('with the bell on the first of three stages', now.chosen === 0 && ['LOBBY', 'LIFT HALL', 'BALLROOM'].every((w) => now.words.includes(w)), now.words.join(' / '))
+    await thumb({ to: 1 })
+    await run(page, 0.4)
+    now = await read(page)
+    check('a tap on a locked stage does not go in, or move the bell', now.mode === 'title' && now.chosen === 0 && now.locked === 1, `${now.mode}, on ${now.chosen}`)
+    check('and says what opens it', now.words.includes('REACH ROUND 3 IN THE LOBBY FIRST'), now.words.join(' / '))
+    await thumb({ to: 0 })
+    now = await read(page)
+    check('a tap on the bell starts the fight it is on', now.mode === 'play' && now.state === 'intro' && now.stage === 'trunk', `${now.mode}, ${now.state}, ${now.stage}`)
+    check('and is not itself a ring', now.rang === null, `rang at ${now.rang}`)
+
+    const presses = await playOn(page, thumb)
+    now = await read(page)
+    check('a whole fight is won by thumb', now.mode === 'over' && now.state === 'won', `${now.state} in ${now.time.toFixed(0)} s, ${presses} taps, ${now.hearts} hearts`)
+    await run(page, 1.5)
+    now = await read(page)
+    check('the end card says so, and that it is the best', now.words.includes('CLAIMED!') && now.words.includes('YOUR BEST YET!'), now.words.join(' / '))
+    check('and what it has opened', now.words.includes('THE LIFT HALL IS OPEN!'))
+    const said = await page.textContent('#said')
+    check('and says it to a screen reader', /claimed/i.test(said) && /best/i.test(said) && /lift hall is open/i.test(said), `"${said}"`)
+
+    await thumb({ to: 1 })
+    now = await read(page)
+    check('a tap on the bell plays again', now.mode === 'play' && now.time < 0.1 && now.hearts === 3 && now.stage === 'trunk', `${now.mode}, ${now.hearts} hearts, ${now.stage}`)
+
+    // Never pressing is a fight lost, and a loss costs the best nothing.
+    await run(page, 40)
+    now = await read(page)
+    check('doing nothing loses', now.mode === 'over' && now.state === 'lost' && now.words.includes('ORDER'), now.words.join(' / '))
+    check('and opens nothing', !now.words.some((w) => w.endsWith('IS OPEN!')))
+    await thumb({ to: 2 })
+    await run(page, 1)
+    now = await read(page)
+    check('a tap beside the bell goes back to the stages', now.mode === 'title' && now.chosen === 0, `${now.mode}, on ${now.chosen}`)
+    await thumb({ to: 1 })
+    await run(page, 0.5)
+    now = await read(page)
+    check('the lift hall can be hopped to now', now.chosen === 1 && now.words.includes('MEET THE LIFT'), now.words.join(' / '))
+    await thumb({ to: 1 })
+    now = await read(page)
+    check('and gone into', now.mode === 'play' && now.stage === 'lift', `${now.mode}, ${now.stage}`)
+
+    await page.reload()
+    await page.waitForFunction(() => window.__game)
+    await page.evaluate(() => {
+      window.__game.freeze()
+      window.__game.run(1)
+    })
+    now = await read(page)
+    check('a reload stands the bell on the furthest stage open', now.mode === 'title' && now.chosen === 1, `on ${now.chosen}`)
+    await thumb({ to: 0 })
+    await run(page, 0.5)
+    now = await read(page)
+    const best = now.words.find((w) => w.startsWith('YOUR BEST'))
+    check('and the best is kept with its own stage', /^YOUR BEST: 3 STARS IN \d:\d\d$/.test(best ?? ''), best ?? 'not shown')
+    await page.goto(new URL('../', gameUrl('ding')).toString())
+    const badge = await until(
+      () => page.evaluate(() => document.querySelector('a[href$="/ding/"]')?.closest('.game-card')?.textContent ?? document.querySelector('a[href$="/ding/"]')?.textContent ?? ''),
+      (s) => /3 of 9 stars/.test(s),
+      10_000,
+    )
+    check("the stars are on the hub's card", /3 of 9 stars/.test(badge), badge.slice(0, 90))
+  } catch (e) {
+    check('the phone half ran to its end', false, e.stack)
+  } finally {
+    ok = finish(t.log) && ok
+    await t.browser.close()
+  }
+}
+
+// ------------------------------------------- a desktop, by keys and by mouse
+
+async function desktop() {
+  const { check, finish } = checker()
+  const t = await open({ viewport: { width: 1280, height: 720 } })
+  const { page } = t
+  try {
+    await withSave(page, { trunk: 3, lift: 3 })
+    let now = await read(page)
+    check('it opens on the furthest stage open', now.mode === 'title' && now.chosen === 2, `on ${now.chosen}`)
+    for (const _ of [0, 1, 2]) {
+      await page.keyboard.press('ArrowLeft')
+      await run(page, 0.3)
+    }
+    now = await read(page)
+    check('the arrows hop from stage to stage, and stop at the end', now.mode === 'title' && now.chosen === 0, `on ${now.chosen}`)
+    await page.keyboard.press('Space')
+    now = await read(page)
+    check('Space goes in', now.mode === 'play' && now.stage === 'trunk', `${now.mode}, ${now.stage}`)
+    const keys = async (what) => {
+      if (what.ring) return page.keyboard.press('Space')
+      const from = (await read(page)).goal
+      for (let i = from; i !== what.to; i += Math.sign(what.to - from)) {
+        await page.keyboard.press(what.to > from ? 'ArrowRight' : 'ArrowLeft')
+        // Two spots away is two hops, and the second is taken after the first.
+        await run(page, 0.16)
+      }
+    }
+    await playOn(page, keys)
+    now = await read(page)
+    check('a whole fight is won by keyboard', now.state === 'won', `${now.state} in ${now.time.toFixed(0)} s, ${now.hearts} hearts`)
+    await run(page, 1.5)
+
+    const mouse = async (what) => {
+      const at = await spotAt(page, what.ring ? (await read(page)).goal : what.to)
+      await page.mouse.click(at.x, at.y)
+    }
+    await mouse({ to: 1 })
+    await playOn(page, mouse)
+    now = await read(page)
+    check('and another by mouse alone', now.state === 'won', `${now.state} in ${now.time.toFixed(0)} s, ${now.hearts} hearts`)
+
+    // Pause, by each way to it, and on again.
+    await run(page, 1.5)
+    await page.keyboard.press('Space')
+    await run(page, 3)
+    const stopped = async () => (await read(page)).paused
+    await page.evaluate(() => {
+      window.__escape = null
+      window.addEventListener('keydown', (e) => e.code === 'Escape' && (window.__escape = e.defaultPrevented))
+    })
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => window.__game.draw())
+    now = await read(page)
+    check('Escape pauses, and is left to the page', now.paused && (await page.evaluate(() => window.__escape)) === false, `paused ${now.paused}`)
+    check('and the screen says so', now.words.includes('PAUSED'), now.words.join(' / '))
+    await page.keyboard.press('Space')
+    now = await read(page)
+    check('Space goes on, and does not ring', !now.paused && now.rang === null, `paused ${now.paused}, rang at ${now.rang}`)
+    await page.click('#pause')
+    const byButton = await stopped()
+    const label = await page.getAttribute('#pause', 'aria-label')
+    await page.click('#pause')
+    check('the button pauses and goes on', byButton && !(await stopped()) && label === 'Go on', `"${label}"`)
+
+    // Out of a fight and into another room, with no key and no thumb.
+    await page.keyboard.press('KeyP')
+    await page.evaluate(() => window.__game.draw())
+    const way = await page.evaluate(() => {
+      const r = document.querySelector('#leave').getBoundingClientRect()
+      const words = window.__game.words()
+      const over = words.filter((l) => l.x < r.right && r.left < l.x + l.width && l.y < r.bottom && r.top < l.y + l.size).map((l) => l.text)
+      return { w: r.width, h: r.height, words: words.length, over }
+    })
+    check('a pause offers the stages, clear of what it says', way.w > 100 && way.h >= 44 && way.words >= 2 && !way.over.length, JSON.stringify(way))
+    await page.click('#leave')
+    await run(page, 0.6)
+    now = await read(page)
+    check('and goes back to them', now.mode === 'title' && !now.paused && now.chosen === 0 && !(await page.isVisible('#leave')), `${now.mode}, on ${now.chosen}`)
+    await mouse({ to: 2 })
+    await run(page, 0.5)
+    await mouse({ to: 2 })
+    now = await read(page)
+    check('the mouse chooses one and goes in', now.mode === 'play' && now.stage === 'chandelier', `${now.mode}, ${now.stage}`)
+
+    // The button has just been clicked. Space must be the game's again.
+    await page.click('#pause')
+    await page.click('#pause')
+    await run(page, 3)
+    await page.keyboard.press('Space')
+    now = await read(page)
+    check('a clicked button does not keep Space', now.rang === now.time && !now.paused, `rang at ${now.rang}, paused ${now.paused}`)
+    // One reached with Tab must keep it.
+    await run(page, 1)
+    await page.focus('#mute')
+    await page.keyboard.press('Space')
+    now = await read(page)
+    const muted = await page.getAttribute('#mute', 'aria-pressed')
+    check('and one reached with Tab does', now.rang !== now.time && muted === 'true', `rang at ${now.rang}, muted ${muted}`)
+    await page.reload()
+    await page.waitForFunction(() => window.__game)
+    check('mute is kept', (await page.getAttribute('#mute', 'aria-pressed')) === 'true')
+  } catch (e) {
+    check('the desktop half ran to its end', false, e.stack)
+  } finally {
+    ok = finish(t.log) && ok
+    await t.browser.close()
+  }
+}
+
+// ---------------------------------------------------- the other two, one each
+
+async function stages() {
+  const { check, finish } = checker()
+  const t = await open()
+  const { page, hand } = t
+  try {
+    await withSave(page, { trunk: 3 })
+    const thumb = async (what) => {
+      const at = await spotAt(page, what.ring ? (await read(page)).goal : what.to)
+      await hand.down(PAD, at.x, at.y)
+      await hand.up(PAD)
+    }
+    await thumb({ to: 1 })
+
+    // The call, for a player with the sound off: each lamp is over its spot
+    // with its place in the order, before the thing it stands for is thrown.
+    // This deal calls one spot twice running, with both lamps lit at once.
+    const calls = await page.evaluate(() => {
+      const g = window.__game
+      g.start(5, 'lift')
+      const seen = new Map()
+      const flown = new Set()
+      for (let i = 0; i < 60 * 30 && flown.size < 8; i++) {
+        window.__player.act(g.fight())
+        g.advance(1 / 60)
+        g.draw()
+        const { spots, s, w } = g.view()
+        const f = g.fight()
+        for (const x of f.things) {
+          if (x.called === undefined || seen.has(x.id)) continue
+          if (x.told) flown.add(x.id)
+          else if (g.words().some((l) => l.text === String(x.turn) && Math.abs(l.x + l.width / 2 - (w / 2 + spots[x.lane] * s)) < 90 * s)) seen.set(x.id, x.turn)
+        }
+        for (const id of seen.keys()) flown.add(id)
+      }
+      return { seen: [...seen.values()], all: flown.size }
+    })
+    check('each call is shown over its spot, with its number, before it is thrown', calls.all >= 8 && calls.seen.length === calls.all, `${calls.seen.join(' ')} of ${calls.all}`)
+
+    const presses = await playOn(page, thumb)
+    let now = await read(page)
+    check('the lift is beaten by thumb', now.mode === 'over' && now.state === 'won' && now.stage === 'lift', `${now.state} in ${now.time.toFixed(0)} s, ${presses} taps, ${now.hearts} hearts`)
+    await run(page, 1.5)
+    now = await read(page)
+    check('and has its own end card', now.words.includes('GOING') && now.words.includes('DOWN!') && now.words.includes('THE BALLROOM IS OPEN!'), now.words.join(' / '))
+    await thumb({ to: 0 })
+    await run(page, 1)
+    now = await read(page)
+    check('going back stands the bell on the stage just opened', now.mode === 'title' && now.chosen === 2, `${now.mode}, on ${now.chosen}`)
+    await thumb({ to: 2 })
+    await playOn(page, thumb)
+    await run(page, 1.5)
+    now = await read(page)
+    check('the chandelier is beaten by thumb', now.state === 'won' && now.stage === 'chandelier' && now.words.includes('LIGHTS'), `${now.state} in ${now.time.toFixed(0)} s, ${now.hearts} hearts: ${now.words.join(' / ')}`)
+
+    // A fight left in round 3 has still reached it.
+    await withSave(page, { trunk: 2 })
+    await thumb({ to: 0 })
+    await page.evaluate(() => {
+      const g = window.__game
+      while (g.fight().phase < 2 && g.mode() === 'play') {
+        window.__player.act(g.fight())
+        g.advance(1 / 60)
+      }
+      g.draw()
+    })
+    await page.keyboard.press('Escape')
+    await page.click('#leave')
+    await run(page, 0.5)
+    now = await read(page)
+    check('a fight left in round 3 has opened the next stage', now.mode === 'title' && now.chosen === 1, `${now.mode}, on ${now.chosen}`)
+
+    // Three rooms, by what is on the walls: the same patches of each.
+    const rooms = await page.evaluate(() => {
+      const g = window.__game
+      const canvas = document.querySelector('#game')
+      const small = Object.assign(document.createElement('canvas'), { width: 40, height: 86 })
+      const c = small.getContext('2d', { willReadFrequently: true })
+      return ['trunk', 'lift', 'chandelier', 'trunk'].map((id) => {
+        g.start(1, id)
+        g.run(0.9)
+        c.drawImage(canvas, 0, 0, 40, 86)
+        return [...c.getImageData(0, 0, 40, 86).data]
+      })
+    })
+    const apart = (a, b) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / (40 * 86 * 3)
+    const [one, two, three, again] = rooms
+    const gaps = [apart(one, two), apart(two, three), apart(one, three)]
+    check('the three rooms are three places', Math.min(...gaps) > 14 && apart(one, again) < 0.5, `${gaps.map((g) => g.toFixed(0)).join(', ')} levels apart, ${apart(one, again).toFixed(1)} from itself`)
+
+    // And three tunes: every room has a band in it, and the lift can be heard.
+    await page.keyboard.press('Space')
+    for (const id of ['trunk', 'lift', 'chandelier']) {
+      await page.evaluate((id) => {
+        window.__game.start(1, id)
+        window.__game.freeze(false)
+      }, id)
+      await page.waitForTimeout(500)
+      await resetAudio(page)
+      const { peak } = await heard(page)
+      check(`${id}: the band plays`, peak >= AUDIBLE, `peak ${peak.toFixed(4)}`)
+    }
+    await page.evaluate(() => {
+      const g = window.__game
+      g.freeze()
+      g.start(1, 'lift')
+      window.__sound.silence()
+      const near = () => g.fight().things.some((x) => x.called !== undefined && x.called - g.fight().time < 0.03)
+      while (!near() && g.fight().time < 20) g.advance(1 / 60)
+    })
+    await page.waitForTimeout(1500)
+    await resetAudio(page)
+    await page.waitForTimeout(300)
+    const quiet = await audioPeak(page)
+    await page.evaluate(() => window.__game.run(0.06))
+    const call = await heard(page)
+    check('a call is heard with the band stopped', quiet.peak < AUDIBLE && call.peak >= AUDIBLE, `peak ${quiet.peak.toExponential(1)}, then ${call.peak.toFixed(4)}`)
+  } catch (e) {
+    check('the other two stages ran to their end', false, e.stack)
+  } finally {
+    ok = finish(t.log) && ok
+    await t.browser.close()
+  }
+}
+
+// ------------------------------------------------------- shapes and the sound
+
+async function shapes() {
+  const { check, finish } = checker()
+  const t = await open()
+  const { page } = t
+  try {
+    await page.keyboard.press('Space')
+    await run(page, 6, true)
+    const at = (await read(page)).time
+    for (const [w, h] of [[390, 844], [320, 568], [844, 390], [820, 1180], [1440, 900]]) {
+      await page.setViewportSize({ width: w, height: h })
+      await page.waitForFunction(([w, h]) => window.__game.view().w === w && window.__game.view().h === h, [w, h])
+      const got = await page.evaluate(() => {
+        const g = window.__game
+        g.draw()
+        const box = (s) => {
+          const r = document.querySelector(s).getBoundingClientRect()
+          return { x: r.x, y: r.y, w: r.width, h: r.height }
+        }
+        const { hearts, strap } = g.view().hud
+        const canvas = document.querySelector('#game')
+        return {
+          boxes: { hearts, strap, back: box('.stage3d-back'), mute: box('#mute'), pause: box('#pause') },
+          canvas: [canvas.clientWidth, canvas.clientHeight, canvas.width, canvas.height],
+          dpr: g.view().dpr,
+          scroll: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
+          time: g.fight().time,
+        }
+      })
+      const names = Object.entries(got.boxes)
+      const bad = []
+      for (const [i, [a, p]] of names.entries()) {
+        if (p.x < 0 || p.y < 0 || p.x + p.w > w || p.y + p.h > h) bad.push(`${a} is off the screen`)
+        for (const [b, q] of names.slice(i + 1)) if (overlap(p, q)) bad.push(`${a} is over ${b}`)
+      }
+      const [cw, ch, pw, ph] = got.canvas
+      if (cw !== w || ch !== h || pw !== Math.round(w * got.dpr) || ph !== Math.round(h * got.dpr)) bad.push(`the picture is ${got.canvas}`)
+      if (got.scroll[0] > w || got.scroll[1] > h) bad.push(`the page scrolls: ${got.scroll}`)
+      check(`${w} by ${h}: the hearts, the strap and the page's buttons are clear of each other`, !bad.length, bad.join('; ') || `strap ${got.boxes.strap.w.toFixed(0)} px`)
+      if (got.time !== at) check(`${w} by ${h}: the fight goes on from where it was`, false, `${at} -> ${got.time}`)
+    }
+
+    // The words, where a player reads them: the title and both end cards.
+    for (const [w, h] of [[320, 568], [844, 390], [1440, 900]]) {
+      await page.setViewportSize({ width: w, height: h })
+      await page.reload()
+      await page.waitForFunction(() => window.__game)
+      await teach(page)
+      const cards = await page.evaluate(() => {
+        const g = window.__game
+        g.freeze()
+        g.run(1)
+        const cards = { title: g.words() }
+        // The most a card can have to say: each win but the last opens a stage.
+        for (const id of ['trunk', 'lift', 'chandelier']) {
+          g.start(3, id)
+          for (let i = 0; i < 60 * 120 && g.mode() === 'play'; i++) {
+            window.__player.act(g.fight())
+            g.advance(1 / 60)
+          }
+          g.run(1.5)
+          cards[`${id} won`] = g.words()
+        }
+        g.start(3, 'trunk')
+        g.run(40)
+        cards.lost = g.words()
+        g.leave()
+        g.run(1)
+        cards['every stage open'] = g.words()
+        return cards
+      })
+      const bad = []
+      for (const [card, words] of Object.entries(cards)) {
+        for (const l of words) {
+          if (l.x < 0 || l.x + l.width > w || l.y < 0 || l.y + l.size > h) bad.push(`${card}: ${l.text}`)
+          if (l.size < 7.5) bad.push(`${card}: ${l.text} is ${l.size.toFixed(1)} px`)
+        }
+        for (const [i, a] of words.entries()) {
+          for (const b of words.slice(i + 1)) {
+            const box = (l) => ({ x: l.x, y: l.y, w: l.width, h: l.size })
+            if (overlap(box(a), box(b))) bad.push(`${card}: ${a.text} is over ${b.text}`)
+          }
+        }
+      }
+      const all = Object.values(cards).flat()
+      check(`${w} by ${h}: every word is on the screen, and none is over another`, !bad.length && all.length >= 57, bad.join('; ') || `${all.length} lines, the smallest ${Math.min(...all.map((l) => l.size)).toFixed(1)} px`)
+    }
+
+    // Sound: the tune, then a noise with the tune stopped (#142).
+    await page.evaluate(() => window.__game.freeze(false))
+    await page.keyboard.press('Space')
+    await checkSound({
+      page,
+      check,
+      // From the top each time: a fight nobody plays is soon over, and quiet.
+      play: async () => {
+        await page.evaluate(() => window.__game.start(1))
+        await page.waitForTimeout(2500)
+      },
+      toggle: () => page.click('#mute'),
+      label: () => page.getAttribute('#mute', 'aria-pressed'),
+    })
+    await page.evaluate(() => window.__sound.silence())
+    await page.waitForTimeout(1200)
+    await resetAudio(page)
+    await page.evaluate(() => window.__sound.effect())
+    const noise = await heard(page)
+    check('the bell is heard with the band stopped', noise.peak >= AUDIBLE, `peak ${noise.peak.toFixed(4)}`)
+    await page.evaluate(() => window.__game.start(1))
+    await page.waitForTimeout(700)
+    await resetAudio(page)
+    const before = await heard(page)
+    await page.evaluate(() => window.__game.pause(true))
+    await page.waitForTimeout(700)
+    await resetAudio(page)
+    await page.waitForTimeout(1200)
+    const paused = await audioPeak(page)
+    check('a pause stops the band', before.peak >= AUDIBLE && paused.peak < AUDIBLE, `peak ${before.peak.toFixed(4)}, then ${paused.peak.toExponential(2)}`)
+  } catch (e) {
+    check('the shapes and the sound ran to their end', false, e.stack)
+  } finally {
+    ok = finish(t.log) && ok
+    await t.browser.close()
+  }
+}
+
+const PARTS = { phone, desktop, stages, shapes }
+// `QA_PART=phone node qa/touch/ding.mjs` runs one of them.
+const only = process.env.QA_PART
+if (only && !PARTS[only]) throw new Error(`no part called ${only}`)
+for (const [name, part] of Object.entries(PARTS)) {
+  if (only && only !== name) continue
+  console.log(`\n### ding: ${name} ###\n`)
+  await part()
+}
+process.exit(ok ? 0 : 1)

@@ -1,7 +1,7 @@
 # The page round each game
 
 ```sh
-npm run qa:a11y                  # the hub and all twelve games
+npm run qa:a11y                  # the hub and all thirteen games
 npm run qa:a11y -- hub minigolf  # some of them
 ```
 

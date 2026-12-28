@@ -40,6 +40,8 @@ later arrives after the decision has been made.
 | lantern-keeper | the fireflies drift | 30 of 30 moved | **0** of 30 |
 | potion-sort | a lifted flask's liquid sloshes | lean 0.203 | **0.000**, lifted alike |
 | potion-sort | bubbles rise; the resting flasks change on screen | 7 bubbles, 35 frames changed | **0**, **0** |
+| ding | the title is redrawn nine times a second, and its grain moves | 2197 of 36400 pixels, 12 places | **0**, **0** |
+| ding | what lands shakes the picture, and a win throws up what the boss held, in each of its three rooms | peaks 26.0, 26.0 and 24.0 units, 46 pieces each | **0.0**, **0**, over the same fights |
 
 Lantern Keeper's fireflies are still *there* under the preference, and must be:
 its own comment says the sprites carry where the lanterns are and only the
@@ -97,3 +99,5 @@ the control changed the right thing.
 | the `if (still) continue` dropped from Lantern Keeper's fireflies | 30 of 30 moved |
 | the `frame.reduced` branch dropped from `potion-sort/liquid.ts` | lean 0.199, 7 bubbles, 39 frames changed |
 | Potion Sort's bubble mesh hidden, with no preference set | 0 frames changed while 7 bubbles were simulated: the pixels read what is drawn |
+| `calm` dropped from `newDrawing` in `ding/picture.ts` | 316 pixels changed |
+| `show.calm` dropped from `shake` and `ended` in `ding/game.ts`, with one stage | peak 26.0 units, 46 pieces |

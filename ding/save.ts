@@ -1,0 +1,126 @@
+// Ding!'s save: for each stage, the furthest round reached and the best fight.
+//
+// One fight is better than another if it kept more hearts, and between two
+// that kept the same it is the faster. It is one record and not two, so the
+// stars and the time on the screen are of the same fight.
+//
+// A time is only a best against the boss it was set against, so the save keeps
+// `fightKey()` beside it and a best with another key is set aside (#141). That
+// the boss was beaten is not undone by retuning it, and nor is what it opened.
+//
+// Every stage's record is filed under its id. The trunk's was there before the
+// other two, so a save from then reads as one that has not met them. The game
+// and the hub both read through `reviveDingSave`, so they cannot disagree.
+import { loadSave, saveSave } from '../shared/storage'
+import { HEARTS } from './rules'
+import { STAGES, fightKey, stageOf, type StageId } from './stages'
+
+export const KEY = 'ding_save'
+const VERSION = 1
+
+export interface Best {
+  /** Hearts left at the end. */
+  stars: number
+  /** Whole seconds. */
+  time: number
+}
+export interface StageSave {
+  /** The furthest round reached, from 1, or 0 if no fight has ended. */
+  round: number
+  /** Fights won. */
+  won: number
+  best: Best | null
+}
+export type DingSave = Record<StageId, StageSave>
+
+const each = <T>(of: (id: StageId) => T): Record<StageId, T> =>
+  Object.fromEntries(STAGES.map(({ id }) => [id, of(id)])) as Record<StageId, T>
+const NONE: StageSave = { round: 0, won: 0, best: null }
+const keyOf = (id: StageId) => fightKey(stageOf(id).phases)
+
+const count = (v: unknown, most = Infinity) =>
+  typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(most, Math.floor(v)) : 0
+
+function reviveStage(d: unknown, id: StageId): StageSave {
+  if (typeof d !== 'object' || d === null) return NONE
+  const { round, won, stars, time, key } = d as Record<string, unknown>
+  const best = { stars: count(stars, HEARTS), time: count(time) }
+  return {
+    round: count(round, stageOf(id).phases.length),
+    won: count(won),
+    best: key === keyOf(id) && best.stars > 0 && best.time > 0 ? best : null,
+  }
+}
+
+/** A stored payload as a save, or null if it is not one. */
+export function reviveDingSave(payload: unknown): DingSave | null {
+  if (typeof payload !== 'object' || payload === null) return null
+  return each((id) => reviveStage((payload as Record<string, unknown>)[id], id))
+}
+
+export function loadDingSave(): DingSave {
+  return loadSave<DingSave>(KEY, VERSION, each(() => NONE), (payload) => reviveDingSave(payload))
+}
+
+/**
+ * The first stage always is. Another opens once the last round of the one
+ * before it has been *reached*: a beginner mostly loses to the trunk, and
+ * needing the win would keep most of them from ever seeing the lift.
+ */
+export function isOpen(save: DingSave, id: StageId): boolean {
+  const i = STAGES.findIndex((stage) => stage.id === id)
+  if (i === 0 || save[id].round > 0) return true
+  const before = STAGES[i - 1]
+  return save[before.id].round >= before.phases.length || save[before.id].won > 0
+}
+/** The furthest one open, which is where the title stands you. */
+export const furthest = (save: DingSave): StageId => STAGES.reduce((far, { id }) => (isOpen(save, id) ? id : far), STAGES[0].id)
+
+export const better = (a: Best, b: Best | null): boolean =>
+  !b || a.stars > b.stars || (a.stars === b.stars && a.time < b.time)
+
+export interface Recorded {
+  save: DingSave
+  /** This stage's best, and whether it was just set. */
+  best: Best | null
+  isBest: boolean
+  /** The stage this fight has opened, if it has. */
+  opened: StageId | null
+}
+/**
+ * Writes a fight that has ended, or has got as far as another round. The other
+ * stages' records are written back as they were.
+ */
+export function recordFight(id: StageId, end: { round: number; won: boolean; stars: number; time: number }): Recorded {
+  const before = loadDingSave()
+  const was = before[id]
+  const mine = { stars: end.stars, time: Math.max(1, Math.round(end.time)) }
+  const isBest = end.won && better(mine, was.best)
+  const now: StageSave = {
+    round: Math.max(was.round, end.round),
+    won: was.won + (end.won ? 1 : 0),
+    best: isBest ? mine : was.best,
+  }
+  const save = { ...before, [id]: now }
+  saveSave(KEY, VERSION, each((s) => ({ round: save[s].round, won: save[s].won, ...save[s].best, key: keyOf(s) })))
+  return { save, best: now.best, isBest, opened: STAGES.find((s) => isOpen(save, s.id) && !isOpen(before, s.id))?.id ?? null }
+}
+
+/** Seconds as a clock says them. */
+export function clockTime(seconds: number): string {
+  const s = Math.round(seconds)
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+export const beaten = (save: DingSave): number => STAGES.filter(({ id }) => save[id].won > 0).length
+
+/** What the hub's card says, or null if no fight has ended. */
+export function dingBadge(save: DingSave): string | null {
+  const stars = STAGES.reduce((n, { id }) => n + (save[id].best?.stars ?? 0), 0)
+  if (stars) return `${stars} of ${STAGES.length * HEARTS} stars`
+  if (beaten(save)) return `${beaten(save)} of ${STAGES.length} beaten`
+  // Reduced and not `findLastIndex`: the hub reads this, and Safari before 15.4
+  // has no such method.
+  const at = STAGES.reduce((far, { id }, i) => (save[id].round > 0 ? i : far), -1)
+  return at < 0 ? null : `Stage ${at + 1}, round ${save[STAGES[at].id].round}`
+}

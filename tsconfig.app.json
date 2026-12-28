@@ -22,7 +22,7 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "shared", "lantern-keeper", "static", "windup", "pocket-dungeon", "cart-crate", "tower-stacker", "tube-runner", "tilt-maze", "minigolf", "anomaly-room", "voxel-digger", "potion-sort"],
+  "include": ["src", "shared", "lantern-keeper", "static", "windup", "pocket-dungeon", "cart-crate", "tower-stacker", "tube-runner", "tilt-maze", "minigolf", "anomaly-room", "voxel-digger", "potion-sort", "ding"],
   /* Offline tooling, not part of any bundle: cart-crate/scripts/solver.ts and
      potion-sort/scripts/generate_levels.ts are node scripts that import
      fs/path/process and are never reached from app code. They do not belong

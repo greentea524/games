@@ -35,6 +35,7 @@ const UNITS = [
   'voxel-digger/yard_test.ts',
   'voxel-digger/faces_test.ts',
   'windup/factory_test.ts',
+  'ding/rules_test.ts',
   'tilt-maze/levels_test.ts',
   'tilt-maze/tilt_test.ts',
   'minigolf/underfoot_test.ts',
@@ -113,6 +114,9 @@ const UNITS = [
   'tube-runner/zones_test.ts',
   'static/hud_test.ts',
   'shared/juice_test.ts',
+  'ding/save_test.ts',
+  'ding/songs_test.ts',
+  'ding/scene_test.ts',
   'tilt-maze/terrain_test.ts',
   'pocket-dungeon/screens_test.ts',
   'shared/storage_test.ts',
@@ -130,7 +134,7 @@ const UNITS = [
 // Files that take a part, `2/4`, and do that share of their work. A file is
 // worth splitting when it outlasts all the others put together: the run can
 // never be shorter than its longest process.
-const PARTS = { 'minigolf/course_test.ts': 4 }
+const PARTS = { 'minigolf/course_test.ts': 4, 'ding/rules_test.ts': 3 }
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const require = createRequire(import.meta.url)

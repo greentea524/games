@@ -1,0 +1,98 @@
+// Ding!'s save, and what the hub's card says of it.
+//
+//   npx tsx ding/save_test.ts
+//
+// Saves are written here as the raw strings a browser holds, so a renamed key
+// or field fails. localStorage is stubbed before the modules are imported,
+// because shared/storage reads the global.
+const store = new Map<string, string>()
+;(globalThis as unknown as { localStorage: Storage }).localStorage = {
+  getItem: (key: string) => store.get(key) ?? null,
+  setItem: (key: string, value: string) => void store.set(key, value),
+  removeItem: (key: string) => void store.delete(key),
+  clear: () => store.clear(),
+  key: () => null,
+  length: 0,
+} as Storage
+
+const { recordFight, loadDingSave, clockTime, isOpen, furthest } = await import('./save')
+const { STAGES, fightKey, stageOf } = await import('./stages')
+const { readStatuses } = await import('../shared/completion')
+
+let ok = true
+const check = (name: string, pass: boolean, note = '') => {
+  if (!pass) ok = false
+  console.log(`  ${pass ? 'ok  ' : 'FAIL'} ${name}${note ? ` — ${note}` : ''}`)
+}
+const put = (stages: Record<string, unknown>) => store.set('ding_save', JSON.stringify({ v: 1, d: stages }))
+const card = () => readStatuses().ding
+const open = () => STAGES.filter(({ id }) => isOpen(loadDingSave(), id)).map(({ id }) => id).join()
+const lost = (round: number) => ({ round, won: false, stars: 0, time: 30 })
+const win = (stars: number, time: number) => ({ round: 3, won: true, stars, time })
+
+// Pinned by value. A best is kept with this string, so a change to it sets
+// every best aside: right when the fight is retuned, and an accident otherwise.
+const KEY = '11 hits at 108, 4 apart; 20 hits at 120, 4 apart; 28 hits at 132, 3 apart'
+check("the key of the trunk's best is the one that shipped", fightKey(stageOf('trunk').phases) === KEY, fightKey(stageOf('trunk').phases))
+check('and no two stages share one', new Set(STAGES.map((s) => fightKey(s.phases))).size === STAGES.length)
+
+check('a game never opened has no badge', card().progress === null && !card().completed)
+check('and only its first stage is open', open() === 'trunk' && furthest(loadDingSave()) === 'trunk', open())
+
+recordFight('trunk', lost(2))
+check('a lost fight says how far it got', card().progress === 'Stage 1, round 2' && !card().completed, `${card().progress}`)
+check('and round 2 opens nothing', open() === 'trunk', open())
+const third = recordFight('trunk', lost(3))
+check('reaching round 3 opens the next, without a win', third.opened === 'lift' && open() === 'trunk,lift' && furthest(loadDingSave()) === 'lift', open())
+check('and says so once', recordFight('trunk', lost(3)).opened === null)
+recordFight('trunk', lost(1))
+check('the furthest is kept, not the last', card().progress === 'Stage 1, round 3', `${card().progress}`)
+
+const first = recordFight('trunk', win(1, 71.6))
+check('the first win is the best', first.isBest && first.best?.time === 72 && card().progress === '1 of 9 stars', `${card().progress}`)
+check('one boss of three is not the game finished', !card().completed)
+check('more stars beat a faster time', recordFight('trunk', win(3, 95)).isBest)
+check('a faster time does not beat more stars', !recordFight('trunk', win(2, 60)).isBest)
+check('with the same stars the faster wins', recordFight('trunk', win(3, 90)).isBest)
+check('and an equal one is not a new best', !recordFight('trunk', win(3, 90)).isBest)
+check('losing afterwards costs nothing', !recordFight('trunk', lost(1)).isBest && card().progress === '3 of 9 stars', `${card().progress}`)
+check('every win was counted', loadDingSave().trunk.won === 5, `${loadDingSave().trunk.won}`)
+
+// Each stage writes the whole save, so the thing to get wrong is the others.
+const trunk = JSON.stringify(loadDingSave().trunk)
+const lift = recordFight('lift', win(2, 88))
+check('a win in the lift hall leaves the lobby as it was', JSON.stringify(loadDingSave().trunk) === trunk && lift.best?.stars === 2, JSON.stringify(loadDingSave()))
+check('it opens the ballroom', lift.opened === 'chandelier' && open() === 'trunk,lift,chandelier', open())
+check('and the card adds the stars up', card().progress === '5 of 9 stars' && !card().completed, `${card().progress}`)
+recordFight('chandelier', win(3, 70))
+check('all three beaten is the game finished', card().completed && card().progress === '8 of 9 stars', `${card().progress}`)
+
+// A save from when the trunk was the only stage, as that game wrote it.
+put({ trunk: { round: 3, won: 2, stars: 3, time: 61, key: KEY } })
+const old = loadDingSave()
+check('a best from the one-stage game carries over', old.trunk.best?.stars === 3 && old.trunk.best.time === 61 && card().progress === '3 of 9 stars', JSON.stringify(old.trunk))
+check('and it has the lift open and nothing more', open() === 'trunk,lift' && !card().completed, open())
+
+// A trunk retuned since: the time is set aside and the win is not.
+const [one, ...rest] = stageOf('trunk').phases
+put({ trunk: { round: 3, won: 2, stars: 3, time: 61, key: fightKey([{ ...one, hits: 5 }, ...rest]) } })
+check('a best against another trunk is set aside', loadDingSave().trunk.best === null && card().progress === '1 of 3 beaten', `${card().progress}`)
+check('what it opened is not', open() === 'trunk,lift', open())
+check('and the next win is a best again', recordFight('trunk', win(1, 99)).isBest)
+
+for (const [name, raw] of Object.entries({
+  'half a string': '{"v":1,"d":{"tru',
+  'no trunk in it': JSON.stringify({ v: 1, d: {} }),
+  'a list': JSON.stringify({ v: 1, d: { trunk: [] } }),
+  'words for numbers': JSON.stringify({ v: 1, d: { trunk: { round: 'three', won: null, stars: '3', time: {}, key: KEY } } }),
+})) {
+  store.set('ding_save', raw)
+  const s = loadDingSave()
+  check(`a save that is ${name} is no save`, STAGES.every(({ id }) => s[id].round === 0 && s[id].won === 0 && s[id].best === null) && card().progress === null, JSON.stringify(s))
+}
+put({ trunk: { round: 99, won: 1, stars: 9, time: 50, key: KEY } })
+check('a count past what there is to win is held to it', card().progress === '3 of 9 stars' && loadDingSave().trunk.round === 3, `${card().progress}`)
+check('a time is said as a clock says it', clockTime(59.6) === '1:00' && clockTime(125) === '2:05', `${clockTime(59.6)}, ${clockTime(125)}`)
+
+console.log(ok ? '\nall passed' : '\nFAILURES ABOVE')
+process.exit(ok ? 0 : 1)

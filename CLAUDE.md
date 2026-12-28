@@ -185,8 +185,8 @@ and `vite preview` both fall back to serving index.html for an unmatched path,
 so a missing asset, a wrong `base` or a filename whose case is only right on
 this filesystem all answer 200 in dev and 404 on Pages — the one defect class
 that reaches production, since `main` deploys straight there. `npm run qa:dist`
-builds, serves `dist/` from a server that returns real 404s, and loads all
-twelve pages. Measured: a literal `/games/src/...` asset path fails against
+builds, serves `dist/` from a server that returns real 404s, and loads every
+page. Measured: a literal `/games/src/...` asset path fails against
 `dist/` and is completely green in dev, where the path itself answers 200.
 
 **Sound was checked as a label for three games and as sound for none (#136).**
@@ -1445,6 +1445,99 @@ the summary is up.
 
 All 32 levels were looked at in both palettes for this ticket, and nothing
 in the art left a platform edge or a hazard unclear.
+
+**Ding!, in `ding/`, is a rhythm fight in the style of a 1930s cartoon.** A
+hotel desk bell stands on one of three spots and one of the hotel's furnishings
+throws things at it. Small things are rung back and big ones hopped away from,
+on the beat. It is a plain 2D canvas with no engine and no picture, font or
+sound files: `main.ts` lists what each file does. It uses `shared/stage3d.css`
+for its page and none of the 3D stage. There are three stages, a room, a boss
+and a tune each. From the first fight:
+
+- **Size says what to do, never colour.** Small is rung and big is hopped. A
+  colour rule would fail a colour-blind player, and the film's grain and
+  sepia as well.
+- **Where a character is moves every frame; how it is held changes 12 times a
+  second.** That is most of the look. A pose that answers the player starts
+  its own twelfth at the press, so it is never late.
+- **The band is booked to the fight's clock,** not the fight to the band's. A
+  paused or slow page cannot put the two apart.
+- **A decent player is a script with slow hands.** `rules_test.ts` plays
+  hundreds of fights: a perfect player is never hit at 240, 60 or 20 frames a
+  second, a decent one usually wins in about 80 seconds, and idling, mashing
+  the bell or only dodging never does. A heart back between rounds came from
+  this: without it one bad stretch decided the fight.
+- **The key of a best is the fight's own numbers (#141).** `fightKey` is each
+  round's hits, tempo and gap, and `save_test.ts` pins the trunk's by value.
+  Retune a boss and its old bests are set aside; the win, and the stage it
+  opened, are kept.
+- **The hearts and the strap are drawn, and the buttons are not.** Nothing but
+  arithmetic keeps them apart, so `planHud` is given the page's own boxes.
+  `scene_test.ts` holds it on 7,475 sizes of screen and the touch suite on the
+  real page.
+- **There is no text in the page, so `lettered` records every word drawn.** The
+  touch suite and `hints.mjs` read the screen through it. A label that is part
+  of a drawing is `painted`, and is left out.
+- **`qa/ding-player.mjs` is the good player** for the rules test, the touch
+  suite, the motion pair and the hub's picture. The suite holds the page's
+  frames and hands them out, so a whole fight by thumb takes seconds and does
+  not depend on the machine. `QA_PART=phone|desktop|stages|shapes` runs one
+  part.
+
+From making it three stages:
+
+- **A stage is a table in `stages.ts` and an `Act`.** The rules read the table
+  and know no boss by name. The picture reads the `Act`: how it moves, what it
+  throws and how that flies. `rules_test.ts` pins eight of the trunk's fights
+  by digests taken from the code before the change, because a copy worked out
+  from today's code would agree with itself.
+- **The lift's call had to be worth listening to.** It lights a lamp over each
+  spot in order and then throws in that order. With the throws in the air for
+  a beat and a half, a player who never looked at the lamps won as often as one
+  who did. At one beat it is 62% against 99%, and the rules test holds the gap.
+- **The call is shown as well as heard,** with its place in the order on the
+  lamp, so it can be played muted. The touch suite reads each number off the
+  screen, over its spot, before the thing is thrown.
+- **A script that knows the rules cannot tell that a player was not told.** The
+  first round's lamps stay lit, and where one spot was called twice the first
+  lamp covered the second: 179 of 7,562 calls were never shown, and every
+  scripted player answered them. `calledOn` returns both, and `scene_test.ts`
+  holds how long each is lit.
+- **A stage opens when the last round of the one before is *reached*,** and it
+  is written at that moment and not at the end, because a player can leave
+  from the pause. A beginner's script reaches the trunk's third round 37% of
+  the time and seldom wins.
+- **Each stage's record is written with the other two.** Losing one is the
+  defect to test for. The trunk's is where the one-stage game kept it, so its
+  bests carry over.
+- **The title is the controls.** Its three spots are the three stages: hop to
+  one and ring to go in. The name goes between the page's buttons or under
+  them, whichever lets it be larger; on a small square screen it was under them.
+
+From giving it a band of its year (`songs.ts`, `instruments.ts`, `band.ts`):
+
+- **A cartoon of 1930 sounds of its middle.** The first band had up to 70% of
+  its sound under 200 Hz, which neither a film nor a phone can play. The tuba
+  is heard by its overtones now, and `onFilm` takes off both ends, overloads
+  the track a little and lets the reel waver. The noises do not go through it,
+  so they stand clear of the band.
+- **Nothing in the band rings like a bell or falls like a whistle.** Those are
+  the ring, the lift's call and a big thing on its way, and a player acts on
+  them. The band holds back while a call is out.
+- **A chord's first three notes are the lift's three spots.** A bar can hold
+  two chords, so `songs_test.ts` holds every chord's first note under every
+  other's second. The old voicings did not: a call to the right could be no
+  higher than one to its left.
+- **That test found two wrong notes nobody had heard.** Both tunes came home on
+  a chord that had already moved on. It holds a note that is held, or comes in
+  with a chord, to that chord.
+- **Each note costs about 0.3 ms to ask for, whatever it is made of.** Twenty on
+  one beat is a dropped frame on a phone. What is struck is worked out once and
+  played back, and `follow` makes four notes a frame, the soonest first.
+- **To hear it without playing, book it on an `OfflineAudioContext`** and
+  suspend that every 0.1 s to call `follow`. The tune can be taken out that way
+  to weigh it against the band. Import `songs.ts` by the path `band.ts` names,
+  or Vite hands over a second copy and nothing changes.
 
 **The page round a game is held to WCAG 2.1 AA, and `shared/pageControls.ts` is
 what holds it.** `npm run qa:a11y` checks every page, and `qa/a11y/README.md`
