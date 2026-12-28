@@ -4,7 +4,7 @@
 // for each size of screen. Nothing here changes the game: `game.ts` decides
 // what there is to see.
 import * as art from './art'
-import { drawOver, drawTitle, titleBell, titleSpots, type LastFight, type Pick } from './cards'
+import { drawOver, drawTitle, titleBell, titleSpots, type After, type LastFight, type Pick } from './cards'
 import { BLUE, BRASS, CREAM, INK, RED, newDrawing, wob } from './ink'
 import { letter, lettered } from './lettering'
 import { bellPose } from './poses'
@@ -42,6 +42,7 @@ export interface Show extends Scene {
   /** Which stage the title is on, and what the last fight came to. */
   pick: Pick
   record: LastFight
+  after: After
 }
 
 export function createPicture(canvas: HTMLCanvasElement) {

@@ -1588,6 +1588,20 @@ found them hard, where the scripts had said a decent player wins most of them:
 - **The share of `rules_test.ts` that `qa:units` runs is dealt out by number.**
   It was a share to a stage in three, and the fourth stage was in none of them.
 
+From the ways on from a fight. A ring on the end card used to start the same
+fight again, won or lost, and a player who had just won took it for a fault:
+
+- **A win's ding goes on, and a loss's tries again.** The end card has signs for
+  Retry, Next stage and All stages beside the bell. One is lit, and a ring
+  takes it. Arrows light another, and a tap on any sign takes that one.
+- **A tap on the card does nothing.** `wayAt` takes a tap only on a sign or the
+  bell. The signs come up as a press begins to count (`OVER_READY`), because
+  the player may still be ringing.
+- **A sign is 44 pixels at the smallest screen and no more,** so three fit
+  beside the bell. `scene_test.ts` holds them on all 7,475 sizes.
+- **A press that starts a fight must be used up by that.** The first try at this
+  asked the mode after starting, and rang the bell in the new fight at 0 s.
+
 **The page round a game is held to WCAG 2.1 AA, and `shared/pageControls.ts` is
 what holds it.** `npm run qa:a11y` checks every page, and `qa/a11y/README.md`
 says what it cannot see. Five things from the work:

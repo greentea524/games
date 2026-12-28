@@ -240,29 +240,89 @@ export function drawTitle(c: Ctx, show: Show): void {
 }
 
 /** The end card's lines, from its top: what it says is the same for every boss. */
-export const OVER = { w: 700, h: 560, again: 'RING TO PLAY AGAIN', stages: 'HOP TO CHOOSE A STAGE' } as const
+/** Where a player can go from the end card, and what the sign to it says. */
+export type Way = 'retry' | 'next' | 'stages'
+export const WAYS: Record<Way, readonly string[]> = { retry: ['RETRY'], next: ['NEXT', 'STAGE'], stages: ['ALL', 'STAGES'] }
+export const WAY_SIZE = 32
+/** The ways on from a fight that is over, and the one a ring of the bell takes. */
+export interface After {
+  ways: readonly Way[]
+  i: number
+}
+export const OVER = { w: 700, h: 540, how: 'TAP A SIGN, OR ARROW KEYS AND SPACE' } as const
+/** Seconds the end card is up before a press counts: it comes up under a player who may still be ringing. */
+export const OVER_READY = 0.7
+
+export interface OverPlan {
+  card: Box
+  /** The hole the bell is seen through. */
+  hole: { x: number; y: number; r: number }
+  signs: Box[]
+}
+/** The way back is on the bell's left, and the one or two ways on are on its right. */
+export function planOver({ bellY }: View, ways: readonly Way[]): OverPlan {
+  const hole = { x: 0, y: bellY - 84, r: 187 }
+  // On the shortest screen there is, this is just a thumb's 44 pixels.
+  const [w, h, gap] = [204, 136, 14]
+  const on = ways.length - 1
+  const top = hole.y - (on * h + (on - 1) * gap) / 2
+  return {
+    card: { x: -OVER.w / 2, y: Math.max(40, (bellY - 270 - OVER.h) / 2), w: OVER.w, h: OVER.h },
+    hole,
+    signs: ways.map((_, i) => (i ? { x: 210, y: top + (i - 1) * (h + gap), w, h } : { x: -210 - w, y: hole.y - h / 2, w, h })),
+  }
+}
+/** The way on that a tap is on, if it is on one. The bell stands for the one that is lit. */
+export function wayAt(view: View, { ways, i }: After, x: number, y: number): Way | null {
+  const { hole, signs } = planOver(view, ways)
+  const hit = signs.findIndex((s) => x > s.x - 7 && x < s.x + s.w + 7 && y > s.y - 7 && y < s.y + s.h + 7)
+  if (hit >= 0) return ways[hit]
+  return Math.hypot(x - hole.x, y - hole.y) < hole.r ? ways[i] : null
+}
+
+function waySign(c: Ctx, { after, clock, calm }: Show, i: number, { x, y, w, h }: Box, size: number): void {
+  const on = i === after.i
+  const words = WAYS[after.ways[i]]
+  c.save()
+  c.translate(x + w / 2, y + h / 2)
+  if (on && !calm) c.rotate(Math.sin(held(clock) * 3) * 0.02)
+  c.scale(size * (on ? 1 : 0.94), size * (on ? 1 : 0.94))
+  c.translate(-w / 2, -h / 2)
+  art.tag(c, 0, 0, w, h)
+  if (on) {
+    const edge = new Path2D()
+    edge.roundRect(-5, -5, w + 10, h + 10, 30)
+    line(c, edge, 12)
+    line(c, edge, 6, BRASS)
+  }
+  const step = WAY_SIZE + 11
+  words.forEach((text, k) => letter(c, text, w / 2, h / 2 - WAY_SIZE / 2 + (k - (words.length - 1) / 2) * step, WAY_SIZE, { weight: 2.3, fill: on ? RED : INK }))
+  c.restore()
+}
+
 export const openedLine = (id: StageId) => `${STAGES.find((s) => s.id === id)?.place.toUpperCase()} IS OPEN!`
 
-export function drawOver(c: Ctx, { view, fight, act, clock, modeAt, calm, record }: Show): void {
+export function drawOver(c: Ctx, show: Show): void {
+  const { view, fight, act, clock, modeAt, calm, record, after } = show
   const { bellY } = view
+  const { card, hole, signs } = planOver(view, after.ways)
   const { phases } = fight.stage
   const won = fight.state === 'won'
-  const y = Math.max(40, (bellY - 270 - OVER.h) / 2)
   const age = clock - modeAt
   // The iris opens again a little way, on the bell alone.
-  const spot = 178 * ease(clamp(age * 3))
+  const spot = (hole.r - 9) * ease(clamp(age * 3))
   c.fillStyle = INK
   c.beginPath()
   c.rect(-view.half - 50, -50, view.half * 2 + 100, view.bottom + 100)
-  c.arc(0, bellY - 84, spot, 0, TAU, true)
+  c.arc(hole.x, hole.y, spot, 0, TAU, true)
   c.fill()
   c.strokeStyle = RED
   c.lineWidth = 7
   c.beginPath()
-  c.arc(0, bellY - 84, spot + 9, 0, TAU)
+  c.arc(hole.x, hole.y, spot + 9, 0, TAU)
   c.stroke()
   c.save()
-  c.translate(0, y + (calm ? 0 : Math.max(0, 1 - age * 5) * -700))
+  c.translate(0, card.y + (calm ? 0 : Math.max(0, 1 - age * 5) * -700))
   c.rotate(-0.012)
   art.tag(c, -OVER.w / 2, 0, OVER.w, OVER.h)
   const [one, two] = won ? act.beaten : ['OUT OF', 'ORDER']
@@ -293,10 +353,12 @@ export function drawOver(c: Ctx, { view, fight, act, clock, modeAt, calm, record
   }
   if (record.opened) letter(c, openedLine(record.opened), 0, 442, 23, { weight: 2.1, fill: BLUE })
   else if (won) letter(c, `${fight.perfects} OF ${fight.rings} RIGHT ON THE BEAT`, 0, 442, 21, { weight: 1.8 })
-  letter(c, OVER.again, 0, 483, 23, { weight: 2.1, fill: RED })
-  letter(c, OVER.stages, 0, 516, 21, { weight: 1.9 })
+  letter(c, OVER.how, 0, 491, 21, { weight: 1.9 })
   c.restore()
+  // They come up as a press begins to count.
+  const size = calm ? Number(age >= OVER_READY) : ease(clamp((age - OVER_READY + 0.2) / 0.2))
+  if (size > 0) signs.forEach((box, i) => waySign(c, show, i, box, size))
   if (age < 0.12) return
   art.shadow(c, 0, bellY + 4, 98)
-  art.standing(c, 0, bellY, 0.94, endPose({ look: [0, -0.5] }, won, held(age + 1.3), calm), calm)
+  art.standing(c, 0, bellY, 0.94, endPose({ look: [after.i ? 0.7 : -0.7, -0.2] }, won, held(age + 1.3), calm), calm)
 }

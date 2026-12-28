@@ -6,7 +6,7 @@
 // mute and pause are in the page over it, so nothing but arithmetic keeps one
 // from being under the other. The page's own sizes are checked against these
 // by qa/touch/ding.mjs.
-import { HOW, HOW_SIZES, NAMES, OVER, about, needs, openedLine, planTitle } from './cards'
+import { HOW, HOW_SIZES, NAMES, OVER, WAYS, WAY_SIZE, about, needs, openedLine, planOver, planTitle, wayAt, type Way } from './cards'
 import { canLetter, measure } from './lettering'
 import { calledOn } from './lift'
 import { createFight } from './rules'
@@ -31,6 +31,8 @@ const levelAt = (w: number): Box => {
 }
 const bad: string[] = []
 const titles: string[] = []
+const ends: string[] = []
+let thumb = Infinity
 let tried = 0
 let small = Infinity
 let smallest = Infinity
@@ -88,10 +90,32 @@ for (let w = 320; w <= 2600; w += 20) {
       if (p.x < -over || p.x + p.w > w + over || p.y < 0 || p.y + p.h > h) titles.push(`${w}x${h} ${a} is off the screen`)
       for (const [b, q] of [...parts.slice(i + 1), ...page]) if (meet(p, q) && !never(a, b)) titles.push(`${w}x${h} ${a} is on ${b}`)
     }
+
+    // The end card: every way on is on the screen, clear of the rest, large
+    // enough for a thumb, and where a tap on it is taken to be.
+    for (const ways of [['retry', 'stages'], ['retry', 'next', 'stages']] satisfies Way[][]) {
+      const { card, hole, signs } = planOver(v, ways)
+      const round: Box = { x: hole.x - hole.r, y: hole.y - hole.r, w: hole.r * 2, h: hole.r * 2 }
+      // The lit one has an edge round it.
+      const lit = signs.map((b): Box => ({ x: b.x - 11, y: b.y - 11, w: b.w + 22, h: b.h + 22 }))
+      for (const [i, b] of signs.entries()) {
+        const at = `${w}x${h} ${ways[i]} of ${ways.length}`
+        thumb = Math.min(thumb, b.w * v.s, b.h * v.s)
+        if (!screen(px(lit[i]))) ends.push(`${at} is off the screen`)
+        if (meet(lit[i], card) || meet(b, round)) ends.push(`${at} is on the card or the bell`)
+        for (const [k, other] of signs.entries()) if (k !== i && meet(lit[i], other)) ends.push(`${at} is on ${ways[k]}`)
+        for (const [name, q] of page) if (name !== 'the levels' && meet(px(lit[i]), q)) ends.push(`${at} is on ${name}`)
+        if (wayAt(v, { ways, i: 0 }, b.x + b.w / 2, b.y + b.h / 2) !== ways[i]) ends.push(`${at} is not what a tap on it takes`)
+        if (wayAt(v, { ways, i }, hole.x, hole.y) !== ways[i]) ends.push(`${at} is lit, and the bell does not take it`)
+      }
+      if (wayAt(v, { ways, i: 0 }, 0, card.y + 40) !== null) ends.push(`${w}x${h} the card is taken for a sign`)
+    }
   }
 }
 check('the title has room for all its parts on every one of them', titles.length === 0, titles.slice(0, 6).join(', '))
 check('and its name is large enough to be one, on any phone', smallest >= 20, `${smallest.toFixed(0)} px or more`)
+check('the ways on from a fight are clear of all else on every one of them, and a tap finds each', ends.length === 0, ends.slice(0, 6).join(', '))
+check('and large enough for a thumb', thumb >= 44, `${thumb.toFixed(1)} px or more`)
 check('the hearts and the strap are clear of the page and of the trunk', bad.length === 0, bad.slice(0, 6).join(', ') || `${tried} screens, the strap ${small.toFixed(0)} px or more`)
 
 // Two rows on a phone, one on a tablet, and beside the trunk on a wide screen.
@@ -105,7 +129,8 @@ const fits = (words: string, size: number, room: number) =>
   check(`"${words}" fits, and has all its letters`, canLetter(words) && measure(words, size) <= room, `${measure(words, size).toFixed(0)} of ${room}`)
 for (const lines of [HOW.small, HOW.big]) lines.forEach((words, i) => fits(words, HOW_SIZES[i], 246))
 for (const name of Object.values(NAMES)) fits(name, 22, 160)
-for (const words of [OVER.again, OVER.stages, ...STAGES.map((s) => openedLine(s.id))]) fits(words, 23, OVER.w - 60)
+for (const words of Object.values(WAYS).flat()) fits(words, WAY_SIZE, 172)
+for (const words of [OVER.how, ...STAGES.map((s) => openedLine(s.id))]) fits(words, 23, OVER.w - 60)
 
 // Everything the line under the cards can come to.
 const save = (of: Partial<DingSave['trunk']>) => Object.fromEntries(STAGES.map(({ id }) => [id, { round: 0, won: 0, best: { easy: null, hard: null }, ...of }])) as DingSave

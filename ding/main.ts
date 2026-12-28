@@ -112,7 +112,7 @@ canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault()
   // Or a button reached with Tab would go on taking the player's Space.
   canvas.focus({ preventScroll: true })
-  game.tap(e.clientX)
+  game.tap(e.clientX, e.clientY)
   showButtons()
 })
 canvas.addEventListener('contextmenu', (e) => e.preventDefault())
