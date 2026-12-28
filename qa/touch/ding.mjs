@@ -80,6 +80,13 @@ async function playOn(page, press, seconds = 140) {
   return presses
 }
 
+/** The middle of a sign on the end card, and which signs there are, with the lit one starred. */
+const signAt = async (page, way) => {
+  const b = (await page.evaluate(() => window.__game.signs())).find((s) => s.way === way)
+  return { x: b.x + b.w / 2, y: b.y + b.h / 2 }
+}
+const signs = async (page) => (await page.evaluate(() => window.__game.signs())).map((s) => s.way + (s.lit ? '*' : '')).join()
+
 /** Which level the page's two buttons say is chosen, and whether they are there to be pressed. */
 const levels = async (page) => ({
   shown: await page.isVisible('#level'),
@@ -129,19 +136,36 @@ async function phone() {
     const said = await page.textContent('#said')
     check('and says it to a screen reader', /claimed/i.test(said) && /best/i.test(said) && /lift hall is open/i.test(said), `"${said}"`)
 
-    await thumb({ to: 1 })
+
+    // What to do next is asked, and not taken for granted.
+    const press = async ({ x, y }) => {
+      await hand.down(PAD, x, y)
+      await hand.up(PAD)
+    }
+    let ways = await signs(page)
+    check('it offers another go, the next stage and all of them, with the next lit', ways === 'retry,next*,stages' && ['RETRY', 'NEXT', 'ALL'].every((w) => now.words.includes(w)), ways)
+    const card = await page.evaluate(() => ({ x: window.__game.view().w / 2, y: window.__game.words().find((w) => w.text === 'CLAIMED!').y }))
+    await press(card)
+    check('a tap on the card goes nowhere', (await read(page)).mode === 'over')
+    await press(await signAt(page, 'retry'))
     now = await read(page)
-    check('a tap on the bell plays again', now.mode === 'play' && now.time < 0.1 && now.hearts === 3 && now.stage === 'trunk', `${now.mode}, ${now.hearts} hearts, ${now.stage}`)
+    check('a tap on Retry plays it again', now.mode === 'play' && now.time < 0.1 && now.hearts === 3 && now.stage === 'trunk', `${now.mode}, ${now.hearts} hearts, ${now.stage}`)
 
     // Never pressing is a fight lost, and a loss costs the best nothing.
     await run(page, 40)
     now = await read(page)
     check('doing nothing loses', now.mode === 'over' && now.state === 'lost' && now.words.includes('ORDER'), now.words.join(' / '))
     check('and opens nothing', !now.words.some((w) => w.endsWith('IS OPEN!')))
-    await thumb({ to: 2 })
+    ways = await signs(page)
+    check('a loss has Retry lit, and still offers a next stage that is open', ways === 'retry*,next,stages', ways)
+    await thumb({ to: 1 })
+    now = await read(page)
+    check('so a ding there is another go', now.mode === 'play' && now.time < 0.1 && now.stage === 'trunk', `${now.mode}, ${now.stage}`)
+    await run(page, 40)
+    await press(await signAt(page, 'stages'))
     await run(page, 1)
     now = await read(page)
-    check('a tap beside the bell goes back to the stages', now.mode === 'title' && now.chosen === 0, `${now.mode}, on ${now.chosen}`)
+    check('a tap on All stages goes back to them', now.mode === 'title' && now.chosen === 0, `${now.mode}, on ${now.chosen}`)
     await thumb({ to: 1 })
     await run(page, 0.5)
     now = await read(page)
@@ -240,14 +264,28 @@ async function desktop() {
       const at = await spotAt(page, what.ring ? (await read(page)).goal : what.to)
       await page.mouse.click(at.x, at.y)
     }
-    await mouse({ to: 1 })
+    const next = await signAt(page, 'next')
+    await page.mouse.click(next.x, next.y)
+    now = await read(page)
+    check('a click on Next stage goes to it, on the same level', now.mode === 'play' && now.stage === 'lift' && now.on === 'hard', `${now.mode}, ${now.stage}, ${now.on}`)
     await playOn(page, mouse)
     now = await read(page)
-    check('and another by mouse alone', now.state === 'won', `${now.state} in ${now.time.toFixed(0)} s, ${now.hearts} hearts`)
+    check('and that is won by mouse alone', now.state === 'won', `${now.state} in ${now.time.toFixed(0)} s, ${now.hearts} hearts`)
 
     // Pause, by each way to it, and on again.
     await run(page, 1.5)
+    const lit = [await signs(page)]
+    for (const key of ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft']) {
+      await page.keyboard.press(key)
+      lit.push(await signs(page))
+    }
+    const on = lit.map((s) => s.split(',').find((w) => w.endsWith('*'))).join(' ')
+    const heardOf = await page.textContent('#said')
+    check('the arrows light each sign in turn, and stop at the ends', on === 'next* stages* stages* next* retry* retry*', on)
+    check('and each is said to a screen reader', /^Retry/.test(heardOf), `"${heardOf}"`)
     await page.keyboard.press('Space')
+    now = await read(page)
+    check('Space takes the lit one, and is not itself a ring', now.mode === 'play' && now.stage === 'lift' && now.time < 0.1 && now.rang === null, `${now.mode}, ${now.stage}, rang at ${now.rang}`)
     await run(page, 3)
     const stopped = async () => (await read(page)).paused
     await page.evaluate(() => {
@@ -281,7 +319,7 @@ async function desktop() {
     await page.click('#leave')
     await run(page, 0.6)
     now = await read(page)
-    check('and goes back to them', now.mode === 'title' && !now.paused && now.chosen === 0 && !(await page.isVisible('#leave')), `${now.mode}, on ${now.chosen}`)
+    check('and goes back to them', now.mode === 'title' && !now.paused && now.chosen === 1 && !(await page.isVisible('#leave')), `${now.mode}, on ${now.chosen}`)
     await page.focus('#level [data-level=easy]')
     await page.keyboard.press('Space')
     now = await read(page)
@@ -367,15 +405,21 @@ async function stages() {
     await run(page, 1.5)
     now = await read(page)
     check('and has its own end card', now.words.includes('GOING') && now.words.includes('DOWN!') && now.words.includes('THE BALLROOM IS OPEN!'), now.words.join(' / '))
-    await thumb({ to: 0 })
-    await run(page, 1)
+    // What was asked for: a ding after a win used to start the same fight again.
+    await thumb({ to: 1 })
     now = await read(page)
-    check('going back stands the bell on the stage just opened', now.mode === 'title' && now.chosen === 2, `${now.mode}, on ${now.chosen}`)
-    await thumb({ to: 2 })
+    check('and a ding goes on to the ballroom', now.mode === 'play' && now.stage === 'chandelier' && now.time < 0.1, `${now.mode}, ${now.stage}`)
     await playOn(page, thumb)
     await run(page, 1.5)
     now = await read(page)
     check('the chandelier is beaten by thumb, on Easy', now.on === 'easy' && now.state === 'won' && now.stage === 'chandelier' && now.words.includes('LIGHTS') && now.words.includes('THE CHECKOUT IS OPEN!'), `${now.state} in ${now.time.toFixed(0)} s, ${now.hearts} hearts: ${now.words.join(' / ')}`)
+
+    const all = await signAt(page, 'stages')
+    await hand.down(PAD, all.x, all.y)
+    await hand.up(PAD)
+    await run(page, 1)
+    now = await read(page)
+    check('going back stands the bell on the stage just opened', now.mode === 'title' && now.chosen === 3, `${now.mode}, on ${now.chosen}`)
 
     // A fight left in round 3 has still reached it.
     await withSave(page, { trunk: 2 })
@@ -517,6 +561,11 @@ async function checkout() {
     await run(page, 1.5)
     now = await read(page)
     check('and is paid in full, with nothing left to open', now.words.includes('PAID') && now.words.includes('IN FULL!') && !now.words.some((l) => l.endsWith('IS OPEN!')), now.words.join(' / '))
+    const ways = await signs(page)
+    await thumb({ to: 1 })
+    await run(page, 1)
+    now = await read(page)
+    check('there is no next stage after the last, and a ding goes back to them all', ways === 'retry,stages*' && now.mode === 'title' && now.chosen === 3, `${ways}, then ${now.mode}`)
   } catch (e) {
     check('the last stage ran to its end', false, e.stack)
   } finally {

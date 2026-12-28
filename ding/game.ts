@@ -6,7 +6,7 @@
 // `rules.ts`; what is here is what each thing in it looks and sounds like.
 import type { Band } from './band'
 import { ACTS } from './bosses'
-import { about, needs, planTitle, titleSpots } from './cards'
+import { OVER_READY, WAYS, about, needs, planOver, planTitle, titleSpots, wayAt, type Way } from './cards'
 import { BRASS, CREAM, RED } from './ink'
 import { lettered } from './lettering'
 import { beatsIn } from './poses'
@@ -18,6 +18,7 @@ import { STAGES, type Level, type StageId } from './stages'
 
 const indexOf = (id: StageId) => STAGES.findIndex((stage) => stage.id === id)
 const capital = (words: string) => words[0].toUpperCase() + words.slice(1)
+const wayName = (way: Way) => capital(WAYS[way].join(' ').toLowerCase())
 
 export interface GameOptions {
   canvas: HTMLCanvasElement
@@ -59,6 +60,7 @@ export function createGame({ canvas, band, view, level, onTitle, calm, say }: Ga
     coach: { rung: 0, hopped: 0, called: 0, again: 0, grown: 0 },
     pick: { save, i: indexOf(furthest(save)), from: 0, at: -9, refused: null },
     record: { best: null, isBest: false, opened: null },
+    after: { ways: ['retry', 'stages'], i: 0 },
   }
 
   function start(withSeed = ++seed, stage: StageId = show.fight.stage.id) {
@@ -285,15 +287,21 @@ export function createGame({ canvas, band, view, level, onTitle, calm, say }: Ga
     show.fx = show.fx.filter((e) => clock < e.at + e.long + e.wait)
   }
   function endCard() {
-    const { fight, act, record } = show
+    const { fight, act, record, pick } = show
+    const won = fight.state === 'won'
     show.mode = 'over'
     show.modeAt = show.clock
     show.fx = []
+    // On to the next from a win, or back to have another go from a loss. A loss
+    // offers the next as well, if it is open.
+    const next = STAGES[indexOf(fight.stage.id) + 1]
+    show.after = { ways: next && isOpen(pick.save, next.id) ? ['retry', 'next', 'stages'] : ['retry', 'stages'], i: won ? 1 : 0 }
+    const { ways, i } = show.after
     const opened = record.opened ? ` ${capital(STAGES[indexOf(record.opened)].place)} is open.` : ''
     say(
-      (fight.state === 'won'
+      (won
         ? `${act.beaten.join(' ')} ${fight.hearts} of ${HEARTS} stars.${record.isBest ? ' Your best yet.' : ''}`
-        : `Out of order, in round ${fight.phase + 1} of ${fight.stage.phases.length}.`) + `${opened} Press Space to play again, or an arrow key to choose a stage.`,
+        : `Out of order, in round ${fight.phase + 1} of ${fight.stage.phases.length}.`) + `${opened} Press Space for ${wayName(ways[i])}, or an arrow key for ${ways.filter((_, k) => k !== i).map(wayName).join(' or ')}.`,
     )
   }
 
@@ -357,12 +365,29 @@ export function createGame({ canvas, band, view, level, onTitle, calm, say }: Ga
   /** The title has a spot for every stage, and a fight has three. */
   const spotsNow = () => (show.mode === 'title' ? titleSpots(show.view) : show.view.spots)
 
-  /** The end card comes up under a player who may still be ringing. */
-  const ready = () => show.clock - show.modeAt > 0.7
+  const ready = () => show.clock - show.modeAt > OVER_READY
+  /** Takes one of the ways on from the end card. */
+  function go(way: Way) {
+    const awake = band.wake()
+    const { id } = show.fight.stage
+    if (way === 'stages') toTitle()
+    else start(++seed, way === 'next' ? STAGES[indexOf(id) + 1].id : id)
+    void awake.then(() => band.play('ring'))
+  }
+  /** Lights the sign on that side of the one that is lit. */
+  function light(dir: number) {
+    const { after } = show
+    const i = after.i + dir
+    if (i < 0 || i >= after.ways.length) return
+    after.i = i
+    void band.wake().then(() => band.play('hop'))
+    say(`${wayName(after.ways[i])}. Press Space for it.`)
+  }
 
   /**
-   * A press of the bell that is not a move in the fight: it goes in, or starts
-   * again, or goes on with one that is paused. True if it was used up by that.
+   * A press of the bell that is not a move in the fight: it goes in, or takes
+   * the way on that is lit, or goes on with one that is paused. True if it was
+   * used up by that.
    */
   function answer(): boolean {
     const awake = band.wake()
@@ -370,34 +395,33 @@ export function createGame({ canvas, band, view, level, onTitle, calm, say }: Ga
       pause(false)
       return true
     }
-    if (show.mode === 'title' || (show.mode === 'over' && ready())) {
-      if (show.mode === 'title') start(++seed, STAGES[show.pick.i].id)
-      else start()
+    if (show.mode === 'title') {
+      start(++seed, STAGES[show.pick.i].id)
       void awake.then(() => band.play('ring'))
       return true
     }
-    return show.mode !== 'play'
+    if (show.mode === 'play') return false
+    if (ready()) go(show.after.ways[show.after.i])
+    return true
   }
 
   picture.resize(view)
 
   return {
     /** A tap or a click, at a place on the screen. */
-    tap(x: number) {
+    tap(x: number, y: number) {
       const { w, s } = show.view
+      if (show.mode === 'over') {
+        const way = ready() && wayAt(show.view, show.after, (x - w / 2) / s, y / s)
+        if (way) go(way)
+        return
+      }
       const spots = spotsNow()
       const at = (x - w / 2) / s
       const near = spots.reduce((best, spot, i) => (Math.abs(spot - at) < Math.abs(spots[best] - at) ? i : best), 0)
-      if (!show.paused) {
-        // The bell is on the chosen stage on the title, and in the middle after a fight.
-        if (show.mode === 'title' && near !== show.pick.i) {
-          choose(near)
-          return
-        }
-        if (show.mode === 'over' && near !== 1) {
-          if (ready()) toTitle()
-          return
-        }
+      if (show.mode === 'title' && near !== show.pick.i) {
+        choose(near)
+        return
       }
       if (!answer()) show.fight.press(near)
     },
@@ -408,7 +432,7 @@ export function createGame({ canvas, band, view, level, onTitle, calm, say }: Ga
       if (show.paused) return
       if (show.mode === 'play') show.fight.move(dir)
       else if (show.mode === 'title') choose(show.pick.i + dir)
-      else if (ready()) toTitle()
+      else if (ready()) light(dir)
     },
     /** Leaves a fight that is paused, or the end card, for the title. */
     leave() {
@@ -434,6 +458,11 @@ export function createGame({ canvas, band, view, level, onTitle, calm, say }: Ga
     /** Which stage the title is on, and where its parts are. */
     pick: () => show.pick,
     plan: () => planTitle(show.view),
+    /** The signs on the end card, in CSS pixels, and which is lit. */
+    signs: () => {
+      const { view: v, after } = show
+      return planOver(v, after.ways).signs.map((b, i) => ({ way: after.ways[i], lit: i === after.i, x: v.w / 2 + b.x * v.s, y: b.y * v.s, w: b.w * v.s, h: b.h * v.s }))
+    },
     /** The spots on the floor of whatever is on the screen. */
     spots: spotsNow,
     /** The words on the screen, and where, in CSS pixels. */
