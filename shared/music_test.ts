@@ -1023,5 +1023,47 @@ const TEST_TRACKS: readonly MusicTrack[] = [
   }
 }
 
+// F. Website/standalone bus visibility suspend & muteKey persistence (ignored in Playables).
+{
+  const env = setupFakeEnv({ playables: false, initialAudioEnabled: true })
+  const store = new Map<string, string>()
+  const prevLS = (globalThis as { localStorage?: unknown }).localStorage
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+  }
+  try {
+    const bus1 = createAudioBus({ muteKey: 'test_game_muted' })
+    check('muteKey starts unmuted when unset', !bus1.isMuted())
+    bus1.ensureCtx()
+    const ctx = env.contexts[0]
+    env.setHidden(true)
+    check(
+      'website bus suspends AudioContext and zeroes masterGain when tab hides',
+      ctx.state === 'suspended' && ctx.gains[0].gain.value === 0,
+    )
+    env.setHidden(false)
+    check(
+      'website bus resumes AudioContext and restores masterGain when tab returns',
+      ctx.state === 'running' && ctx.gains[0].gain.value === 1,
+    )
+
+    bus1.setMuted(true)
+    check('muteKey writes "1" to storage on mute', store.get('test_game_muted') === '1')
+    bus1.dispose()
+
+    const bus2 = createAudioBus({ muteKey: 'test_game_muted' })
+    check('new bus restores persisted mute state from muteKey', bus2.isMuted())
+    bus2.setMuted(false)
+    check('unmuting writes "0" to storage', store.get('test_game_muted') === '0')
+    bus2.dispose()
+  } finally {
+    if (prevLS === undefined) delete (globalThis as { localStorage?: unknown }).localStorage
+    else (globalThis as { localStorage?: unknown }).localStorage = prevLS
+    env.restore()
+  }
+}
+
 console.log(ok ? '\nALL MUSIC CHECKS PASS' : '\nFAILURES ABOVE')
 process.exit(ok ? 0 : 1)

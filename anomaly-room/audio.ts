@@ -15,6 +15,8 @@
 // outside one, and a game that assumed otherwise would be silent for every
 // player whose browser enforces it.
 
+import { readSetting, writeSetting } from '../shared/storage'
+
 export interface RoomAudio {
   /** Starts the context, if a gesture has made that legal. Idempotent. */
   wake(): void
@@ -30,12 +32,28 @@ export interface RoomAudio {
 /** Drone pitches, a fifth apart and slightly detuned so they beat slowly. */
 const DRONE = [55, 82.9, 83.6]
 
+const MUTE_KEY = 'anomaly_room_muted'
+
 export function createRoomAudio(): RoomAudio {
   let ctx: AudioContext | null = null
   let master: GainNode | null = null
   let noiseBuf: AudioBuffer | null = null
-  let muted = false
+  let muted = readSetting(MUTE_KEY) === '1'
   let started = false
+
+  const onVisibility = () => {
+    if (!ctx) return
+    if (document.hidden) {
+      if (master) master.gain.setValueAtTime(0, ctx.currentTime)
+      void ctx.suspend().catch(() => {})
+    } else if (!muted) {
+      void ctx.resume().catch(() => {})
+      if (master) master.gain.setTargetAtTime(1, ctx.currentTime, 0.05)
+    }
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibility)
+  }
 
   function ensure(): AudioContext | null {
     if (ctx) return ctx
@@ -160,11 +178,15 @@ export function createRoomAudio(): RoomAudio {
     muted: () => muted,
     setMuted(next) {
       muted = next
+      writeSetting(MUTE_KEY, muted ? '1' : '0')
       if (master && ctx) {
         master.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.05)
       }
     },
     dispose() {
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility)
+      }
       void ctx?.close()
       ctx = null
       master = null

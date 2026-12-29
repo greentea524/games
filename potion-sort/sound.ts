@@ -12,7 +12,7 @@ import {
   type MusicTrack,
 } from '../shared/music'
 
-const bus = createAudioBus()
+const bus = createAudioBus({ muteKey: 'potion_sort_muted' })
 
 /**
  * Five cozy 3/4 workbench waltzes — one per chapter in `bench.ts`:

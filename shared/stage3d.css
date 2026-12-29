@@ -11,6 +11,14 @@
   --stage-top: env(safe-area-inset-top, 0px);
   --stage-right: env(safe-area-inset-right, 0px);
   --stage-left: env(safe-area-inset-left, 0px);
+  /* Space reserved under `.stage3d-back` for left-column HUD buttons on the hub
+     site; zeroed automatically in standalone/portal builds where the hub back
+     link is stripped. */
+  --stage-back-offset: 40px;
+}
+
+#stage.stage3d-standalone {
+  --stage-back-offset: 0px;
 }
 
 html, body {

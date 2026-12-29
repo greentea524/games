@@ -11,7 +11,7 @@ import {
 } from '../shared/music'
 import type { Screen } from './hud'
 
-const bus = createAudioBus()
+const bus = createAudioBus({ muteKey: 'tower_stacker_muted' })
 
 /**
  * Two tracks: a calm twilight chord float on the title/over screens and an

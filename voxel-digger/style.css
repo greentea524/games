@@ -91,7 +91,7 @@
    (Minigolf). */
 .vd-side {
   position: absolute;
-  top: calc(52px + var(--stage-top));
+  top: calc(12px + var(--stage-back-offset, 40px) + var(--stage-top));
   left: calc(12px + var(--stage-left));
   display: flex;
   flex-direction: column;

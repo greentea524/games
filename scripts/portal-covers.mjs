@@ -3,15 +3,20 @@
 //   npm run portal:covers -- ding
 //   npm run portal:covers -- ding potion-sort tube-runner
 //   npm run portal:covers -- ding sizes=16x9,itch
+//   npm run portal:covers -- minigolf sizes=crazygames
 //   npm run portal:covers -- all
 //   npm run portal:covers -- list
 //
 // Writes `dist-portal/<game>-covers/` containing standard portal aspect ratios:
-//   - `cover-16x9.png`      1280x720   (CrazyGames landscape, itch.io banner, Playables)
-//   - `cover-itch.png`      630x500    (itch.io exact recommended cover image)
-//   - `cover-1x1.png`       1024x1024  (Newgrounds / Poki / CrazyGames square icon)
-//   - `cover-3x4.png`       900x1200   (CrazyGames / Playables portrait card)
-//   - `screenshot-16x9.png` 1280x720   (gameplay screenshot with HUD, no hub back link)
+//   - `cover-16x9.png`         1280x720   (itch.io banner / Playables 16:9)
+//   - `cover-itch.png`         630x500    (itch.io exact recommended cover image)
+//   - `cover-1x1.png`          1024x1024  (Newgrounds / Poki square icon)
+//   - `cover-3x4.png`          900x1200   (Playables portrait card)
+//   - `cover-cg-16x9.png`      1920x1080  (CrazyGames 16:9 landscape cover)
+//   - `cover-cg-2x3.png`       800x1200   (CrazyGames 2:3 portrait cover)
+//   - `cover-cg-1x1.png`       800x800    (CrazyGames 1:1 square cover)
+//   - `screenshot-16x9.png`    1280x720   (gameplay screenshot with HUD, no hub back link)
+//   - `screenshot-cg-16x9.png` 1920x1080  (CrazyGames 1080p gameplay screenshot with HUD)
 //
 // For responsive full-viewport games (all 3D games + Ding!), each cover preset
 // is rendered natively at that exact viewport using the game's `thumbnail.mjs`
@@ -33,21 +38,31 @@ export const COVER_PRESETS = [
   { key: 'itch', file: 'cover-itch.png', width: 630, height: 500, label: 'itch.io cover' },
   { key: '1x1', file: 'cover-1x1.png', width: 1024, height: 1024, label: '1:1 square icon' },
   { key: '3x4', file: 'cover-3x4.png', width: 900, height: 1200, label: '3:4 portrait' },
+  { key: 'cg-16x9', file: 'cover-cg-16x9.png', width: 1920, height: 1080, label: 'CrazyGames 16:9 landscape' },
+  { key: 'cg-2x3', file: 'cover-cg-2x3.png', width: 800, height: 1200, label: 'CrazyGames 2:3 portrait' },
+  { key: 'cg-1x1', file: 'cover-cg-1x1.png', width: 800, height: 800, label: 'CrazyGames 1:1 square' },
 ]
+
+export const COVER_PRESET_ALIASES = {
+  crazygames: ['cg-16x9', 'cg-2x3', 'cg-1x1'],
+  cg: ['cg-16x9', 'cg-2x3', 'cg-1x1'],
+  all: COVER_PRESETS.map((p) => p.key),
+}
 
 const GAMEBOY_VIEWPORT = { width: 520, height: 900 }
 const BLANK_RANGE = 0.05
 
-/** Resolves a comma-separated preset list (e.g. `16x9,itch`) into preset specs. */
+/** Resolves a comma-separated preset list (e.g. `16x9,itch` or `crazygames`) into preset specs. */
 export function resolveCoverPresets(keys = null) {
   if (!keys || keys.length === 0) return COVER_PRESETS
   const byKey = new Map(COVER_PRESETS.map((p) => [p.key, p]))
+  const expanded = keys.flatMap((key) => COVER_PRESET_ALIASES[key] ?? [key])
   const out = []
-  for (const key of keys) {
+  for (const key of expanded) {
     const preset = byKey.get(key)
     if (!preset) {
       throw new Error(
-        `Unknown cover size "${key}". Available: ${COVER_PRESETS.map((p) => p.key).join(', ')}`,
+        `Unknown cover size "${key}". Available: ${[...COVER_PRESETS.map((p) => p.key), ...Object.keys(COVER_PRESET_ALIASES)].join(', ')}`,
       )
     }
     if (!out.includes(preset)) out.push(preset)
@@ -178,6 +193,8 @@ async function hideHubBackLinks(page) {
     for (const el of document.querySelectorAll('.stage3d-back, .gb-back, .lk-back')) {
       el.style.display = 'none'
     }
+    // Mirror standalone portal builds so 3D left-column buttons shift up cleanly.
+    document.getElementById('stage')?.classList.add('stage3d-standalone')
   })
 }
 
@@ -215,8 +232,9 @@ async function captureGameCovers(game, { browser, baseUrl, presets, outDir, with
         await page.waitForTimeout(100)
 
         // Capture a real gameplay screenshot (with in-game HUD, no hub back
-        // link) alongside the clean 16:9 cover in the same browser load.
-        if (preset.key === '16x9') {
+        // link) alongside the clean 16:9 covers in the same browser load.
+        if (preset.key === '16x9' || preset.key === 'cg-16x9') {
+          const shotFile = preset.key === 'cg-16x9' ? 'screenshot-cg-16x9.png' : 'screenshot-16x9.png'
           const shotBuf = await page.screenshot({ type: 'png' })
           const shotStats = await measurePngLuminanceRange(page, shotBuf)
           if (errors.length > 0) {
@@ -227,10 +245,10 @@ async function captureGameCovers(game, { browser, baseUrl, presets, outDir, with
               `${game} (screenshot) capture is blank (luminance range ${shotStats.range.toFixed(3)})`,
             )
           }
-          const shotPath = join(outDir, 'screenshot-16x9.png')
+          const shotPath = join(outDir, shotFile)
           writeFileSync(shotPath, shotBuf)
           written.push({
-            preset: { key: 'shot', file: 'screenshot-16x9.png', width: preset.width, height: preset.height },
+            preset: { key: preset.key === 'cg-16x9' ? 'cg-shot' : 'shot', file: shotFile, width: preset.width, height: preset.height },
             outPath: shotPath,
             bytes: shotBuf.byteLength,
             range: shotStats.range,
@@ -381,6 +399,12 @@ if (isMain) {
     console.log(
       'Sizes:',
       COVER_PRESETS.map((p) => `${p.key} (${p.width}x${p.height})`).join(', '),
+    )
+    console.log(
+      'Aliases:',
+      Object.entries(COVER_PRESET_ALIASES)
+        .map(([k, v]) => `${k}=${v.join(',')}`)
+        .join(' | '),
     )
     process.exit(0)
   }

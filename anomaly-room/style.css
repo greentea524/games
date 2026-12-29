@@ -59,7 +59,7 @@
 .ar-left-controls {
   position: absolute;
   left: calc(12px + var(--stage-left));
-  top: calc(56px + var(--stage-top));
+  top: calc(16px + var(--stage-back-offset, 40px) + var(--stage-top));
   display: flex;
   flex-direction: column;
   align-items: flex-start;

@@ -24,6 +24,7 @@ import {
   onResume,
   type UnsetCallback,
 } from './playables'
+import { readSetting, writeSetting } from './storage'
 
 export type MusicWave = 'sine' | 'triangle' | 'sawtooth' | 'square' | 'noise'
 
@@ -284,8 +285,10 @@ function defaultPauseSource(): PauseSource {
 // ------------------------------------------------------------------ audio bus
 
 export interface AudioBusOptions {
-  /** Overrides the pause source (defaults to Playables `onPause`/`onResume` in Playables, none on website). */
+  /** Overrides the pause source (defaults to Playables `onPause`/`onResume` in Playables, `visibilitychange` on website/portals). */
   pauseSource?: PauseSource | null
+  /** Optional `localStorage` setting key to persist player mute state outside YouTube Playables. */
+  muteKey?: string
 }
 
 export interface ToneOptions {
@@ -341,21 +344,19 @@ function buildNoiseBuffer(ac: AudioContext): AudioBuffer {
 }
 
 export function createAudioBus(options?: AudioBusOptions): AudioBus {
+  const isPlayablesEnv =
+    typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__ && inPlayables()
+  const muteKey = !isPlayablesEnv ? options?.muteKey : undefined
   const pauseSource: PauseSource | null =
     options && 'pauseSource' in options
       ? (options.pauseSource ?? null)
-      : typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__ && inPlayables()
-        ? playablesPauseSource()
-        : null
+      : defaultPauseSource()
 
   let ctx: AudioContext | null = null
   let masterGain: GainNode | null = null
   let noiseBuf: AudioBuffer | null = null
-  let playerMuted = false
-  let platformAudioEnabled =
-    typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__ && inPlayables()
-      ? isAudioEnabled()
-      : true
+  let playerMuted = muteKey ? readSetting(muteKey) === '1' : false
+  let platformAudioEnabled = isPlayablesEnv ? isAudioEnabled() : true
   let paused = pauseSource ? pauseSource.isPaused() : false
   let needsGestureResume = false
   let gestureRetryArmed = false
@@ -474,6 +475,7 @@ export function createAudioBus(options?: AudioBusOptions): AudioBus {
 
   function setMuted(next: boolean): void {
     playerMuted = next
+    if (muteKey) writeSetting(muteKey, next ? '1' : '0')
     applyGain()
   }
 

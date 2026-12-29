@@ -215,6 +215,10 @@ export interface SimOptions {
   rollingOnRamps?: boolean
   /** Overridable per ground, for the measurements in `rest_test.ts` (#197). */
   grounds?: Partial<Record<Ground, Partial<GroundPhysics>>>
+  /** Optional audio hook fired when the ball banks off a rail wall. */
+  onWallHit?: (impactSpeed: number) => void
+  /** Optional audio hook fired when the ball knocks the cup rim or wall. */
+  onRimHit?: (impactSpeed: number) => void
 }
 
 export function createSim(hole: Hole, options: SimOptions = {}): Sim {
@@ -258,6 +262,8 @@ export function createSim(hole: Hole, options: SimOptions = {}): Sim {
   const flatGreens = new Map<Body, number>()
   /** Every green: what stops holding the ball up while it is over the cup. */
   const greens = new Set<Body>()
+  /** Every boundary wall, for bank-shot audio hooks. */
+  const walls = new Set<Body>()
   for (const box of hole.boxes) {
     const body = new Body({
       mass: 0,
@@ -276,6 +282,8 @@ export function createSim(hole: Hole, options: SimOptions = {}): Sim {
     if (box.surface === 'green') {
       body.collisionFilterGroup = GREEN_GROUP
       greens.add(body)
+    } else if (box.surface === 'wall') {
+      walls.add(body)
     }
     world.addBody(body)
   }
@@ -288,6 +296,15 @@ export function createSim(hole: Hole, options: SimOptions = {}): Sim {
     angularDamping: ANGULAR_DAMPING,
   })
   world.addBody(ball)
+
+  if (options.onWallHit) {
+    const onWallHit = options.onWallHit
+    ball.addEventListener('collide', (e: { body?: Body; contact?: { getImpactVelocityAlongNormal(): number } }) => {
+      if (!e.body || !walls.has(e.body) || !e.contact) return
+      const impact = Math.abs(e.contact.getImpactVelocityAlongNormal())
+      if (impact > 0.35) onWallHit(impact)
+    })
+  }
 
   // Rolling resistance, after every fixed physics step rather than every
   // rendered frame, so it takes the same speed off at 10 frames a second as at
@@ -370,7 +387,8 @@ export function createSim(hole: Hole, options: SimOptions = {}): Sim {
         ball.position.x += nx * push
         ball.position.y += ny * push
         ball.position.z += nz * push
-        bounce(nx, ny, nz, RIM_RESTITUTION)
+        const impact = bounce(nx, ny, nz, RIM_RESTITUTION)
+        if (impact > 0.3) options.onRimHit?.(impact)
       }
     } else {
       // Below the rim: the cup's wall.
@@ -378,7 +396,8 @@ export function createSim(hole: Hole, options: SimOptions = {}): Sim {
         const push = r - (CUP_RADIUS - b)
         ball.position.x -= ux * push
         ball.position.z -= uz * push
-        bounce(-ux, 0, -uz, RIM_RESTITUTION)
+        const impact = bounce(-ux, 0, -uz, RIM_RESTITUTION)
+        if (impact > 0.3) options.onRimHit?.(impact)
       }
       // And its floor.
       if (y < -CUP_DEPTH + b) {
@@ -394,14 +413,15 @@ export function createSim(hole: Hole, options: SimOptions = {}): Sim {
   })
 
   /** Takes the part of the ball's velocity going into a surface away, keeping `e` of it. */
-  function bounce(nx: number, ny: number, nz: number, e: number) {
+  function bounce(nx: number, ny: number, nz: number, e: number): number {
     const v = ball.velocity
     const vn = v.x * nx + v.y * ny + v.z * nz
-    if (vn >= 0) return
+    if (vn >= 0) return 0
     const k = (1 + e) * vn
     v.x -= k * nx
     v.y -= k * ny
     v.z -= k * nz
+    return -vn
   }
 
   let still = 0

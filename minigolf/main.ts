@@ -197,6 +197,23 @@ window.addEventListener('keydown', (e) => {
     }
     return
   }
+  if (e.code === 'KeyV') {
+    game.toggleView()
+    e.preventDefault()
+    return
+  }
+  const phase = game.phase()
+  if ((e.code === 'Space' || e.code === 'Enter') && (phase === 'holed' || phase === 'card')) {
+    const target = e.target as HTMLElement | null
+    if (target?.closest?.('button, a, input, select, textarea')) return
+    e.preventDefault()
+    if (!e.repeat) {
+      ensureCtx()
+      if (phase === 'holed') game.nextHole()
+      else game.restartCourse()
+    }
+    return
+  }
   const left = e.code === 'ArrowLeft' || e.code === 'KeyA'
   const right = e.code === 'ArrowRight' || e.code === 'KeyD'
   if (left || right) {
@@ -211,9 +228,6 @@ window.addEventListener('keydown', (e) => {
       // timing by the handler made a 40 ms tap a 200 ms hold.
       held[left ? 'left' : 'right'] = e.timeStamp
     }
-    e.preventDefault()
-  } else if (e.code === 'KeyV') {
-    game.toggleView()
     e.preventDefault()
   } else if (e.code === 'Space' && !charging && game.canPutt()) {
     ensureCtx()

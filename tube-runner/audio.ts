@@ -11,7 +11,7 @@ import {
 } from '../shared/music'
 import type { Screen } from './hud'
 
-const bus = createAudioBus()
+const bus = createAudioBus({ muteKey: 'tube_runner_muted' })
 
 const RUN_KICK: MusicVoice = {
   wave: 'sine',

@@ -10,7 +10,7 @@ import {
 } from '../shared/music'
 import type { CourseId } from './holes'
 
-const bus = createAudioBus()
+const bus = createAudioBus({ muteKey: 'minigolf_muted' })
 
 /**
  * Three course-themed loops matching `COURSES`:
@@ -244,6 +244,53 @@ export function playCard(): void {
       gain: 0.12,
       delayMs: i * 85,
     })
+  })
+}
+
+/** Crisp wall-bank knock scaled by impact speed and course rail material. */
+export function playWallBounce(
+  impactSpeed: number,
+  railKind: 'painted' | 'timber' | 'adobe' = 'painted',
+): void {
+  const s = Math.max(0.1, Math.min(1, impactSpeed / 8))
+  const base = railKind === 'timber' ? 210 : railKind === 'adobe' ? 255 : 310
+  const freq = base + s * 130
+  bus.tone({
+    freq,
+    endFreq: freq * 0.55,
+    durationMs: 55,
+    type: 'triangle',
+    gain: 0.05 + s * 0.13,
+    attackMs: 2,
+  })
+  bus.noise({
+    durationMs: 24,
+    gain: 0.025 + s * 0.055,
+    filterHz: (railKind === 'timber' ? 1200 : 1900) + s * 800,
+    filterType: 'bandpass',
+    filterQ: 2.2,
+  })
+}
+
+/** Light hollow cup-rim clink when a putt grazes or lips out of the hole. */
+export function playRimHit(impactSpeed: number): void {
+  const s = Math.max(0.12, Math.min(1, impactSpeed / 4.5))
+  const hi = 680 + s * 220
+  bus.tone({
+    freq: hi,
+    endFreq: hi * 0.72,
+    durationMs: 42,
+    type: 'sine',
+    gain: 0.045 + s * 0.085,
+    attackMs: 2,
+  })
+  bus.tone({
+    freq: 260 + s * 80,
+    endFreq: 170,
+    durationMs: 48,
+    type: 'triangle',
+    gain: 0.04 + s * 0.06,
+    attackMs: 2,
   })
 }
 

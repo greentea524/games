@@ -45,6 +45,19 @@ function scoreName(strokes: number, par: number): string {
   return `${diff} over`
 }
 
+function scoreTone(strokes: number, par: number): 'eagle' | 'birdie' | 'par' | 'bogey' {
+  const diff = strokes - par
+  if (strokes === 1 || diff <= -2) return 'eagle'
+  if (diff === -1) return 'birdie'
+  if (diff === 0) return 'par'
+  return 'bogey'
+}
+
+function formatParDelta(diff: number): string {
+  if (diff === 0) return 'E'
+  return diff > 0 ? `+${diff}` : `${diff}`
+}
+
 /**
  * How to play, as headed sections: what the game asks, how to putt by touch
  * and by keyboard, the rules, and the names a score is given. The one-line
@@ -114,11 +127,13 @@ export function createHud(game: MinigolfGame, hooks: HudHooks): Hud {
   const status = el('div', 'mg-status')
   const holeLabel = el('span', 'mg-hole')
   const strokeLabel = el('span', 'mg-strokes')
+  const deltaLabel = el('span', 'mg-delta')
+  deltaLabel.hidden = true
   const viewBtn = el('button', 'mg-view-btn', 'Overview')
   viewBtn.type = 'button'
   viewBtn.title = 'Toggle course overview (V)'
   viewBtn.onclick = () => game.toggleView()
-  status.append(holeLabel, strokeLabel, viewBtn)
+  status.append(holeLabel, strokeLabel, deltaLabel, viewBtn)
   overlay.append(status)
 
   // How to play: a button under the way back, and a panel over the course.
@@ -248,8 +263,9 @@ export function createHud(game: MinigolfGame, hooks: HudHooks): Hud {
   }
   helpBtn.onclick = () => setHelp(!helpShown)
   helpClose.onclick = () => setHelp(false)
-  // A click on the dimmed course round the card closes it too.
-  help.addEventListener('pointerdown', (e) => {
+  // A click on the dimmed course round the card closes it too (click, not
+  // pointerdown, so the tap's click cannot land on the canvas behind it, #200).
+  help.addEventListener('click', (e) => {
     if (e.target === help) setHelp(false)
   })
   window.addEventListener('keydown', (e) => {
@@ -267,7 +283,7 @@ export function createHud(game: MinigolfGame, hooks: HudHooks): Hud {
   })
 
   const HINT =
-    'Drag back from the ball like a slingshot and let go to putt — or aim with the arrow keys and hold Space for power. H for how to play.'
+    'Drag back from the ball to putt — or use the arrow keys and hold Space. H for how to play.'
   const hint = el('p', 'mg-hint', HINT)
   overlay.append(hint)
 
@@ -280,18 +296,26 @@ export function createHud(game: MinigolfGame, hooks: HudHooks): Hud {
   const panel = el('div', 'mg-panel')
   const panelTitle = el('h2', 'mg-panel-title')
   const panelBody = el('p', 'mg-panel-body')
+  const panelBadge = el('p', 'mg-panel-badge')
+  panelBadge.hidden = true
   const cardList = el('ul', 'mg-card')
   const panelBtn = el('button', 'mg-btn mg-btn-primary')
   panelBtn.type = 'button'
+  const panelNextCourse = el('button', 'mg-btn mg-btn-next')
+  panelNextCourse.type = 'button'
+  panelNextCourse.hidden = true
   const panelOther = el('button', 'mg-btn', 'Choose a course')
   panelOther.type = 'button'
   panelOther.onclick = () => setPicker(true)
   const panelButtons = el('div', 'mg-panel-buttons')
-  panelButtons.append(panelBtn, panelOther)
-  panel.append(panelTitle, panelBody, cardList, panelButtons)
+  panelButtons.append(panelBtn, panelNextCourse, panelOther)
+  panel.append(panelTitle, panelBody, panelBadge, cardList, panelButtons)
   overlay.append(panel)
   // Last, so they lie over the hint, the waiting line and the hole's panel.
   overlay.append(help, picker)
+
+  /** Latched once when a round reaches the scorecard, before `recordRound` overwrites the best. */
+  let cardBest: { isNew: boolean; best: number } | null = null
 
   function refresh() {
     soundBtn.textContent = hooks.muted() ? '♪ off' : '♪ on'
@@ -307,6 +331,28 @@ export function createHud(game: MinigolfGame, hooks: HudHooks): Hud {
     holeLabel.textContent = `${course.name} ${holeNo + 1}/${course.holes.length} · ${game.holeName()} · Par ${par}`
     const strokes = game.strokes()
     strokeLabel.textContent = strokes === 1 ? '1 stroke' : `${strokes} strokes`
+
+    // Cumulative +/- vs par across holes finished so far in this round.
+    const card = game.card()
+    let finishedStrokes = 0
+    let finishedPar = 0
+    for (let i = 0; i < course.holes.length; i++) {
+      const s = card[i]
+      if (typeof s === 'number' && s > 0) {
+        finishedStrokes += s
+        finishedPar += course.holes[i].par
+      }
+    }
+    if (finishedPar > 0) {
+      const diff = finishedStrokes - finishedPar
+      deltaLabel.hidden = false
+      deltaLabel.textContent = formatParDelta(diff)
+      deltaLabel.className = `mg-delta ${diff < 0 ? 'mg-delta--under' : diff > 0 ? 'mg-delta--over' : 'mg-delta--even'}`
+      deltaLabel.title = 'Round score vs par'
+    } else {
+      deltaLabel.hidden = true
+    }
+
     const isOverview = game.viewMode() === 'overview'
     viewBtn.textContent = isOverview ? 'Ball view' : 'Overview'
     viewBtn.setAttribute('aria-pressed', String(isOverview))
@@ -323,33 +369,61 @@ export function createHud(game: MinigolfGame, hooks: HudHooks): Hud {
 
     panel.hidden = phase !== 'holed' && phase !== 'card'
     panel.classList.toggle('mg-panel--holed', phase === 'holed')
+    panelTitle.className = 'mg-panel-title'
+    panelBadge.hidden = true
+    panelNextCourse.hidden = true
     cardList.replaceChildren()
+    if (phase !== 'card') cardBest = null
 
     if (phase === 'holed') {
+      const tone = scoreTone(strokes, par)
       panelTitle.textContent = scoreName(strokes, par)
+      if (tone === 'eagle') panelTitle.classList.add('mg-title--eagle')
+      else if (tone === 'birdie') panelTitle.classList.add('mg-title--birdie')
       panelBody.textContent = `${game.holeName()} in ${strokes} — par ${par}`
       panelBtn.textContent = holeNo >= course.holes.length - 1 ? 'See the card' : 'Next hole'
       panelBtn.onclick = () => game.nextHole()
       panelOther.hidden = true
     } else if (phase === 'card') {
-      const card = game.card()
-      const total = card.reduce((a, b) => a + b, 0)
+      const total = card.reduce((a, b) => a + (typeof b === 'number' ? b : 0), 0)
       const parTotal = parOf(course)
+      if (!cardBest && total > 0) {
+        const prev = bestOn(loadGolfSave(), course)
+        cardBest = {
+          isNew: prev === 0 || total < prev,
+          best: prev === 0 ? total : Math.min(prev, total),
+        }
+      }
       panelTitle.textContent = `${course.name} scorecard`
       const diff = total - parTotal
       panelBody.textContent =
         diff === 0 ? `${total} — level par` : `${total} — ${diff > 0 ? `${diff} over` : `${-diff} under`} par`
+      if (cardBest) {
+        panelBadge.hidden = false
+        panelBadge.textContent = cardBest.isNew ? `★ New best — ${cardBest.best}` : `Course best: ${cardBest.best}`
+        panelBadge.className = `mg-panel-badge${cardBest.isNew ? ' mg-panel-badge--new' : ''}`
+      }
       course.holes.forEach((h, i) => {
+        const s = card[i]
         const row = el('li', 'mg-card-row')
+        const scoreEl = el('span', 'mg-card-score', s !== undefined ? String(s) : '—')
+        if (typeof s === 'number' && s > 0) {
+          scoreEl.classList.add(`mg-score--${scoreTone(s, h.par)}`)
+        }
         row.append(
           el('span', 'mg-card-hole', h.name),
           el('span', 'mg-card-par', `par ${h.par}`),
-          el('span', 'mg-card-score', String(card[i] ?? '—')),
+          scoreEl,
         )
         cardList.append(row)
       })
       panelBtn.textContent = 'Play again'
       panelBtn.onclick = () => game.restartCourse()
+      const nextIdx = (COURSES.findIndex((c) => c.id === course.id) + 1) % COURSES.length
+      const nextCourse = COURSES[nextIdx]
+      panelNextCourse.hidden = false
+      panelNextCourse.textContent = `Next: ${nextCourse.name} →`
+      panelNextCourse.onclick = () => game.selectCourse(nextCourse.id)
       panelOther.hidden = false
     }
   }

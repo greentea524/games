@@ -20,7 +20,8 @@ import { createScenery } from './scenery'
 import { CUP, TERRAINS, type Terrain } from './terrain'
 import { createConfetti } from './confetti'
 import { createClippings, type ClippingsState } from './clippings'
-import { playCard, playCupDrop, playOutOfBounds, playPutt } from './audio'
+import { createPuffs } from './puffs'
+import { playCard, playCupDrop, playOutOfBounds, playPutt, playRimHit, playWallBounce } from './audio'
 import { prefersReducedMotion } from '../shared/motion'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 
@@ -171,6 +172,7 @@ export function createGame(parent: HTMLElement): MinigolfGame {
   const scenery = createScenery(scene)
   const confetti = createConfetti(scene)
   const clippings = createClippings(scene)
+  const puffs = createPuffs(scene)
 
   const course = new THREE.Group()
   scene.add(course)
@@ -192,15 +194,130 @@ export function createGame(parent: HTMLElement): MinigolfGame {
   ballMesh.castShadow = true
   scene.add(ballMesh)
 
-  // The aim indicator is a stretched box rather than a `Line`. A line is one
-  // device pixel wide whatever the resolution, which on a phone is a thread
-  // you cannot see against a green.
-  const aimMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(0.07, 0.02, 1),
-    new THREE.MeshBasicMaterial({ color: TERRAINS.parkland.aim }),
-  )
+  // The aim indicator is a stretched box + tapered arrowhead + segmented power
+  // dots + bank-shot reflection preview rather than a 1px `Line`. Every mesh
+  // is created upfront before the first render so `stage3d` precompiles all
+  // shaders before draw 0.
+  const aimMaterial = new THREE.MeshBasicMaterial({ color: TERRAINS.parkland.aim })
+  const aimMesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.022, 1), aimMaterial)
   aimMesh.visible = false
   scene.add(aimMesh)
+
+  const headGeo = new THREE.ConeGeometry(0.115, 0.24, 4)
+  headGeo.rotateX(Math.PI / 2)
+  const aimHead = new THREE.Mesh(headGeo, aimMaterial)
+  aimHead.scale.set(1, 0.22, 1)
+  aimHead.visible = false
+  scene.add(aimHead)
+
+  const bounceMaterial = new THREE.MeshBasicMaterial({
+    color: TERRAINS.parkland.aim,
+    transparent: true,
+    opacity: 0.78,
+  })
+  const bounceMesh = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.02, 1), bounceMaterial)
+  bounceMesh.visible = false
+  scene.add(bounceMesh)
+
+  const bounceHead = new THREE.Mesh(headGeo, bounceMaterial)
+  bounceHead.scale.set(0.85, 0.2, 0.85)
+  bounceHead.visible = false
+  scene.add(bounceHead)
+
+  // Four subtle power-scale ticks at 25%, 50%, 75%, 100% along the aim line.
+  const dotGeo = new THREE.CircleGeometry(0.062, 14)
+  dotGeo.rotateX(-Math.PI / 2)
+  const dotLitMat = new THREE.MeshBasicMaterial({ color: TERRAINS.parkland.aim })
+  const dotDimMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.36,
+    depthWrite: false,
+  })
+  const aimDots = Array.from({ length: 4 }, (_, i) => {
+    const m = new THREE.Mesh(dotGeo, i === 3 ? dotDimMat : dotLitMat)
+    m.visible = false
+    scene.add(m)
+    return m
+  })
+
+  // Subtle pulsing ring around the ball on Hole 1 before stroke 1 so the
+  // slingshot pull affordance reads immediately without reading paragraphs.
+  const teeRingMat = new THREE.MeshBasicMaterial({
+    color: TERRAINS.parkland.aim,
+    transparent: true,
+    opacity: 0.65,
+    depthWrite: false,
+  })
+  const teeRingGeo = new THREE.RingGeometry(0.24, 0.31, 32)
+  teeRingGeo.rotateX(-Math.PI / 2)
+  const teeRing = new THREE.Mesh(teeRingGeo, teeRingMat)
+  teeRing.visible = false
+  scene.add(teeRing)
+  let teePulse = 0
+
+  /**
+   * Intersects a horizontal aim ray against upright wall boxes (expanded by
+   * `BALL_RADIUS` so the bend lands where the ball's centre actually hits).
+   */
+  function raycastWalls(
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dz: number,
+    maxDist: number,
+  ): { t: number; nx: number; nz: number } | null {
+    let bestT = maxDist
+    let hitNx = 0
+    let hitNz = 0
+    let found = false
+    for (const b of hole.boxes) {
+      if (b.surface !== 'wall') continue
+      if (oy + BALL_RADIUS < b.y - b.h / 2 || oy - BALL_RADIUS > b.y + b.h / 2) continue
+      const minX = b.x - b.w / 2 - BALL_RADIUS
+      const maxX = b.x + b.w / 2 + BALL_RADIUS
+      const minZ = b.z - b.d / 2 - BALL_RADIUS
+      const maxZ = b.z + b.d / 2 + BALL_RADIUS
+
+      let txMin = -Infinity
+      let txMax = Infinity
+      if (Math.abs(dx) > 1e-6) {
+        const a = (minX - ox) / dx
+        const c = (maxX - ox) / dx
+        txMin = Math.min(a, c)
+        txMax = Math.max(a, c)
+      } else if (ox < minX || ox > maxX) {
+        continue
+      }
+
+      let tzMin = -Infinity
+      let tzMax = Infinity
+      if (Math.abs(dz) > 1e-6) {
+        const a = (minZ - oz) / dz
+        const c = (maxZ - oz) / dz
+        tzMin = Math.min(a, c)
+        tzMax = Math.max(a, c)
+      } else if (oz < minZ || oz > maxZ) {
+        continue
+      }
+
+      const tEnter = Math.max(txMin, tzMin)
+      const tExit = Math.min(txMax, tzMax)
+      if (tExit >= tEnter && tEnter > 0.04 && tEnter < bestT) {
+        bestT = tEnter
+        if (txMin > tzMin) {
+          hitNx = dx > 0 ? -1 : 1
+          hitNz = 0
+        } else {
+          hitNx = 0
+          hitNz = dz > 0 ? -1 : 1
+        }
+        found = true
+      }
+    }
+    return found ? { t: bestT, nx: hitNx, nz: hitNz } : null
+  }
 
   let sim: Sim
   let hole: Hole
@@ -216,6 +333,8 @@ export function createGame(parent: HTMLElement): MinigolfGame {
   let aimPower = 0
   let aimPreview = false
   let holedFor = 0
+  let lastWallSoundAt = -Infinity
+  let lastRimSoundAt = -Infinity
   const listeners: (() => void)[] = []
   const notify = () => listeners.forEach((fn) => fn())
 
@@ -657,11 +776,27 @@ export function createGame(parent: HTMLElement): MinigolfGame {
   function load(index: number) {
     holeIndex = Math.max(0, Math.min(current.holes.length - 1, index))
     hole = current.holes[holeIndex]
-    sim = createSim(hole)
+    sim = createSim(hole, {
+      onWallHit(speed) {
+        if (phase !== 'rolling') return
+        const now = performance.now()
+        if (now - lastWallSoundAt < 45) return
+        lastWallSoundAt = now
+        playWallBounce(speed, terrain.railKind)
+      },
+      onRimHit(speed) {
+        if (phase !== 'rolling') return
+        const now = performance.now()
+        if (now - lastRimSoundAt < 55) return
+        lastRimSoundAt = now
+        playRimHit(speed)
+      },
+    })
     buildHole()
     scenery.rebuild(hole, holeIndex, terrain)
     confetti.clear()
     clippings.clear()
+    puffs.clear()
     viewMode = 'follow'
     computeOverviewFrame()
     camYaw = angleToCup(sim.ball.position.x, sim.ball.position.z)
@@ -731,38 +866,104 @@ export function createGame(parent: HTMLElement): MinigolfGame {
     // The aim shaft lies along the aim direction, scaled by power, starting at
     // the ball. Only while aiming and only when there is a stroke to take.
     // Before any power, a short pale preview of the direction when the
-    // keyboard has turned the aim (#184).
+    // keyboard has turned the aim (#184). When charging into a wall, the line
+    // clamps cleanly at the wall and shows a short bank-shot reflection.
     const charged = phase === 'aiming' && aimPower >= MIN_POWER
     const previewing = !charged && phase === 'aiming' && aimPreview && sim.atRest()
     const showAim = charged || previewing
+    const bx = sim.ball.position.x
+    const by = sim.ball.position.y
+    const bz = sim.ball.position.z
+    const yaw = Math.atan2(aimX, aimZ)
+    const colourHex = !charged ? terrain.aimPreview : aimPower > 0.75 ? terrain.aimStrong : terrain.aim
+
     aimMesh.visible = showAim
+    aimHead.visible = false
+    bounceMesh.visible = false
+    bounceHead.visible = false
+    for (const dot of aimDots) dot.visible = false
+
     if (showAim) {
-      const length = charged ? AIM_LENGTH * aimPower : PREVIEW_LENGTH
-      aimMesh.scale.set(1, 1, length)
-      aimMesh.position.set(
-        sim.ball.position.x + aimX * (length / 2),
-        sim.ball.position.y,
-        sim.ball.position.z + aimZ * (length / 2),
-      )
-      aimMesh.rotation.y = Math.atan2(aimX, aimZ)
-      // Colour carries the power as well as length, so it reads at a glance
-      // on a small screen where a few units of shaft is a few pixels.
-      const material = aimMesh.material as THREE.MeshBasicMaterial
-      material.color.setHex(!charged ? terrain.aimPreview : aimPower > 0.75 ? terrain.aimStrong : terrain.aim)
+      const fullLen = charged ? AIM_LENGTH * aimPower : PREVIEW_LENGTH
+      const hit = charged ? raycastWalls(bx, by, bz, aimX, aimZ, fullLen) : null
+      const shaftLen = hit ? Math.max(0.06, hit.t) : fullLen
+      aimMaterial.color.setHex(colourHex)
+      aimMesh.scale.set(1, 1, shaftLen)
+      aimMesh.position.set(bx + aimX * (shaftLen / 2), by, bz + aimZ * (shaftLen / 2))
+      aimMesh.rotation.y = yaw
+
+      if (hit) {
+        const hx = bx + aimX * hit.t
+        const hz = bz + aimZ * hit.t
+        const dot = aimX * hit.nx + aimZ * hit.nz
+        const rx = aimX - 2 * dot * hit.nx
+        const rz = aimZ - 2 * dot * hit.nz
+        const rLen = Math.hypot(rx, rz)
+        if (rLen > 1e-4) {
+          const ux = rx / rLen
+          const uz = rz / rLen
+          const bLen = Math.min(1.5, Math.max(0.28, fullLen - hit.t))
+          const bYaw = Math.atan2(ux, uz)
+          bounceMaterial.color.setHex(colourHex)
+          bounceMesh.visible = true
+          bounceMesh.scale.set(1, 1, bLen)
+          bounceMesh.position.set(hx + ux * (bLen / 2), by, hz + uz * (bLen / 2))
+          bounceMesh.rotation.y = bYaw
+
+          bounceHead.visible = true
+          bounceHead.position.set(hx + ux * (bLen + 0.08), by, hz + uz * (bLen + 0.08))
+          bounceHead.rotation.y = bYaw
+        }
+      } else {
+        aimHead.visible = true
+        aimHead.position.set(bx + aimX * (shaftLen + 0.1), by, bz + aimZ * (shaftLen + 0.1))
+        aimHead.rotation.y = yaw
+      }
+
+      if (charged) {
+        dotLitMat.color.setHex(colourHex)
+        const maxDotDist = hit ? hit.t - 0.12 : AIM_LENGTH
+        for (let i = 0; i < aimDots.length; i++) {
+          const frac = (i + 1) * 0.25
+          const d = AIM_LENGTH * frac
+          if (d > maxDotDist) continue
+          const dotMesh = aimDots[i]
+          dotMesh.visible = true
+          dotMesh.material = aimPower >= frac - 0.02 ? dotLitMat : dotDimMat
+          dotMesh.position.set(bx + aimX * d, by + 0.015, bz + aimZ * d)
+        }
+      }
+    }
+
+    // Subtle pulsing slingshot cue on Hole 1 before the player's very first putt.
+    const showRing =
+      holeIndex === 0 && strokes === 0 && phase === 'aiming' && !showAim && sim.atRest()
+    teeRing.visible = showRing
+    if (showRing) {
+      teeRingMat.color.setHex(terrain.aim)
+      const reduced = prefersReducedMotion()
+      if (reduced) {
+        teeRing.scale.setScalar(1.08)
+        teeRingMat.opacity = 0.55
+      } else {
+        teePulse = (teePulse + dt * 1.15) % 1
+        const s = 0.92 + teePulse * 0.55
+        teeRing.scale.setScalar(s)
+        teeRingMat.opacity = Math.sin(teePulse * Math.PI) * 0.72
+      }
+      teeRing.position.set(bx, by - BALL_RADIUS + 0.018, bz)
     }
 
     scenery.update(dt, prefersReducedMotion())
     confetti.update(dt)
-    // Clippings only while a stroke is rolling: a ball settling onto a new
-    // tee is not one.
+    // Clippings and surface puffs only while a stroke is rolling: a ball
+    // settling onto a new tee is not one.
     const v = sim.ball.velocity
     const p = sim.ball.position
-    clippings.update(
-      dt,
-      hole,
-      phase === 'rolling' ? { x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z } : null,
-      prefersReducedMotion(),
-    )
+    const rollingBall = phase === 'rolling' ? { x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z } : null
+    const reduced = prefersReducedMotion()
+    clippings.update(dt, hole, rollingBall, reduced)
+    puffs.update(dt, hole, rollingBall, reduced)
     updateCamera(dt)
     scenery.showClouds(camera)
 
@@ -876,7 +1077,16 @@ export function createGame(parent: HTMLElement): MinigolfGame {
       scenery.dispose()
       confetti.dispose()
       clippings.dispose()
+      puffs.dispose()
       grass.dispose()
+      headGeo.dispose()
+      dotGeo.dispose()
+      teeRingGeo.dispose()
+      aimMaterial.dispose()
+      bounceMaterial.dispose()
+      dotLitMat.dispose()
+      dotDimMat.dispose()
+      teeRingMat.dispose()
       for (const m of rails.values()) {
         ;(m.userData.texture as THREE.Texture | undefined)?.dispose()
         m.dispose()

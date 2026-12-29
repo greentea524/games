@@ -10,7 +10,7 @@ import {
 } from '../shared/music'
 import type { Theme } from './levels'
 
-const bus = createAudioBus()
+const bus = createAudioBus({ muteKey: 'tilt_maze_muted' })
 
 /**
  * Three chapter soundtracks matching `CHAPTERS`:

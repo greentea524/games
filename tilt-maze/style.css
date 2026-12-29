@@ -36,7 +36,7 @@
 .tm-sound-btn {
   pointer-events: auto;
   position: absolute;
-  top: calc(52px + var(--stage-top));
+  top: calc(12px + var(--stage-back-offset, 40px) + var(--stage-top));
   left: calc(12px + var(--stage-left));
   padding: 5px 12px;
   border-radius: 999px;

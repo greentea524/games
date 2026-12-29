@@ -11,7 +11,7 @@ import {
 import type { Mode, Phase } from './game'
 import type { Band } from './palette'
 
-const bus = createAudioBus()
+const bus = createAudioBus({ muteKey: 'voxel_digger_muted' })
 
 /**
  * Calm subterranean sonar ambient loop (78 BPM):

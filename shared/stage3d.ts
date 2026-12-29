@@ -190,6 +190,12 @@ export function createStage3D(options: Stage3DOptions): Stage3D {
   const overlay = document.createElement('div')
   overlay.className = 'stage3d-overlay'
   parent.appendChild(overlay)
+  if (
+    (typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__) ||
+    (typeof __STANDALONE__ !== 'undefined' && __STANDALONE__)
+  ) {
+    parent.classList.add('stage3d-standalone')
+  }
 
   const tracked: (THREE.PerspectiveCamera | THREE.OrthographicCamera)[] = []
   /** What `render` last drew, so `readPixels` can draw it again. */

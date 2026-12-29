@@ -14,7 +14,12 @@ import {
   listBuildableGames,
 } from './build-playables.mjs'
 import { checkPlayablesZip, createZipBuffer } from './playables-zip.mjs'
-import { checkPortalBundle, transformPortalHtml } from './portal-zip.mjs'
+import {
+  CRAZYGAMES_MAX_TOTAL_BYTES,
+  checkPortalBundle,
+  parseCliArgs,
+  transformPortalHtml,
+} from './portal-zip.mjs'
 import { COVER_PRESETS, resolveCoverPresets } from './portal-covers.mjs'
 
 let ok = true
@@ -246,17 +251,78 @@ const failedNames = (entries: EntrySpec[]) =>
   )
 }
 
+// Control 6: custom fullscreen API call in game JS (while vendor chunk is ignored)
+{
+  const entries = makeValidPortalEntries()
+  entries[4].content = 'btn.onclick = () => document.documentElement.requestFullscreen();'
+  check(
+    'custom requestFullscreen() in game JS fails portal check',
+    failedNames(entries).includes('no custom requestFullscreen calls in game code'),
+  )
+
+  const vendorEntries = [
+    ...makeValidPortalEntries(),
+    { path: 'assets/phaser-abc123.js', content: 'function enter(){el.requestFullscreen();}' },
+  ]
+  check(
+    'vendor engine chunk mentioning requestFullscreen does not false-positive',
+    checkPortalBundle(vendorEntries).ok,
+  )
+}
+
+// Control 7: CrazyGames <= 50 MiB uncompressed limit & no nested .zip
+{
+  const nestedZipEntries = [...makeValidPortalEntries(), { path: 'extra.zip', content: 'PK', size: 2 }]
+  check(
+    'nested .zip archive inside folder fails portal check',
+    failedNames(nestedZipEntries).includes('no nested .zip archives inside bundle folder'),
+  )
+
+  const okCg = checkPortalBundle(makeValidPortalEntries(), { crazygames: true })
+  check('small bundle passes CrazyGames <= 50 MiB check', okCg.ok)
+
+  const hugeEntries = [
+    ...makeValidPortalEntries(),
+    { path: 'assets/huge.bin', content: '<binary>', size: CRAZYGAMES_MAX_TOTAL_BYTES + 1 },
+  ]
+  const hugeFails = checkPortalBundle(hugeEntries, { crazygames: true })
+    .checks.filter((c) => !c.pass)
+    .map((c) => c.name)
+  check(
+    'bundle over 50 MiB fails CrazyGames size limit',
+    hugeFails.includes('CrazyGames uncompressed bundle is under 50 MiB'),
+  )
+
+  const parsedFlat = parseCliArgs(['minigolf', '--flat', 'no-smoke'])
+  const parsedCg = parseCliArgs(['minigolf', '--crazygames'])
+  check(
+    'parseCliArgs supports --flat and --crazygames flags',
+    parsedFlat.flat && !parsedFlat.crazygames && !parsedFlat.smoke &&
+      parsedCg.flat && parsedCg.crazygames && parsedCg.smoke,
+  )
+}
+
 // --- 5. Cover presets -----------------------------------------------------
 
 {
   const all = resolveCoverPresets()
   check(
-    'default cover presets cover 16x9, itch (630x500), 1x1, and 3x4',
-    all.length === 4 &&
+    'default cover presets cover 16x9, itch (630x500), 1x1, 3x4, and CrazyGames exact sizes',
+    all.length === 7 &&
       COVER_PRESETS.some((p) => p.key === '16x9' && p.width === 1280 && p.height === 720) &&
       COVER_PRESETS.some((p) => p.key === 'itch' && p.width === 630 && p.height === 500) &&
       COVER_PRESETS.some((p) => p.key === '1x1' && p.width === 1024 && p.height === 1024) &&
-      COVER_PRESETS.some((p) => p.key === '3x4' && p.width === 900 && p.height === 1200),
+      COVER_PRESETS.some((p) => p.key === '3x4' && p.width === 900 && p.height === 1200) &&
+      COVER_PRESETS.some((p) => p.key === 'cg-16x9' && p.width === 1920 && p.height === 1080) &&
+      COVER_PRESETS.some((p) => p.key === 'cg-2x3' && p.width === 800 && p.height === 1200) &&
+      COVER_PRESETS.some((p) => p.key === 'cg-1x1' && p.width === 800 && p.height === 800),
+  )
+
+  const cg = resolveCoverPresets(['crazygames'])
+  check(
+    'sizes=crazygames alias expands to 1920x1080, 800x1200, and 800x800',
+    cg.map((p) => `${p.width}x${p.height}`).join(',') === '1920x1080,800x1200,800x800',
+    cg.map((p) => `${p.key}:${p.width}x${p.height}`).join(', '),
   )
 
   const sub = resolveCoverPresets(['itch', '16x9', 'itch'])
