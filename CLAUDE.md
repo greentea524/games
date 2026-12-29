@@ -1098,6 +1098,17 @@ Static reads `shared/motion.ts` now. Under reduced motion the full-screen
 noise at a crossing is not shown, and the patches change every 640 ms instead
 of every 110. `qa:motion` holds both, each as a pair.
 
+**A flash is counted across presses, not in one effect.** WCAG 2.3.1 allows
+three in any one second over a quarter of a 341 by 256 block. No single effect
+in the thirteen games went over it, and Static still did: a crossing was two
+pulses over the whole screen, and nothing stood between one crossing and the
+next, so pressing A over and over at the television reached four. A crossing is
+one rise of noise now, a house goes in two pulses and not three, and the
+television rests a second, with no prompt while it does. The touch suite
+presses it over and over and counts, and all four of its checks fail on the
+old code. The rest is timed on the game's clock, because each crossing
+restarts the scene.
+
 **Static's text and minimap are placed by `hud.ts`, on the real screen
 (#180).** The UI was 160×144 through a zoomed camera, so 8-pixel text came out
 at 12, eighteen characters to a line. It is native now: twenty-six to a line,
