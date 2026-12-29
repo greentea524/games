@@ -317,6 +317,15 @@
   margin: 0;
 }
 
+/* The way to the owner's other pages, side by side where there is room. */
+#elsewhere {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+  padding: 48px 20px;
+}
+
 .github-btn {
   display: inline-flex;
   align-items: center;
@@ -338,6 +347,15 @@
   transform: translateY(-2px);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
   border-color: rgba(255, 255, 255, 0.3);
+}
+
+/* itch.io's red, darkened until white words on it pass 4.5:1. */
+.itch-btn {
+  background: linear-gradient(135deg, #c9303f 0%, #9c1d2e 100%);
+}
+
+.itch-btn:hover {
+  background: linear-gradient(135deg, #d03646 0%, #ad2436 100%);
 }
 
 /* Completion badge on a hub card. Sits between the title link and the blurb,
