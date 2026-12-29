@@ -1690,14 +1690,20 @@ than three times a second, and a stricter tool could fail that:
 - **In a fight it was the shake again.** The room rattled at every landing, 30
   times a second. It is knocked down now and comes back up once, and everything
   that trembled does so at `tremble`, one and a half times a second. The eight
-  last rounds were over the mark 61% of the time and are over it 38%.
+  last rounds were over the mark 61% of the time and are over it 32%.
 - **The rest is the fight.** A boss crossing the screen, or a big thing falling
-  across it, shows a spot all its lines in a moment. The chandelier sweeps for
-  most of her last round and is over it for most of that, as she was. Less
-  detail in her glass was tried, and changed her look more than the count.
+  across it, shows a spot all its lines in a moment.
+- **A boss who sweeps is drawn in few pieces.** The chandelier passes the same
+  spots a beat apart, and was over the mark for 71% of her last round. As a
+  plain shape it is 1%, so it was all in her lines. A spot is safe while it
+  turns only twice as she goes by, so what is inside her edge is near it in
+  tone: one skirt of deep glass where there were 19 pale drops, a darker gown,
+  gloves to match, and her candles on her rim. It is 26%. What is left is
+  mostly her eyes, and a face needs those.
 - **So `QA_PART=fights` holds the room and not the bosses.** No spot of the
   walls down either side may be over, and the last rounds only for less than
-  half the time between them. Every part of it fails on the old picture.
+  half the time between them, and three fifths for any one. Every part of it
+  fails on the old picture.
 
 From the Story and Options panels (`menus.ts`), which are the page's own and
 not drawn, so they are read out and scroll with no work of ours:

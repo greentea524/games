@@ -19,31 +19,45 @@ interface HangPose extends BossPose {
 
 // ---- the chandelier ----
 
-/** One cut drop, hung from x, y and swung by `turn`. */
-function drop(c: Ctx, x: number, y: number, size: number, turn: number, key: number): void {
-  c.save()
-  c.translate(x, y)
-  c.rotate(turn + wob(key, 0.05))
-  c.scale(size, size)
-  const p = new Path2D('M0 0 L5 9 Q15 24 0 40 Q-15 24 -5 9 Z')
-  c.fillStyle = key % 3 ? WHITE : ICE
-  c.fill(p)
-  c.fillStyle = key % 3 ? CREAM2 : ICE2
-  c.fill(new Path2D('M2 6 L5 9 Q15 24 0 40 Q6 24 2 6 Z'))
-  line(c, p, 3.6 / size)
-  c.restore()
+// She sweeps close past the same spots a beat apart, and every line in her is
+// a light and a dark as it goes by. So she is drawn in few pieces, and what is
+// inside a piece is close to it in tone: see `QA_PART=fights`.
+
+/** Her glass, and the cuts in it. */
+const GLASS = '#2c5470'
+const CUT = '#41708b'
+/** Her gown: PLUM is a light and a dark against its own edge. */
+const GOWN = '#74406f'
+const GOWN2 = '#4f2751'
+
+/** One tier of her skirt: a row of drops in a single piece, swung by `trail`. */
+function tier(half: number, y: number, long: number, n: number, trail: number, key: number): Path2D {
+  const p = new Path2D()
+  const w = (half * 2) / n
+  const swing = Math.sin(trail * 1.2) * long
+  p.moveTo(-half, y)
+  p.lineTo(half, y)
+  for (let i = 0; i < n; i++) {
+    const x = half - w * i
+    const k = (i + 0.5) / n - 0.5
+    const tip = y + long * (1 - k * k) + wob(key + i, 1.5)
+    p.bezierCurveTo(x + swing * 0.6, y + long * 0.75, x - w * 0.25 + swing, tip, x - w / 2 + swing, tip)
+    p.bezierCurveTo(x - w * 0.75 + swing, tip, x - w + swing * 0.6, y + long * 0.75, x - w + swing * (i < n - 1 ? 0.45 : 0), y + long * (i < n - 1 ? 0.55 : 0))
+  }
+  p.closePath()
+  return p
 }
 
 function candle(c: Ctx, x: number, y: number, lit: boolean, key: number): void {
-  cel(c, smooth([[x - 19, y - 5, 1], [x + 19, y - 5, 1], [x + 11, y + 9], [x, y + 13], [x - 11, y + 9]], key), BRASS, BRASS2, { by: [4, 4], width: 5 })
   const stick = new Path2D()
-  stick.roundRect(x - 9, y - 38, 18, 35, 5)
-  cel(c, stick, CREAM, CREAM2, { by: [5, 2], width: 4.5 })
-  line(c, `M${x} ${y - 38} V${y - 44}`, 3)
+  stick.roundRect(x - 10, y - 24, 20, 32, 7)
+  line(c, stick, 9)
+  c.fillStyle = BRASS
+  c.fill(stick)
   if (!lit) return
   const f = wob(key + 7, 3)
-  const flame = smooth([[x, y - 42], [x - 10, y - 55], [x + f, y - 80, 1], [x + 10, y - 55]], key + 3, 1.6)
-  cel(c, flame, BRASS, RED, { by: [2, 4], width: 4.5 })
+  const flame = smooth([[x, y - 26], [x - 10, y - 38], [x + f, y - 60, 1], [x + 10, y - 38]], key + 3, 1.6)
+  cel(c, flame, BRASS, BRASS, { width: 4.5 })
 }
 
 /** Where she turns: the ring her chain is hooked through. */
@@ -59,38 +73,27 @@ function chandelier(c: Ctx, p: HangPose): void {
   c.scale(sx, sy)
   c.translate(0, -HOOK)
 
-  // The arms that hold her candles, the far pair behind her.
-  for (const side of [-1, 1]) {
-    const far = new Path2D(`M${side * 34} -262 Q${side * 62} -236 ${side * 84} -272`)
-    line(c, far, 14)
-    line(c, far, 6, BRASS)
-    candle(c, side * 84, -276, lit, 800 + side)
+  // Three tiers of glass, the longest at the back. The ink goes round them all
+  // and not between them.
+  const tiers = [tier(48, -84, 74, 3, trail, 820), tier(82, -108, 62, 5, trail, 830), tier(114, -136, 52, 7, trail, 840)]
+  for (const t of tiers) line(c, t, 12)
+  for (const t of tiers) {
+    c.fillStyle = GLASS
+    c.fill(t)
+    line(c, t, 3.5, CUT)
   }
-
-  // Three tiers of glass, the longest at the back.
-  for (const [n, half, y, size] of [[4, 28, -78, 1.75], [6, 66, -106, 1.45], [9, 104, -134, 1.2]] as const) {
-    for (let i = 0; i < n; i++) {
-      const k = n > 1 ? (i / (n - 1)) * 2 - 1 : 0
-      drop(c, k * half, y + (1 - k * k) * 9, size, -trail * (0.6 + size * 0.5) - k * 0.12, 820 + n * 10 + i)
-    }
-    const band = new Path2D()
-    band.roundRect(-half - 12, y - 10, half * 2 + 24, 18, 9)
-    cel(c, band, BRASS, BRASS2, { by: [5, 5], width: 5 })
-  }
-
-  for (const side of [-1, 1]) {
-    const near = new Path2D(`M${side * 60} -168 Q${side * 104} -128 ${side * 136} -186`)
-    line(c, near, 16)
-    line(c, near, 7, BRASS)
-    candle(c, side * 136, -190, lit, 810 + side)
-  }
+  // Her candles stand on the rim, close in beside her.
+  for (const side of [-1, 1]) candle(c, side * 104, -152, lit, 810 + side)
+  const band = new Path2D()
+  band.roundRect(-122, -148, 244, 18, 9)
+  cel(c, band, BRASS, BRASS2, { by: [5, 5], width: 5 })
 
   if (up) {
     hose(c, -66, -204, left[0], left[1], left[4], 15)
     hose(c, 66, -204, right[0], right[1], right[4], 15)
   }
   const body = smooth([[-62, -146, 1], [-84, -196], [-70, -262], [-34, -298, 1], [34, -298, 1], [70, -262], [84, -196], [62, -146, 1], [0, -138]], 850)
-  cel(c, body, PLUM, PLUM2, {
+  cel(c, body, GOWN, GOWN2, {
     by: [18, 11],
     inside: () => {
       if (phase === 2) {
@@ -109,7 +112,7 @@ function chandelier(c: Ctx, p: HangPose): void {
       }
     },
   })
-  line(c, 'M-66 -224 Q-60 -258 -40 -276', 6.5, 'rgba(255,250,234,.75)')
+  line(c, 'M-66 -224 Q-60 -258 -40 -276', 6.5, 'rgba(255,250,234,.3)')
 
   // Her crown, and the ring on it.
   c.save()
@@ -128,13 +131,13 @@ function chandelier(c: Ctx, p: HangPose): void {
 
   if (up) {
     const down = eyes === 'open' ? 0.24 + angry * 0.24 : 0
-    const skin = phase === 2 ? '#a34a68' : PLUM
+    const skin = phase === 2 ? '#8f3f5b' : GOWN
     const white = phase === 2 ? '#ffe79a' : WHITE
     for (const side of [-1, 1]) {
-      eye(c, side * 30, -228, 25, 35, { look, how: eyes, lid: down, slant: -side * (0.1 + angry * 0.42), skin, white, key: 870 + side, turn: side * turn })
+      eye(c, side * 25, -226, 23, 28, { look, how: eyes, lid: down, slant: -side * (0.1 + angry * 0.42), skin, white, key: 870 + side, turn: side * turn })
       // Lashes, because she would not be seen without them.
-      if (eyes === 'open') for (const [x, y] of [[50, -252], [57, -240], [60, -226]]) line(c, `M${side * x} ${y} L${side * (x + 13)} ${y - 9}`, 4.5)
-      line(c, `M${side * 58} ${-272 - angry * 3} Q${side * 34} -284 ${side * 10} ${-272 + angry * 17}`, 9)
+      if (eyes === 'open') for (const [x, y] of [[43, -248], [49, -237], [52, -225]]) line(c, `M${side * x} ${y} L${side * (x + 13)} ${y - 9}`, 4.5)
+      line(c, `M${side * 54} ${-264 - angry * 3} Q${side * 32} -276 ${side * 8} ${-264 + angry * 15}`, 9)
     }
     if (open > 0.3) mouth(c, 0, -174, 'shout', 1 + open * 0.55)
     else if (angry > 0.8) mouth(c, 0, -172, 'grit', 1.2)
@@ -152,7 +155,7 @@ function chandelier(c: Ctx, p: HangPose): void {
   c.restore()
 }
 
-/** Gloves to the elbow. */
+/** Gloves to the elbow, and the one pair in the hotel that is not cream. */
 function opera(c: Ctx, [x, y, turn, shape]: Hand, side: number): void {
   const dx = side * 66 - x
   const dy = -204 - y
@@ -161,8 +164,8 @@ function opera(c: Ctx, [x, y, turn, shape]: Hand, side: number): void {
   p.moveTo(x, y)
   p.lineTo(x + dx * k, y + dy * k)
   line(c, p, 21)
-  line(c, p, 12, CREAM)
-  glove(c, x, y, turn, shape, 1.08, side)
+  line(c, p, 12, GOWN)
+  glove(c, x, y, turn, shape, 1.08, side, [GOWN, GOWN2])
 }
 
 // ---- what she throws ----
