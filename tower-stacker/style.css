@@ -2,7 +2,7 @@
 
 .ts-score {
   position: absolute;
-  top: 12px;
+  top: calc(12px + var(--stage-top));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -21,7 +21,7 @@
 
 .ts-streak {
   position: absolute;
-  top: 62px;
+  top: calc(62px + var(--stage-top));
   left: 50%;
   transform: translateX(-50%);
   margin: 0;
@@ -33,7 +33,7 @@
 
 .ts-perfect {
   position: absolute;
-  top: 96px;
+  top: calc(96px + var(--stage-top));
   left: 50%;
   transform: translateX(-50%);
   margin: 0;
@@ -57,8 +57,8 @@
 }
 .ts-sound {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: calc(12px + var(--stage-top));
+  right: calc(12px + var(--stage-right));
   padding: 7px 14px;
   font-size: 0.82rem;
 }

@@ -2,7 +2,7 @@
 
 .ar-status {
   position: absolute;
-  top: 12px;
+  top: calc(12px + var(--stage-top));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -16,6 +16,24 @@
   font-size: 0.82rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+/* In the middle of a narrow phone it stood on the way back, so it takes the
+   middle of what the way back and the sound leave, in two rows if it must. */
+@media (max-width: 389px) {
+  .ar-status {
+    left: calc(103px + var(--stage-left));
+    right: calc(78px + var(--stage-right));
+    transform: none;
+    width: fit-content;
+    box-sizing: border-box;
+    margin: 0 auto;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0 8px;
+    padding: 4px 10px;
+    border-radius: 17px;
+    line-height: 1.2;
+  }
 }
 .ar-round { font-weight: 600; }
 .ar-lives { color: #9fb4c6; }
@@ -33,15 +51,15 @@
 }
 .ar-sound {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: calc(12px + var(--stage-top));
+  right: calc(12px + var(--stage-right));
   padding: 7px 14px;
   font-size: 0.82rem;
 }
 .ar-left-controls {
   position: absolute;
-  left: 12px;
-  top: 56px;
+  left: calc(12px + var(--stage-left));
+  top: calc(56px + var(--stage-top));
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -51,11 +69,11 @@
   padding: 7px 14px;
   font-size: 0.82rem;
 }
-.ar-show { position: absolute; right: 12px; top: 56px; padding: 7px 14px; font-size: 0.82rem; }
+.ar-show { position: absolute; right: calc(12px + var(--stage-right)); top: calc(56px + var(--stage-top)); padding: 7px 14px; font-size: 0.82rem; }
 /* The name of the thing under the finger, under the status pill. */
 .ar-target {
   position: absolute;
-  top: 56px;
+  top: calc(56px + var(--stage-top));
   left: 50%;
   transform: translateX(-50%);
   margin: 0;
@@ -149,7 +167,7 @@
 }
 .ar-lock-prompt.is-study {
   bottom: auto;
-  top: 96px;
+  top: calc(96px + var(--stage-top));
 }
 
 .ar-hint {

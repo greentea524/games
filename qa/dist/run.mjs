@@ -216,8 +216,8 @@ const countShaders = () => {
  * both name an element equally well the shared one wins, on the live site only.
  * Ding!'s way back was the 3D games' dark pill there from its first release, and
  * cream in every suite. So the game's sheet is laid on again, last, and nothing
- * may change. This cannot see a rule that differs only on a phone with a notch,
- * because the insets are 0 here.
+ * may change. It is asked with a notch at every edge, or Potion Sort's rule for
+ * one would have lost without a sign: the insets are 0 on a plain screen.
  */
 const lostToShared = () => {
   const shared = /\/(stage3d|shell)-[^/]*\.css$/
@@ -251,6 +251,46 @@ const lostToShared = () => {
   return { seen: all.length, lost }
 }
 let compared = 0
+
+/**
+ * The way back to the hub, at the shapes of screen that crowd it.
+ *
+ * It must be there, whole, clear of a notch, with nothing written across it, and
+ * a tap anywhere on it must reach it. Six games left it under a notch, and
+ * Anomaly Room's round was written over it on a narrow phone. A page that does
+ * not ask for the whole screen is kept clear by the browser, so it is given no
+ * notch here.
+ */
+const NONE = { top: 0, right: 0, bottom: 0, left: 0 }
+const SHAPES = [
+  ['a phone with a notch', 390, 844, { top: 47, right: 0, bottom: 34, left: 0 }],
+  ['one on its side', 844, 390, { top: 0, right: 47, bottom: 21, left: 47 }],
+  ['a narrow phone', 360, 740, NONE],
+  ['a small one', 320, 568, NONE],
+]
+const wayBack = (inset) => {
+  const back = [...document.querySelectorAll('a')].find((a) => /Games/.test(a.textContent))
+  if (!back) return ['is not there']
+  const wrong = []
+  const box = back.getBoundingClientRect()
+  if (!/^\/games\/$/.test(new URL(back.href).pathname)) wrong.push(`goes to ${back.href}`)
+  if (box.left < inset.left || box.top < inset.top || box.right > innerWidth - inset.right || box.bottom > innerHeight - inset.bottom) {
+    wrong.push(`is at ${Math.round(box.left)}, ${Math.round(box.top)}, off the screen or under a notch`)
+  }
+  const spots = [[0.1, 0.2], [0.9, 0.2], [0.5, 0.5], [0.1, 0.8], [0.9, 0.8]]
+  const taken = spots.map(([x, y]) => document.elementFromPoint(box.left + box.width * x, box.top + box.height * y)).filter((e) => e !== back)
+  if (taken.length) wrong.push(`${taken.length} of 5 taps go to ${taken[0]?.className || taken[0]?.tagName || 'nothing'}`)
+  // Words over it take no taps, so they are looked for by where they are.
+  for (const e of document.querySelectorAll('body *')) {
+    if (e === back || e.contains(back)) continue
+    const said = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join('')
+    if (!said && !/^(A|BUTTON|INPUT)$/.test(e.tagName)) continue
+    if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue
+    const o = e.getBoundingClientRect()
+    if (o.right > box.left + 1 && o.left < box.right - 1 && o.bottom > box.top + 1 && o.top < box.bottom - 1) wrong.push(`has "${e.textContent.trim().slice(0, 20)}" over it`)
+  }
+  return wrong
+}
 
 for (const page of ['', ...hub]) {
   const label = page === '' ? 'the hub' : page
@@ -307,6 +347,10 @@ for (const page of ['', ...hub]) {
       `${seen.beforeDraw} of ${seen.made} before the first draw`,
     )
   }
+  const whole = await tab.evaluate(() => /viewport-fit=cover/.test(document.querySelector('meta[name=viewport]')?.content ?? ''))
+  const cdp = await context.newCDPSession(tab)
+  const notch = (insets) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: whole ? insets : NONE })
+  await notch({ top: 47, right: 44, bottom: 34, left: 44 })
   const styles = await tab.evaluate(lostToShared)
   if (styles) {
     compared++
@@ -315,6 +359,18 @@ for (const page of ['', ...hub]) {
       styles.seen > 2 && !styles.lost.length,
       styles.lost.join('; ') || `${styles.seen} elements that both sheets reach`,
     )
+  }
+  if (page) {
+    const wrong = []
+    for (const [shape, width, height, insets] of SHAPES) {
+      await notch(insets)
+      await tab.setViewportSize({ width, height })
+      // The GameBoy is sized once, as its page loads, so it is loaded at each.
+      if (!whole) await tab.reload({ waitUntil: 'load' })
+      await tab.waitForTimeout(400)
+      for (const w of await tab.evaluate(wayBack, whole ? insets : NONE)) wrong.push(`on ${shape} it ${w}`)
+    }
+    check('and its way back is clear at every shape of screen', !wrong.length, wrong.join('; ') || `${SHAPES.length} shapes${whole ? ', two with a notch' : ''}`)
   }
   check(
     `and asks for nothing it does not get`,

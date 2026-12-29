@@ -195,8 +195,17 @@ in that order. The build links them the other way round, so where both name an
 element equally well, the shared rule wins on the live site and nowhere else.
 Ding!'s way back was a dark pill there from its first release, and cream in
 every suite. Name such a thing more closely, as `#stage .stage3d-back` does.
-`qa:dist` lays each game's sheet on again, last, and fails if anything changes.
-It cannot see a rule that differs only on a phone with a notch.
+`qa:dist` lays each game's sheet on again, last, and fails if anything changes,
+with a notch at every edge. Potion Sort's rule for its way back had lost too,
+and differs from the shared one only there.
+
+**The way back keeps clear of a notch in `shared/stage3d.css`, and its row goes
+with it.** Every game on the stage asks for the whole screen, so what stands at
+the top or down the left adds `--stage-top`, `--stage-left` or `--stage-right`.
+Five games moved nothing, and moving the way back alone would have put it on How
+to play. `qa:dist` looks at it on every built page at four shapes of screen: it
+must be whole, clear of the notch, take a tap anywhere on it and have nothing
+written over it. Anomaly Room's round was, on a phone under 389 wide.
 
 **Sound was checked as a label for three games and as sound for none (#136).**
 The suites asserted the button's text changed, which is also what a toggle that
