@@ -260,6 +260,9 @@ let compared = 0
  * Anomaly Room's round was written over it on a narrow phone. A page that does
  * not ask for the whole screen is kept clear by the browser, so it is given no
  * notch here.
+ *
+ * What takes a tap must be tall enough for a thumb, whatever is drawn: the
+ * GameBoy games' words are 16 pixels, and for a long time that was all of it.
  */
 const NONE = { top: 0, right: 0, bottom: 0, left: 0 }
 const SHAPES = [
@@ -272,7 +275,10 @@ const wayBack = (inset) => {
   const back = [...document.querySelectorAll('a')].find((a) => /Games/.test(a.textContent))
   if (!back) return ['is not there']
   const wrong = []
-  const box = back.getBoundingClientRect()
+  // As it is drawn. A margin under nothing is room it takes a tap in and no more.
+  const all = back.getBoundingClientRect()
+  const spare = Math.max(0, -parseFloat(getComputedStyle(back).marginTop))
+  const box = new DOMRect(all.x + spare, all.y + spare, all.width - 2 * spare, all.height - 2 * spare)
   if (!/^\/games\/$/.test(new URL(back.href).pathname)) wrong.push(`goes to ${back.href}`)
   if (box.left < inset.left || box.top < inset.top || box.right > innerWidth - inset.right || box.bottom > innerHeight - inset.bottom) {
     wrong.push(`is at ${Math.round(box.left)}, ${Math.round(box.top)}, off the screen or under a notch`)
@@ -280,6 +286,13 @@ const wayBack = (inset) => {
   const spots = [[0.1, 0.2], [0.9, 0.2], [0.5, 0.5], [0.1, 0.8], [0.9, 0.8]]
   const taken = spots.map(([x, y]) => document.elementFromPoint(box.left + box.width * x, box.top + box.height * y)).filter((e) => e !== back)
   if (taken.length) wrong.push(`${taken.length} of 5 taps go to ${taken[0]?.className || taken[0]?.tagName || 'nothing'}`)
+  const hits = (y) => document.elementFromPoint(box.left + box.width / 2, y) === back
+  const middle = box.top + box.height / 2
+  let up = 0
+  let down = 0
+  while (hits(middle - up - 1)) up++
+  while (hits(middle + down + 1)) down++
+  if (up + down < 30) wrong.push(`takes a tap over only ${up + down} pixels of height`)
   // Words over it take no taps, so they are looked for by where they are.
   for (const e of document.querySelectorAll('body *')) {
     if (e === back || e.contains(back)) continue
