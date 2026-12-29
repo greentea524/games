@@ -1606,6 +1606,11 @@ and the fire door:
   lasts until a beat after its steam has gone, and the rules test counts the
   moments with no way out.
 - **The last swap is 0.92 s or more before the landing.** Later is a cheat.
+- **Downstairs is open from the start.** It was locked until the checkout had
+  been reached, and a player asked to be let straight down. The laundry is open
+  to everyone and the other three open one by one, as upstairs. `furthest` is
+  where a player has got to and not what is open, or a new one would start
+  downstairs.
 - **The title shows one floor,** and `pick.i` is the stage's number of all
   eight. The sign to the other floor is a button of the page: at the end of the
   cards, under the bell or beside the way back, whichever has room. 176 of the
@@ -1661,9 +1666,11 @@ fight again, won or lost, and a player who had just won took it for a fault:
 From the Story and Options panels (`menus.ts`), which are the page's own and
 not drawn, so they are read out and scroll with no work of ours:
 
-- **A story page is locked while its stage is,** and the last until The Bill is
-  beaten. `story_test.ts` also holds what each page says a boss does to that
-  stage's table, so a retuned fight cannot leave its page telling a lie.
+- **All of the story can be read from the start, and its pictures are covered.**
+  The words were locked with their stage until the owner asked for them. A
+  picture waits for its stage to open, and an end's for its boss to be beaten.
+  `story_test.ts` also holds what each page says a boss does to that stage's
+  table, so a retuned fight cannot leave its page telling a lie.
 - **The options start as the game shipped,** and a full bar is that loudness.
   The film and the shake are choices of look, apart from reduced motion, which
   stops the shake whatever is chosen, and so hides the switch.

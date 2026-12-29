@@ -119,8 +119,6 @@ html body { background: #1d1b1a; }
   content: '';
 }
 .ding-floor.is-up::before { transform: scaleY(-1); }
-.ding-floor.is-locked { border-style: dashed; background: #dcc79a; }
-.ding-floor.is-locked::before { border-top-color: #1d1b1a; }
 .ding-button { min-height: 44px; padding: 8px 18px; }
 .ding-button:hover, .ding-story:hover { background: #fffaea; }
 .ding-button--wide { display: block; width: 100%; margin-top: 10px; }
@@ -193,16 +191,18 @@ html body { background: #1d1b1a; }
   cursor: pointer;
 }
 .ding-tab:hover { background: #3a3430; }
-.ding-tab.is-locked { border-style: dashed; border-color: #a99a7c; color: #c9b98f; }
 .ding-tab[aria-current='page'] { background: #f8e9c4; border-style: solid; border-color: #f8e9c4; color: #1d1b1a; }
 .ding-pages { display: grid; }
 .ding-page { position: relative; grid-area: 1 / 1; visibility: hidden; }
 .ding-page.is-on { visibility: visible; }
 .ding-text, .ding-tip { margin: 0; font: 17px/1.42 Georgia, 'Times New Roman', serif; }
 .ding-tip { margin-top: 8px; color: #f0b83f; font-size: 16px; }
+/* What uncovers the picture. */
+.ding-covered { margin: 8px 0 0; color: #c9b98f; font: italic 14px/1.35 Georgia, 'Times New Roman', serif; }
 @media (max-width: 359px), (max-height: 420px) {
   .ding-text { font-size: 15px; }
   .ding-tip { font-size: 14px; }
+  .ding-covered { margin-top: 4px; font-size: 12px; line-height: 1.25; }
   .ding-tab { font-size: 13px; }
 }
 @media (max-width: 359px) {

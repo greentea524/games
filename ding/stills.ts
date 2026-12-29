@@ -79,24 +79,24 @@ function alone(c: Ctx, morning: boolean): void {
 }
 
 /** Draws a page's picture, `STILL` in size, whatever the canvas has been scaled to. */
-export function drawStill(c: Ctx, { stage, title, locked, tab, floor }: Page): void {
+export function drawStill(c: Ctx, { stage, title, covered, tab, floor }: Page): void {
   // The same drawing every time: it is one frame, and it is held.
   newDrawing(3, false)
   c.drawImage(room(stage ?? (floor ? 'firebell' : 'trunk')), (STILL.w - ROOM.w) / 2, -TOP, ROOM.w, ROOM.h)
-  if (locked) tint(c, 'rgba(29, 27, 26, .62)', 'source-over')
+  if (covered) tint(c, 'rgba(29, 27, 26, .62)', 'source-over')
   if (stage) {
     c.save()
     c.translate(STILL.w / 2, FLOOR)
     c.scale(0.5, 0.5)
-    if (!locked) art.shadow(c, 0, 4, 170)
-    if (locked) c.drawImage(outline(stage), -220, -530)
+    if (!covered) art.shadow(c, 0, 4, 170)
+    if (covered) c.drawImage(outline(stage), -220, -530)
     else ACTS[stage].portrait(c)
     c.restore()
-  } else if (!locked) {
+  } else if (!covered) {
     if (floor) breakfast(c)
     else alone(c, tab === 'End')
   }
-  if (locked) art.padlock(c, STILL.w / 2, 176, 2.2)
+  if (covered) art.padlock(c, STILL.w / 2, 176, 2.2)
   // The corners go dark, as they do in the game.
   const dark = c.createRadialGradient(STILL.w / 2, STILL.h * 0.45, STILL.h * 0.45, STILL.w / 2, STILL.h * 0.45, STILL.w * 0.62)
   dark.addColorStop(0, 'rgba(20, 14, 10, 0)')

@@ -20,16 +20,19 @@ const pages = storyPages(reached(STAGES.length, 1))
 const ids = STAGES.map((s) => s.id)
 check('there is a page to begin, one for each stage in order, and one to end each floor', pages.map((p) => p.stage).join() === ['', ...ids.slice(0, A_FLOOR), '', ...ids.slice(A_FLOOR), ''].join(), pages.map((p) => p.tab).join(' '))
 check('each is on the floor its stage is on', pages.every((p, i) => (p.stage ? p.floor === floorOf(ids.indexOf(p.stage)) : p.floor === (i === pages.length - 1 ? 1 : 0))), pages.map((p) => p.floor).join(' '))
-check('whoever has beaten them all can read all of it', pages.every((p) => p.locked === null))
+check('whoever has beaten them all can see every picture', pages.every((p) => p.covered === null))
+// The words were kept from a player until the stage was open, and are not now.
+const told = (save: DingSave) => storyPages(save).map((p) => `${p.title}: ${p.text} ${p.tip}`).join()
+check('every word of it can be read from the start, whatever is open', saves.every((save) => told(save) === told(reached(STAGES.length, 1))))
 
-const wrong = saves.flatMap((save, n) => storyPages(save).filter((p) => p.stage && (p.locked === null) !== isOpen(save, p.stage)).map((p) => `${p.title} for player ${n}`))
-check("a stage's page can be read exactly when the stage is open", wrong.length === 0, wrong.join(', '))
+const wrong = saves.flatMap((save, n) => storyPages(save).filter((p) => p.stage && (p.covered === null) !== isOpen(save, p.stage)).map((p) => `${p.title} for player ${n}`))
+check("a stage's picture is covered exactly until the stage is open", wrong.length === 0, wrong.join(', '))
 for (const [who, page] of [['bill', pageOf(A_FLOOR) - 1], ['firebell', pages.length - 1]] as const) {
-  const told = saves.map((save) => storyPages(save)[page].locked === null)
-  check(`"${pages[page].title}" is kept until the ${who} is beaten, and not only met`, told.join() === saves.map((save) => save[who].won > 0).join() && told.includes(true), told.map(Number).join(''))
+  const seen = saves.map((save) => storyPages(save)[page].covered === null)
+  check(`the picture of "${pages[page].title}" is covered until the ${who} is beaten, and not only met`, seen.join() === saves.map((save) => save[who].won > 0).join() && seen.includes(true), seen.map(Number).join(''))
 }
-const locks = storyPages(reached(0, 0)).filter((p) => p.locked).map((p) => p.locked)
-check('and each that is locked says what opens it', locks.length === STAGES.length + 1 && locks[0] === 'Reach round 3 in the lobby to read this page.' && new Set(locks).size === locks.length, locks.join(' '))
+const covers = storyPages(reached(0, 0)).filter((p) => p.covered).map((p) => p.covered)
+check('and each that is covered says what uncovers it', covers.length === STAGES.length && covers[0] === 'Reach round 3 in the lobby to see the picture.' && new Set(covers).size === covers.length, covers.join(' '))
 
 check('it opens at the start for a new player', openAt(reached(0, 0), 0) === 0)
 check('and after that on the stage the bell is on', STAGES.every((stage, i) => storyPages(reached(8, 0))[openAt(reached(8, 0), i)].stage === stage.id))
