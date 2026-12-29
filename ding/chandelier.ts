@@ -3,7 +3,7 @@
 import { BRASS, BRASS2, CREAM, CREAM2, INK, RED, RED2, TAU, WHITE, cel, eye, glove, hose, line, mouth, oval, smooth, wob, type Ctx, type Hand } from './ink'
 import { cues, knocked, temper, type BossPose } from './poses'
 import type { Thing } from './rules'
-import { bellAt, clamp, ease, held, lob, mix, settle, wobble, type Act, type Scene } from './scene'
+import { bellAt, clamp, ease, held, lob, mix, settle, wobble, tremble, type Act, type Scene } from './scene'
 
 const PLUM = '#8a4a86'
 const PLUM2 = '#57295a'
@@ -316,7 +316,7 @@ function move(scene: Scene, dt: number): void {
     boss.x += x * (1 - Math.exp(-dt * 9))
   }
   boss.air += (air - boss.air) * k
-  if (dt > 0) boss.swing += (clamp((boss.x - was) / dt / 2600, -0.34, 0.34) - boss.swing) * (1 - Math.exp(-dt * 11))
+  if (dt > 0) boss.swing += (clamp((boss.x - was) / dt / 4200, -0.2, 0.2) - boss.swing) * (1 - Math.exp(-dt * 11))
 }
 
 function hangPose(scene: Scene): HangPose {
@@ -328,8 +328,8 @@ function hangPose(scene: Scene): HangPose {
     phase: f.phase,
     angry: [0.1, 0.5, 1][f.phase],
     look: [clamp((bx - boss.x) / 260, -1, 1), 0.7],
-    sx: 1 - b * 0.015,
-    sy: 1 + b * 0.02,
+    sx: 1 - b * 0.01,
+    sy: 1 + b * 0.013,
     lean: swing,
     trail: swing * 1.4,
     // One hand out and one up, as if there were someone to dance with.
@@ -339,12 +339,12 @@ function hangPose(scene: Scene): HangPose {
   const pose = (more: HangPose) => Object.assign(p, more)
   if (f.state === 'intro' && f.beat < 4) {
     const a = held(time - boss.landedAt)
-    const k = boss.thudded ? 0.1 * Math.exp(-a * 5) * Math.cos(a * 17) : 0
-    return pose({ awake: 0, lit: false, sy: 1 + k, sx: 1 - k * 0.5, trail: calm ? 0 : Math.sin(a * 11) * 0.22 * Math.exp(-a * 2), shake: f.beat > 3.3 ? Math.sin(f.beat * 40) * 3 : 0 })
+    const k = boss.thudded ? 0.1 * Math.exp(-a * 5) * Math.cos(a * 10) : 0
+    return pose({ awake: 0, lit: false, sy: 1 + k, sx: 1 - k * 0.5, trail: calm ? 0 : Math.sin(a * 8) * 0.22 * Math.exp(-a * 2), shake: f.beat > 3.3 ? tremble(f.time) * 3 : 0 })
   }
   if (f.state === 'intro' && f.beat < 5.5) {
     const a = held(((f.beat - 4) * 60) / f.stage.phases[0].bpm)
-    const k = 0.16 * Math.exp(-a * 6) * Math.cos(a * 15)
+    const k = 0.16 * Math.exp(-a * 6) * Math.cos(a * 10)
     return pose({ sy: 1 + k, sx: 1 - k * 0.6, open: clamp(1 - a * 0.5), look: [0, 0], left: [-178, -270, -2.5, 'open', 30], right: [178, -270, -0.64, 'open', -30] })
   }
   if (f.state === 'won') {
@@ -426,7 +426,7 @@ function rope(c: Ctx, scene: Scene): void {
   const loose = fight.phase === 2 && !calm ? 5 : 0
   for (let i = 0; i < n; i++) {
     const u = (i + 0.5) / n
-    const off = loose ? Math.sin(u * 9 + fight.time * 21) * loose * Math.sin(u * Math.PI) : 0
+    const off = loose ? Math.sin(u * 9 + fight.time * 8) * loose * Math.sin(u * Math.PI) : 0
     c.save()
     c.translate(mix(x0, x1, u) + off, mix(y0, y1, u))
     c.rotate(turn)

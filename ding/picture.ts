@@ -304,9 +304,10 @@ export function createPicture(canvas: HTMLCanvasElement) {
     // Fewer drawings a second once it is won, or every line in the room flickers.
     newDrawing(Math.floor(clock * (mode === 'play' && show.fight.state === 'won' ? 2 : 9)), calm)
     c.setTransform(1, 0, 0, 1, 0, 0)
-    const sway = held(clock, 30) * 61
-    const jx = Math.sin(sway) * jolt
-    const jy = Math.cos(sway * 1.3) * jolt
+    // Down with a knock, and back up once. It was a rattle, and that sent every
+    // edge in the room to and fro over the same spots.
+    const jx = 0
+    const jy = jolt * 0.5
     const world = () => c.setTransform(dpr * s, 0, 0, dpr * s, dpr * s * (half + jx), dpr * s * jy)
     // A little larger than the screen, so a jolt never shows an edge.
     const m = 14

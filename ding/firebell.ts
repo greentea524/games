@@ -240,10 +240,10 @@ function gongPose(scene: Scene): GongPose {
   if (since < 0.34) {
     const k = Math.exp(-since * 9)
     const loud = f.things.some((t) => t.said && t.kind === 'big' && time - (t.called ?? 0) < 0.34)
-    pose({ sx: 1 + 0.08 * k, sy: 1 - 0.06 * k, shake: Math.sin(since * 80) * (loud ? 11 : 6) * k, open: loud ? 0.55 * k : 0.1, right: since < 0.09 ? [142, -66, 3.5, 'fist', -30] : [184, -92, -1.3, 'fist', -34] })
+    pose({ sx: 1 + 0.08 * k, sy: 1 - 0.06 * k, shake: Math.sin(since * 24) * (loud ? 11 : 6) * k, open: loud ? 0.55 * k : 0.1, right: since < 0.09 ? [142, -66, 3.5, 'fist', -30] : [184, -92, -1.3, 'fist', -34] })
   } else if (f.slam && time - f.slam.land < 0.5) {
     const a = held(time - f.slam.land)
-    pose({ eyes: 'dizzy', turn: a * 14, sy: 1 - 0.3 * Math.exp(-a * 7) * Math.cos(a * 17), lean: Math.sin(a * 16) * 0.16, left: [-176, 30, 2.6, 'open', 30], right: [176, 30, 0.4, 'open', -30] })
+    pose({ eyes: 'dizzy', turn: a * 14, sy: 1 - 0.3 * Math.exp(-a * 7) * Math.cos(a * 10), lean: Math.sin(a * 8) * 0.16, left: [-176, 30, 2.6, 'open', 30], right: [176, 30, 0.4, 'open', -30] })
   } else if (time - boss.threwAt < 0.3) {
     const k = Math.exp(-held(time - boss.threwAt) * 7)
     const way = boss.threw ? boss.threw.lane - 1 : 0

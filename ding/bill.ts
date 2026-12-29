@@ -6,7 +6,7 @@ import { BLUE, BLUE2, BRASS, BRASS2, CREAM, CREAM2, INK, LW, RED, RED2, WHITE, c
 import { letter } from './lettering'
 import { LIFT } from './lift'
 import { cues, knocked, temper, type BossPose } from './poses'
-import { bellAt, clamp, ease, flop, held, lob, mix, pairOf, settle, wobble, type Act, type Scene } from './scene'
+import { bellAt, clamp, ease, flop, held, lob, mix, pairOf, settle, wobble, tremble, type Act, type Scene } from './scene'
 import { TRUNK } from './trunk'
 
 const PAPER = WHITE
@@ -336,8 +336,8 @@ function billPose(scene: Scene): BillPose {
     phase: f.phase,
     angry: [0.1, 0.55, 1][f.phase],
     look: [clamp((bx - boss.x) / 260, -1, 1), 0.7],
-    sx: 1 - b * 0.02,
-    sy: 1 + b * 0.03,
+    sx: 1 - b * 0.01,
+    sy: 1 + b * 0.015,
     // One hand on its hip and the stamp up at its shoulder.
     left: [-142, -84 + b * 5, 0.7, 'fist', 52],
     right: [160, -196 + b * 9, -1.05, 'fist', -40],
@@ -345,12 +345,12 @@ function billPose(scene: Scene): BillPose {
   const pose = (more: BillPose) => Object.assign(p, more)
   if (f.state === 'intro' && f.beat < 4) {
     const a = held(time - boss.landedAt)
-    const k = boss.thudded ? 0.12 * Math.exp(-a * 7) * Math.cos(a * 19) : 0
-    return pose({ awake: 0, sy: 1 + k, sx: 1 - k * 0.5, shake: f.beat > 3.3 ? Math.sin(f.beat * 40) * 4 : 0 })
+    const k = boss.thudded ? 0.12 * Math.exp(-a * 7) * Math.cos(a * 10) : 0
+    return pose({ awake: 0, sy: 1 + k, sx: 1 - k * 0.5, shake: f.beat > 3.3 ? tremble(f.time) * 4 : 0 })
   }
   if (f.state === 'intro' && f.beat < 5.5) {
     const a = held(((f.beat - 4) * 60) / f.stage.phases[0].bpm)
-    const k = 0.26 * Math.exp(-a * 6) * Math.cos(a * 15)
+    const k = 0.26 * Math.exp(-a * 6) * Math.cos(a * 10)
     return pose({ sy: 1 + k, sx: 1 - k * 0.6, open: clamp(1 - a * 0.45), angry: 0.6, look: [0, 0], left: [-186, -250, -2.5, 'open', 30], right: [180, -262, -0.8, 'fist', -30] })
   }
   if (f.state === 'won') {
@@ -380,8 +380,8 @@ function billPose(scene: Scene): BillPose {
     const spit = last && age < 0.35 && last !== slam ? Math.exp(-age * 7) : 0
     const side = inward(slam.lane)
     return knocked(scene, pose({
-      dart: (calm ? 0 : Math.sin(a * 26) * 0.2 * Math.exp(-a * 2.6)) + 0.05,
-      eyes: a < 0.5 ? 'dizzy' : 'open', turn: a * 9, look: [clamp((bx - boss.x) / 200, -1, 1), 0.4], shake: slam.leave - time < 0.25 ? Math.sin(time * 70) * 5 : 0,
+      dart: (calm ? 0 : Math.sin(a * 10) * 0.2 * Math.exp(-a * 2.6)) + 0.05,
+      eyes: a < 0.5 ? 'dizzy' : 'open', turn: a * 9, look: [clamp((bx - boss.x) / 200, -1, 1), 0.4], shake: slam.leave - time < 0.25 ? tremble(time) * 5 : 0,
       sy: 1 + spit * 0.12, left: [side * (126 + spit * 20), -238 - spit * 44, side > 0 ? -0.9 : -2.24, 'open', side * -26],
     }))
   }
@@ -394,7 +394,7 @@ function billPose(scene: Scene): BillPose {
     const swung = age > 0.05
     return pose({
       eyes: age < 0.14 ? 'shut' : 'open', open: last.kind === 'big' ? clamp(1 - age * 1.6) : 0.4 * k, look: [way, 0.8], angry: Math.max(0.6, p.angry ?? 0),
-      lean: way * 0.16 * k, sy: 1 - 0.1 * k, sx: 1 + 0.09 * k, shake: Math.sin(age * 60) * 7 * k,
+      lean: way * 0.16 * k, sy: 1 - 0.1 * k, sx: 1 + 0.09 * k, shake: tremble(age) * 7 * k,
       left: [-172, -170, -2.7, 'open', 26],
       right: swung ? [way > 0 ? 186 : 60, -74, way > 0 ? 0.95 : 2.2, 'fist', way > 0 ? -20 : 46] : [96, -262, -2.5, 'fist', -52],
     })
@@ -415,7 +415,7 @@ function billPose(scene: Scene): BillPose {
   } else if (next && due < spb * 1.3 && next.kind === 'slam') {
     // Folding: in half, and in half again.
     const k = clamp(1 - held(due, 16) / (spb * 1.3))
-    pose({ angry: 1, look: [0, 1], sx: 1 - ease(k) * 0.55, sy: 1 + k * 0.05, shake: Math.sin(time * 60) * (2 + k * 4), left: [-120, -230, -0.5, 'flat', 40], right: [120, -230, -2.64, 'flat', -40] })
+    pose({ angry: 1, look: [0, 1], sx: 1 - ease(k) * 0.55, sy: 1 + k * 0.05, shake: tremble(time) * (2 + k * 4), left: [-120, -230, -0.5, 'flat', 40], right: [120, -230, -2.64, 'flat', -40] })
   } else if (last && age < 0.45 && last.kind !== 'slam') {
     const k = Math.exp(-age * 6)
     const way = toward(last)

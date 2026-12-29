@@ -205,7 +205,11 @@ export async function launchTouch(url, options = {}) {
     // it carries no URL — so it cannot be told apart from a third-party
     // failure here. The requestfailed handler below does that properly, by
     // origin, which is why dropping these is safe rather than blind.
-    if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) {
+    //
+    // Chrome's own audio thread giving up on a busy machine is not the game's
+    // error either. A game left silent by it still fails the checks that listen.
+    const chromeAudio = m.text().startsWith('The AudioContext encountered an error from the audio device')
+    if (m.type() === 'error' && !chromeAudio && !m.text().startsWith('Failed to load resource')) {
       log.push({ kind: 'console.error', text: m.text() })
     }
   })

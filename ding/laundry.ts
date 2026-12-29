@@ -336,7 +336,7 @@ function washPose(scene: Scene): WashPose {
   if (slam && time > slam.leave) return pose({ sy: 1.1, sx: 0.94, left: [-160, -40, 1.8, 'open', 22], right: [160, -40, 1.3, 'open', -22] })
   if (slam && time - slam.land < 0.45) {
     const a = held(time - slam.land)
-    const k = 0.34 * Math.exp(-a * 7) * Math.cos(a * 17)
+    const k = 0.34 * Math.exp(-a * 7) * Math.cos(a * 10)
     pose({ sy: 1 - k, sx: 1 + k * 0.42, froth: 0.4 * Math.exp(-a * 5), left: [-165, -26, 2.1, 'flat', 40], right: [165, -26, 1, 'flat', -40] })
   }
   if (time - boss.hitAt < 0.36) p.froth = 0.5

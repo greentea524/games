@@ -8,7 +8,7 @@
 import type { BellPose } from './art'
 import type { Pose } from './ink'
 import { roundOf, type Fight, type Thing } from './rules'
-import { TAU, bellAt, clamp, held, shoved, thingAt, type Scene } from './scene'
+import { TAU, bellAt, clamp, held, shoved, thingAt, tremble, type Scene } from './scene'
 
 /** Beats since the fight's state last changed. */
 export const beatsIn = (f: Fight) => ((f.time - f.since) * roundOf(f).bpm) / 60
@@ -46,7 +46,7 @@ export function temper(scene: Scene): BossPose | null {
   const { time } = f
   if (f.state === 'lost') {
     const a = held(time - f.since)
-    const ha = Math.abs(Math.sin(a * 11))
+    const ha = Math.abs(Math.sin(a * 8))
     return { eyes: 'shut', open: 0.25 + ha * 0.6, sy: 0.96 + ha * 0.1, sx: 1.04 - ha * 0.07, lean: -0.05, left: [-150, -46, 0.4, 'fist', 60], right: [225, -170, -0.35, 'point', -26] }
   }
   if (f.state === 'change') {
@@ -54,12 +54,12 @@ export function temper(scene: Scene): BossPose | null {
     if (n < 2) return { eyes: 'dizzy', turn: held(time) * 5, lean: Math.sin(held(time) * 7) * 0.14, open: 0.3, left: [-160, 6, 1.6, 'open', 20], right: [160, 6, 1.5, 'open', -20] }
     if (n < 4) {
       const k = (n - 2) / 2
-      return { angry: 1, sy: 1 - k * 0.32, sx: 1 + k * 0.2, shake: scene.calm ? 0 : Math.sin(time * 70) * (3 + k * 6), left: [-150, -96, -1.1, 'fist', 40], right: [150, -96, -2, 'fist', -40], look: [0, 0.2] }
+      return { angry: 1, sy: 1 - k * 0.32, sx: 1 + k * 0.2, shake: scene.calm ? 0 : tremble(time) * (3 + k * 6), left: [-150, -96, -1.1, 'fist', 40], right: [150, -96, -2, 'fist', -40], look: [0, 0.2] }
     }
     const a = held(((n - 4) * 60) / roundOf(f).bpm)
     const k = Math.exp(-a * 2.2)
     return {
-      angry: 1, open: clamp(1.15 - a * 0.42), sy: 1 + 0.26 * k * (0.7 + 0.3 * Math.cos(a * 22)), sx: 1 + 0.05 * Math.cos(a * 22) * k, look: [0, 0.1], lean: Math.sin(a * 19) * 0.05 * k,
+      angry: 1, open: clamp(1.15 - a * 0.42), sy: 1 + 0.26 * k * (0.7 + 0.3 * Math.cos(a * 10)), sx: 1 + 0.05 * Math.cos(a * 10) * k, look: [0, 0.1], lean: Math.sin(a * 8) * 0.05 * k,
       left: [-205, -205 + a * 60, -2.3 + a * 0.6, 'open', 30], right: [205, -205 + a * 60, -0.85 - a * 0.6, 'open', -30],
     }
   }
@@ -78,19 +78,19 @@ export function onDuty<P extends BossPose>(scene: Scene, rest: P): { p: P; busy:
     phase: f.phase,
     angry: [0.1, 0.5, 1][f.phase],
     look: [clamp((bellAt(scene).x - boss.x) / 260, -1, 1), 0.7],
-    sx: 1 - b * 0.02,
-    sy: 1 + b * 0.028,
+    sx: 1 - b * 0.01,
+    sy: 1 + b * 0.014,
     ...rest,
   }
   const pose = (more: BossPose, busy = false) => ({ p: Object.assign(p, more), busy })
   if (f.state === 'intro' && f.beat < 4) {
     const a = held(time - boss.landedAt)
-    const k = boss.thudded ? 0.1 * Math.exp(-a * 7) * Math.cos(a * 19) : 0
-    return pose({ awake: 0, sx: 1 + k, sy: 1 - k, shake: f.beat > 3.3 ? Math.sin(f.beat * 40) * 4 : 0 }, true)
+    const k = boss.thudded ? 0.1 * Math.exp(-a * 7) * Math.cos(a * 10) : 0
+    return pose({ awake: 0, sx: 1 + k, sy: 1 - k, shake: f.beat > 3.3 ? tremble(f.time) * 4 : 0 }, true)
   }
   if (f.state === 'intro' && f.beat < 5.5) {
     const a = held(((f.beat - 4) * 60) / f.stage.phases[0].bpm)
-    const k = 0.24 * Math.exp(-a * 6) * Math.cos(a * 15)
+    const k = 0.24 * Math.exp(-a * 6) * Math.cos(a * 10)
     return pose({ sy: 1 + k, sx: 1 - k * 0.6, open: clamp(1 - a * 0.4), angry: 0.5, look: [0, 0], left: [-180, -210, -2.5, 'open', 30], right: [180, -210, -0.64, 'open', -30] }, true)
   }
   const mood = temper(scene)
@@ -100,13 +100,13 @@ export function onDuty<P extends BossPose>(scene: Scene, rest: P): { p: P; busy:
   if (last && age < 0.34 && last.kind !== 'slam') {
     const k = Math.exp(-age * 7) * (last.kind === 'big' ? 1.5 : 1)
     const way = toward(last)
-    pose({ open: clamp(1 - age * 1.8), sy: 1 + 0.15 * k, sx: 1 - 0.08 * k, lean: way * 0.08 * k, look: [way, 0.6], left: [-176, -150, -2.6, 'open', 26], right: [176, -150, -0.54, 'open', -26] })
+    pose({ open: clamp(1 - age * 1.8), sy: 1 + 0.08 * k, sx: 1 - 0.05 * k, lean: way * 0.05 * k, look: [way, 0.6], left: [-176, -150, -2.6, 'open', 26], right: [176, -150, -0.54, 'open', -26] })
   } else if (next && due < spb * 0.6 && next.kind !== 'slam') {
     const k = 1 - held(due, 16) / (spb * 0.6)
-    pose({ sy: 1 - k * 0.14, sx: 1 + k * 0.09, look: [toward(next), 0.8], open: 0, left: [-146, -90 - k * 20, -1.3, 'fist', 34], right: [146, -90 - k * 20, -1.84, 'fist', -34] })
+    pose({ sy: 1 - k * 0.07, sx: 1 + k * 0.05, look: [toward(next), 0.8], open: 0, left: [-146, -90 - k * 20, -1.3, 'fist', 34], right: [146, -90 - k * 20, -1.84, 'fist', -34] })
   } else if (next && due < spb * 1.3 && next.kind === 'slam') {
     const k = clamp(1 - held(due, 16) / (spb * 1.3))
-    pose({ angry: 1, look: [0, -0.8], shake: Math.sin(time * 60) * (2 + k * 5), sy: 1 - k * 0.12, sx: 1 + k * 0.06, left: [-128, -210 - k * 40, -1, 'fist', 50], right: [128, -210 - k * 40, -2.14, 'fist', -50] })
+    pose({ angry: 1, look: [0, -0.8], shake: tremble(time) * (2 + k * 5), sy: 1 - k * 0.12, sx: 1 + k * 0.06, left: [-128, -210 - k * 40, -1, 'fist', 50], right: [128, -210 - k * 40, -2.14, 'fist', -50] })
   }
   return { p, busy: false }
 }
@@ -116,8 +116,8 @@ export function knocked<P extends BossPose>(scene: Scene, p: P): P {
   const { time } = scene.fight
   const hit = held(time - scene.boss.hitAt)
   if (hit < 0.36) {
-    const k = (scene.boss.hard ? 0.3 : 0.2) * Math.exp(-hit * 6) * Math.cos(hit * 20)
-    Object.assign(p, { eyes: 'x', sx: (p.sx ?? 1) + k, sy: (p.sy ?? 1) - k, open: Math.max(p.open ?? 0, 0.35), lean: Math.sin(hit * 26) * 0.12, shake: Math.sin(hit * 60) * 8 })
+    const k = (scene.boss.hard ? 0.18 : 0.12) * Math.exp(-hit * 7)
+    Object.assign(p, { eyes: 'x', sx: (p.sx ?? 1) + k, sy: (p.sy ?? 1) - k, open: Math.max(p.open ?? 0, 0.35), lean: Math.sin(hit * 9) * 0.06 })
   }
   return p
 }
@@ -150,8 +150,8 @@ export function bellPose(scene: Scene): BellPose {
     const down = ring < 0.08
     const k = Math.exp(-ring * 7)
     pose({
-      sy: down ? 0.8 : 1 + 0.22 * k * Math.cos(ring * 24 - 1.2), sx: down ? 1.14 : 1 - 0.14 * k * Math.cos(ring * 24 - 1.2),
-      hat: down ? 15 : 0, lips: 'shout', shake: down ? 0 : Math.sin(ring * 75) * 9 * k,
+      sy: down ? 0.8 : 1 + 0.22 * k * Math.cos(ring * 12 - 0.8), sx: down ? 1.14 : 1 - 0.14 * k * Math.cos(ring * 12 - 0.8),
+      hat: down ? 15 : 0, lips: 'shout', shake: down ? 0 : tremble(ring) * 9 * k,
       right: down ? [34, -128, 2.6, 'flat', -78] : [72, -146, -1.2, 'open', -44], left: [-104, -66, 2.9, 'open', 22],
     })
   }
@@ -163,7 +163,7 @@ export function bellPose(scene: Scene): BellPose {
   }
   if (hurt < 0.6) {
     const flat = hurt < 0.17
-    const k = Math.exp(-(hurt - 0.17) * 7) * Math.cos((hurt - 0.17) * 20)
+    const k = Math.exp(-(hurt - 0.17) * 7) * Math.cos((hurt - 0.17) * 10)
     pose({ eyes: 'x', lips: 'grit', sy: flat ? 0.34 : 1 + 0.3 * k, sx: flat ? 1.42 : 1 - 0.22 * k, lean: 0, hat: 0, left: [-110, -40, 2.8, 'open', 16], right: [110, -40, 0.3, 'open', -16] })
   }
   return p

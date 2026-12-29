@@ -5,7 +5,7 @@ import { BLUE, BLUE2, BRASS, BRASS2, CREAM, CREAM2, INK, LW, MAROON, RED, RED2, 
 import { letter } from './lettering'
 import { cues, knocked, temper, type BossPose } from './poses'
 import type { Thing } from './rules'
-import { bellAt, clamp, ease, held, lob, mix, settle, wobble, type Act, type Scene } from './scene'
+import { bellAt, clamp, ease, held, lob, mix, settle, wobble, tremble, type Act, type Scene } from './scene'
 
 const TEAL = '#3f8d7c'
 const TEAL2 = '#255c51'
@@ -312,8 +312,8 @@ function liftPose(scene: Scene): LiftPose {
     phase: f.phase,
     angry: [0.05, 0.5, 1][f.phase],
     look: [clamp((bx - boss.x) / 260, -1, 1), 0.7],
-    sx: 1 - b * 0.02,
-    sy: 1 + b * 0.025,
+    sx: 1 - b * 0.01,
+    sy: 1 + b * 0.013,
     // Hands behind its back until it has something to say.
     left: [-160, -44 + b * 6, 1.5, 'fist', 40],
     right: [160, -44 + b * 6, 1.64, 'fist', -40],
@@ -323,12 +323,12 @@ function liftPose(scene: Scene): LiftPose {
   const pose = (more: LiftPose) => Object.assign(p, more)
   if (f.state === 'intro' && f.beat < 4) {
     const a = held(time - boss.landedAt)
-    const k = boss.thudded ? 0.09 * Math.exp(-a * 7) * Math.cos(a * 20) : 0
-    return pose({ awake: 0, open: 0, sx: 1 + k, sy: 1 - k, hand: 1 - Math.min(2, f.beat), lamps: [f.beat >= 2 ? 'small' : null], shake: f.beat > 3.3 ? Math.sin(f.beat * 40) * 4 : 0 })
+    const k = boss.thudded ? 0.09 * Math.exp(-a * 7) * Math.cos(a * 10) : 0
+    return pose({ awake: 0, open: 0, sx: 1 + k, sy: 1 - k, hand: 1 - Math.min(2, f.beat), lamps: [f.beat >= 2 ? 'small' : null], shake: f.beat > 3.3 ? tremble(f.time) * 4 : 0 })
   }
   if (f.state === 'intro' && f.beat < 5.5) {
     const a = held(((f.beat - 4) * 60) / f.stage.phases[0].bpm)
-    const k = 0.24 * Math.exp(-a * 6) * Math.cos(a * 15)
+    const k = 0.24 * Math.exp(-a * 6) * Math.cos(a * 10)
     return pose({ sy: 1 + k, sx: 1 - k * 0.6, open: clamp(1 - a * 0.4), look: [0, 0], left: [-185, -150, -2.6, 'open', 30], right: [185, -150, -0.55, 'open', -30], hand: 0 })
   }
   if (f.state === 'won') {
@@ -345,12 +345,12 @@ function liftPose(scene: Scene): LiftPose {
   if (slam && time < slam.land) {
     const u = clamp((time - slam.thrown) / (slam.land - slam.thrown))
     const falls = u > HANGS
-    pose({ angry: 1, open: falls ? 0.8 : 0.1, sy: falls ? 1.16 : 1.06, sx: falls ? 0.9 : 0.96, look: [0, 1], left: [-150, falls ? -320 : -20, falls ? -1.9 : 2, 'open', 24], right: [150, falls ? -320 : -20, falls ? -1.2 : 1.1, 'open', -24], footL: [-46, -4, 0.7], footR: [46, -4, -0.7], hand: Math.sin(time * 50) })
+    pose({ angry: 1, open: falls ? 0.8 : 0.1, sy: falls ? 1.16 : 1.06, sx: falls ? 0.9 : 0.96, look: [0, 1], left: [-150, falls ? -320 : -20, falls ? -1.9 : 2, 'open', 24], right: [150, falls ? -320 : -20, falls ? -1.2 : 1.1, 'open', -24], footL: [-46, -4, 0.7], footR: [46, -4, -0.7], hand: tremble(time) })
     return p
   }
   if (slam && time - slam.land < 0.45) {
     const a = held(time - slam.land)
-    const k = 0.34 * Math.exp(-a * 7) * Math.cos(a * 17)
+    const k = 0.34 * Math.exp(-a * 7) * Math.cos(a * 10)
     pose({ sy: 1 - k, sx: 1 + k * 0.42, left: [-165, -36, 2.1, 'flat', 40], right: [165, -36, 1, 'flat', -40] })
   } else if (slam && time > slam.leave) {
     return pose({ sy: 1.1, sx: 0.94, look: [0, -1], left: [-160, -40, 1.8, 'open', 22], right: [160, -40, 1.3, 'open', -22] })
@@ -377,7 +377,7 @@ function liftPose(scene: Scene): LiftPose {
     pose({ sy: 1 - k * 0.15, sx: 1 + k * 0.1, look: [toward(next), 0.8], open: 0, left: [-150, -90 - k * 20, -1.3, 'fist', 34], right: [150, -90 - k * 20, -1.84, 'fist', -34] })
   } else if (next && due < spb * 1.3 && next.kind === 'slam') {
     const k = ease(clamp(1 - held(due, 16) / (spb * 1.3)))
-    pose({ angry: 1, look: [0, -1], shake: Math.sin(time * 60) * (2 + k * 5), hand: Math.sin(time * 40), left: [-120, -196 - k * 40, -1, 'open', 50], right: [120, -196 - k * 40, -2.14, 'open', -50] })
+    pose({ angry: 1, look: [0, -1], shake: tremble(time) * (2 + k * 5), hand: tremble(time), left: [-120, -196 - k * 40, -1, 'open', 50], right: [120, -196 - k * 40, -2.14, 'open', -50] })
   }
   return knocked(scene, p)
 }
