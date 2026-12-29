@@ -13,6 +13,16 @@ export const ease = (u: number) => u * u * (3 - 2 * u)
 /** The drawing that is up, for something that began `age` ago. */
 export const held = (age: number, rate = 12) => Math.floor(age * rate + 1e-6) / rate
 
+/**
+ * How a beaten boss shakes, from -1 to 1: a slow wobble, under one a
+ * second. It was a tremble of ten, which showed every line of it, light and
+ * dark, more than three times a second.
+ */
+export const wobble = (age: number) => Math.sin(age * 4.5)
+
+/** How far a beaten boss is squashed, `age` after it drops: down, and once back. */
+export const flop = (age: number) => 0.2 * Math.exp(-age * 5) * Math.cos(age * 8)
+
 export interface Box {
   x: number
   y: number
@@ -155,7 +165,7 @@ export interface Act {
   /** It holds a big thing up overhead before it throws it, for all to see. */
   lifts: boolean
   /** The noise of what becomes of it, `at` seconds after it is beaten. */
-  ends?: { at: number; noise: Noise; shake: number }
+  ends?: { at: number; noise: Noise; dust?: boolean }
   /** Puts its body where it is for this frame: `x`, `ground` and `air`. */
   move(scene: Scene, dt: number): void
   /** Where a thing leaves it, and how that thing comes down from there. */

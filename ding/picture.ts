@@ -186,7 +186,7 @@ export function createPicture(canvas: HTMLCanvasElement) {
     } else {
       c.save()
       c.translate(e.x + e.vx * age, e.y + e.vy * age + 900 * age * age)
-      c.rotate(age * (e.vx > 0 ? 5 : -5) + e.key)
+      c.rotate(age * (e.vx > 0 ? 2 : -2) + e.key)
       act.litter(c, e.look)
       c.restore()
     }
@@ -301,7 +301,8 @@ export function createPicture(canvas: HTMLCanvasElement) {
     const { view, clock, jolt, mode, calm } = show
     const { w, h, dpr, s, half } = view
     lettered.length = 0
-    newDrawing(Math.floor(clock * 9), calm)
+    // Fewer drawings a second once it is won, or every line in the room flickers.
+    newDrawing(Math.floor(clock * (mode === 'play' && show.fight.state === 'won' ? 2 : 9)), calm)
     c.setTransform(1, 0, 0, 1, 0, 0)
     const sway = held(clock, 30) * 61
     const jx = Math.sin(sway) * jolt
