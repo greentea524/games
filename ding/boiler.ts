@@ -6,7 +6,7 @@ import { dips } from './chandelier'
 import { letter } from './lettering'
 import { cues, knocked, onDuty, type BossPose } from './poses'
 import { roundOf } from './rules'
-import { clamp, ease, flop, held, lob, mix, settle, wobble, type Act, type Scene } from './scene'
+import { clamp, ease, flop, held, lob, mix, settle, wobble, tremble, type Act, type Scene } from './scene'
 
 const IRON = '#6f8492'
 const IRON2 = '#3f4f5c'
@@ -338,7 +338,7 @@ function lidAt(scene: Scene): { x: number; y: number; spin: number; flat: number
   const to = spot(i)
   const first = i === 0
   const left = (to && on[i].land - time) / spb
-  if (first && left > 1.6) return { ...home, spin: home.spin + (left < 2.6 && !calm ? Math.sin(time * 50) * 0.12 : 0) }
+  if (first && left > 1.6) return { ...home, spin: home.spin + (left < 2.6 && !calm ? tremble(time) * 0.12 : 0) }
   const u = clamp(first ? 1 - left / 1.6 : 1 - left)
   const from = first ? home : spot(i - 1)
   return { x: mix(from.x, to.x, u), y: mix(from.y, to.y, first ? u * u : u) - Math.sin(u * Math.PI) * (first ? 60 : 250), spin: u * TAU * Math.sign(to.x - from.x || 1), flat: first ? 0 : flat }
@@ -383,7 +383,7 @@ function boilerPose(scene: Scene): BoilerPose {
     right: [176, -72 + b * 7, 0.84, 'fist', -48],
   })
   const pose = (more: BoilerPose) => Object.assign(p, more)
-  if (f.state === 'intro' && f.beat < 4 && f.beat >= 2) p.shake = calm ? 0 : Math.sin(held(time, 24) * 40) * (1 + (f.beat - 2) * 2.4)
+  if (f.state === 'intro' && f.beat < 4 && f.beat >= 2) p.shake = calm ? 0 : tremble(time) * (1 + (f.beat - 2) * 2.4)
   if (busy) return p
   if (f.state === 'won') {
     const a = held(time - f.since)
@@ -395,7 +395,7 @@ function boilerPose(scene: Scene): BoilerPose {
   if (next && time - scene.boss.threwAt > 0.3) {
     // It holds its breath, and points at nothing, and hopes to look innocent.
     const k = clamp(1 - (next.land - time) / (spb * 2))
-    pose({ sx: (p.sx ?? 1) + k * 0.07, open: 0, look: [next.lane - 1, 1], shake: calm ? 0 : Math.sin(time * 55) * k * 4 })
+    pose({ sx: (p.sx ?? 1) + k * 0.07, open: 0, look: [next.lane - 1, 1], shake: calm ? 0 : tremble(time) * k * 4 })
   }
   return knocked(scene, p)
 }

@@ -3,7 +3,7 @@ import { BLUE, BLUE2, BRASS, BRASS2, CREAM, CREAM2, INK, LW, MAROON, RED, RED2, 
 import { letter } from './lettering'
 import { cues, knocked, temper, type BossPose } from './poses'
 import type { Thing } from './rules'
-import { bellAt, clamp, ease, held, lob, mix, pairOf, settle, wobble, type Act, type Scene } from './scene'
+import { bellAt, clamp, ease, held, lob, mix, pairOf, settle, wobble, tremble, type Act, type Scene } from './scene'
 
 // ---- the trunk ----
 
@@ -269,8 +269,8 @@ function trunkPose(scene: Scene): BossPose {
     phase: f.phase,
     angry: [0.25, 0.6, 1][f.phase],
     look: [clamp((bx - boss.x) / 260, -1, 1), 0.75],
-    sx: 1 - b * 0.03,
-    sy: 1 + b * 0.035,
+    sx: 1 - b * 0.015,
+    sy: 1 + b * 0.018,
     left: [-172, -52 + b * 9, 1.75, 'fist', 34],
     right: [172, -52 + b * 9, 1.4, 'fist', -34],
   }
@@ -280,13 +280,13 @@ function trunkPose(scene: Scene): BossPose {
     p.awake = 0
     p.sx = p.sy = 1
     if (!boss.thudded) pose({ sy: 1.14, sx: 0.92 })
-    else if (a < 0.5) pose({ sy: 1 - 0.4 * Math.exp(-a * 9) * Math.cos(a * 16), sx: 1 + 0.3 * Math.exp(-a * 9) * Math.cos(a * 16) })
-    if (f.beat > 3.3) p.shake = Math.sin(f.beat * 40) * 4
+    else if (a < 0.5) pose({ sy: 1 - 0.4 * Math.exp(-a * 9) * Math.cos(a * 10), sx: 1 + 0.3 * Math.exp(-a * 9) * Math.cos(a * 10) })
+    if (f.beat > 3.3) p.shake = tremble(f.time) * 4
     return p
   }
   if (f.state === 'intro' && f.beat < 5.5) {
     const a = held(((f.beat - 4) * 60) / f.stage.phases[0].bpm)
-    const k = 0.34 * Math.exp(-a * 6) * Math.cos(a * 15)
+    const k = 0.34 * Math.exp(-a * 6) * Math.cos(a * 10)
     return pose({ sy: 1 + k, sx: 1 - k * 0.7, open: 0.9 - a * 0.5, look: [0, 0], left: [-190, -190, -2.3, 'open', 30], right: [190, -190, -0.85, 'open', -30] })
   }
   if (f.state === 'won') {
@@ -311,7 +311,7 @@ function trunkPose(scene: Scene): BossPose {
   }
   if (slam && time - slam.land < 0.45) {
     const a = held(time - slam.land)
-    const k = 0.42 * Math.exp(-a * 7) * Math.cos(a * 17)
+    const k = 0.42 * Math.exp(-a * 7) * Math.cos(a * 10)
     pose({ sy: 1 - k, sx: 1 + k * 0.42, left: [-165, -36, 2.1, 'flat', 40], right: [165, -36, 1, 'flat', -40] })
   } else if (slam && time > slam.leave) {
     pose({ sy: 1.12, sx: 0.93, left: [-170, -170, -2.4, 'open', 22], right: [170, -170, -0.8, 'open', -22] })
@@ -332,17 +332,17 @@ function trunkPose(scene: Scene): BossPose {
   } else if (next && due < spb && next.kind === 'small') {
     const k = ease(clamp(1 - held(due, 16) / spb))
     pose({
-      sy: 1 - k * 0.27, sx: 1 + k * 0.17, look: [toward(next), 0.8], lean: -toward(next) * k * 0.1,
+      sy: 1 - k * 0.15, sx: 1 + k * 0.1, look: [toward(next), 0.8], lean: -toward(next) * k * 0.1,
       left: [-146 - k * 14, -120 - k * 26, -1.15, 'fist', 34], right: [146 + k * 14, -120 - k * 26, -1.99, 'fist', -34],
     })
   } else if (next && due < spb * 1.3 && next.kind === 'slam') {
     const k = ease(clamp(1 - held(due, 16) / (spb * 1.3)))
-    pose({ sy: 1 - k * 0.38, sx: 1 + k * 0.2, angry: 1, look: [0, 1], left: [-168, -20, 2.2, 'flat', 40], right: [168, -20, 0.94, 'flat', -40], shake: Math.sin(time * 60) * k * 4 })
+    pose({ sy: 1 - k * 0.38, sx: 1 + k * 0.2, angry: 1, look: [0, 1], left: [-168, -20, 2.2, 'flat', 40], right: [168, -20, 0.94, 'flat', -40], shake: tremble(time) * k * 4 })
   } else if (last && age < 0.5 && last.kind !== 'slam') {
     const k = Math.exp(-age * 6)
     const way = toward(last)
     if (last.kind === 'small') {
-      const ring = 0.32 * k * Math.cos(age * 13)
+      const ring = 0.18 * k * Math.cos(age * 10)
       pose({ open: clamp(1 - age * 2.4), sy: 1 + ring, sx: 1 - ring * 0.55, lean: way * 0.14 * k, left: [-186, -140, -2.5, 'open', 26], right: [186, -140, -0.64, 'open', -26] })
     } else {
       pose({ open: clamp(0.6 - age), sy: 1 - 0.2 * k, sx: 1 + 0.12 * k, lean: way * 0.12 * k, left: [-120 + way * 40, -70, 1.4, 'open', 30], right: [120 + way * 40, -70, 1.7, 'open', -30] })

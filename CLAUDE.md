@@ -1516,8 +1516,8 @@ boss and a tune each, four upstairs and four downstairs, on Easy and on Hard. Fr
   suite, the motion pair and the hub's picture. The suite holds the page's
   frames and hands them out, so a whole fight by thumb takes seconds and does
   not depend on the machine. `QA_PART=` one of `phone`, `desktop`, `stages`,
-  `checkout`, `downstairs`, `firedoor`, `shapes`, `menus`, `options` or `wins` runs one
-  part. Run three at a time: with six, a browser crashed.
+  `checkout`, `downstairs`, `firedoor`, `shapes`, `menus`, `options`, `wins` or
+  `fights` runs one part. Run three at a time: with six, a browser crashed.
 
 From making it three stages:
 
@@ -1674,7 +1674,7 @@ fight again, won or lost, and a player who had just won took it for a fault:
 - **A press that starts a fight must be used up by that.** The first try at this
   asked the mode after starting, and rang the bell in the new fight at 0 s.
 
-From making a win flicker less. No boss's end flashed as one, which is what
+From making a win, and then the fights, flicker less. No boss's end flashed as one, which is what
 WCAG counts, but spots adding up to three times its area each flickered more
 than three times a second, and a stricter tool could fail that:
 
@@ -1686,8 +1686,18 @@ than three times a second, and a stricter tool could fail that:
 - **Pieces out of one place cross where the last one was.** Twelve go out from
   four places in turn, where 46 came out of one.
 - **`QA_PART=wins` counts it,** on a wide screen, where the most of it is large
-  enough to count. All eight fail on the old picture. It holds the win alone:
-  some rounds of a fight are over that stricter mark on a desktop.
+  enough to count. All eight fail on the old picture.
+- **In a fight it was the shake again.** The room rattled at every landing, 30
+  times a second. It is knocked down now and comes back up once, and everything
+  that trembled does so at `tremble`, one and a half times a second. The eight
+  last rounds were over the mark 61% of the time and are over it 38%.
+- **The rest is the fight.** A boss crossing the screen, or a big thing falling
+  across it, shows a spot all its lines in a moment. The chandelier sweeps for
+  most of her last round and is over it for most of that, as she was. Less
+  detail in her glass was tried, and changed her look more than the count.
+- **So `QA_PART=fights` holds the room and not the bosses.** No spot of the
+  walls down either side may be over, and the last rounds only for less than
+  half the time between them. Every part of it fails on the old picture.
 
 From the Story and Options panels (`menus.ts`), which are the page's own and
 not drawn, so they are read out and scroll with no work of ours:

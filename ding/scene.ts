@@ -20,6 +20,9 @@ export const held = (age: number, rate = 12) => Math.floor(age * rate + 1e-6) / 
  */
 export const wobble = (age: number) => Math.sin(age * 4.5)
 
+/** How anything shakes in a fight: once and a half a second, where it was ten times. */
+export const tremble = (time: number) => Math.sin(time * 10)
+
 /** How far a beaten boss is squashed, `age` after it drops: down, and once back. */
 export const flop = (age: number) => 0.2 * Math.exp(-age * 5) * Math.cos(age * 8)
 

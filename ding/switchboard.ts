@@ -316,7 +316,7 @@ function boardPose(scene: Scene): BoardPose {
   }
   if (slam && time < slam.leave) {
     const a = held(time - slam.land)
-    const k = 0.3 * Math.exp(-a * 7) * Math.cos(a * 17)
+    const k = 0.3 * Math.exp(-a * 7) * Math.cos(a * 10)
     // Its feet are off the ground, and it goes on putting calls through.
     pose({ way, over: 1, sx: 1 - k, footL: [-way * 60, -34, way * -1.3], footR: [-way * 60 + 12, 26, way * -1.3], left: [-150, -190, -2.4, 'open', 40], right: [150, -190, -0.7, 'open', -40] })
     if (a < 0.5) pose({ eyes: 'dizzy', turn: a * 14 })
