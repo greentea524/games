@@ -1400,6 +1400,8 @@ async function fights() {
       // The laundry's washing slides along its line in front of them.
       check(`${stage}: what lands does not set the walls flickering`, one.there && one.walls <= (stage === 'laundry' ? 100 : 0), `${one.walls} spots, and ${Math.round(one.over * 100)}% of the round over the mark in the middle`)
     }
+    const most = Math.max(...each.map((o) => o.over))
+    check('no boss is over the mark for more than three fifths of it', most < 0.6, `${EIGHT[each.findIndex((o) => o.over === most)]}, ${Math.round(most * 100)}%`)
     const mean = each.reduce((a, o) => a + o.over, 0) / each.length
     check('and the last rounds are over the mark for less than half the time', mean < 0.5, `${Math.round(mean * 100)}%`)
   } catch (e) {

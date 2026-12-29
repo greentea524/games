@@ -128,7 +128,7 @@ export function hose(c: Ctx, x0: number, y0: number, x1: number, y1: number, ben
   c.restore()
 }
 
-/** A cream glove with its wrist at x, y and its fingers along `turn`. */
+/** A glove with its wrist at x, y and its fingers along `turn`. Cream, unless it is given a colour and its shade. */
 type Stroke = readonly [x0: number, y0: number, x1: number, y1: number]
 const FINGERS: Record<HandShape, readonly Stroke[]> = {
   open: [[24, -8, 46, -20], [28, 0, 53, -1], [24, 8, 46, 17]],
@@ -136,7 +136,7 @@ const FINGERS: Record<HandShape, readonly Stroke[]> = {
   point: [[26, -7, 56, -10], [26, 2, 33, 2], [24, 10, 29, 10]],
   flat: [[24, -7, 50, -8], [26, 1, 54, 0], [24, 8, 50, 8]],
 }
-export function glove(c: Ctx, x: number, y: number, turn: number, shape: HandShape, size = 1, flip = 1): void {
+export function glove(c: Ctx, x: number, y: number, turn: number, shape: HandShape, size = 1, flip = 1, [color, shade]: readonly [string, string] = [CREAM, CREAM2]): void {
   c.save()
   c.translate(x, y)
   c.rotate(turn)
@@ -145,11 +145,11 @@ export function glove(c: Ctx, x: number, y: number, turn: number, shape: HandSha
     const p = new Path2D()
     p.moveTo(pts[0], pts[1])
     p.lineTo(pts[2] + wob(pts[2], 0.8), pts[3] + wob(pts[3], 0.8))
-    line(c, p, w + extra, extra ? INK : CREAM)
+    line(c, p, w + extra, extra ? INK : color)
   }
   const thumb: Stroke = shape === 'fist' ? [16, -12, 27, -17] : [14, -10, 20, -28]
   for (const extra of [LW * 1.7, 0]) {
-    c.fillStyle = extra ? INK : CREAM
+    c.fillStyle = extra ? INK : color
     c.beginPath()
     c.arc(21, 0, 15 + extra / 2, 0, TAU)
     c.fill()
@@ -157,7 +157,7 @@ export function glove(c: Ctx, x: number, y: number, turn: number, shape: HandSha
     for (const f of FINGERS[shape]) stroke(f, 11.5, extra)
   }
   for (const y0 of [-6, 0, 6]) line(c, `M10 ${y0} L18 ${y0}`, 2)
-  cel(c, oval(2, 0, 7, 15, 31), CREAM, CREAM2, { by: [2, 4], width: LW * 0.8 })
+  cel(c, oval(2, 0, 7, 15, 31), color, shade, { by: [2, 4], width: LW * 0.8 })
   c.restore()
 }
 
