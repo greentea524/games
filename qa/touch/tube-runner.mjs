@@ -2303,7 +2303,12 @@ async function run() {
   await page.waitForSelector('#stage canvas')
   await page.waitForTimeout(900)
 
+  // The coins above were taken muted, and the page has been opened again since.
   const soundText = () => page.textContent('.tr-sound')
+  const kept = await soundText()
+  check('mute is remembered when the page is opened again', kept === '♪ off', kept)
+  if (kept === '♪ off') await page.evaluate(() => document.querySelector('.tr-sound').click())
+
   const onLabel = await soundText()
   await page.evaluate(() => document.querySelector('.tr-sound').click())
   const offLabel = await soundText()
