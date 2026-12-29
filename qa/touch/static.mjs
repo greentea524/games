@@ -148,6 +148,80 @@ check(
   `"${shown.text}" — a phone has no Z key`,
 )
 
+// WCAG 2.3.1 allows three flashes in any one second. A crossing was two over
+// the whole screen, and a player pressing over and over at the television
+// reached four: nothing stood between one crossing and the next. It rests now.
+await page.evaluate(() => {
+  window.__game.scene.getScene('world').scene.restart({ mapKey: 'house', tx: 7, ty: 2, facing: 'up' })
+})
+await page.waitForTimeout(1500)
+await page.evaluate(() => {
+  const at = () => window.__game.scene.getScene('world')
+  const seen = (window.__seen = { crossed: [], back: [], rises: [], hidden: 0 })
+  let was = localStorage.getItem('static_save')
+  const side = (text) => JSON.parse(text).d.world
+  let low = 0
+  let up = false
+  let offered = true
+  const tick = () => {
+    const w = at()
+    const now = performance.now()
+    const save = localStorage.getItem('static_save')
+    if (side(save) !== side(was)) {
+      seen.crossed.push(now)
+      offered = false
+    }
+    was = save
+    if (!offered && w.prompt?.visible) {
+      offered = true
+      seen.back.push(now - seen.crossed.at(-1))
+    }
+    if (!offered && !w.transitioning) seen.hidden++
+    // Each time noise comes up over the screen.
+    const noise = w.children.list.find((o) => o.texture?.key === 'noise')?.alpha ?? 0
+    if (!up && noise > low + 0.2) {
+      up = true
+      seen.rises.push(now)
+    } else if (noise < 0.2 || (up && noise < 0.55 && noise < seen.last)) {
+      up = false
+      low = noise
+    }
+    seen.last = noise
+    requestAnimationFrame(tick)
+  }
+  tick()
+})
+for (let i = 0; i < 16; i++) {
+  await hand.tap(ACT, c.A.x, c.A.y, 90)
+  await page.waitForTimeout(90)
+}
+await page.waitForTimeout(1300)
+const mashed = await page.evaluate(() => ({ ...window.__seen }))
+const apart = mashed.crossed.slice(1).map((at, i) => Math.round(at - mashed.crossed[i]))
+check(
+  'A pressed over and over at the television crosses once a second at most',
+  mashed.crossed.length >= 2 && apart.every((ms) => ms >= 900),
+  `${mashed.crossed.length} crossings, ${apart.join(' and ')} ms apart`,
+)
+check(
+  'and it offers nothing while it rests, then offers itself again',
+  mashed.hidden > 5 && mashed.back.length >= 1,
+  `no prompt for ${mashed.hidden} frames, back after ${mashed.back.map(Math.round).join(', ')} ms`,
+)
+const most = (times) => Math.max(0, ...times.map((from) => times.filter((x) => x >= from && x < from + 1000).length))
+check(
+  'noise comes up over the screen twice in a second at most',
+  mashed.rises.length >= 2 && most(mashed.rises) <= 2,
+  `${mashed.rises.length} times, ${most(mashed.rises)} in the worst second`,
+)
+await page.evaluate(() => {
+  window.__seen.rises.length = 0
+  window.__game.scene.getScene('world').flashStatic()
+})
+await page.waitForTimeout(1000)
+const vanish = await page.evaluate(() => window.__seen.rises.length)
+check('and twice as a house vanishes', vanish === 2, `${vanish} times`)
+
 const ok = finish(t.log)
 await t.browser.close()
 process.exit(ok ? 0 : 1)

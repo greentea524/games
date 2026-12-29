@@ -137,7 +137,18 @@ interface Interactable {
   action: () => void
   /** What the prompt says pressing the button does. LOOK when unset. */
   verb?: string
+  /** False while it has nothing to answer with: no prompt, and no press. */
+  ready?: () => boolean
 }
+
+/**
+ * How long the television rests after a crossing, from the press.
+ *
+ * WCAG 2.3.1 allows three flashes in any one second. A crossing is one or two
+ * by itself, but nothing stood between one and the next, so a player pressing
+ * over and over reached four, across the whole screen.
+ */
+const TV_REST_MS = 1000
 
 interface DoorData {
   zone: Phaser.GameObjects.Zone
@@ -169,6 +180,8 @@ export class WorldScene extends Phaser.Scene {
   private lastStepAt = 0
   private facing: Facing = 'down'
   private transitioning = false
+  /** On the game's clock, so it is still good after the restart a crossing ends in. */
+  private tvRestsUntil = 0
 
   private npcs: NpcInstance[] = []
   private interactKey!: Phaser.Input.Keyboard.Key
@@ -379,7 +392,7 @@ export class WorldScene extends Phaser.Scene {
     if (this.mapKey === 'house') {
       const tv = this.add.image(7 * TILE + TILE / 2, 1 * TILE + TILE / 2, `tv_${mode}`)
       this.crackle(tv, `tv_${mode}`)
-      this.interactables.push({ x: tv.x, y: tv.y, action: () => this.useTV(), verb: 'USE' })
+      this.interactables.push({ x: tv.x, y: tv.y, action: () => this.useTV(), verb: 'USE', ready: () => this.time.now >= this.tvRestsUntil })
       this.tvPos = { x: tv.x, y: tv.y }
     }
     // Chapter 5 (#20): the entity at the heart of the static.
@@ -524,6 +537,7 @@ export class WorldScene extends Phaser.Scene {
     let best: Interactable | undefined
     let bestD = TILE * 0.9
     for (const it of this.interactables) {
+      if (it.ready && !it.ready()) continue
       const d = Phaser.Math.Distance.Between(f.x, f.y, it.x, it.y)
       if (d < bestD) {
         bestD = d
@@ -1154,28 +1168,47 @@ export class WorldScene extends Phaser.Scene {
     })
   }
 
-  /**
-   * Noise over the whole screen, three times in a third of a second. Not shown
-   * under reduced motion: it is a full-screen flash, which is the thing that
-   * preference is for. The sound and the change of world still say it happened.
-   */
-  private flashStatic() {
-    if (prefersReducedMotion()) return
-    const noise = this.add
+  /** Noise over the whole screen, clear to begin with. */
+  private screenNoise() {
+    return this.add
       .image(0, 0, 'noise')
       .setOrigin(0)
       .setScrollFactor(0)
       .setDepth(2000)
       .setAlpha(0)
       .setDisplaySize(GBC_WIDTH, GBC_HEIGHT)
+  }
+
+  /**
+   * Noise over the whole screen, twice in half a second, as a house goes: the
+   * house is taken away under the second. Not shown under reduced motion: it
+   * is a full-screen flash, which is the thing that preference is for. The
+   * sound still says it happened.
+   *
+   * It was three times, and three in a second is as many as WCAG 2.3.1 allows.
+   */
+  private flashStatic() {
+    if (prefersReducedMotion()) return
+    const noise = this.screenNoise()
     this.tweens.add({
       targets: noise,
       alpha: 0.6,
-      duration: 110,
+      duration: 130,
       yoyo: true,
-      repeat: 2,
+      repeat: 1,
       onComplete: () => noise.destroy(),
     })
+  }
+
+  /**
+   * A crossing at the television: noise comes up once over the room, and the
+   * next one fades in from behind it. The scene restarts at the top of it, so
+   * nothing takes it down again. It was two full-strength pulses.
+   */
+  private crossingNoise() {
+    this.tvRestsUntil = this.time.now + TV_REST_MS
+    if (prefersReducedMotion()) return
+    this.tweens.add({ targets: this.screenNoise(), alpha: 0.7, duration: 240 })
   }
 
   private vanishStructure(s: Structure, flag: string, def: NpcDef) {
@@ -1274,7 +1307,7 @@ export class WorldScene extends Phaser.Scene {
     ) {
       this.transitioning = true
       sfx.switchWorld()
-      this.flashStatic()
+      this.crossingNoise()
       GameState.world = 'static'
       this.time.delayedCall(320, () =>
         this.scene.restart({ mapKey: 'core', tx: 5, ty: 8, facing: 'up' }),
@@ -1378,15 +1411,7 @@ export class WorldScene extends Phaser.Scene {
     sfx.switchWorld()
     this.player.setVelocity(0, 0)
     if (this.prompt) this.prompt.setVisible(false)
-    if (!prefersReducedMotion()) {
-      const noise = this.add
-        .image(0, 0, 'noise')
-        .setOrigin(0)
-        .setScrollFactor(0)
-        .setDepth(2000)
-        .setDisplaySize(GBC_WIDTH, GBC_HEIGHT)
-      this.tweens.add({ targets: noise, alpha: 0.5, duration: 120, yoyo: true, repeat: 1 })
-    }
+    this.crossingNoise()
     this.time.delayedCall(260, () => {
       const changed = GameState.toggleWorld()
       // UIScene is a separate scene and survives this one's restart, so the
