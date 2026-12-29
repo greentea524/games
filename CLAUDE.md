@@ -207,6 +207,11 @@ to play. `qa:dist` looks at it on every built page at four shapes of screen: it
 must be whole, clear of the notch, take a tap anywhere on it and have nothing
 written over it. Anomaly Room's round was, on a phone under 389 wide.
 
+In the five GameBoy games it is words 16 pixels tall, and `shared/shell.css`
+gives it 44 to be tapped in: padding, and a margin that takes the same back, so
+nothing is drawn differently. Placing it, for a larger `::after`, lifted the
+words over Pocket Dungeon's name, which touches them.
+
 **Sound was checked as a label for three games and as sound for none (#136).**
 The suites asserted the button's text changed, which is also what a toggle that
 flips the label and not the gain does. `driver.mjs` now installs an

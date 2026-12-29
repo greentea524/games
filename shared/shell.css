@@ -42,6 +42,14 @@ body { flex-direction: column; background: #e0e0e0; justify-content: center; gap
 .gb-shell { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; height: 100%; padding: 20px 10px; box-sizing: border-box; }
 .gb-logo { font-family: sans-serif; font-style: italic; font-weight: bold; color: #888; margin-bottom: 15px; font-size: 1.2rem; letter-spacing: 2px; }
 
+/* The way back is words 16px tall, so what takes a tap is larger than what is
+   drawn: 44 tall, in the empty space round it. The margin gives back what the
+   padding takes, so nothing moves, and the focus ring stays on the words. The
+   picture and the name come later, so they stand over this. It is not placed:
+   that would lift the words over the name, which touches them in one game.
+   Lantern Keeper's has a class of its own, because its bundle leaves it out. */
+.gb-back, .lk-back { padding: 14px; margin: -14px; outline-offset: -13px; }
+
 /* No padding (#177). There was a dark green band, 15px and 25px at the foot,
    between the bezel and the picture. It was there because three games' canvas
    overflowed #game and covered it, so it never showed — except in Static and
