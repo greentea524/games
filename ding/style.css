@@ -79,12 +79,16 @@ body { background: #1d1b1a; }
   .ding-level button { width: 45px; font-size: 14px; }
 }
 
-.ding-leave {
+/* Next to the way back, or under the bell on a phone: `planStory` in cards.ts
+   says where, and has its size too. */
+.ding-story {
   position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  min-height: 44px;
-  padding: 8px 18px;
+  width: 76px;
+  height: 44px;
+  padding: 0;
+}
+.ding-button, .ding-story {
+  box-sizing: border-box;
   border: 3px solid #1d1b1a;
   border-radius: 9px;
   background: #f8e9c4;
@@ -93,13 +97,156 @@ body { background: #1d1b1a; }
   white-space: nowrap;
   cursor: pointer;
 }
-.ding-leave:hover { background: #fffaea; }
+.ding-story { font-size: 15px; }
+.ding-button { min-height: 44px; padding: 8px 18px; }
+.ding-button:hover, .ding-story:hover { background: #fffaea; }
+.ding-button--red { background: #b8202d; color: #fffaea; }
+.ding-button--red:hover { background: #a11824; }
 
-.ding-leave:focus-visible,
+/* Under the words that a pause puts on the canvas. */
+.ding-paused {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
 .stage3d-back:focus-visible,
+.ding-button:focus-visible,
+.ding-story:focus-visible,
+.ding-step:focus-visible,
+.ding-switch:focus-visible,
+.ding-tab:focus-visible,
 .ding-buttons button:focus-visible { outline: 3px solid #f0b83f; outline-offset: 2px; }
 .ding-buttons button:focus-visible { outline-offset: -2px; border-radius: 50%; }
 .ding-level button:focus-visible { outline: 3px solid #cf2a37; outline-offset: -3px; }
+
+/* ---- the panels ---- */
+
+/* The card is in the middle if it fits, and scrolls from its top if not. */
+.ding-panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow-y: auto;
+  touch-action: pan-y;
+  padding: calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  background: rgba(29, 27, 26, 0.72);
+}
+.ding-card { box-sizing: border-box; margin: auto; outline: none; }
+.ding-foot { display: flex; justify-content: space-between; gap: 10px; }
+
+/* A title card from between two scenes: white on black, ruled round. */
+.ding-panel--story .ding-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(100%, 440px);
+  padding: 16px;
+  border: 3px solid #1d1b1a;
+  border-radius: 14px;
+  background: #1d1b1a;
+  box-shadow: inset 0 0 0 3px #f8e9c4, inset 0 0 0 6px #1d1b1a, inset 0 0 0 7px #f8e9c4;
+  color: #f8e9c4;
+}
+#stage .ding-still { position: static; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 6px; }
+.ding-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ding-tabs { display: flex; gap: 4px; }
+.ding-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border: 2px solid #f8e9c4;
+  border-radius: 8px;
+  background: none;
+  color: #f8e9c4;
+  font: 700 15px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.ding-tab:hover { background: #3a3430; }
+.ding-tab.is-locked { border-style: dashed; border-color: #a99a7c; color: #c9b98f; }
+.ding-tab[aria-current='page'] { background: #f8e9c4; border-style: solid; border-color: #f8e9c4; color: #1d1b1a; }
+.ding-pages { display: grid; }
+.ding-page { position: relative; grid-area: 1 / 1; visibility: hidden; }
+.ding-page.is-on { visibility: visible; }
+.ding-text, .ding-tip { margin: 0; font: 17px/1.42 Georgia, 'Times New Roman', serif; }
+.ding-tip { margin-top: 8px; color: #f0b83f; font-size: 16px; }
+@media (max-width: 359px), (max-height: 420px) {
+  .ding-text { font-size: 15px; }
+  .ding-tip { font-size: 14px; }
+  .ding-tab { font-size: 13px; }
+}
+/* On its side, or on anything wider than a phone, the picture is beside it. */
+@media (min-width: 700px), (min-width: 520px) and (max-height: 480px) {
+  .ding-panel--story .ding-card { flex-direction: row; align-items: center; gap: 18px; width: min(100%, 900px); padding: 18px; }
+  #stage .ding-still { flex: 0 0 48%; width: 48%; }
+  .ding-side { flex: 1 1 0; }
+}
+
+/* A small phone on its side, which has 320 pixels for all of it. */
+@media (max-height: 360px) {
+  .ding-panel { padding-top: 6px; padding-bottom: 6px; }
+  .ding-panel--story .ding-card { padding: 13px 16px; gap: 14px; }
+  #stage .ding-still { flex-basis: 42%; width: 42%; }
+  .ding-side { gap: 7px; }
+  .ding-tab { height: 38px; }
+  .ding-text { font-size: 14px; line-height: 1.35; }
+  .ding-tip { margin-top: 5px; font-size: 13px; line-height: 1.35; }
+}
+@media (min-width: 1000px) and (min-height: 600px) {
+  .ding-text { font-size: 19px; }
+  .ding-tip { font-size: 18px; }
+}
+
+/* One of the hotel's cards, as the end card and the stages are. */
+.ding-panel--options .ding-card {
+  width: min(100%, 340px);
+  padding: 18px 20px 20px;
+  border: 4px solid #1d1b1a;
+  border-radius: 18px;
+  background: #f8e9c4;
+  box-shadow: inset 0 0 0 5px #f8e9c4, inset 0 0 0 6px #cf2a37;
+  color: #1d1b1a;
+  font: 700 16px/1.2 system-ui, sans-serif;
+}
+.ding-heading { margin: 0 0 6px; font-size: 24px; text-align: center; }
+.ding-row { display: flex; align-items: center; min-height: 52px; }
+.ding-row + .ding-row { border-top: 2px solid #e2cd9f; }
+.ding-name { flex: 1; }
+.ding-step, .ding-switch {
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0;
+  border: 3px solid #1d1b1a;
+  border-radius: 9px;
+  background: #fffaea;
+  color: #1d1b1a;
+  font: 700 22px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.ding-step { width: 44px; }
+.ding-step[aria-disabled='true'] { border-color: #a08e6c; color: #a08e6c; cursor: default; }
+.ding-switch { width: 72px; font-size: 16px; }
+.ding-switch[aria-checked='true'] { background: #1d1b1a; color: #f8e9c4; }
+.ding-meter { display: flex; gap: 4px; padding: 0 8px; }
+.ding-meter i { width: 9px; height: 20px; box-sizing: border-box; border: 2px solid #1d1b1a; border-radius: 3px; }
+.ding-meter .is-on { background: #cf2a37; }
+.ding-panel--options .ding-foot { margin-top: 14px; }
+.ding-panel--options .ding-button { padding: 8px 14px; }
+
+@media (max-height: 380px) {
+  .ding-panel--options .ding-card { padding: 12px 20px 14px; }
+  .ding-heading { margin-bottom: 0; font-size: 19px; }
+  .ding-row { min-height: 48px; }
+  .ding-panel--options .ding-foot { margin-top: 6px; }
+}
+
+/* With the film look off there is only the picture. */
+.is-clean .ding-film { display: none; }
 
 /* For a screen reader. The picture says all of it already. */
 .ding-said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }

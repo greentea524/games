@@ -21,6 +21,8 @@ const DIALOGS = [
   ['voxel-digger', '.vd-help-btn'],
   ['potion-sort', '.ps-help-btn'],
   ['potion-sort', '.ps-status'],
+  ['ding', '#story'],
+  ['ding', '#options'],
 ]
 const VIEWS = {
   desktop: { viewport: { width: 1280, height: 800 } },

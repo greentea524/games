@@ -1475,14 +1475,14 @@ and a tune each, on Easy and on Hard. From the first fight:
   arithmetic keeps them apart, so `planHud` is given the page's own boxes.
   `scene_test.ts` holds it on 7,475 sizes of screen and the touch suite on the
   real page.
-- **There is no text in the page, so `lettered` records every word drawn.** The
+- **The picture's words are drawn, so `lettered` records every one of them.** The
   touch suite and `hints.mjs` read the screen through it. A label that is part
   of a drawing is `painted`, and is left out.
 - **`qa/ding-player.mjs` is the good player** for the rules test, the touch
   suite, the motion pair and the hub's picture. The suite holds the page's
   frames and hands them out, so a whole fight by thumb takes seconds and does
-  not depend on the machine. `QA_PART=phone|desktop|stages|checkout|shapes`
-  runs one part.
+  not depend on the machine. `QA_PART=` one of `phone`, `desktop`, `stages`,
+  `checkout`, `shapes`, `menus` or `options` runs one part.
 
 From making it three stages:
 
@@ -1601,6 +1601,26 @@ fight again, won or lost, and a player who had just won took it for a fault:
   beside the bell. `scene_test.ts` holds them on all 7,475 sizes.
 - **A press that starts a fight must be used up by that.** The first try at this
   asked the mode after starting, and rang the bell in the new fight at 0 s.
+
+From the Story and Options panels (`menus.ts`), which are the page's own and
+not drawn, so they are read out and scroll with no work of ours:
+
+- **A story page is locked while its stage is,** and the last until The Bill is
+  beaten. `story_test.ts` also holds what each page says a boss does to that
+  stage's table, so a retuned fight cannot leave its page telling a lie.
+- **The options start as the game shipped,** and a full bar is that loudness.
+  The film and the shake are choices of look, apart from reduced motion, which
+  stops the shake whatever is chosen, and so hides the switch.
+- **The band and the noises had one gain between them.** Each has its own now,
+  and the band's comes after `onFilm`, whose overload would change with it.
+- **A sleeping page is silent whatever its volumes.** `__game.start` is no
+  press, so after a pause it left the sound asleep, and "both off is silent"
+  passed on that. A check for silence asks that the sound is awake.
+- **Two quick taps hide a tap that falls through (#200).** The zoom guard sends
+  the second one's click itself, to where the tap began. Wait 400 ms first.
+- **The Story button goes where the title has room,** beside the way back or
+  under the bell. 158 of the 7,475 sizes have neither, all smaller than a
+  phone, so the options have a way to the story too.
 
 **The page round a game is held to WCAG 2.1 AA, and `shared/pageControls.ts` is
 what holds it.** `npm run qa:a11y` checks every page, and `qa/a11y/README.md`

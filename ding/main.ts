@@ -10,14 +10,19 @@
 //   cards.ts     the title and the end card  lettering.ts  the letters
 //   picture.ts   puts it on the screen       save.ts       the best of each stage
 //   game.ts      the clock, and what each thing in a fight looks and sounds like
+//   menus.ts     the two panels            options.ts    what can be turned down or off
+//   story.ts     what the story says       stills.ts     and its pictures
 //
 // It draws on a plain 2D canvas, with no engine and no picture files. It uses
 // `shared/stage3d.css` for the page and none of the 3D stage.
 import { createBand } from './band'
 import { createGame } from './game'
 import type { Fight } from './rules'
+import { createMenus } from './menus'
+import { loadOptions, loudness, saveOptions } from './options'
 import { layoutView, type Box } from './scene'
-import { DEFAULT_LEVEL, LEVELS } from './stages'
+import { DEFAULT_LEVEL, LEVELS, STAGES } from './stages'
+import { openAt, storyPages } from './story'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { prefersReducedMotion } from '../shared/motion'
 import { preventZoomGestures } from '../shared/noZoom'
@@ -37,14 +42,20 @@ const back = part<HTMLAnchorElement>('.stage3d-back')
 const buttons = part<HTMLElement>('.ding-buttons')
 const muteButton = part<HTMLButtonElement>('#mute')
 const pauseButton = part<HTMLButtonElement>('#pause')
+const optionsButton = part<HTMLButtonElement>('#options')
+const storyButton = part<HTMLButtonElement>('#story')
+const pausedButtons = part<HTMLElement>('#paused')
 const leaveButton = part<HTMLButtonElement>('#leave')
+const pausedOptions = part<HTMLButtonElement>('#paused-options')
 const levels = part<HTMLElement>('#level')
 const levelButtons = LEVELS.map((level) => ({ level, button: part<HTMLButtonElement>(`#level [data-level=${level}]`) }))
 const said = part<HTMLElement>('#said')
 const grain = part<HTMLElement>('#grain')
 
 const MUTED_KEY = 'ding_muted'
-const band = createBand(readSetting(MUTED_KEY) === '1')
+const options = loadOptions()
+const volume = () => ({ music: loudness(options.music), sounds: loudness(options.sounds) })
+const band = createBand(readSetting(MUTED_KEY) === '1', volume())
 const LEVEL_KEY = 'ding_level'
 
 const box = (el: Element): Box => {
@@ -59,8 +70,8 @@ const game = createGame({
   band,
   view: look(),
   level: LEVELS.find((level) => level === readSetting(LEVEL_KEY)) ?? DEFAULT_LEVEL,
-  // Out of sight but still laid out, because the title is planned round it.
-  onTitle: (on) => (levels.style.visibility = on ? '' : 'hidden'),
+  onMode: () => showButtons(),
+  steady: () => !options.shake,
   calm: prefersReducedMotion,
   say: (words) => (said.textContent = words),
 })
@@ -90,13 +101,26 @@ requestAnimationFrame(function frame(now) {
 // ---- hands ----
 
 function showButtons() {
+  const mode = game.mode()
+  // Out of sight but still laid out, because the title is planned round it.
+  levels.style.visibility = mode === 'title' ? '' : 'hidden'
+  const { story } = game.plan()
+  const { s, w } = game.view()
+  storyButton.hidden = mode !== 'title' || !story
+  if (story) {
+    storyButton.style.left = `${Math.round(w / 2 + story.x * s)}px`
+    storyButton.style.top = `${Math.round(story.y * s)}px`
+  }
+  // There is nothing to pause but a fight, so the options have its place.
+  pauseButton.hidden = mode !== 'play'
+  optionsButton.hidden = mode === 'play'
   muteButton.setAttribute('aria-pressed', String(band.muted()))
   pauseButton.setAttribute('aria-pressed', String(game.paused()))
   pauseButton.setAttribute('aria-label', game.paused() ? 'Go on' : 'Pause')
   for (const { level, button } of levelButtons) button.setAttribute('aria-pressed', String(level === game.level()))
   // Under the words that are drawn on the canvas, wherever they have come.
-  leaveButton.hidden = !game.paused()
-  leaveButton.style.top = `${Math.round(stage.clientHeight / 2 + 118 * game.view().s)}px`
+  pausedButtons.hidden = !game.paused()
+  pausedButtons.style.top = `${Math.round(stage.clientHeight / 2 + 118 * game.view().s)}px`
 }
 function mute() {
   band.mute(!band.muted())
@@ -107,6 +131,32 @@ function pause(on: boolean) {
   game.pause(on)
   showButtons()
 }
+
+const menus = createMenus({
+  overlay: part<HTMLElement>('.stage3d-overlay'),
+  canvas,
+  options,
+  calm: prefersReducedMotion,
+  onOptions(now, changed) {
+    saveOptions(now)
+    showFilm()
+    if (changed !== 'music' && changed !== 'sounds') return
+    band.volume(volume())
+    // Turned up from a page that is muted, it is wanted.
+    if (band.muted() && now[changed]) mute()
+    void band.wake().then(() => band.play(changed === 'music' ? 'taste' : 'ring'))
+  },
+  pages: () => {
+    const { save, i } = game.pick()
+    return { pages: storyPages(save), at: game.mode() === 'title' ? openAt(save, i) : STAGES.findIndex(({ id }) => id === game.fight().stage.id) + 1 }
+  },
+  say: (words) => (said.textContent = words),
+  // What was woken to be listened to goes back to sleep with the fight.
+  onClosed: () => game.paused() && band.rest(),
+})
+storyButton.addEventListener('click', () => menus.openStory(storyButton))
+optionsButton.addEventListener('click', () => menus.openOptions(optionsButton))
+pausedOptions.addEventListener('click', () => menus.openOptions(pausedOptions))
 
 canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault()
@@ -126,6 +176,12 @@ const KEYS: Partial<Record<string, number>> = {
 leavePressKeysToControls()
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return
+  // A panel has the keyboard while it is open. Nothing is played behind it.
+  if (menus.isOpen()) {
+    if (e.code === 'Escape') menus.close()
+    else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') menus.turn(e.code === 'ArrowLeft' ? -1 : 1)
+    return
+  }
   if (e.code === 'KeyM' || e.code === 'KeyP' || e.code === 'Escape') {
     // Escape is never cancelled: it may belong to the page round the game.
     if (e.code !== 'Escape') e.preventDefault()
@@ -183,8 +239,12 @@ function dust(size: number): string {
   return `url(${tile.toDataURL()})`
 }
 grain.style.backgroundImage = dust(220)
+function showFilm() {
+  stage.classList.toggle('is-clean', !options.film)
+}
+showFilm()
 setInterval(() => {
-  if (frozen || document.hidden || prefersReducedMotion()) return
+  if (frozen || !options.film || document.hidden || prefersReducedMotion()) return
   const by = () => `${Math.round(Math.random() * 78)}px`
   grain.style.transform = `translate(${by()}, ${by()})`
 }, 90)

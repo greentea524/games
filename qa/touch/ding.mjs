@@ -310,12 +310,12 @@ async function desktop() {
     await page.keyboard.press('KeyP')
     await page.evaluate(() => window.__game.draw())
     const way = await page.evaluate(() => {
-      const r = document.querySelector('#leave').getBoundingClientRect()
+      const r = document.querySelector('#paused').getBoundingClientRect()
       const words = window.__game.words()
       const over = words.filter((l) => l.x < r.right && r.left < l.x + l.width && l.y < r.bottom && r.top < l.y + l.size).map((l) => l.text)
       return { w: r.width, h: r.height, words: words.length, over }
     })
-    check('a pause offers the stages, clear of what it says', way.w > 100 && way.h >= 44 && way.words >= 2 && !way.over.length, JSON.stringify(way))
+    check('a pause offers the stages and the options, clear of what it says', way.w > 100 && way.h >= 96 && way.words >= 2 && !way.over.length, JSON.stringify(way))
     await page.click('#leave')
     await run(page, 0.6)
     now = await read(page)
@@ -628,7 +628,7 @@ async function shapes() {
         g.freeze()
         g.run(1)
         const cards = { title: g.words() }
-        const page = ['#level', '.stage3d-back', '#mute', '#pause'].map((s) => {
+        const page = ['#level', '.stage3d-back', '#mute', '#options', '#story'].map((s) => {
           const r = document.querySelector(s).getBoundingClientRect()
           return { s, x: r.x, y: r.y, w: r.width, h: r.height }
         })
@@ -658,6 +658,8 @@ async function shapes() {
       }
       // The size ding/scene_test.ts takes it to be, on every screen it tries.
       const [level] = parts
+      const tale = parts.at(-1)
+      if (tale.w !== 76 || tale.h !== 44 || tale.x < 0 || tale.y + tale.h > h) bad.push(`Story is ${JSON.stringify(tale)}`)
       if (level.w !== (w < 360 ? 96 : 116) || level.h !== 44 || Math.abs(level.x + level.w - (w - 108)) > 0.5) bad.push(`the levels are ${JSON.stringify(level)}`)
       for (const [card, words] of Object.entries(cards)) {
         for (const l of words) {
@@ -712,7 +714,260 @@ async function shapes() {
   }
 }
 
-const PARTS = { phone, desktop, stages, checkout, shapes }
+// ---------------------------------------------- the story and the options
+
+const panel = (page) =>
+  page.evaluate(() => {
+    const open = [...document.querySelectorAll('.ding-panel')].filter((p) => p.checkVisibility())
+    if (!open.length) return null
+    const card = open[0].querySelector('[role=dialog]')
+    const seen = (e) => e && e.checkVisibility({ visibilityProperty: true })
+    return {
+      count: open.length,
+      name: card.getAttribute('aria-label'),
+      page: [...card.querySelectorAll('.ding-tab')].findIndex((b) => b.getAttribute('aria-current') === 'page'),
+      locked: card.querySelectorAll('.ding-tab.is-locked').length,
+      text: [...card.querySelectorAll('.ding-text')].filter(seen).map((e) => e.textContent).join(' // '),
+      next: !!seen(card.querySelector('.ding-side .ding-button--red')),
+    }
+  })
+const volumes = (page) => page.evaluate(() => [...document.querySelectorAll('.ding-panel--options [role=meter]')].map((m) => m.getAttribute('aria-valuenow')).join())
+
+async function menus() {
+  const { check, finish } = checker()
+  const t = await open()
+  const { page, hand } = t
+  try {
+    await run(page, 1)
+    const tapOn = async (selector) => {
+      const box = await page.locator(selector).boundingBox()
+      await hand.down(PAD, box.x + box.width / 2, box.y + box.height / 2)
+      await hand.up(PAD)
+      // A click comes after the tap that made it.
+      await page.waitForTimeout(60)
+    }
+    await tapOn('#story')
+    let now = await panel(page)
+    check('a tap on Story opens it at the start, for a new player', now?.count === 1 && now.name === 'Story' && now.page === 0 && /midnight|twelve/i.test(now.text), JSON.stringify(now))
+    check('with the stages not opened yet still to come', now?.locked === 4, `${now?.locked} locked`)
+    await tapOn('.ding-tab:nth-child(3)')
+    now = await panel(page)
+    check('one of those says how to open it, and not what is in it', now.page === 2 && now.text === 'Reach round 3 in the lobby to read this page.', `"${now.text}"`)
+    // Over the Story button, on purpose: closed on the press and not the click,
+    // the panel is gone before the click, which then opens it again (#200). And
+    // not hard on the last tap: the zoom guard sends the second of two quick
+    // ones itself, to where it began, and the fault would not show.
+    await page.waitForTimeout(400)
+    const outside = await page.evaluate(() => {
+      const { bottom } = document.querySelector('.ding-panel--story .ding-card').getBoundingClientRect()
+      const r = document.querySelector('#story').getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, clear: r.top > bottom }
+    })
+    await hand.down(PAD, outside.x, outside.y)
+    await hand.up(PAD)
+    await page.waitForTimeout(150)
+    check('a tap beside it closes it, and does nothing behind it', outside.clear && (await panel(page)) === null && (await read(page)).mode === 'title' && (await read(page)).chosen === 0)
+
+    // Whoever has been everywhere has all of it, with a picture for each.
+    await page.evaluate(() => localStorage.setItem('ding_save', JSON.stringify({ v: 1, d: Object.fromEntries(['trunk', 'lift', 'chandelier', 'bill'].map((id) => [id, { round: 3, won: 1 }])) })))
+    await page.reload()
+    await page.waitForFunction(() => window.__game)
+    await page.evaluate(() => {
+      window.__game.freeze()
+      window.__game.run(1)
+      window.__game.move(-1)
+      window.__game.run(1)
+    })
+    await tapOn('#story')
+    now = await panel(page)
+    check('after that it opens at the stage the bell is on', now.page === 3 && now.locked === 0 && /waltz/.test(now.text), `page ${now.page}, "${now.text.slice(0, 40)}"`)
+    const pictures = await page.evaluate(() => {
+      const still = document.querySelector('.ding-still')
+      const small = Object.assign(document.createElement('canvas'), { width: 64, height: 36 })
+      const c = small.getContext('2d', { willReadFrequently: true })
+      const each = [...document.querySelectorAll('.ding-tab')].map((tab) => {
+        tab.click()
+        c.drawImage(still, 0, 0, 64, 36)
+        return { name: still.getAttribute('aria-label'), px: [...c.getImageData(0, 0, 64, 36).data] }
+      })
+      const apart = (a, b) => a.px.reduce((n, v, i) => n + Math.abs(v - b.px[i]), 0) / a.px.length
+      let least = Infinity
+      each.forEach((a, i) => each.slice(i + 1).forEach((b) => (least = Math.min(least, apart(a, b)))))
+      return { least, names: each.map((e) => e.name) }
+    })
+    check('every page has a picture of its own, with a name', pictures.least > 6 && new Set(pictures.names).size === 6, `${pictures.least.toFixed(1)} apart or more: ${pictures.names.join(', ')}`)
+    now = await panel(page)
+    check('the last page is the end, with no next', now.page === 5 && !now.next && /Ding!$/.test(now.text), `page ${now.page}, next ${now.next}`)
+
+    // The keyboard belongs to the panel: it turns pages, and nothing is played.
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('ArrowLeft')
+    now = await panel(page)
+    const said = await page.textContent('#said')
+    check('the arrows turn its pages, and say them to a screen reader', now.page === 3 && /ballroom/i.test(said) && /waltz/.test(said), `page ${now.page}, "${said.slice(0, 50)}"`)
+    await page.keyboard.press('Space')
+    await page.keyboard.press('KeyP')
+    const behind = await read(page)
+    check('and nothing is played behind it', behind.mode === 'title' && behind.chosen === 2 && (await panel(page)) !== null, `${behind.mode}, on ${behind.chosen}`)
+    await page.keyboard.press('Escape')
+    check('Escape closes it', (await panel(page)) === null)
+
+    // All of it is on the screen, or can be scrolled to.
+    for (const [w, h] of [[390, 844], [320, 568], [375, 553], [568, 320], [844, 390], [1440, 900]]) {
+      await page.setViewportSize({ width: w, height: h })
+      await page.waitForFunction(([w, h]) => window.__game.view().w === w && window.__game.view().h === h, [w, h])
+      const bad = []
+      for (const [opener, kind] of [['#story', 'story'], ['#options', 'options']]) {
+        await page.click(opener)
+        const got = await page.evaluate((kind) => {
+          const p = document.querySelector(`.ding-panel--${kind}`)
+          const bad = []
+          if (p.scrollWidth > p.clientWidth) bad.push(`${kind} is ${p.scrollWidth - p.clientWidth} too wide`)
+          for (const b of p.querySelectorAll('button')) {
+            if (!b.checkVisibility({ visibilityProperty: true })) continue
+            const r = b.getBoundingClientRect()
+            const text = document.createRange()
+            text.selectNodeContents(b)
+            const words = text.getBoundingClientRect()
+            if (r.width < 34 || r.height < 38) bad.push(`"${b.textContent}" is ${r.width.toFixed(0)} by ${r.height.toFixed(0)}`)
+            if (words.width > r.width - 4) bad.push(`"${b.textContent}" does not fit its button`)
+          }
+          p.scrollTop = 1e6
+          const foot = p.querySelector('.ding-foot').getBoundingClientRect()
+          if (foot.bottom > innerHeight || foot.top < 0) bad.push(`the foot of ${kind} cannot be reached`)
+          return bad
+        }, kind)
+        bad.push(...got)
+        await page.keyboard.press('Escape')
+      }
+      check(`${w} by ${h}: both panels fit, and can be closed by hand`, !bad.length, bad.join('; '))
+    }
+  } catch (e) {
+    check('the story ran to its end', false, e.stack)
+  } finally {
+    ok = finish(t.log) && ok
+    await t.browser.close()
+  }
+}
+
+async function options() {
+  const { check, finish } = checker()
+  const t = await open({ viewport: { width: 1280, height: 720 } })
+  const { page } = t
+  try {
+    await run(page, 1)
+    // What lands shakes the picture, until it is told not to.
+    const jolts = () =>
+      page.evaluate(() => {
+        const g = window.__game
+        g.start(3, 'trunk')
+        let most = 0
+        for (let i = 0; i < 60 * 12; i++) {
+          g.advance(1 / 60)
+          most = Math.max(most, g.motionSample().jolt)
+        }
+        g.pause(true)
+        g.leave()
+        g.run(1)
+        return most
+      })
+    const film = () => page.evaluate(() => ['#grain', '#dark'].map((s) => document.querySelector(s).checkVisibility()).join())
+    const shaken = await jolts()
+    const filmed = await film()
+    await page.click('#options')
+    check('the options open on the title', (await panel(page))?.name === 'Options' && (await volumes(page)) === '5,5', await volumes(page))
+    await page.click('[aria-label="Screen shake"]')
+    await page.click('[aria-label="Old film look"]')
+    const off = await page.evaluate(() => [...document.querySelectorAll('[role=switch]')].map((b) => b.textContent + b.getAttribute('aria-checked')).join())
+    check('both switches say they are off', off === 'Offfalse,Offfalse', off)
+    await page.keyboard.press('Escape')
+    const still = await jolts()
+    check('with the shake off nothing shakes, and with it on it did', shaken > 5 && still === 0, `${shaken.toFixed(1)}, then ${still}`)
+    check('with the film look off it is gone, and it was there', filmed === 'true,true' && (await film()) === 'false,false', `${filmed}, then ${await film()}`)
+
+    // From a pause, and back to it. The band is only woken to be listened to.
+    await page.evaluate(() => window.__game.freeze(false))
+    await page.keyboard.press('Space')
+    await page.waitForTimeout(500)
+    await page.keyboard.press('KeyP')
+    await page.click('#paused-options')
+    for (let i = 0; i < 5; i++) await page.click('[aria-label="Music quieter"]')
+    check('a volume goes down to nothing, and stops there', (await volumes(page)) === '0,5', await volumes(page))
+    // Forced, because Playwright will not press what says it is disabled. A thumb will.
+    await page.click('[aria-label="Music quieter"]', { force: true })
+    check('and no further', (await volumes(page)) === '0,5', await volumes(page))
+    await page.click('.ding-panel--options .ding-button--red')
+    const after = await until(() => page.evaluate(() => ({ paused: window.__game.paused(), band: window.__game.bandLevel()?.state })), (s) => s.band === 'suspended')
+    check('Done goes back to the pause, with the band at rest', after.paused && after.band === 'suspended' && (await page.isVisible('#paused-options')), JSON.stringify(after))
+
+    // Heard, and not only shown (#136). A fight has both: the boss makes a noise
+    // as it arrives, over the band's count. So each is heard without the other,
+    // and there is nothing at all with both of them off. A press goes on with
+    // the fight and not a script, because it is the press that wakes the sound,
+    // and a page that is asleep is silent whatever its volumes.
+    const awake = () => page.evaluate(() => window.__game.bandLevel()?.state === 'running')
+    const listen = async (ms) => {
+      if (await page.evaluate(() => window.__game.paused())) await page.keyboard.press('Space')
+      await until(awake, (is) => is)
+      await page.evaluate(() => window.__game.start(1))
+      await page.waitForTimeout(700)
+      await resetAudio(page)
+      if (!ms) return heard(page)
+      await page.waitForTimeout(ms)
+      return audioPeak(page)
+    }
+    const setTo = async (label, times) => {
+      if (!(await page.evaluate(() => window.__game.paused()))) await page.keyboard.press('KeyP')
+      await page.click('#paused-options')
+      for (let i = 0; i < times; i++) await page.click(`[aria-label="${label}"]`)
+      const at = await volumes(page)
+      await page.keyboard.press('Escape')
+      return at
+    }
+    const noises = await listen()
+    check('with the music off the noises are heard', noises.peak >= AUDIBLE, noises.peak.toFixed(4))
+    const bothOff = await setTo('Sounds quieter', 5)
+    const nothing = await listen(3500)
+    const listening = await awake()
+    check('with both off a fight is silent', bothOff === '0,0' && nothing.peak < AUDIBLE && listening, `${bothOff}, ${nothing.peak.toExponential(2)}, ${listening ? 'awake' : 'asleep'}`)
+    const turned = await setTo('Music louder', 5)
+    const band = await listen()
+    check('and with the sounds off the band plays', turned === '5,0' && band.peak >= AUDIBLE, `${turned}, ${band.peak.toFixed(4)}`)
+    await page.evaluate(() => window.__sound.silence())
+    await page.waitForTimeout(1200)
+    await resetAudio(page)
+    await page.evaluate(() => window.__sound.effect())
+    await page.waitForTimeout(900)
+    const none = await audioPeak(page)
+    const hearing = await awake()
+    check('but the bell is not heard', none.peak < AUDIBLE && hearing, `${none.peak.toExponential(2)}, ${hearing ? 'awake' : 'asleep'}`)
+
+    await page.keyboard.press('KeyM')
+    const muted = await page.getAttribute('#mute', 'aria-pressed')
+    await setTo('Sounds louder', 2)
+    check('turning one up lets the sound back on', muted === 'true' && (await page.getAttribute('#mute', 'aria-pressed')) === 'false')
+
+    await page.reload()
+    await page.waitForFunction(() => window.__game)
+    await page.evaluate(() => window.__game.freeze())
+    const kept = `${await volumes(page)}, ${await page.evaluate(() => [...document.querySelectorAll('[role=switch]')].map((b) => b.textContent).join())}, ${await film()}`
+    check('all of it is kept', kept === '5,2, Off,Off, false,false', kept)
+
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.click('#options')
+    check('a player whose device asks for less motion is not offered the shake', !(await page.isVisible('[aria-label="Screen shake"]')) && (await page.isVisible('[aria-label="Old film look"]')))
+    await page.click('text=Read the story')
+    const story = await panel(page)
+    check('the story can be read from there', story.count === 1 && story.name === 'Story', JSON.stringify(story))
+  } catch (e) {
+    check('the options ran to their end', false, e.stack)
+  } finally {
+    ok = finish(t.log) && ok
+    await t.browser.close()
+  }
+}
+
+const PARTS = { phone, desktop, stages, checkout, shapes, menus, options }
 // `QA_PART=phone node qa/touch/ding.mjs` runs one of them.
 const only = process.env.QA_PART
 if (only && !PARTS[only]) throw new Error(`no part called ${only}`)

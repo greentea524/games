@@ -117,6 +117,8 @@ const UNITS = [
   'ding/save_test.ts',
   'ding/songs_test.ts',
   'ding/scene_test.ts',
+  'ding/story_test.ts',
+  'ding/options_test.ts',
   'tilt-maze/terrain_test.ts',
   'pocket-dungeon/screens_test.ts',
   'shared/storage_test.ts',
