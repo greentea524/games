@@ -1,7 +1,9 @@
 /* Ding!'s page, over shared/stage3d.css: the canvas is the whole of it, with
    the film's grain and the corners' dark laid on top. */
 
-body { background: #1d1b1a; }
+/* The built site puts the shared sheet after this one, so whatever it names as
+   well has to be named more closely here. `npm run qa:dist` holds that. */
+html body { background: #1d1b1a; }
 
 #stage canvas {
   position: absolute;
@@ -18,7 +20,7 @@ body { background: #1d1b1a; }
 #grain { opacity: 0.1; }
 #dark { inset: 0; background: radial-gradient(ellipse at 50% 46%, transparent 52%, rgba(20, 14, 10, 0.62) 118%); }
 
-.stage3d-back {
+#stage .stage3d-back {
   top: calc(12px + env(safe-area-inset-top));
   left: calc(12px + env(safe-area-inset-left));
   padding: 6px 11px;
@@ -29,7 +31,7 @@ body { background: #1d1b1a; }
   font-weight: 700;
   backdrop-filter: none;
 }
-.stage3d-back:hover, .stage3d-back:focus-visible { color: #1d1b1a; border-color: #1d1b1a; background: #fffaea; }
+#stage .stage3d-back:hover, #stage .stage3d-back:focus-visible { color: #1d1b1a; border-color: #1d1b1a; background: #fffaea; }
 
 .ding-buttons {
   position: absolute;

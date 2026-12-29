@@ -208,6 +208,50 @@ const countShaders = () => {
   }
 }
 
+/**
+ * What a page's own stylesheet asks for and does not get.
+ *
+ * Each game imports its shared sheet first and its own after, and in dev that is
+ * the order they apply in. The build links them the other way round, so where
+ * both name an element equally well the shared one wins, on the live site only.
+ * Ding!'s way back was the 3D games' dark pill there from its first release, and
+ * cream in every suite. So the game's sheet is laid on again, last, and nothing
+ * may change. This cannot see a rule that differs only on a phone with a notch,
+ * because the insets are 0 here.
+ */
+const lostToShared = () => {
+  const shared = /\/(stage3d|shell)-[^/]*\.css$/
+  const sheets = [...document.styleSheets].filter((s) => s.href)
+  const own = sheets.filter((s) => !shared.test(s.href))
+  const theirs = sheets.filter((s) => shared.test(s.href))
+  if (!own.length || !theirs.length) return null
+  const rules = (list) => list.flatMap((s) => [...s.cssRules])
+  const names = rules(theirs).flatMap((r) => r.selectorText ?? [])
+  const all = [...document.querySelectorAll('*')].filter((e) => names.some((n) => e.matches(n)))
+  const read = () => all.map((e) => {
+    const s = getComputedStyle(e)
+    return new Map([...s].map((k) => [k, s.getPropertyValue(k)]))
+  })
+  const sheet = (text) => {
+    const s = new CSSStyleSheet()
+    s.replaceSync(text)
+    return s
+  }
+  // Nothing may be part of the way through a transition when it is read.
+  const still = sheet('*, *::before, *::after { transition: none !important; animation: none !important }')
+  document.adoptedStyleSheets = [still]
+  const was = read()
+  document.adoptedStyleSheets = [sheet(rules(own).map((r) => r.cssText).join('\n')), still]
+  const now = read()
+  document.adoptedStyleSheets = []
+  const lost = all.flatMap((e, i) => {
+    const keys = [...now[i].keys()].filter((k) => was[i].get(k) !== now[i].get(k))
+    return keys.length ? `${e.tagName.toLowerCase()}${e.className ? '.' + e.className : ''}: ${keys.slice(0, 5).join(', ')}` : []
+  })
+  return { seen: all.length, lost }
+}
+let compared = 0
+
 for (const page of ['', ...hub]) {
   const label = page === '' ? 'the hub' : page
   const tab = await context.newPage()
@@ -263,6 +307,15 @@ for (const page of ['', ...hub]) {
       `${seen.beforeDraw} of ${seen.made} before the first draw`,
     )
   }
+  const styles = await tab.evaluate(lostToShared)
+  if (styles) {
+    compared++
+    check(
+      'and its own styles are the ones it is drawn in',
+      styles.seen > 2 && !styles.lost.length,
+      styles.lost.join('; ') || `${styles.seen} elements that both sheets reach`,
+    )
+  }
   check(
     `and asks for nothing it does not get`,
     trouble.length === 0,
@@ -270,6 +323,8 @@ for (const page of ['', ...hub]) {
   )
   await tab.close()
 }
+
+check('the pages with a stylesheet of their own were compared', compared >= 9, `${compared} of them`)
 
 await browser.close()
 server.stop()
