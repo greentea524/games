@@ -2,8 +2,8 @@
 
 .mg-status {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: calc(12px + var(--stage-top));
+  right: calc(12px + var(--stage-right));
   display: flex;
   align-items: center;
   gap: 12px;
@@ -136,8 +136,8 @@
 .mg-help-btn, .mg-courses-btn, .mg-sound-btn {
   pointer-events: auto;
   position: absolute;
-  top: 52px;
-  left: 12px;
+  top: calc(52px + var(--stage-top));
+  left: calc(12px + var(--stage-left));
   padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid rgba(232, 241, 236, 0.24);
@@ -155,7 +155,7 @@
   background: rgba(20, 74, 49, 0.88);
   border-color: rgba(53, 214, 138, 0.6);
 }
-.mg-sound-btn { top: 124px; }
+.mg-sound-btn { top: calc(124px + var(--stage-top)); }
 .mg-help, .mg-picker {
   position: absolute;
   inset: 0;
@@ -187,7 +187,7 @@
    the way back. Below 480px it keeps clear of it and wraps to two rows. */
 @media (max-width: 480px) {
   .mg-status {
-    left: 106px;
+    left: calc(106px + var(--stage-left));
     flex-wrap: wrap;
     justify-content: flex-end;
     row-gap: 4px;
@@ -200,7 +200,7 @@
    button names the course, shows a swatch for each and carries a caret, in
    the accent green, so it reads as a choice and not as more help. */
 .mg-courses-btn {
-  top: 88px;
+  top: calc(88px + var(--stage-top));
   display: flex;
   align-items: center;
   gap: 6px;

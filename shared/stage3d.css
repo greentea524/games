@@ -3,6 +3,16 @@
    This one gets out of the way: the game fills the viewport, and the only
    chrome is whatever the game puts in its own overlay. */
 
+/* What a notch or a rounded corner covers. The page asks for the whole screen
+   (`viewport-fit=cover`), so the way back and whatever a game puts in the same
+   row, or in the column under it, is moved in by these. They are 0 on a screen
+   with nothing in the way. */
+:root {
+  --stage-top: env(safe-area-inset-top, 0px);
+  --stage-right: env(safe-area-inset-right, 0px);
+  --stage-left: env(safe-area-inset-left, 0px);
+}
+
 html, body {
   margin: 0;
   height: 100%;
@@ -52,8 +62,8 @@ html, body {
    has its own "< Games" link; this is the same affordance without the bezel. */
 .stage3d-back {
   position: absolute;
-  top: 12px;
-  left: 12px;
+  top: calc(12px + var(--stage-top));
+  left: calc(12px + var(--stage-left));
   padding: 6px 12px;
   border-radius: 999px;
   /* Dark enough to read over a pale sky, which is what is behind it. */

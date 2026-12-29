@@ -2,7 +2,7 @@
 
 .vd-status {
   position: absolute;
-  top: 12px;
+  top: calc(12px + var(--stage-top));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -91,8 +91,8 @@
    (Minigolf). */
 .vd-side {
   position: absolute;
-  top: 52px;
-  left: 12px;
+  top: calc(52px + var(--stage-top));
+  left: calc(12px + var(--stage-left));
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -258,7 +258,7 @@
 @media (max-width: 480px) {
   .vd-status {
     left: auto;
-    right: 12px;
+    right: calc(12px + var(--stage-right));
     transform: none;
     flex-wrap: wrap;
     justify-content: space-between;

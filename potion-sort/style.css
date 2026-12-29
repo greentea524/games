@@ -12,13 +12,6 @@
   --ps-sl: env(safe-area-inset-left, 0px);
 }
 
-/* The way back is the shared 3D games' (`shared/stage3d.css`), placed here
-   with the insets; this sheet is imported after that one. */
-.stage3d-back {
-  top: calc(var(--ps-st) + 12px);
-  left: calc(var(--ps-sl) + 12px);
-}
-
 .ps-status {
   position: absolute;
   top: calc(var(--ps-st) + 12px);

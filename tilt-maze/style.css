@@ -2,8 +2,8 @@
 
 .tm-status {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: calc(12px + var(--stage-top));
+  right: calc(12px + var(--stage-right));
   display: flex;
   align-items: center;
   gap: 10px;
@@ -36,8 +36,8 @@
 .tm-sound-btn {
   pointer-events: auto;
   position: absolute;
-  top: 52px;
-  left: 12px;
+  top: calc(52px + var(--stage-top));
+  left: calc(12px + var(--stage-left));
   padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid rgba(232, 236, 241, 0.22);
