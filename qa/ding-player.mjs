@@ -34,11 +34,16 @@ export function player() {
       const shut = hops && (f.blocked(to) || (hops === 2 && f.blocked(1)))
       return hops * 0.1 + (hops * 0.16 > time ? 50 : 0) + (shut ? 100 : 0)
     }
+    // Steam that is up, or that is known to be coming, shuts its spot from the
+    // one time until the other.
+    const steam = [...f.things.filter((t) => t.kind === 'steam' && t.state === 'landed'), ...seen.filter((t) => t.kind === 'steam')]
+    const shuts = (lane, from, to) => steam.some((t) => t.lane === lane && t.land < from + 0.01 && t.leave > to - 0.2)
     // Backwards from the last: what it costs to be on each spot for this one.
     let after = [0, 0, 0]
     for (let i = groups.length - 1; i >= 0; i--) {
       const { at, things } = groups[i]
       const more = i + 1 < groups.length ? groups[i + 1].at - at - 0.06 : 9
+      const pass = (lane, to) => (lane !== to && steam.length && (shuts(to, at, at + more) || (Math.abs(lane - to) === 2 && shuts(1, at, at + more))) ? 100 : 0)
       const cost = [0, 0, 0]
       if (things.some((t) => t.kind === 'small')) cost.fill(10)
       for (const t of things) if (t.kind === 'small') cost[t.lane] = 0
@@ -46,9 +51,10 @@ export function player() {
       const now = [0, 0, 0]
       for (let lane = 0; lane < 3; lane++) {
         let best = Infinity
-        for (let to = 0; to < 3; to++) best = Math.min(best, after[to] + go(lane, to, more))
+        for (let to = 0; to < 3; to++) best = Math.min(best, after[to] + go(lane, to, more) + pass(lane, to))
         now[lane] = cost[lane] + best
       }
+      for (let lane = 0; lane < 3; lane++) if (steam.length && shuts(lane, at - 0.01, at)) now[lane] += 100
       after = now
     }
     let best = f.goal

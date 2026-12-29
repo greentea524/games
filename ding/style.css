@@ -79,8 +79,8 @@ body { background: #1d1b1a; }
   .ding-level button { width: 45px; font-size: 14px; }
 }
 
-/* Next to the way back, or under the bell on a phone: `planStory` in cards.ts
-   says where, and has its size too. */
+/* The story, and the sign to the other floor: `planButtons` in cards.ts says
+   where each goes, and has their sizes too. */
 .ding-story {
   position: absolute;
   width: 76px;
@@ -98,8 +98,31 @@ body { background: #1d1b1a; }
   cursor: pointer;
 }
 .ding-story { font-size: 15px; }
+.ding-floor {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 92px;
+  font-size: 14px;
+}
+.ding-floor[hidden] { display: none; }
+/* An arrow, the way it goes. */
+.ding-floor::before {
+  width: 0;
+  border: 8px solid transparent;
+  border-top: 9px solid #cf2a37;
+  border-bottom: 0;
+  content: '';
+}
+.ding-floor.is-up::before { transform: scaleY(-1); }
+.ding-floor.is-locked { border-style: dashed; background: #dcc79a; }
+.ding-floor.is-locked::before { border-top-color: #1d1b1a; }
 .ding-button { min-height: 44px; padding: 8px 18px; }
 .ding-button:hover, .ding-story:hover { background: #fffaea; }
+.ding-button--wide { display: block; width: 100%; margin-top: 10px; }
+.ding-button[hidden], .ding-tab[hidden] { display: none; }
 .ding-button--red { background: #b8202d; color: #fffaea; }
 .ding-button--red:hover { background: #a11824; }
 
@@ -179,6 +202,10 @@ body { background: #1d1b1a; }
   .ding-text { font-size: 15px; }
   .ding-tip { font-size: 14px; }
   .ding-tab { font-size: 13px; }
+}
+@media (max-width: 359px) {
+  .ding-foot { gap: 6px; }
+  .ding-foot .ding-button { padding: 8px 10px; }
 }
 /* On its side, or on anything wider than a phone, the picture is beside it. */
 @media (min-width: 700px), (min-width: 520px) and (max-height: 480px) {

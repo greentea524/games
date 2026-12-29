@@ -238,6 +238,11 @@ export function eye(c: Ctx, x: number, y: number, rx: number, ry: number, o: Eye
   line(c, p, LW * 0.78)
 }
 
+/** The cross pair of eyes on anything big, so that big always says big. */
+export function scowl(c: Ctx, y: number, skin: string, key: number, size = 1): void {
+  for (const side of [-1, 1]) eye(c, side * 31 * size, y, 22 * size, 27 * size, { look: [0, 0.7], lid: 0.42, slant: side * -0.5, skin, key: key + side })
+}
+
 export function mouth(c: Ctx, x: number, y: number, how: Lips, s = 1): void {
   c.save()
   c.translate(x, y)

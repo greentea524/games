@@ -230,7 +230,7 @@ function big(c: Ctx, look: number, spin = 0): void {
 // ---- how she goes about it ----
 
 /** Every dip of the sweep she is on, or about to begin, in order. */
-function dips({ fight }: Scene): Thing[] {
+export function dips({ fight }: Scene): Thing[] {
   const all = fight.things.filter((t) => t.kind === 'sweep').sort((a, b) => a.land - b.land)
   const spb = 60 / fight.stage.phases[fight.phase].bpm
   // Only the series that is on now: the next pattern's may be dealt already.

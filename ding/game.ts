@@ -1,4 +1,4 @@
-// The game: a title with four stages on it, a fight, an end card, and the clock
+// The game: a title with the stages on it, a fight, an end card, and the clock
 // they all run on.
 //
 // It knows nothing of the page. `main.ts` hands it a canvas, the band and the
@@ -14,7 +14,7 @@ import { createPicture, type Show, type What } from './picture'
 import { HEARTS, createFight, roundOf, type Fight, type FightEvent } from './rules'
 import { furthest, isOpen, loadDingSave, recordFight } from './save'
 import { bellAt, newBoss, thingAt, type View } from './scene'
-import { STAGES, type Level, type StageId } from './stages'
+import { A_FLOOR, STAGES, floorOf, type Level, type StageId } from './stages'
 
 const indexOf = (id: StageId) => STAGES.findIndex((stage) => stage.id === id)
 const capital = (words: string) => words[0].toUpperCase() + words.slice(1)
@@ -40,6 +40,8 @@ export type Game = ReturnType<typeof createGame>
 export function createGame({ canvas, band, view, level, onMode, steady, calm, say }: GameOptions) {
   const picture = createPicture(canvas)
   let seed = (Date.now() % 1e6) + 1
+  /** The stage it last stood on, on each floor. */
+  const stood: (number | undefined)[] = []
   /** When the curtain comes down on a fight that is over. */
   let curtain = 0
   const save = loadDingSave()
@@ -59,8 +61,8 @@ export function createGame({ canvas, band, view, level, onMode, steady, calm, sa
     jolt: 0,
     iris: { from: 0, to: 1, at: 0, long: 0.8 },
     fx: [],
-    coach: { rung: 0, hopped: 0, called: 0, again: 0, grown: 0 },
-    pick: { save, i: indexOf(furthest(save)), from: 0, at: -9, refused: null },
+    coach: { rung: 0, hopped: 0, called: 0, again: 0, grown: 0, crossed: 0 },
+    pick: { save, i: indexOf(furthest(save)), from: 0, at: -9, refused: null, turned: { way: 1, at: -9 } },
     record: { best: null, isBest: false, opened: null },
     after: { ways: ['retry', 'stages'], i: 0 },
   }
@@ -101,6 +103,15 @@ export function createGame({ canvas, band, view, level, onMode, steady, calm, sa
         const t = e.thing
         const from = act.origin(show, t)
         show.from.set(t.id, from)
+        if (t.drop !== undefined) {
+          // Hung out, a long way off. It is dropped later.
+          band.play('peg')
+          break
+        }
+        if (t.kind === 'steam') {
+          band.play('simmer')
+          break
+        }
         boss.threwAt = fight.time
         boss.threw = t
         if (t.was) {
@@ -122,10 +133,23 @@ export function createGame({ canvas, band, view, level, onMode, steady, calm, sa
       }
       case 'call': {
         const t = e.thing
-        band.play('call', { beat: fight.beat, lane: t.lane, big: t.kind !== 'small' })
+        band.play(act.calls ?? 'call', { beat: fight.beat, lane: t.lane, big: t.kind !== 'small' })
         coach.called++
         break
       }
+      case 'plug':
+        band.play('plug', { beat: fight.beat, lane: e.thing.lane, big: e.thing.kind !== 'small' })
+        break
+      case 'swap': {
+        band.play('swap')
+        if (coach.crossed++ < 3) add(spots[e.thing.lane], bellY - 400, 0.6, { kind: 'word', text: 'CROSSED LINE!', size: 40, fill: CREAM })
+        break
+      }
+      case 'drop':
+        band.play('unpeg')
+        boss.threwAt = fight.time
+        boss.threw = e.thing
+        break
       case 'ring':
         band.play('ring', { beat: fight.beat })
         add(at.x, at.y - 95, 0.45, { kind: 'waves' })
@@ -151,9 +175,14 @@ export function createGame({ canvas, band, view, level, onMode, steady, calm, sa
       case 'thud': {
         const t = e.thing
         if (t.kind === 'sweep') {
-          band.play('chime', { beat: fight.beat })
+          band.play(act.dips ?? 'chime', { beat: fight.beat })
           shake(7)
           for (const side of [-120, 120]) add(spots[t.lane] + side, bellY + 6, 0.3, { kind: 'puff', size: 50 })
+          break
+        }
+        if (t.kind === 'steam') {
+          band.play('steam')
+          if (fight.lane !== t.lane) coach.hopped++
           break
         }
         band.play('thud')
@@ -321,6 +350,7 @@ export function createGame({ canvas, band, view, level, onMode, steady, calm, sa
     show.iris = { from: 0, to: 1, at: show.clock, long: 0.6 }
     pick.i = pick.from = indexOf(record.opened ?? fight.stage.id)
     pick.refused = null
+    pick.turned = { way: 1, at: -9 }
     record.opened = null
     curtain = 0
     band.rest()
@@ -350,12 +380,27 @@ export function createGame({ canvas, band, view, level, onMode, steady, calm, sa
       say(`${capital(STAGES[i].place)} is locked. ${capital(needs(i).toLowerCase())}.`)
       return
     }
-    pick.from = pick.i
+    stood[floorOf(pick.i)] = pick.i
+    const way = Math.sign(floorOf(i) - floorOf(pick.i))
+    pick.from = way ? i : pick.i
     pick.i = i
-    pick.at = clock
+    pick.at = way ? -9 : clock
+    if (way) {
+      pick.turned = { way, at: clock }
+      onMode()
+    }
     pick.refused = null
     void awake.then(() => band.play('hop'))
     sayStage()
+  }
+
+  /** Up or down the stairs, to where it last stood there or to the furthest that is open. */
+  function changeFloor() {
+    if (show.mode !== 'title') return
+    const { i, save: now } = show.pick
+    const to = floorOf(i) ? 0 : 1
+    const there = STAGES.map((_, k) => k).filter((k) => floorOf(k) === to)
+    choose(stood[to] ?? there.reduce((far, k) => (isOpen(now, STAGES[k].id) ? k : far), there[0]))
   }
 
   function pause(on: boolean) {
@@ -365,7 +410,7 @@ export function createGame({ canvas, band, view, level, onMode, steady, calm, sa
     else void band.wake()
   }
 
-  /** The title has a spot for every stage, and a fight has three. */
+  /** The title has a spot for every stage of a floor, and a fight has three. */
   const spotsNow = () => (show.mode === 'title' ? titleSpots(show.view) : show.view.spots)
 
   const ready = () => show.clock - show.modeAt > OVER_READY
@@ -422,8 +467,9 @@ export function createGame({ canvas, band, view, level, onMode, steady, calm, sa
       const spots = spotsNow()
       const at = (x - w / 2) / s
       const near = spots.reduce((best, spot, i) => (Math.abs(spot - at) < Math.abs(spots[best] - at) ? i : best), 0)
-      if (show.mode === 'title' && near !== show.pick.i) {
-        choose(near)
+      const picked = floorOf(show.pick.i) * A_FLOOR + near
+      if (show.mode === 'title' && picked !== show.pick.i) {
+        choose(picked)
         return
       }
       if (!answer()) show.fight.press(near)
@@ -441,6 +487,7 @@ export function createGame({ canvas, band, view, level, onMode, steady, calm, sa
     leave() {
       if (show.paused || show.mode === 'over') toTitle()
     },
+    changeFloor,
     setLevel,
     level: () => show.level,
     /** The save, and which stage the title is on. */

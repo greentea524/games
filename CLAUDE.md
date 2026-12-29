@@ -1451,8 +1451,8 @@ hotel desk bell stands on one of three spots and one of the hotel's furnishings
 throws things at it. Small things are rung back and big ones hopped away from,
 on the beat. It is a plain 2D canvas with no engine and no picture, font or
 sound files: `main.ts` lists what each file does. It uses `shared/stage3d.css`
-for its page and none of the 3D stage. There are four stages, a room, a boss
-and a tune each, on Easy and on Hard. From the first fight:
+for its page and none of the 3D stage. There are eight stages, a room, a
+boss and a tune each, four upstairs and four downstairs, on Easy and on Hard. From the first fight:
 
 - **Size says what to do, never colour.** Small is rung and big is hopped. A
   colour rule would fail a colour-blind player, and the film's grain and
@@ -1482,7 +1482,8 @@ and a tune each, on Easy and on Hard. From the first fight:
   suite, the motion pair and the hub's picture. The suite holds the page's
   frames and hands them out, so a whole fight by thumb takes seconds and does
   not depend on the machine. `QA_PART=` one of `phone`, `desktop`, `stages`,
-  `checkout`, `shapes`, `menus` or `options` runs one part.
+  `checkout`, `downstairs`, `firedoor`, `shapes`, `menus` or `options` runs one
+  part. Run three at a time: with six, a browser crashed.
 
 From making it three stages:
 
@@ -1563,8 +1564,40 @@ beats later, and from the second round some of it comes back big:
   the spot a thing will land on. Asked at any time before the landing, the
   check passed with the word over the bell instead, because by then the bell
   had hopped there.
-- **A stage added is a game unfinished.** Whoever had beaten all three loses the
-  hub's tick until they beat the fourth. Their stars and times are kept.
+- **A stage added is a game unfinished.** Whoever had beaten all three lost the
+  hub's tick until they beat the fourth. That is not to happen again: the tick
+  is for beating the first four, whatever is added (`finished` in `save.ts`).
+
+From adding the four downstairs: the laundry, the phone room, the boiler room
+and the fire door:
+
+- **Each twist is a line in a round's table** and not a boss's name in the
+  rules: `line` for things that ride in overhead, `cords` for a plug that may
+  move, a `steam` step with its length in beats, and `call.echo` for a rhythm.
+- **A twist nobody needs is decoration, so play without it.** The fire bell's
+  rhythm did not matter until its throws were in the air for less time. A player
+  who does not listen wins 14% now against 92%. One who believes the first plug
+  wins none, and one who never looks for steam 61% against 91%.
+- **Steam can box a player in.** With a spot shut and a big thing on each of the
+  others there was nowhere to be, and the perfect player was hit. A pattern
+  lasts until a beat after its steam has gone, and the rules test counts the
+  moments with no way out.
+- **The last swap is 0.92 s or more before the landing.** Later is a cheat.
+- **The title shows one floor,** and `pick.i` is the stage's number of all
+  eight. The sign to the other floor is a button of the page: at the end of the
+  cards, under the bell or beside the way back, whichever has room. 176 of the
+  7,475 sizes have none, all smaller than a phone, and the options have it too.
+- **`seenComing` in the touch suite draws the picture with a thing and without
+  it.** What changes is what a player is shown, and it must be over the spot
+  the thing will land on.
+- **A hint can be written and never shown.** "THE LAST PLUG COUNTS!" waited on
+  `said`, which only a called thing has. The scripts won without it, and only
+  the check that reads the words off the screen could tell.
+- **Under tsx, a function made inside a hot one is most of its cost.** Each is
+  given its name as it is made. One in `blocked` was two thirds of the time
+  `rules_test.ts` took; it is a plain function beside it now.
+- **Starting a stage counts as having opened it,** so a check that has looked at
+  the next one is not told that it "IS OPEN!". Give each check a fresh save.
 
 From adding Easy, which is where a player starts. The owner played all four and
 found them hard, where the scripts had said a decent player wins most of them:

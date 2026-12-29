@@ -7,7 +7,7 @@
 // The one rule: small things are rung back at the boss, big things are hopped
 // away from. Everything lands on a beat, and the beat is worked out from the
 // same clock the band plays to.
-import { BACK_BEATS, DEFAULT_LEVEL, stageOf, type Bout, type Kind, type Level, type Pattern, type Phase, type StageId } from './stages'
+import { BACK_BEATS, DEFAULT_LEVEL, FALLS, RUN_UP, SPOT_BEATS, stageOf, type Bout, type Kind, type Level, type Pattern, type Phase, type StageId, type Where } from './stages'
 
 export const LANES = 3
 export const HEARTS = 3
@@ -33,6 +33,8 @@ const CHANGE_BEATS = 8
 const WARN_BEATS = 3
 const FLIGHT_BEATS = 2
 const SWEEP_BEATS = 1
+/** The furthest ahead of its landing that anything is on the line. */
+const LINE_BEATS = Math.ceil(FALLS + (LANES - 1 + RUN_UP) * SPOT_BEATS)
 
 /** Something the boss has thrown, or the boss itself on a slam or a sweep. */
 export interface Thing {
@@ -53,6 +55,12 @@ export interface Thing {
    * has, nobody can know of this one, and `warn` and `thrown` are never.
    */
   was?: Thing
+  /** When it lets go of the line it rides in on. */
+  drop?: number
+  /** The spot its cord is moved to, when, and the one it was at before. */
+  to?: number
+  swap?: number
+  first?: number
   /** When its mark shows on the floor. */
   warn: number
   thrown: number
@@ -63,6 +71,8 @@ export interface Thing {
   /** It has been thrown, and said so. */
   told: boolean
   said?: boolean
+  dropped?: boolean
+  plugged?: boolean
   thud?: boolean
   perfect?: boolean
   rungAt?: number
@@ -75,7 +85,7 @@ type Happening =
   | { type: 'ring' | 'dizzy' | 'begin' | 'change' | 'won' | 'lost' }
   | { type: 'bump'; dir: number }
   | { type: 'hop' | 'shoved'; from: number; to: number }
-  | { type: 'call' | 'throw' | 'rung' | 'thud' | 'hit' | 'hurt' | 'poof'; thing: Thing }
+  | { type: 'call' | 'plug' | 'swap' | 'throw' | 'drop' | 'rung' | 'thud' | 'hit' | 'hurt' | 'poof'; thing: Thing }
 export type FightEvent = Happening & { time: number }
 
 export interface Fight {
@@ -204,8 +214,14 @@ export function createFight({ seed = 1, stage: id = 'trunk', level = DEFAULT_LEV
     if (!f.hop) setOff()
   }
   function blocked(lane: number): boolean {
-    const at = f.slam
-    return !!at && at.lane === lane && f.time >= at.land && f.time < at.leave
+    if (f.slam && sits(f.slam, lane)) return true
+    for (const t of f.things) if (t.kind === 'steam' && sits(t, lane)) return true
+    return false
+  }
+  // Out here and not inside: under tsx a function costs a good deal to make, and
+  // the scripts of rules_test.ts ask this more than anything.
+  function sits(t: Thing, lane: number): boolean {
+    return t.lane === lane && f.time >= t.land && f.time < t.leave
   }
   function setOff() {
     const from = f.lane
@@ -260,7 +276,7 @@ export function createFight({ seed = 1, stage: id = 'trunk', level = DEFAULT_LEV
     if ((f.state === 'intro' || f.state === 'change') && f.time >= until) {
       enter('fight')
       opened = false
-      cursor = onBar(Math.ceil(f.beat) + WARN_BEATS)
+      cursor = onBar(Math.ceil(f.beat) + ahead(roundOf(f)))
       tell({ type: 'begin' })
     }
     if (f.state === 'fight') {
@@ -285,9 +301,14 @@ export function createFight({ seed = 1, stage: id = 'trunk', level = DEFAULT_LEV
     return Math.ceil(beat / stage.bar) * stage.bar
   }
 
+  /** How many beats before it lands the first sign of a thing can be. */
+  function ahead(p: Phase) {
+    return p.line ? LINE_BEATS : Math.ceil(p.cords?.plug ?? WARN_BEATS)
+  }
+
   function deal() {
     const p = roundOf(f)
-    while (cursor - f.beat <= WARN_BEATS + 0.5) {
+    while (cursor - f.beat <= ahead(p) + 0.5) {
       let pattern
       if (!opened) {
         pattern = p.opening
@@ -308,42 +329,57 @@ export function createFight({ seed = 1, stage: id = 'trunk', level = DEFAULT_LEV
     const a = roll() < 0.6 ? f.goal : Math.floor(roll() * LANES)
     spots.splice(a, 1)
     if (roll() < 0.5) spots.reverse()
-    const near = pattern.some(([, , where]) => where === 'near') && roll() < 0.5 ? 2 : 0
+    // On a line the near end is the one that things come in at.
+    const near = p.line ? 1 - p.line.way : pattern.some(([, , where]) => where === 'near') && roll() < 0.5 ? 2 : 0
     const named = { a, b: spots[0], c: spots[1], you: -1, near, far: 2 - near }
 
     // A slam is its own warning. Anything else in a round of calls is called.
     const call = pattern.some(([, kind]) => kind === 'slam') ? undefined : p.call
     const turns = [...new Set(pattern.map(([beat]) => beat))]
     const from = cursor
-    if (call) cursor += turns.length * call.every + call.rest
+    if (call) cursor += (call.echo ? stage.bar : turns.length * call.every) + call.rest
+    const rides = (where: Where) => !!p.line && where !== 'you'
+    const spot = (where: Where) => (typeof where === 'number' ? where : named[where])
+    while (p.line && pattern.some(([beat, , where]) => rides(where) && !clear(p, cursor + beat, spot(where)))) cursor++
     let end = 0
     const laid: { beat: number; t: Thing }[] = []
-    for (const [beat, kind, where, again] of pattern) {
+    for (const [beat, kind, where, how] of pattern) {
       const land = cursor + beat
-      const air = kind === 'sweep' ? SWEEP_BEATS : (call?.flight ?? FLIGHT_BEATS)
+      const cords = where === 'you' || kind === 'slam' ? undefined : p.cords
+      const air = kind === 'sweep' ? SWEEP_BEATS : (call?.flight ?? cords?.flight ?? FLIGHT_BEATS)
+      const sits = kind === 'steam' ? Number(how) : SLAM_SITS
       const flight = kind === 'small' && where === 'you' ? air - 0.2 : air
       const t: Thing = {
         id: ++ids,
         kind,
         look: ids % 3,
-        lane: typeof where === 'number' ? where : named[where],
-        warn: timeOf(land - WARN_BEATS),
+        lane: spot(where),
+        warn: timeOf(land - (cords?.plug ?? (rides(where) ? p.line!.mark : WARN_BEATS))),
         thrown: timeOf(land - flight),
         land: timeOf(land),
-        leave: timeOf(land + SLAM_SITS),
-        back: timeOf(land + SLAM_SITS + SLAM_HOME),
+        leave: timeOf(land + sits),
+        back: timeOf(land + sits + SLAM_HOME),
         state: 'coming',
         told: false,
       }
       if (call) {
         const nth = turns.indexOf(beat)
-        const lit = from + nth * call.every
+        const lit = from + (call.echo ? beat : nth * call.every)
         t.turn = nth + 1
         t.called = timeOf(lit)
         t.kept = call.stay ? t.land : timeOf(lit + call.every * 0.9)
         t.warn = t.thrown
       }
-      if (again) {
+      if (rides(where)) {
+        t.drop = timeOf(land - FALLS)
+        t.thrown = timeOf(land - FALLS - (along(p, t.lane) + RUN_UP) * SPOT_BEATS)
+      }
+      if (cords && typeof how === 'object') {
+        t.to = t.lane
+        t.lane = t.first = spot(how.first)
+        t.swap = timeOf(land - cords.swap)
+      }
+      if (how === 'back') {
         t.was = laid.find((x) => x.beat === beat - BACK_BEATS && x.t.kind === 'small')?.t
         if (!t.was) throw new Error(`nothing is there to come back on beat ${beat}`)
         t.look = t.was.look
@@ -351,9 +387,20 @@ export function createFight({ seed = 1, stage: id = 'trunk', level = DEFAULT_LEV
       }
       laid.push({ beat, t })
       f.things.push(t)
-      end = Math.max(end, beat, kind === 'slam' ? beat + SLAM_LENGTH : 0)
+      // Nobody is boxed in: steam is gone for a beat before anything else lands.
+      end = Math.max(end, beat, kind === 'slam' ? beat + SLAM_LENGTH : kind === 'steam' ? beat + sits + 1 - p.gap : 0)
     }
     cursor = onBar(cursor + end + p.gap)
+  }
+
+  /** Which spot this is, counted from the end of the line that things come in at. */
+  function along(p: Phase, lane: number) {
+    return p.line?.way === -1 ? LANES - 1 - lane : lane
+  }
+  /** That a thing landing there and then is nowhere on top of another as they ride in. */
+  function clear(p: Phase, beat: number, lane: number) {
+    const place = (b: number, l: number) => along(p, l) - b / SPOT_BEATS
+    return f.things.every((t) => t.drop === undefined || t.state !== 'coming' || Math.abs(place(beatAt(t.land), t.lane) - place(beat, lane)) > 0.4)
   }
 
   function landings() {
@@ -368,11 +415,23 @@ export function createFight({ seed = 1, stage: id = 'trunk', level = DEFAULT_LEV
         t.said = true
         tell({ type: 'call', thing: t })
       }
+      if (stage.phases[f.phase].cords && !t.plugged && t.lane >= 0 && t.kind !== 'slam' && f.time >= t.warn) {
+        t.plugged = true
+        tell({ type: 'plug', thing: t })
+      }
+      if (t.to !== undefined && t.lane !== t.to && f.time >= (t.swap ?? 0)) {
+        t.lane = t.to
+        tell({ type: 'swap', thing: t })
+      }
       if (!t.told && f.time >= t.thrown) {
         t.told = true
         if (t.lane < 0) t.lane = f.lane
         if (t.kind === 'slam') f.slam = t
         tell({ type: 'throw', thing: t })
+      }
+      if (t.drop !== undefined && !t.dropped && f.time >= t.drop) {
+        t.dropped = true
+        tell({ type: 'drop', thing: t })
       }
       if (t.state === 'rung' && f.time >= (t.hitAt ?? 0)) {
         t.state = 'spent'
@@ -392,7 +451,8 @@ export function createFight({ seed = 1, stage: id = 'trunk', level = DEFAULT_LEV
   function small(t: Thing) {
     const here = f.lane === t.lane
     const r = f.ring
-    if (here && r && r.at >= t.land - RING_EARLY && r.at <= t.land + stage.late) {
+    // One ring is for one thing, however close behind the next one is.
+    if (here && r && !r.met && r.at >= t.land - RING_EARLY && r.at <= t.land + stage.late) {
       r.met = true
       t.state = 'rung'
       t.rungAt = f.time
@@ -412,11 +472,11 @@ export function createFight({ seed = 1, stage: id = 'trunk', level = DEFAULT_LEV
 
   function big(t: Thing) {
     t.state = 'landed'
-    t.gone = t.kind === 'slam' ? t.back : f.time + 0.9
+    t.gone = t.kind === 'slam' ? t.back : t.kind === 'steam' ? t.leave : f.time + 0.9
     if (f.lane !== t.lane) return
     hurt(t)
-    if (t.kind === 'slam') {
-      // The boss is sitting where the bell was.
+    if (t.kind === 'slam' || t.kind === 'steam') {
+      // The boss is sitting where the bell was, or there is no standing there.
       const to = t.lane === 1 ? (roll() < 0.5 ? 0 : 2) : 1
       f.lane = f.goal = to
       f.hop = null
@@ -446,7 +506,7 @@ export function createFight({ seed = 1, stage: id = 'trunk', level = DEFAULT_LEV
       return
     }
     for (const o of f.things) {
-      if (o.state === 'coming' && f.time >= o.thrown && o.kind !== 'slam' && o.kind !== 'sweep') tell({ type: 'poof', thing: o })
+      if (o.state === 'coming' && f.time >= o.thrown && o.kind !== 'slam' && o.kind !== 'sweep' && o.kind !== 'steam') tell({ type: 'poof', thing: o })
     }
     f.things = []
     f.slam = null
