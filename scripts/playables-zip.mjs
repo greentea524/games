@@ -57,6 +57,8 @@ const EXTERNAL_SCHEME_RE = /^(?:https?:|wss?:|ftp:|\/\/)/i
 const JS_SCHEME_URL_RE = /(?:https?|wss?|ftp):\/\/[^\s"'`<>)]+/gi
 const JS_PROTO_REL_URL_RE = /^\/\/[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:[/:?#]|$)/
 const JS_ABS_PATH_RE = /^\/[A-Za-z0-9_.-]/
+// Template-literal counter suffixes such as `${round}/8` or `${stars}/3)`.
+const JS_FRACTION_SUFFIX_RE = /^\/\d+(?:[\s),:;!?]|$)/
 const JS_PARENT_PATH_RE = /(?:^|\/)\.\.\/[A-Za-z0-9_.-]/
 
 /** Formats a byte count cleanly in B, KiB, or MiB for CLI diagnostics. */
@@ -330,7 +332,7 @@ function stripCssComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//g, '')
 }
 
-function findHtmlExternalUrls(html) {
+function findHtmlExternalUrls(html, { allowSdk = true } = {}) {
   const clean = stripHtmlComments(html)
   const bad = []
   const tagRe = /<([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>/g
@@ -352,7 +354,7 @@ function findHtmlExternalUrls(html) {
           : [rawValue]
       for (const val of candidates) {
         if (!EXTERNAL_SCHEME_RE.test(val)) continue
-        const isSdkScript = tagName === 'script' && attrName === 'src' && val === SDK_URL
+        const isSdkScript = allowSdk && tagName === 'script' && attrName === 'src' && val === SDK_URL
         if (!isSdkScript) {
           bad.push(`<${tagName} ${attrName}="${val}">`)
         }
@@ -413,7 +415,7 @@ function findAbsolutePaths(entries) {
     } else if (/\.(js|mjs)$/i.test(path)) {
       for (const lit of extractJsStringLiterals(content)) {
         const trimmed = lit.trim()
-        if (JS_NOT_A_PATH.has(trimmed)) continue
+        if (JS_NOT_A_PATH.has(trimmed) || JS_FRACTION_SUFFIX_RE.test(trimmed)) continue
         if (JS_ABS_PATH_RE.test(trimmed) || JS_PARENT_PATH_RE.test(trimmed)) {
           hits.push(`${path}: ${JSON.stringify(trimmed.slice(0, 60))}`)
         }
@@ -460,16 +462,23 @@ function findBadFilenames(entries) {
 }
 
 /**
- * Runs every #222 and #225 Playables bundle check over an in-memory list (or
- * path map) of bundle files. Pure and read-only for unit tests.
+ * Runs every standalone bundle check over an in-memory list (or path map) of
+ * bundle files. Pure and read-only for unit tests.
+ *
+ * When `requireSdk` is `true` (default, YouTube Playables), allows and requires
+ * the YouTube Playables SDK script tag. When `false` (generic web portals),
+ * rejects the SDK tag and any other external URL in HTML.
  */
-export function checkPlayablesBundle(input, { initialFiles, jsUrlAllowlist = JS_URL_ALLOWLIST } = {}) {
+export function checkPlayablesBundle(
+  input,
+  { initialFiles, jsUrlAllowlist = JS_URL_ALLOWLIST, requireSdk = true } = {},
+) {
   const entries = normalizeEntries(input).sort((a, b) => a.path.localeCompare(b.path))
   const fileMap = Object.fromEntries(entries.map((e) => [e.path, e.content]))
 
   // Reuse #222's structural HTML/SDK/CSP/local-ref/back-link/notices checks,
   // replacing its basic absolute-path check with #225's stricter check below.
-  const baseChecks = checkPlayablesFiles(fileMap).filter(
+  const baseChecks = checkPlayablesFiles(fileMap, { requireSdk }).filter(
     (c) => c.name !== 'no absolute or parent-escaping asset path in HTML, CSS or JS',
   )
 
@@ -558,13 +567,17 @@ export function checkPlayablesBundle(input, { initialFiles, jsUrlAllowlist = JS_
   for (const { path, content } of entries) {
     if (typeof content !== 'string') continue
     if (/\.html$/i.test(path)) {
-      for (const hit of findHtmlExternalUrls(content)) externalAssetUrls.push(`${path}: ${hit}`)
+      for (const hit of findHtmlExternalUrls(content, { allowSdk: requireSdk })) {
+        externalAssetUrls.push(`${path}: ${hit}`)
+      }
     } else if (/\.css$/i.test(path)) {
       for (const hit of findCssExternalUrls(content)) externalAssetUrls.push(`${path}: ${hit}`)
     }
   }
   rule(
-    'no URL in HTML src/href or CSS url() other than the YouTube SDK',
+    requireSdk
+      ? 'no URL in HTML src/href or CSS url() other than the YouTube SDK'
+      : 'no external URL in HTML src/href or CSS url()',
     externalAssetUrls.length === 0,
     externalAssetUrls.length ? externalAssetUrls.slice(0, 8).join('; ') : undefined,
   )

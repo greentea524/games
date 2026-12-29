@@ -38,7 +38,11 @@ function part<T extends Element>(selector: string): T {
 }
 const stage = part<HTMLElement>('#stage')
 const canvas = part<HTMLCanvasElement>('#game')
-const back = part<HTMLAnchorElement>('.stage3d-back')
+const back =
+  (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) &&
+  (typeof __STANDALONE__ === 'undefined' || !__STANDALONE__)
+    ? document.querySelector<HTMLAnchorElement>('.stage3d-back')
+    : null
 const buttons = part<HTMLElement>('.ding-buttons')
 const muteButton = part<HTMLButtonElement>('#mute')
 const pauseButton = part<HTMLButtonElement>('#pause')
@@ -63,8 +67,16 @@ const box = (el: Element): Box => {
   const r = el.getBoundingClientRect()
   return { x: r.x, y: r.y, w: r.width, h: r.height }
 }
+const NO_BACK: Box = { x: 12, y: 8, w: 0, h: 44 }
 const look = () =>
-  layoutView(Math.max(1, stage.clientWidth), Math.max(1, stage.clientHeight), window.devicePixelRatio, box(back), box(buttons), box(levels))
+  layoutView(
+    Math.max(1, stage.clientWidth),
+    Math.max(1, stage.clientHeight),
+    window.devicePixelRatio,
+    back ? box(back) : NO_BACK,
+    box(buttons),
+    box(levels),
+  )
 
 const game = createGame({
   canvas,

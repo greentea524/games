@@ -8,6 +8,8 @@
     "build": "tsc -b && vite build",
     "build:playables": "node scripts/build-playables.mjs",
     "playables:zip": "node scripts/playables-zip.mjs",
+    "portal:zip": "node scripts/portal-zip.mjs",
+    "portal:covers": "node scripts/portal-covers.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
     "qa": "node qa/all.mjs",

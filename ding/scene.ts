@@ -61,12 +61,12 @@ export function planHud(w: number, h: number, s: number, back: Box, buttons: Box
   const under = Math.max(back.y + back.h, buttons.y + buttons.h) + 6
   const beside = w / 2 - REACH * s - back.x
   if (beside >= 150) {
-    hearts.y = under
-    strap.y = under + hearts.h + 6 * u
+    hearts.y = back.w > 0 ? under : back.y + (back.h - hearts.h) / 2
+    strap.y = hearts.y + hearts.h + 6 * u
     strap.w = Math.min(200 * u, beside)
     return { u, hearts, strap }
   }
-  const row = back.x + back.w + EDGE
+  const row = back.w > 0 ? back.x + back.w + EDGE : back.x
   if (buttons.x - EDGE - row >= hearts.w + EDGE + 170) {
     hearts.x = row
     hearts.y = back.y + (back.h - hearts.h) / 2

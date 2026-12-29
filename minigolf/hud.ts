@@ -102,7 +102,10 @@ const parOf = (course: Course) => course.holes.reduce((a, h) => a + h.par, 0)
 export function createHud(game: MinigolfGame, hooks: HudHooks): Hud {
   const overlay = game.stage.overlay
 
-  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) {
+  if (
+    (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) &&
+    (typeof __STANDALONE__ === 'undefined' || !__STANDALONE__)
+  ) {
     const back = el('a', 'stage3d-back', '← Games')
     back.href = `${import.meta.env.BASE_URL}`
     overlay.append(back)

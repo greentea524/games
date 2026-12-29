@@ -156,6 +156,36 @@ const kind = (w: number, h: number) => {
 }
 check('each of the three ways to lay them out is used', [kind(390, 844), kind(820, 1100), kind(1280, 720)].join() === 'under,row,beside', [kind(390, 844), kind(820, 1100), kind(1280, 720)].join())
 
+// Standalone/portal builds omit `.stage3d-back` and pass a zero-width inset box.
+{
+  const noBack: Box = { x: 12, y: 8, w: 0, h: 44 }
+  const badStandalone: string[] = []
+  for (let w = 320; w <= 2600; w += 40) {
+    for (let h = 320; h <= 1600; h += 40) {
+      const buttons = buttonsAt(w)
+      const level = levelAt(w)
+      const v = layoutView(w, h, 2, noBack, buttons, level)
+      const { hearts, strap } = v.hud
+      const screen = (o: Box) => o.x >= 0 && o.y >= 0 && o.x + o.w <= w && o.y + o.h <= h
+      const wrong = [
+        [hearts, strap],
+        [hearts, buttons],
+        [strap, buttons],
+      ].some(([p, q]) => meet(p, q))
+      if (wrong || !screen(hearts) || !screen(strap) || strap.w < 100) badStandalone.push(`${w}x${h}`)
+      const { story, floor } = planTitle(v)
+      const at = (x: number, y: number) => ({ x: (x + v.half) * v.s, y: y * v.s })
+      const px = (o: Box): Box => ({ ...at(o.x, o.y), w: o.w * v.s, h: o.h * v.s })
+      for (const b of [story, floor]) {
+        if (!b) continue
+        const p = px(b)
+        if (!screen(p) || meet(p, buttons) || meet(p, level)) badStandalone.push(`${w}x${h} title button`)
+      }
+    }
+  }
+  check('without a back link (standalone build), HUD and title buttons stay clear on every screen', badStandalone.length === 0, badStandalone.slice(0, 6).join(', '))
+}
+
 const fits = (words: string, size: number, room: number) =>
   check(`"${words}" fits, and has all its letters`, canLetter(words) && measure(words, size) <= room, `${measure(words, size).toFixed(0)} of ${room}`)
 for (const lines of [HOW.small, HOW.big]) lines.forEach((words, i) => fits(words, HOW_SIZES[i], 246))

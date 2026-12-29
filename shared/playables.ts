@@ -54,6 +54,14 @@ declare global {
    * branch on it for dead-code elimination without naming `ytgame`.
    */
   const __PLAYABLES__: boolean
+
+  /**
+   * Build-time constant set to `false` by `vite.config.ts` and `true` by both
+   * the Playables build (#222) and generic standalone portal builds
+   * (`portal:zip`). Strips hub-only chrome (like `← Games`) without enabling
+   * YouTube Playables SDK behavior.
+   */
+  const __STANDALONE__: boolean
 }
 
 declare const ytgame: YtGameSdk | undefined

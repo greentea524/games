@@ -5,10 +5,12 @@ import { fileURLToPath, URL } from 'node:url'
 // https://vite.dev/config/
 export default defineConfig({
   base: '/games/',
-  // Website build drops Playables branches (#231); #222's standalone build sets
-  // this to `true`.
+  // Website build drops Playables and standalone-only branches (#231);
+  // `build:playables` sets both `true`, and `portal:zip` sets only
+  // `__STANDALONE__` to `true`.
   define: {
     __PLAYABLES__: false,
+    __STANDALONE__: false,
   },
   plugins: [react()],
   build: {

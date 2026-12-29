@@ -35,7 +35,10 @@ export interface HudHooks {
 export function createHud(game: TowerGame, hooks: HudHooks): void {
   const overlay = game.stage.overlay
 
-  if (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) {
+  if (
+    (typeof __PLAYABLES__ === 'undefined' || !__PLAYABLES__) &&
+    (typeof __STANDALONE__ === 'undefined' || !__STANDALONE__)
+  ) {
     const back = el('a', 'stage3d-back', '← Games')
     back.href = `${import.meta.env.BASE_URL}`
     overlay.append(back)

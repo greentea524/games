@@ -57,6 +57,7 @@ export function stripWebsiteOnly(html) {
 const RESERVED_DIRS = new Set([
   'dist',
   'dist-playables',
+  'dist-portal',
   'node_modules',
   'public',
   'qa',
@@ -86,14 +87,20 @@ export function stripIconLinks(html) {
 }
 
 /**
- * Rewrites a game's built `index.html` for YouTube Playables:
+ * Rewrites a game's built `index.html` for standalone hosting (YouTube
+ * Playables or generic web portals):
  *   - removes any `<meta http-equiv="Content-Security-Policy" ...>` tag;
- *   - injects the YouTube Playables SDK `<script>` strictly before the first
- *     game `<script>` tag;
+ *   - strips `<!-- website-only -->...<!-- /website-only -->` markup and
+ *     rewrites `/games/fonts/...` URLs to `./fonts/...`;
  *   - adds `<link rel="icon" type="image/svg+xml" href="./favicon.svg" />`
- *     when a local favicon was emitted beside `index.html`.
+ *     when a local favicon was emitted beside `index.html`;
+ *   - when `injectSdk` is `true`, injects the YouTube Playables SDK `<script>`
+ *     strictly before the first game `<script>` tag.
  */
-export function transformPlayablesHtml(html, { stripCsp = true, hasFavicon = true } = {}) {
+export function transformPlayablesHtml(
+  html,
+  { stripCsp = true, hasFavicon = true, injectSdk = true } = {},
+) {
   let out = html
 
   if (stripCsp) {
@@ -119,7 +126,7 @@ export function transformPlayablesHtml(html, { stripCsp = true, hasFavicon = tru
 
   // Place the SDK tag immediately before the first `<script` tag (or before
   // `</head>` if a fixture has none), never duplicating if already present.
-  if (!out.includes(SDK_URL)) {
+  if (injectSdk && !out.includes(SDK_URL)) {
     const sdkLine = `    ${SDK_SCRIPT_TAG}\n`
     if (/<script\b/i.test(out)) {
       out = out.replace(/(?=[ \t]*<script\b)/i, sdkLine)
@@ -173,9 +180,16 @@ export function formatThirdPartyNotices({ packages, fonts = [] }) {
     'THIRD-PARTY SOFTWARE NOTICES',
     '============================',
     '',
-    'This bundle includes the following third-party components.',
-    '',
   ]
+
+  if (packages.length === 0 && fonts.length === 0) {
+    lines.push('None. This bundle contains no third-party packages or fonts.')
+    lines.push('')
+    return lines.join('\n')
+  }
+
+  lines.push('This bundle includes the following third-party components.')
+  lines.push('')
 
   for (const pkg of packages) {
     lines.push(`${pkg.name} ${pkg.version} (${pkg.license})`)
@@ -196,11 +210,16 @@ export function formatThirdPartyNotices({ packages, fonts = [] }) {
 
 /**
  * Checks an in-memory map of relative bundle paths (`index.html`,
- * `assets/...`, `THIRD_PARTY_NOTICES.txt`) against every #222 rule.
+ * `assets/...`, `THIRD_PARTY_NOTICES.txt`) against every standalone bundle rule.
+ *
+ * When `requireSdk` is `true` (default, YouTube Playables), verifies the
+ * YouTube Playables SDK script tag precedes the first game script. When
+ * `false` (generic web portals like itch.io / Newgrounds / CrazyGames),
+ * verifies the YouTube SDK tag is absent.
  *
  * Pure and read-only so unit tests can run it without touching the filesystem.
  */
-export function checkPlayablesFiles(files) {
+export function checkPlayablesFiles(files, { requireSdk = true } = {}) {
   const paths = Object.keys(files).sort()
   const results = []
   const rule = (name, pass, note) => results.push({ name, pass, note })
@@ -213,15 +232,23 @@ export function checkPlayablesFiles(files) {
     const scripts = [...html.matchAll(/<script\b[^>]*>/gi)]
     const gameScripts = scripts.filter((m) => !m[0].includes(SDK_URL))
     const firstGameIdx = gameScripts.length ? gameScripts[0].index : -1
-    rule(
-      'SDK script tag precedes the first game script',
-      sdkIdx !== -1 && firstGameIdx !== -1 && sdkIdx < firstGameIdx,
-      sdkIdx === -1
-        ? 'SDK script tag missing'
-        : firstGameIdx === -1
-          ? 'no game script found'
-          : `sdk@${sdkIdx} game@${firstGameIdx}`,
-    )
+    if (requireSdk) {
+      rule(
+        'SDK script tag precedes the first game script',
+        sdkIdx !== -1 && firstGameIdx !== -1 && sdkIdx < firstGameIdx,
+        sdkIdx === -1
+          ? 'SDK script tag missing'
+          : firstGameIdx === -1
+            ? 'no game script found'
+            : `sdk@${sdkIdx} game@${firstGameIdx}`,
+      )
+    } else {
+      rule(
+        'no YouTube Playables SDK script tag in index.html',
+        !html.includes(SDK_URL),
+        html.includes(SDK_URL) ? 'unexpected YouTube Playables SDK tag present' : undefined,
+      )
+    }
 
     const hasCsp = /<meta\b[^>]*\bhttp-equiv\s*=\s*["']Content-Security-Policy["']/i.test(html)
     rule('no meta Content-Security-Policy in index.html', !hasCsp)
@@ -268,7 +295,7 @@ export function checkPlayablesFiles(files) {
 
   const backHits = paths
     .filter((p) => /\.(html|js|mjs)$/i.test(p))
-    .filter((p) => /stage3d-back|← Games|greentea524\.github\.io/.test(files[p]))
+    .filter((p) => /stage3d-back|gb-back|lk-back|← Games|greentea524\.github\.io/.test(files[p]))
   rule(
     'no hub back link (stage3d-back) in HTML or JS',
     backHits.length === 0,
@@ -320,10 +347,13 @@ export function checkPlayablesDir(dir) {
 }
 
 /**
- * Builds one game as a standalone YouTube Playables bundle.
+ * Builds one game as a standalone bundle (YouTube Playables by default, or
+ * generic web-portal standalone when `playables: false, standalone: true,
+ * injectSdk: false`).
  *
- * Override options (`base`, `stripCsp`, `playables`, `outDir`) exist so tests
- * can build controlled failing outputs without mutating source files.
+ * Override options (`base`, `stripCsp`, `playables`, `standalone`, `injectSdk`,
+ * `outDir`) exist so portal packaging and tests can control the output without
+ * mutating source files.
  */
 export async function buildPlayables(
   game,
@@ -333,6 +363,8 @@ export async function buildPlayables(
     base = './',
     stripCsp = true,
     playables = true,
+    standalone = playables,
+    injectSdk = true,
     logLevel = 'info',
   } = {},
 ) {
@@ -341,6 +373,7 @@ export async function buildPlayables(
     throw new Error(`Unknown game "${game}". Buildable games: ${games.join(', ')}`)
   }
 
+  const resolvedOutDir = resolve(outDir)
   const gameRoot = join(root, game)
   const gameFavicon = join(gameRoot, 'favicon.svg')
   const rootFavicon = join(root, 'public', 'favicon.svg')
@@ -411,6 +444,7 @@ export async function buildPlayables(
         return transformPlayablesHtml(html, {
           stripCsp,
           hasFavicon: faviconPath !== null,
+          injectSdk,
         })
       },
     },
@@ -424,10 +458,11 @@ export async function buildPlayables(
     logLevel,
     define: {
       __PLAYABLES__: playables,
+      __STANDALONE__: standalone,
     },
     plugins: [playablesPlugin, htmlPostPlugin],
     build: {
-      outDir,
+      outDir: resolvedOutDir,
       emptyOutDir: true,
       chunkSizeWarningLimit: 1500,
       rollupOptions: {
@@ -444,7 +479,7 @@ export async function buildPlayables(
     },
   })
 
-  return { outDir }
+  return { outDir: resolvedOutDir }
 }
 
 // ---------------------------------------------------------------------- CLI
