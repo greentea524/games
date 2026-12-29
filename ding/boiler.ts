@@ -6,7 +6,7 @@ import { dips } from './chandelier'
 import { letter } from './lettering'
 import { cues, knocked, onDuty, type BossPose } from './poses'
 import { roundOf } from './rules'
-import { clamp, ease, held, lob, mix, settle, type Act, type Scene } from './scene'
+import { clamp, ease, flop, held, lob, mix, settle, wobble, type Act, type Scene } from './scene'
 
 const IRON = '#6f8492'
 const IRON2 = '#3f4f5c'
@@ -387,8 +387,8 @@ function boilerPose(scene: Scene): BoilerPose {
   if (busy) return p
   if (f.state === 'won') {
     const a = held(time - f.since)
-    if (a < EMPTY) return pose({ eyes: 'shut', open: 0.7, fire: 0.4, needle: 1.1 - a, bare: true, sx: 1.16 - a * 0.1, sy: 1.06 - a * 0.1, shake: Math.sin(a * 70) * 9 * (1 - a * 0.6), left: [-190, -230, -2.2, 'open', 30], right: [190, -230, -0.9, 'open', -30] })
-    const k = 0.2 * Math.exp(-(a - EMPTY) * 6) * Math.cos((a - EMPTY) * 14)
+    if (a < EMPTY) return pose({ eyes: 'shut', open: 0.7, fire: 0.4, needle: 1.1 - a, bare: true, sx: 1.16 - a * 0.1, sy: 1.06 - a * 0.1, shake: wobble(a) * 9 * (1 - a * 0.6), left: [-190, -230, -2.2, 'open', 30], right: [190, -230, -0.9, 'open', -30] })
+    const k = flop(a - EMPTY)
     return pose({ eyes: 'x', open: 0, angry: 0, fire: 0, needle: 0, bare: true, sy: 0.76 - k, sx: 1.06 + k * 0.5, lean: -0.05, left: [-164, 16, 1.9, 'open', 20], right: [164, 16, 1.2, 'open', -20] })
   }
   const next = steaming.filter((t) => t.state === 'coming' && t.told).sort((x, y) => x.land - y.land)[0]
@@ -433,7 +433,7 @@ export const BOILER: Act = {
   dips: 'clank',
   face: 220,
   lifts: false,
-  ends: { at: EMPTY, noise: 'steam', shake: 0 },
+  ends: { at: EMPTY, noise: 'steam' },
   move,
   glow,
   rope,

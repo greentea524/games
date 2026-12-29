@@ -5,7 +5,7 @@ import { BLUE, BLUE2, BRASS, BRASS2, CREAM, CREAM2, INK, LW, MAROON, RED, RED2, 
 import { letter } from './lettering'
 import { cues, knocked, temper, type BossPose } from './poses'
 import type { Thing } from './rules'
-import { bellAt, clamp, ease, held, lob, mix, settle, type Act, type Scene } from './scene'
+import { bellAt, clamp, ease, held, lob, mix, settle, wobble, type Act, type Scene } from './scene'
 
 const TEAL = '#3f8d7c'
 const TEAL2 = '#255c51'
@@ -333,7 +333,7 @@ function liftPose(scene: Scene): LiftPose {
   }
   if (f.state === 'won') {
     const a = held(time - f.since)
-    if (a < SNAPS) return pose({ eyes: 'x', open: 0.5, lean: Math.sin(a * 16) * 0.09, shake: Math.sin(a * 60) * 8, left: [-188, -130, -2.6, 'open', 30], right: [188, -130, -0.5, 'open', -30], hand: Math.sin(a * 40) })
+    if (a < SNAPS) return pose({ eyes: 'x', open: 0.5, lean: wobble(a) * 0.06, left: [-188, -130, -2.6, 'open', 30], right: [188, -130, -0.5, 'open', -30], hand: wobble(a) })
     // It looks up at where the cable was, and then it goes.
     const going = a > DROPS
     return pose({ angry: 0, open: going ? 1 : 0.25, look: [0, going ? 0.2 : -1], sy: going ? 1.12 : 0.96, sx: going ? 0.92 : 1.03, left: [-150, going ? -330 : -100, going ? -1.9 : 2.7, 'open', 30], right: [150, going ? -330 : -100, going ? -1.2 : 0.4, 'open', -30], hand: going ? -1 : 0 })
@@ -482,7 +482,7 @@ export const LIFT: Act = {
   heavy: false,
   face: 250,
   lifts: false,
-  ends: { at: DROPS, noise: 'heave', shake: 0 },
+  ends: { at: DROPS, noise: 'heave' },
   move,
   glow,
   signs,

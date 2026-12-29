@@ -5,7 +5,7 @@ import { BLUE, BLUE2, BRASS, BRASS2, CREAM, CREAM2, INK, MAROON, RED, RED2, WHIT
 import { letter } from './lettering'
 import { cues, knocked, onDuty, type BossPose } from './poses'
 import type { Thing } from './rules'
-import { clamp, ease, held, lob, mix, settle, thingAt, type Act, type Scene, type View } from './scene'
+import { clamp, ease, flop, held, lob, mix, settle, wobble, thingAt, type Act, type Scene, type View } from './scene'
 import { RUN_UP } from './stages'
 
 const TUB = '#86b9b0'
@@ -319,8 +319,8 @@ function washPose(scene: Scene): WashPose {
   if (busy) return p
   if (f.state === 'won') {
     const a = held(time - f.since)
-    if (a < BURSTS) return pose({ eyes: 'dizzy', turn: a * 14, open: 0.6, froth: a / BURSTS, shake: Math.sin(a * 60) * 11, sy: 1 + a * 0.1, left: [-170, -230, -2.2, 'open', 30], right: [170, -230, -0.9, 'open', -30], crank: a * 40 })
-    const k = 0.34 * Math.exp(-(a - BURSTS) * 6) * Math.cos((a - BURSTS) * 17)
+    if (a < BURSTS) return pose({ eyes: 'dizzy', turn: a * 7, open: 0.6, froth: a / BURSTS, shake: wobble(a) * 6, sy: 1 + a * 0.1, left: [-170, -230, -2.2, 'open', 30], right: [170, -230, -0.9, 'open', -30], crank: a * 40 })
+    const k = flop(a - BURSTS)
     return pose({ eyes: 'x', froth: 1, open: 0.2, sy: 0.84 - k, sx: 1.08 + k * 0.5, lean: 0.06, left: [-158, 14, 2, 'open', 24], right: [158, 14, 1.1, 'open', -24], crank: 2 })
   }
   const slam = f.slam
@@ -377,7 +377,7 @@ export const LAUNDRY: Act = {
   heavy: true,
   face: 170,
   lifts: false,
-  ends: { at: BURSTS, noise: 'steam', shake: 18 },
+  ends: { at: BURSTS, noise: 'steam', dust: true },
   move,
   rope,
   origin(scene, t) {

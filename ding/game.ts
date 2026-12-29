@@ -246,13 +246,16 @@ export function createGame({ canvas, band, view, level, onMode, steady, calm, sa
     band.play(won ? 'won' : 'lost')
     curtain = clock + (won ? 2.6 : 1.9)
     if (!won) return
-    shake(24)
+    // The last hit's shake stops here: the room holds still for this.
+    show.jolt = 0
     if (show.calm) return
-    // Everything it was packed with.
-    for (let i = 0; i < 46; i++) {
-      const a = -Math.PI / 2 + Math.sin(i * 91.7) * 0.75
-      const v = 700 + ((i * 137) % 100) * 7
-      add(boss.x, boss.y - 230, 2.4, { kind: 'cloth', vx: Math.cos(a) * v, vy: Math.sin(a) * v, look: i % 4 }, (i % 12) * 0.05)
+    // What it was packed with, thrown wide, and from four places in turn: out of
+    // one, each piece crossed where the last had been, and the spot flickered.
+    for (let i = 0; i < 12; i++) {
+      const side = [-1, 0.4, -0.4, 1][i % 4]
+      const a = -Math.PI / 2 + side * 0.85 + Math.sin(i * 91.7) * 0.2
+      const v = 750 + ((i * 137) % 100) * 6
+      add(boss.x + side * 150, boss.y - 230, 2.4, { kind: 'cloth', vx: Math.cos(a) * v, vy: Math.sin(a) * v, look: (i + (i >> 2)) % 4 }, i * 0.13)
     }
   }
 
@@ -278,10 +281,8 @@ export function createGame({ canvas, band, view, level, onMode, steady, calm, sa
     if (act.ends && fight.state === 'won' && !boss.ended && fight.time - fight.since > act.ends.at) {
       boss.ended = true
       band.play(act.ends.noise)
-      if (act.ends.shake) {
-        shake(act.ends.shake)
-        for (const x of [-150, 0, 150]) add(boss.x + x, v.bossY + 6, 0.5, { kind: 'puff', size: 120 })
-      }
+      // It raises dust, and does not shake the room: see `ended`.
+      if (act.ends.dust) for (const x of [-150, 0, 150]) add(boss.x + x, v.bossY + 6, 0.5, { kind: 'puff', size: 120 })
     }
     if (fight.state === 'change' && !boss.roared && beatsIn(fight) >= 4) {
       boss.roared = true

@@ -6,7 +6,7 @@ import { letter } from './lettering'
 import { lamp, lampOf } from './lift'
 import { cues, knocked, onDuty, type BossPose } from './poses'
 import type { Thing } from './rules'
-import { clamp, ease, held, lob, mix, settle, type Act, type Scene } from './scene'
+import { clamp, ease, flop, held, lob, mix, settle, wobble, type Act, type Scene } from './scene'
 
 const WOOD = '#b5713c'
 const WOOD2 = '#74401f'
@@ -303,8 +303,8 @@ function boardPose(scene: Scene): BoardPose {
   if (busy) return p
   if (f.state === 'won') {
     const a = held(time - f.since)
-    if (a < CUT_OFF) return pose({ eyes: 'x', open: 0.9, busy: 2, shake: Math.sin(a * 60) * 10, sy: 1.06, left: [-176, -260, -2.2, 'open', 40], right: [176, -260, -0.9, 'open', -40] })
-    const k = 0.3 * Math.exp(-(a - CUT_OFF) * 6) * Math.cos((a - CUT_OFF) * 16)
+    if (a < CUT_OFF) return pose({ eyes: 'x', open: 0.9, busy: 2, shake: wobble(a) * 10, sy: 1.06, left: [-176, -260, -2.2, 'open', 40], right: [176, -260, -0.9, 'open', -40] })
+    const k = flop(a - CUT_OFF)
     return pose({ dead: true, eyes: 'x', open: 0, angry: 0.5, sy: 0.88 - k, sx: 1.05 + k * 0.4, lean: 0.08, left: [-140, 24, 1.8, 'open', 20], right: [140, 24, 1.3, 'open', -20] })
   }
   const slam = f.slam
@@ -371,7 +371,7 @@ export const SWITCHBOARD: Act = {
   face: 210,
   lifts: false,
   heed: 'THE LAST PLUG COUNTS!',
-  ends: { at: CUT_OFF, noise: 'clank', shake: 12 },
+  ends: { at: CUT_OFF, noise: 'clank', dust: true },
   move,
   signs,
   origin: ({ boss, fight }) => (fight.slam && fight.time > fight.slam.land ? { x: boss.x, y: boss.y - 110 } : { x: boss.x, y: boss.y - 172 }),

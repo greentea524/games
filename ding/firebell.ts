@@ -5,7 +5,7 @@ import { BLUE, BLUE2, BRASS, BRASS2, CREAM, INK, RED, RED2, TAU, WHITE, cel, eye
 import { letter } from './lettering'
 import { LIFT } from './lift'
 import { beatsIn, cues, knocked, onDuty, type BossPose } from './poses'
-import { bellAt, clamp, ease, held, lob, mix, settle, type Act, type Scene } from './scene'
+import { bellAt, clamp, ease, held, lob, mix, settle, wobble, type Act, type Scene } from './scene'
 
 const GONG = '#d8323a'
 const GONG2 = '#8f1b2a'
@@ -221,10 +221,10 @@ function gongPose(scene: Scene): GongPose {
   }
   if (f.state === 'won') {
     const a = held(time - f.since)
-    if (a < DROPS) return pose({ eyes: 'x', open: 0.8, struck: a % 0.12, shake: Math.sin(a * 70) * 12, left: [-184, -110, -2.4, 'open', 30], right: [184, -110, -0.7, 'open', -30] })
+    if (a < DROPS) return pose({ eyes: 'x', open: 0.8, struck: a % 0.12, shake: wobble(a) * 12, left: [-184, -110, -2.4, 'open', 30], right: [184, -110, -0.7, 'open', -30] })
     // Round and round on its rim, as a dropped lid goes, and flat.
     const u = clamp((a - DROPS) / 1.1)
-    return pose({ eyes: 'x', angry: 0, flat: 0.55 + 0.45 * u + Math.sin(a * 30) * 0.12 * (1 - u), lean: Math.sin(a * 22) * 0.2 * (1 - u), left: [-170, 40, 2.6, 'open', 20], right: [170, 40, 0.5, 'open', -20] })
+    return pose({ eyes: 'x', angry: 0, flat: 0.55 + 0.45 * u + Math.sin(a * 12) * 0.12 * (1 - u), lean: wobble(a) * 0.2 * (1 - u), left: [-170, 40, 2.6, 'open', 20], right: [170, 40, 0.5, 'open', -20] })
   }
   const slam = f.slam
   if (slam && time < slam.land) {
@@ -327,7 +327,7 @@ export const FIREBELL: Act = {
   heed: 'IT THROWS IN THAT RHYTHM!',
   face: 205,
   lifts: false,
-  ends: { at: DROPS, noise: 'clank', shake: 16 },
+  ends: { at: DROPS, noise: 'clank', dust: true },
   move,
   // It lights up a spot for each clang, as the lift does. When is up to the ear.
   glow: LIFT.glow,

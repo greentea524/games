@@ -3,7 +3,7 @@
 import { BRASS, BRASS2, CREAM, CREAM2, INK, RED, RED2, TAU, WHITE, cel, eye, glove, hose, line, mouth, oval, smooth, wob, type Ctx, type Hand } from './ink'
 import { cues, knocked, temper, type BossPose } from './poses'
 import type { Thing } from './rules'
-import { bellAt, clamp, ease, held, lob, mix, settle, type Act, type Scene } from './scene'
+import { bellAt, clamp, ease, held, lob, mix, settle, wobble, type Act, type Scene } from './scene'
 
 const PLUM = '#8a4a86'
 const PLUM2 = '#57295a'
@@ -352,8 +352,8 @@ function hangPose(scene: Scene): HangPose {
     const down = a > PARTS + 0.18
     const k = down ? Math.exp(-(a - PARTS - 0.18) * 7) : 0
     return pose({
-      eyes: down ? 'x' : 'open', lit: a < 0.25, look: [0, -1], open: down ? 0 : 0.8, angry: 0, lean: down ? 0.07 : Math.sin(a * 22) * 0.06, shake: Math.sin(a * 60) * 7 * (down ? k : 1),
-      sy: down ? 0.9 - 0.3 * k : 1.05, sx: down ? 1.06 + 0.2 * k : 0.97, trail: Math.sin(a * 24) * 0.3 * (down ? k : 1),
+      eyes: down ? 'x' : 'open', lit: a < 0.25, look: [0, -1], open: down ? 0 : 0.8, angry: 0, lean: down ? 0.07 : wobble(a) * 0.06,
+      sy: down ? 0.9 - 0.3 * k : 1.05, sx: down ? 1.06 + 0.2 * k : 0.97, trail: wobble(a) * 0.3 * (down ? k : 1),
       left: down ? [-150, -96, 2.2, 'open', 40] : [-150, -350, -1.9, 'open', 30], right: down ? [150, -96, 0.9, 'open', -40] : [150, -350, -1.2, 'open', -30],
     })
   }
@@ -447,7 +447,7 @@ export const CHANDELIER: Act = {
   heavy: false,
   face: 210,
   lifts: false,
-  ends: { at: PARTS + 0.18, noise: 'thud', shake: 24 },
+  ends: { at: PARTS + 0.18, noise: 'thud', dust: true },
   move,
   rope,
   // Glass comes off her skirt, and a tile down from the ceiling over its spot.

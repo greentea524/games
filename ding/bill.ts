@@ -6,7 +6,7 @@ import { BLUE, BLUE2, BRASS, BRASS2, CREAM, CREAM2, INK, LW, RED, RED2, WHITE, c
 import { letter } from './lettering'
 import { LIFT } from './lift'
 import { cues, knocked, temper, type BossPose } from './poses'
-import { bellAt, clamp, ease, held, lob, mix, pairOf, settle, type Act, type Scene } from './scene'
+import { bellAt, clamp, ease, flop, held, lob, mix, pairOf, settle, wobble, type Act, type Scene } from './scene'
 import { TRUNK } from './trunk'
 
 const PAPER = WHITE
@@ -355,12 +355,12 @@ function billPose(scene: Scene): BillPose {
   }
   if (f.state === 'won') {
     const a = held(time - f.since)
-    if (a < STAMPED) return pose({ angry: 0, open: 0.7, look: [0, -1], shake: Math.sin(a * 60) * 6, sy: 1.05, sx: 0.96, left: [-176, -286, -2.1, 'open', 30], right: [176, -286, -1.04, 'open', -30] })
+    if (a < STAMPED) return pose({ angry: 0, open: 0.7, look: [0, -1], shake: wobble(a) * 6, sy: 1.05, sx: 0.96, left: [-176, -286, -2.1, 'open', 30], right: [176, -286, -1.04, 'open', -30] })
     // Settled. There is nothing left of it but paper.
-    const k = 0.42 * Math.exp(-(a - STAMPED) * 6) * Math.cos((a - STAMPED) * 17)
+    const k = flop(a - STAMPED)
     const sag = clamp((a - STAMPED - 0.5) * 1.1)
     return pose({
-      paid: true, eyes: 'x', angry: 0, sy: 1 - k - sag * 0.36, sx: 1 + k * 0.4 + sag * 0.14, lean: Math.sin(a * 7) * 0.09 * (1 - sag) + sag * 0.05,
+      paid: true, eyes: 'x', angry: 0, sy: 1 - k - sag * 0.36, sx: 1 + k * 0.4 + sag * 0.14, lean: wobble(a) * 0.09 * (1 - sag) + sag * 0.05,
       left: [-168, -60 + sag * 30, 2.4, 'open', 34], right: [168, -60 + sag * 30, 0.7, 'open', -34],
     })
   }
@@ -475,7 +475,7 @@ export const BILL: Act = {
   heavy: true,
   face: 235,
   lifts: true,
-  ends: { at: STAMPED, noise: 'thud', shake: 26 },
+  ends: { at: STAMPED, noise: 'thud', dust: true },
   move,
   rope,
   origin(scene, t) {

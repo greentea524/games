@@ -172,8 +172,8 @@ export function bellPose(scene: Scene): BellPose {
 /** How it takes the end of the fight, `a` seconds after it. */
 export function endPose(p: BellPose, won: boolean, a: number, calm: boolean): BellPose {
   if (won) {
-    const j = calm ? 0.5 : Math.abs(Math.sin(a * 6))
-    return Object.assign(p, { lips: 'shout', eyes: 'shut', jump: j * 60, sy: 0.94 + j * 0.14, sx: 1.05 - j * 0.1, left: [-100, -140, -2.1, 'open', 24], right: [100, -140, -1.04, 'open', -24], footL: [-28, 0, j * 0.4], footR: [28, 0, -j * 0.4] })
+    const j = calm ? 0.5 : Math.abs(Math.sin(a * 2.8))
+    return Object.assign(p, { lips: 'shout', eyes: 'shut', jump: j * 50, sy: 0.94 + j * 0.14, sx: 1.05 - j * 0.1, left: [-100, -140, -2.1, 'open', 24], right: [100, -140, -1.04, 'open', -24], footL: [-28, 0, j * 0.4], footR: [28, 0, -j * 0.4] })
   }
   const k = 0.5 * Math.exp(-a * 3) * Math.cos(a * 11)
   return Object.assign(p, { lips: 'sad', eyes: a < 1.2 ? 'dizzy' : 'x', turn: a * 6, sy: 0.7 - k, sx: 1.16 + k * 0.5, lean: 0.1, left: [-116, 22, 2.8, 'open', 10], right: [116, 22, 0.3, 'open', -10] })

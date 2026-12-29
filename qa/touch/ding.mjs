@@ -1245,7 +1245,111 @@ async function options() {
   }
 }
 
-const PARTS = { phone, desktop, stages, checkout, downstairs, firedoor, shapes, menus, options }
+/**
+ * How much of the picture flickers once a boss is beaten: the most of any 341
+ * by 256 block, in CSS pixels, that got lighter and darker more than three
+ * times in one second. WCAG 2.3.1 allows a quarter of a block, and counts it
+ * only where it goes together. This counts every spot, together or not, which
+ * is stricter, and is what the shaking and the flying pieces used to fail.
+ */
+const flicker = (page, stage) =>
+  page.evaluate((stage) => {
+    const g = window.__game
+    let won = false
+    for (const seed of [3, 4, 5]) {
+      g.start(seed, stage)
+      for (let i = 0; i < 60 * 200 && !won && g.fight().state !== 'lost'; i++) {
+        window.__player.act(g.fight())
+        g.advance(1 / 60)
+        won = g.fight().state === 'won'
+      }
+      if (won) break
+    }
+    if (!won) return { won, area: Infinity }
+    const CELL = 4
+    const FPS = 30
+    const view = g.view()
+    const [w, h] = [Math.floor(view.w / CELL), Math.floor(view.h / CELL)]
+    const canvas = document.querySelector('canvas')
+    const small = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true })
+    small.imageSmoothingQuality = 'high'
+    const linear = Float32Array.from({ length: 256 }, (_, i) => (i / 255 <= 0.04045 ? i / 255 / 12.92 : ((i / 255 + 0.055) / 1.055) ** 2.4))
+    const n = w * h
+    // Where each spot last turned, which way it is going, and its turns in the last second.
+    const turned = new Float32Array(n).fill(-1)
+    const way = new Int8Array(n)
+    const turns = new Uint8Array(n)
+    const past = []
+    let area = 0
+    // Until the curtain is down.
+    for (let f = 0; f < FPS * 3.4; f++) {
+      g.advance(1 / 60)
+      g.advance(1 / 60)
+      g.draw()
+      small.drawImage(canvas, 0, 0, w, h)
+      const d = small.getImageData(0, 0, w, h).data
+      const now = new Uint8Array(n)
+      for (let i = 0; i < n; i++) {
+        const l = 0.2126 * linear[d[i * 4]] + 0.7152 * linear[d[i * 4 + 1]] + 0.0722 * linear[d[i * 4 + 2]]
+        const by = l - turned[i]
+        if (turned[i] < 0) turned[i] = l
+        else if (Math.sign(by) === way[i]) turned[i] = l
+        else if (Math.abs(by) >= 0.1 && Math.min(l, turned[i]) < 0.8) {
+          way[i] = Math.sign(by)
+          turned[i] = l
+          now[i] = 1
+        }
+      }
+      past.push(now)
+      const old = past.length > FPS ? past.shift() : null
+      // A running total, so any block is four sums.
+      const sum = new Uint32Array((w + 1) * (h + 1))
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = y * w + x
+          turns[i] += now[i] - (old ? old[i] : 0)
+          // A flash is there and back, so three are six turns.
+          const over = turns[i] > 6 ? 1 : 0
+          sum[(y + 1) * (w + 1) + x + 1] = over + sum[y * (w + 1) + x + 1] + sum[(y + 1) * (w + 1) + x] - sum[y * (w + 1) + x]
+        }
+      }
+      const [bw, bh] = [Math.min(w, Math.round(341 / CELL)), Math.min(h, Math.round(256 / CELL))]
+      for (let y = 0; y + bh <= h; y++) {
+        for (let x = 0; x + bw <= w; x++) {
+          const at = (a, b) => sum[b * (w + 1) + a]
+          area = Math.max(area, (at(x + bw, y + bh) - at(x, y + bh) - at(x + bw, y) + at(x, y)) * CELL * CELL)
+        }
+      }
+    }
+    return { won, area }
+  }, stage)
+
+/** Every boss beaten, on a wide screen, where the most of it is large enough to flicker. */
+async function wins() {
+  const { check, finish } = checker()
+  const t = await open({ viewport: { width: 1440, height: 900 } })
+  const { page } = t
+  try {
+    // One drawn pixel to one on the page: it is measured in those, and three
+    // each way took three times as long to read back.
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: true })
+    await until(() => page.evaluate(() => window.__game.view().dpr), (dpr) => dpr === 1)
+    await page.evaluate(() => window.__game.setLevel('hard'))
+    const limit = (341 * 256) / 4
+    for (const stage of ['trunk', 'lift', 'chandelier', 'bill', 'laundry', 'switchboard', 'boiler', 'firebell']) {
+      const { won, area } = await flicker(page, stage)
+      check(`${stage}: winning flickers over less than a quarter of any block`, won && area < limit, won ? `${area} of ${limit} px` : 'not won')
+    }
+  } catch (e) {
+    check('the wins ran to their end', false, e.stack)
+  } finally {
+    ok = finish(t.log) && ok
+    await t.browser.close()
+  }
+}
+
+const PARTS = { phone, desktop, stages, checkout, downstairs, firedoor, shapes, menus, options, wins }
 // `QA_PART=phone node qa/touch/ding.mjs` runs one of them.
 const only = process.env.QA_PART
 if (only && !PARTS[only]) throw new Error(`no part called ${only}`)

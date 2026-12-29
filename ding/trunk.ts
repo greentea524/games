@@ -3,7 +3,7 @@ import { BLUE, BLUE2, BRASS, BRASS2, CREAM, CREAM2, INK, LW, MAROON, RED, RED2, 
 import { letter } from './lettering'
 import { cues, knocked, temper, type BossPose } from './poses'
 import type { Thing } from './rules'
-import { bellAt, clamp, ease, held, lob, mix, pairOf, settle, type Act, type Scene } from './scene'
+import { bellAt, clamp, ease, held, lob, mix, pairOf, settle, wobble, type Act, type Scene } from './scene'
 
 // ---- the trunk ----
 
@@ -293,8 +293,8 @@ function trunkPose(scene: Scene): BossPose {
     const a = held(time - f.since)
     const sag = clamp(a - 0.9)
     return pose({
-      eyes: 'x', open: 0.95, sy: 1.15 - sag * 0.55 + Math.sin(a * 30) * 0.05 * (1 - sag), sx: 1 + sag * 0.24, lean: Math.sin(a * 9) * 0.1 * (1 - sag),
-      left: [-190, -150 + sag * 140, -2.6 + sag * 4.2, 'open', 30], right: [190, -150 + sag * 140, -0.5 + sag * 2, 'open', -30], shake: Math.sin(a * 50) * 7 * (1 - sag),
+      eyes: 'x', open: 0.95, sy: 1.15 - sag * 0.55, sx: 1 + sag * 0.24, lean: wobble(a) * 0.1 * (1 - sag),
+      left: [-190, -150 + sag * 140, -2.6 + sag * 4.2, 'open', 30], right: [190, -150 + sag * 140, -0.5 + sag * 2, 'open', -30],
     })
   }
   const mood = temper(scene)
