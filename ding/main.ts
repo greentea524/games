@@ -21,8 +21,7 @@ import type { Fight } from './rules'
 import { createMenus } from './menus'
 import { loadOptions, loudness, saveOptions } from './options'
 import { layoutView, type Box } from './scene'
-import { isOpen } from './save'
-import { A_FLOOR, DEFAULT_LEVEL, FLOORS, LEVELS, STAGES, floorOf } from './stages'
+import { DEFAULT_LEVEL, FLOORS, LEVELS, STAGES, floorOf } from './stages'
 import { openAt, pageOf, storyPages } from './story'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { prefersReducedMotion } from '../shared/motion'
@@ -115,13 +114,8 @@ function showButtons() {
     button.style.top = `${Math.round(at.y * s)}px`
   }
   // What is on the sign is where it goes, as on any stairs.
-  const { save, i } = game.pick()
-  const down = floorOf(i) === 0
-  const shut = down && !isOpen(save, STAGES[A_FLOOR].id)
   floorButton.textContent = otherFloor()
-  floorButton.classList.toggle('is-up', !down)
-  floorButton.classList.toggle('is-locked', shut)
-  floorButton.setAttribute('aria-label', `${otherFloor()}${shut ? ', locked' : ''}`)
+  floorButton.classList.toggle('is-up', floorOf(game.pick().i) === 1)
   // There is nothing to pause but a fight, so the options have its place.
   pauseButton.hidden = mode !== 'play'
   optionsButton.hidden = mode === 'play'

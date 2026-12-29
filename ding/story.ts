@@ -1,8 +1,8 @@
 // The story: how the night began, what is in each room, and how it ends.
 //
-// A stage's page can be read once the stage is open, and the last page once the
-// bill is beaten, so nothing is given away that the title keeps dark. What a
-// boss does is told as its stage's table in `stages.ts` has it.
+// Every page can be read from the start. Its picture is covered until its stage
+// is open, as the stage is on the title, and an end's until its boss is beaten.
+// What a boss does is told as its stage's table in `stages.ts` has it.
 //
 // There is no page in here, so a test can read it.
 import { isOpen, type DingSave } from './save'
@@ -19,8 +19,8 @@ export interface Page {
   text: string
   /** What to look out for, on a page that has a fight. */
   tip: string | null
-  /** What has to be done to read it, or null if it can be. */
-  locked: string | null
+  /** What has to be done to see its picture, or null if it can be. */
+  covered: string | null
 }
 
 const STORIES: Record<StageId, { title: string; text: string; tip: string }> = {
@@ -67,15 +67,15 @@ const STORIES: Record<StageId, { title: string; text: string; tip: string }> = {
 }
 
 const capital = (words: string) => words[0].toUpperCase() + words.slice(1)
-/** What opens a stage's page, which is what opens the stage. */
+/** What uncovers a stage's picture, which is what opens the stage. */
 function opens(i: number): string {
   const before = STAGES[i - 1]
-  return `${capital(`reach round ${before.phases.length} in ${before.place}`)} to read this page.`
+  return `${capital(`reach round ${before.phases.length} in ${before.place}`)} to see the picture.`
 }
 
 /** Every page, in order, for a player who has got this far. */
 export function storyPages(save: DingSave): Page[] {
-  const stages = STAGES.map(({ id }, i): Page => ({ tab: String(i + 1), floor: floorOf(i), stage: id, ...STORIES[id], locked: isOpen(save, id) ? null : opens(i) }))
+  const stages = STAGES.map(({ id }, i): Page => ({ tab: String(i + 1), floor: floorOf(i), stage: id, ...STORIES[id], covered: isOpen(save, id) ? null : opens(i) }))
   return [
     {
       tab: 'Start',
@@ -84,7 +84,7 @@ export function storyPages(save: DingSave): Page[] {
       stage: null,
       text: 'For thirty years the little brass bell on the front desk has been slapped, thumped and leaned on, and has never once complained. Tonight, on the stroke of twelve, it rang all by itself. It woke the whole hotel, and the whole hotel is cross about it.',
       tip: 'You are the bell. Ring small things back, and hop away from big ones.',
-      locked: null,
+      covered: null,
     },
     ...stages.slice(0, A_FLOOR),
     {
@@ -94,7 +94,7 @@ export function storyPages(save: DingSave): Page[] {
       stage: null,
       text: 'The trunk is back by the door. The lift is back at its floors, and the chandelier is back on her chain. By the time the sun is up, there is not a scratch on the place. A guest comes down, finds nobody at the desk, and puts out one finger. Ding!',
       tip: null,
-      locked: save.bill.won > 0 ? null : 'Beat the bill to read how it ends.',
+      covered: save.bill.won > 0 ? null : 'Beat the bill to see the picture.',
     },
     ...stages.slice(A_FLOOR),
     {
@@ -104,7 +104,7 @@ export function storyPages(save: DingSave): Page[] {
       stage: null,
       text: 'The sheets are dry, the lines are clear, and for once the water is hot. Nobody downstairs will talk about it. The fire bell is back on its nail, looking at the floor, and it has asked you very quietly for a favour. You lean over, and you ring it. Ding!',
       tip: null,
-      locked: save.firebell.won > 0 ? null : 'Beat the fire bell to read how it ends downstairs.',
+      covered: save.firebell.won > 0 ? null : 'Beat the fire bell to see the picture.',
     },
   ]
 }

@@ -582,7 +582,7 @@ async function checkout() {
     await page.keyboard.press('ArrowRight')
     await run(page, 0.5)
     let now = await read(page)
-    check('and there is no going down from there yet', now.mode === 'title' && now.chosen === 3 && now.words.includes('REACH ROUND 3 IN THE CHECKOUT FIRST'), `on ${now.chosen}: ${now.words.join(' / ')}`)
+    check('and an arrow from the last goes on down the stairs, which are open to all', now.mode === 'title' && now.chosen === 4 && now.words.includes('MEET THE WASHING MACHINE'), `on ${now.chosen}: ${now.words.join(' / ')}`)
 
     // What it bats back is new here, so the first few are named where they will
     // land, and the first to grow is told to be hopped.
@@ -626,7 +626,7 @@ async function checkout() {
     check('the bill is beaten by thumb, on Hard', now.on === 'hard' && now.mode === 'over' && now.state === 'won' && now.stage === 'bill', `${now.stage}: ${now.state} in ${now.time.toFixed(0)} s, ${presses} taps, ${now.hearts} hearts`)
     await run(page, 1.5)
     now = await read(page)
-    check('and is paid in full, which opens the way down', now.words.includes('PAID') && now.words.includes('IN FULL!') && now.words.includes('THE LAUNDRY IS OPEN!'), now.words.join(' / '))
+    check('and is paid in full', now.words.includes('PAID') && now.words.includes('IN FULL!'), now.words.join(' / '))
     const ways = await signs(page)
     await thumb({ to: 1 })
     now = await read(page)
@@ -656,7 +656,7 @@ async function tapButton(page, hand, selector) {
 }
 const sign = (page) => page.evaluate(() => {
   const b = document.querySelector('#floor')
-  return b.checkVisibility() ? b.getAttribute('aria-label') : null
+  return b.checkVisibility() ? b.textContent : null
 })
 /** Beats a stage from its start by thumb, on Easy, and says what the end card says. */
 async function beat(page, check, thumb, stage, words) {
@@ -673,13 +673,29 @@ async function downstairs() {
   const { page, hand } = t
   try {
     const thumb = thumbOf(page, hand)
-    await withSave(page, { trunk: 3, lift: 3 })
+    // A new player: the way down is open, and only the stairs are.
+    await withSave(page, {})
     let now = await read(page)
-    check('the way down is on the title, and is said to be locked', (await sign(page)) === 'Downstairs, locked', `${await sign(page)}`)
+    check('a new player starts upstairs, with a sign to the way down', now.chosen === 0 && (await sign(page)) === 'Downstairs', `on ${now.chosen}, ${await sign(page)}`)
     await tapButton(page, hand, '#floor')
+    await run(page, 1)
+    now = await read(page)
+    check('and a tap on it goes down, with nothing beaten', now.mode === 'title' && now.chosen === 4 && now.words.includes('LAUNDRY') && (await sign(page)) === 'Upstairs', `on ${now.chosen}: ${now.words.join(' / ')}`)
+    await thumb({ to: 1 })
     await run(page, 0.4)
     now = await read(page)
-    check('a tap on it then stays where it is, and says what opens it', now.mode === 'title' && now.chosen === 2 && now.words.includes('REACH ROUND 3 IN THE CHECKOUT FIRST'), `on ${now.chosen}: ${now.words.join(' / ')}`)
+    check('the next one down there is still to be opened', now.mode === 'title' && now.chosen === 4 && now.locked === 5 && now.words.includes('REACH ROUND 3 IN THE LAUNDRY FIRST'), `on ${now.chosen}: ${now.words.join(' / ')}`)
+    await tapButton(page, hand, '#floor')
+    await run(page, 1)
+    const up = (await read(page)).chosen
+    await tapButton(page, hand, '#floor')
+    await run(page, 1)
+    await thumb({ to: 0 })
+    now = await read(page)
+    check('the way up goes back to the lobby, and a ring down there plays the laundry', up === 0 && now.mode === 'play' && now.stage === 'laundry', `${up}, then ${now.mode}, ${now.stage}`)
+    await withSave(page, { laundry: 1 })
+    now = await read(page)
+    check('whoever has played only down there comes back to it', now.chosen === 4 && (await sign(page)) === 'Upstairs', `on ${now.chosen}, ${await sign(page)}`)
 
     // Whoever had got to the end of the four-stage game.
     await withSave(page, { trunk: 3, lift: 3, chandelier: 3, bill: 3 })
@@ -953,7 +969,8 @@ const panel = (page) =>
       count: open.length,
       name: card.getAttribute('aria-label'),
       page: [...card.querySelectorAll('.ding-tab')].findIndex((b) => b.getAttribute('aria-current') === 'page'),
-      locked: card.querySelectorAll('.ding-tab.is-locked').length,
+      covered: [...card.querySelectorAll('.ding-covered')].filter(seen).map((e) => e.textContent).join(' // '),
+      hidden: card.querySelectorAll('.ding-covered').length,
       tabs: [...card.querySelectorAll('.ding-tab')].filter(seen).map((b) => b.textContent.trim()).join(' '),
       text: [...card.querySelectorAll('.ding-text')].filter(seen).map((e) => e.textContent).join(' // '),
       next: !!seen(card.querySelector('.ding-side .ding-button--red')),
@@ -977,10 +994,10 @@ async function menus() {
     await tapOn('#story')
     let now = await panel(page)
     check('a tap on Story opens it at the start, for a new player', now?.count === 1 && now.name === 'Story' && now.page === 0 && /midnight|twelve/i.test(now.text), JSON.stringify(now))
-    check('with the stages not opened yet still to come', now?.locked === 9 && now.tabs === 'Start 1 2 3 4 End', `${now?.locked} locked, ${now?.tabs}`)
+    check('with the pictures of what is not open yet still covered', now?.hidden === 8 && now.covered === '' && now.tabs === 'Start 1 2 3 4 End', `${now?.hidden} covered, ${now?.tabs}`)
     await tapOn('.ding-tab:nth-child(3)')
     now = await panel(page)
-    check('one of those says how to open it, and not what is in it', now.page === 2 && now.text === 'Reach round 3 in the lobby to read this page.', `"${now.text}"`)
+    check('one of those can be read, and says how to see its picture', now.page === 2 && /lovely manners/.test(now.text) && now.covered === 'Reach round 3 in the lobby to see the picture.', `"${now.text.slice(0, 40)}", "${now.covered}"`)
     // Over the Story button, on purpose: closed on the press and not the click,
     // the panel is gone before the click, which then opens it again (#200). And
     // not hard on the last tap: the zoom guard sends the second of two quick
@@ -1009,7 +1026,7 @@ async function menus() {
     })
     await tapOn('#story')
     now = await panel(page)
-    check('after that it opens at the stage the bell is on', now.page === 3 && now.locked === 0 && /waltz/.test(now.text), `page ${now.page}, "${now.text.slice(0, 40)}"`)
+    check('after that it opens at the stage the bell is on', now.page === 3 && now.hidden === 0 && /waltz/.test(now.text), `page ${now.page}, "${now.text.slice(0, 40)}"`)
     const pictures = await page.evaluate(() => {
       const still = document.querySelector('.ding-still')
       const small = Object.assign(document.createElement('canvas'), { width: 64, height: 36 })
@@ -1050,7 +1067,9 @@ async function menus() {
     await page.keyboard.press('Escape')
     check('Escape closes it', (await panel(page)) === null)
 
-    // All of it is on the screen, or can be scrolled to.
+    // All of it is on the screen, or can be scrolled to. For a new player, whose
+    // pages are the longest: each says what uncovers its picture as well.
+    await withSave(page, {})
     for (const [w, h] of [[390, 844], [320, 568], [375, 553], [568, 320], [844, 390], [1440, 900]]) {
       await page.setViewportSize({ width: w, height: h })
       await page.waitForFunction(([w, h]) => window.__game.view().w === w && window.__game.view().h === h, [w, h])

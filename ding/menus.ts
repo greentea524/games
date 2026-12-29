@@ -118,7 +118,7 @@ export function createMenus({ overlay, canvas, options, calm, onOptions, floor, 
     // Kept in its place, so that Close does not move from under a finger.
     nextButton.style.visibility = i === told.length - 1 ? 'hidden' : ''
     story.back.scrollTop = 0
-    still.setAttribute('aria-label', page.locked ? `${page.title}, not open yet` : `A picture of ${page.title.toLowerCase()}`)
+    still.setAttribute('aria-label', `A picture of ${page.title.toLowerCase()}${page.covered ? ', covered for now' : ''}`)
     const ratio = Math.min(2, window.devicePixelRatio || 1)
     still.width = Math.round(STILL.w * ratio)
     still.height = Math.round(STILL.h * ratio)
@@ -130,7 +130,7 @@ export function createMenus({ overlay, canvas, options, calm, onOptions, floor, 
   const turn = (by: number) => {
     const was = at
     turnTo(at + by)
-    if (at !== was) say([told[at].title.toLowerCase(), told[at].locked ?? told[at].text].join('. '))
+    if (at !== was) say([told[at].title.toLowerCase(), told[at].text].join('. '))
   }
   function openStory(from: HTMLElement | null) {
     const now = pages()
@@ -139,7 +139,6 @@ export function createMenus({ overlay, canvas, options, calm, onOptions, floor, 
       ...told.map((page, i) => {
         const tab = button('ding-tab', page.tab, () => turn(i - at))
         tab.setAttribute('aria-label', page.stage ? `Stage ${page.tab}` : page.tab)
-        tab.classList.toggle('is-locked', page.locked !== null)
         return tab
       }),
     )
@@ -148,8 +147,9 @@ export function createMenus({ overlay, canvas, options, calm, onOptions, floor, 
     words.replaceChildren(
       ...told.map((page) => {
         const text = el('div', 'ding-page')
-        text.append(el('h2', 'ding-said', page.title.toLowerCase()), el('p', 'ding-text', page.locked ?? page.text))
-        if (page.tip && !page.locked) text.append(el('p', 'ding-tip', page.tip))
+        text.append(el('h2', 'ding-said', page.title.toLowerCase()), el('p', 'ding-text', page.text))
+        if (page.tip) text.append(el('p', 'ding-tip', page.tip))
+        if (page.covered) text.append(el('p', 'ding-covered', page.covered))
         return text
       }),
     )

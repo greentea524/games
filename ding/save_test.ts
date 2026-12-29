@@ -41,13 +41,14 @@ const keys = STAGES.flatMap(({ id }) => LEVELS.map((level) => fightKey(stageOf(i
 check('and no two fights share one, on either level', keys.length === STAGES.length * 2 && new Set(keys).size === keys.length, `${new Set(keys).size} of ${keys.length}`)
 
 check('a game never opened has no badge', card().progress === null && !card().completed)
-check('and only its first stage is open', open() === 'trunk' && furthest(loadDingSave()) === 'trunk', open())
+// Downstairs needed the checkout reached, until a player asked to just go down.
+check('and the first stage of each floor is open, and it starts upstairs', open() === 'trunk,laundry' && furthest(loadDingSave()) === 'trunk', `${open()}, on ${furthest(loadDingSave())}`)
 
 recordFight('trunk', lost(2))
 check('a lost fight says how far it got', card().progress === 'Stage 1, round 2' && !card().completed, `${card().progress}`)
-check('and round 2 opens nothing', open() === 'trunk', open())
+check('and round 2 opens nothing', open() === 'trunk,laundry', open())
 const third = recordFight('trunk', lost(3))
-check('reaching round 3 opens the next, without a win', third.opened === 'lift' && open() === 'trunk,lift' && furthest(loadDingSave()) === 'lift', open())
+check('reaching round 3 opens the next, without a win', third.opened === 'lift' && open() === 'trunk,lift,laundry' && furthest(loadDingSave()) === 'lift', open())
 check('and says so once', recordFight('trunk', lost(3)).opened === null)
 recordFight('trunk', lost(1))
 check('the furthest is kept, not the last', card().progress === 'Stage 1, round 3', `${card().progress}`)
@@ -66,15 +67,15 @@ check('every win was counted', loadDingSave().trunk.won === 5, `${loadDingSave()
 const trunk = JSON.stringify(loadDingSave().trunk)
 const lift = recordFight('lift', win(2, 88))
 check('a win in the lift hall leaves the lobby as it was', JSON.stringify(loadDingSave().trunk) === trunk && lift.best?.stars === 2, JSON.stringify(loadDingSave()))
-check('it opens the ballroom', lift.opened === 'chandelier' && open() === 'trunk,lift,chandelier', open())
+check('it opens the ballroom', lift.opened === 'chandelier' && open() === 'trunk,lift,chandelier,laundry', open())
 check('and the card adds the stars up', card().progress === '5 of 24 stars' && !card().completed, `${card().progress}`)
 const three = recordFight('chandelier', win(3, 70))
-check('the ballroom opens the checkout', three.opened === 'bill' && open() === 'trunk,lift,chandelier,bill' && furthest(loadDingSave()) === 'bill', open())
+check('the ballroom opens the checkout', three.opened === 'bill' && open() === 'trunk,lift,chandelier,bill,laundry' && furthest(loadDingSave()) === 'bill', open())
 // It was, until there was a fourth: whoever had finished has one more to beat.
 check('three beaten is not the game finished', !card().completed && card().progress === '8 of 24 stars', `${card().progress}`)
 const all = recordFight('bill', win(2, 80))
 check('all four upstairs beaten is', card().completed && card().progress === '10 of 24 stars', `${card().progress}`)
-check('and the checkout opens the way down', all.opened === 'laundry' && furthest(loadDingSave()) === 'laundry', open())
+check('and the title goes on to the laundry, which was open all along', all.opened === null && furthest(loadDingSave()) === 'laundry', `${all.opened}, on ${furthest(loadDingSave())}`)
 // Downstairs is more to do, and nobody who had finished should find they have not.
 const upstairs = JSON.stringify(STAGES.slice(0, A_FLOOR).map(({ id }) => loadDingSave()[id]))
 const below = recordFight('laundry', lost(1))
@@ -95,7 +96,7 @@ check('downstairs alone is not the game finished', !card().completed && card().p
 put({ trunk: { round: 3, won: 2, stars: 3, time: 61, key: KEY } })
 const old = loadDingSave()
 check('a best from the one-stage game carries over', old.trunk.best.hard?.stars === 3 && old.trunk.best.hard.time === 61 && card().progress === '3 of 24 stars', JSON.stringify(old.trunk))
-check('and it has the lift open and nothing more', open() === 'trunk,lift' && !card().completed, open())
+check('and it has the lift open and nothing more', open() === 'trunk,lift,laundry' && !card().completed, open())
 
 // That save is from before there was a choice, so it was won on Hard.
 check('it is a best on Hard, and there is none on Easy yet', old.trunk.best.easy === null)
@@ -108,7 +109,7 @@ const harder = recordFight('trunk', win(3, 58))
 check('and a win on Hard leaves the one on Easy', harder.isBest && loadDingSave().trunk.best.easy?.stars === 2, JSON.stringify(loadDingSave().trunk.best))
 check('a loss on either costs neither', !recordFight('trunk', eased(lost(1))).isBest && JSON.stringify(loadDingSave().trunk.best) === JSON.stringify(harder.save.trunk.best))
 const lifted = recordFight('lift', eased(lost(3)))
-check('round 3 on Easy opens the next stage, on both', lifted.opened === 'chandelier' && open() === 'trunk,lift,chandelier', open())
+check('round 3 on Easy opens the next stage, on both', lifted.opened === 'chandelier' && open() === 'trunk,lift,chandelier,laundry', open())
 // Easy retuned since: only Easy's best is set aside.
 const raw = JSON.parse(store.get('ding_save') ?? '')
 raw.d.trunk.easy.key = '1 hits at 60, 4 apart'
@@ -132,7 +133,7 @@ check('a save from the four-stage game is still finished, with the laundry open'
 const [one, ...rest] = stageOf('trunk', 'hard').phases
 put({ trunk: { round: 3, won: 2, stars: 3, time: 61, key: fightKey([{ ...one, hits: 5 }, ...rest]) } })
 check('a best against another trunk is set aside', loadDingSave().trunk.best.hard === null && card().progress === '1 of 8 beaten', `${card().progress}`)
-check('what it opened is not', open() === 'trunk,lift', open())
+check('what it opened is not', open() === 'trunk,lift,laundry', open())
 check('and the next win is a best again', recordFight('trunk', win(1, 99)).isBest)
 
 for (const [name, raw] of Object.entries({

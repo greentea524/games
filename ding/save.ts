@@ -71,19 +71,24 @@ export function loadDingSave(): DingSave {
   return loadSave<DingSave>(KEY, VERSION, each(() => NONE), (payload) => reviveDingSave(payload))
 }
 
-/**
- * The first stage always is. Another opens once the last round of the one
- * before it has been *reached*: a beginner mostly loses to the trunk, and
- * needing the win would keep most of them from ever seeing the lift.
- */
-export function isOpen(save: DingSave, id: StageId): boolean {
-  const i = STAGES.findIndex((stage) => stage.id === id)
-  if (i === 0 || save[id].round > 0) return true
+/** Whether a player has got to a stage: played it, or *reached* the last round
+ *  of the one before. A beginner mostly loses to the trunk, and needing the win
+ *  would keep most of them from ever seeing the lift. */
+function gotTo(save: DingSave, i: number): boolean {
+  if (i === 0 || save[STAGES[i].id].round > 0) return true
   const before = STAGES[i - 1]
   return save[before.id].round >= before.phases.length || save[before.id].won > 0
 }
-/** The furthest one open, which is where the title stands you. */
-export const furthest = (save: DingSave): StageId => STAGES.reduce((far, { id }) => (isOpen(save, id) ? id : far), STAGES[0].id)
+/** The first stage of each floor always is, so either can be played from the start. */
+export function isOpen(save: DingSave, id: StageId): boolean {
+  const i = STAGES.findIndex((stage) => stage.id === id)
+  return i % A_FLOOR === 0 || gotTo(save, i)
+}
+/**
+ * Where the title stands you. The laundry being open is not having got to it,
+ * or a new player would start downstairs.
+ */
+export const furthest = (save: DingSave): StageId => STAGES.reduce((far, { id }, i) => (gotTo(save, i) ? id : far), STAGES[0].id)
 
 export const better = (a: Best, b: Best | null): boolean =>
   !b || a.stars > b.stars || (a.stars === b.stars && a.time < b.time)
