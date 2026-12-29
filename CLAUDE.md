@@ -189,6 +189,15 @@ builds, serves `dist/` from a server that returns real 404s, and loads every
 page. Measured: a literal `/games/src/...` asset path fails against
 `dist/` and is completely green in dev, where the path itself answers 200.
 
+**The built site puts a game's own stylesheet before the shared one.** `main.ts`
+imports `shared/stage3d.css` first and the game's after, and in dev they apply
+in that order. The build links them the other way round, so where both name an
+element equally well, the shared rule wins on the live site and nowhere else.
+Ding!'s way back was a dark pill there from its first release, and cream in
+every suite. Name such a thing more closely, as `#stage .stage3d-back` does.
+`qa:dist` lays each game's sheet on again, last, and fails if anything changes.
+It cannot see a rule that differs only on a phone with a notch.
+
 **Sound was checked as a label for three games and as sound for none (#136).**
 The suites asserted the button's text changed, which is also what a toggle that
 flips the label and not the gain does. `driver.mjs` now installs an
