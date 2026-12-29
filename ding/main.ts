@@ -1,10 +1,10 @@
 // Ding!'s page: the canvas, the film over it, and the player's hands.
 //
 //   rules.ts     a fight, with no page       stages.ts     what each boss does, as tables
-//   bosses.ts    who is on in which stage    trunk.ts, lift.ts, chandelier.ts
+//   bosses.ts    who is on in which stage    trunk.ts, lift.ts and the rest: each boss
 //   scene.ts     where everything is         poses.ts      how it is held
 //   ink.ts       the line and the limbs      art.ts        the bell, and what flies
-//   paint.ts     the brushes                 lobby.ts, rooms.ts   the backdrops
+//   paint.ts     the brushes                 lobby.ts, rooms.ts, desk.ts, downstairs.ts   the backdrops
 //   songs.ts     the tunes                   instruments.ts   what they are played on
 //   band.ts      who plays when, and the noises
 //   cards.ts     the title and the end card  lettering.ts  the letters
@@ -21,8 +21,9 @@ import type { Fight } from './rules'
 import { createMenus } from './menus'
 import { loadOptions, loudness, saveOptions } from './options'
 import { layoutView, type Box } from './scene'
-import { DEFAULT_LEVEL, LEVELS, STAGES } from './stages'
-import { openAt, storyPages } from './story'
+import { isOpen } from './save'
+import { A_FLOOR, DEFAULT_LEVEL, FLOORS, LEVELS, STAGES, floorOf } from './stages'
+import { openAt, pageOf, storyPages } from './story'
 import { exposeForQA, exposeSoundForQA } from '../shared/devtools'
 import { prefersReducedMotion } from '../shared/motion'
 import { preventZoomGestures } from '../shared/noZoom'
@@ -44,6 +45,7 @@ const muteButton = part<HTMLButtonElement>('#mute')
 const pauseButton = part<HTMLButtonElement>('#pause')
 const optionsButton = part<HTMLButtonElement>('#options')
 const storyButton = part<HTMLButtonElement>('#story')
+const floorButton = part<HTMLButtonElement>('#floor')
 const pausedButtons = part<HTMLElement>('#paused')
 const leaveButton = part<HTMLButtonElement>('#leave')
 const pausedOptions = part<HTMLButtonElement>('#paused-options')
@@ -104,13 +106,22 @@ function showButtons() {
   const mode = game.mode()
   // Out of sight but still laid out, because the title is planned round it.
   levels.style.visibility = mode === 'title' ? '' : 'hidden'
-  const { story } = game.plan()
+  const { story, floor } = game.plan()
   const { s, w } = game.view()
-  storyButton.hidden = mode !== 'title' || !story
-  if (story) {
-    storyButton.style.left = `${Math.round(w / 2 + story.x * s)}px`
-    storyButton.style.top = `${Math.round(story.y * s)}px`
+  for (const [button, at] of [[storyButton, story], [floorButton, floor]] as const) {
+    button.hidden = mode !== 'title' || !at
+    if (!at) continue
+    button.style.left = `${Math.round(w / 2 + at.x * s)}px`
+    button.style.top = `${Math.round(at.y * s)}px`
   }
+  // What is on the sign is where it goes, as on any stairs.
+  const { save, i } = game.pick()
+  const down = floorOf(i) === 0
+  const shut = down && !isOpen(save, STAGES[A_FLOOR].id)
+  floorButton.textContent = otherFloor()
+  floorButton.classList.toggle('is-up', !down)
+  floorButton.classList.toggle('is-locked', shut)
+  floorButton.setAttribute('aria-label', `${otherFloor()}${shut ? ', locked' : ''}`)
   // There is nothing to pause but a fight, so the options have its place.
   pauseButton.hidden = mode !== 'play'
   optionsButton.hidden = mode === 'play'
@@ -121,6 +132,11 @@ function showButtons() {
   // Under the words that are drawn on the canvas, wherever they have come.
   pausedButtons.hidden = !game.paused()
   pausedButtons.style.top = `${Math.round(stage.clientHeight / 2 + 118 * game.view().s)}px`
+}
+/** What the sign to the other floor says. */
+function otherFloor(): string {
+  const name = FLOORS[floorOf(game.pick().i) ? 0 : 1]
+  return name[0].toUpperCase() + name.slice(1)
 }
 function mute() {
   band.mute(!band.muted())
@@ -146,14 +162,21 @@ const menus = createMenus({
     if (band.muted() && now[changed]) mute()
     void band.wake().then(() => band.play(changed === 'music' ? 'taste' : 'ring'))
   },
+  floor: () => (game.mode() === 'title' && !game.plan().floor ? otherFloor().toLowerCase() : null),
+  onFloor: () => changeFloor(),
   pages: () => {
     const { save, i } = game.pick()
-    return { pages: storyPages(save), at: game.mode() === 'title' ? openAt(save, i) : STAGES.findIndex(({ id }) => id === game.fight().stage.id) + 1 }
+    return { pages: storyPages(save), at: game.mode() === 'title' ? openAt(save, i) : pageOf(STAGES.findIndex(({ id }) => id === game.fight().stage.id)) }
   },
   say: (words) => (said.textContent = words),
   // What was woken to be listened to goes back to sleep with the fight.
   onClosed: () => game.paused() && band.rest(),
 })
+function changeFloor() {
+  game.changeFloor()
+  showButtons()
+}
+floorButton.addEventListener('click', changeFloor)
 storyButton.addEventListener('click', () => menus.openStory(storyButton))
 optionsButton.addEventListener('click', () => menus.openOptions(optionsButton))
 pausedOptions.addEventListener('click', () => menus.openOptions(pausedOptions))

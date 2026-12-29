@@ -6,8 +6,7 @@
 //
 // Kept out of App.tsx because the interesting part is not the rendering, it is
 // deciding what "progress" means per game, and that is worth testing.
-import { beaten, dingBadge, KEY as DING_KEY, reviveDingSave } from '../ding/save'
-import { STAGES as DING_STAGES } from '../ding/stages'
+import { dingBadge, finished as dingFinished, KEY as DING_KEY, reviveDingSave } from '../ding/save'
 import { golfBadge, reviveGolfSave } from '../minigolf/save'
 import { LEVELS } from '../potion-sort/levels'
 import { reviveProgress } from '../potion-sort/progress'
@@ -255,7 +254,7 @@ function dingStatus(): GameStatus {
   const save = reviveDingSave(readPayload(DING_KEY))
   const badge = save ? dingBadge(save) : null
   if (!save || !badge) return NONE
-  return { completed: beaten(save) === DING_STAGES.length, progress: badge }
+  return { completed: dingFinished(save), progress: badge }
 }
 
 /**

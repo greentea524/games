@@ -242,12 +242,19 @@ async function dialog(opener, page, check) {
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
   check('Esc closes it', (await page.evaluate(OPEN)) === 0)
-  await page.keyboard.press('Space', { delay: 60 })
-  await page.waitForTimeout(200)
-  check('Space is the game\'s again, and does not open it', (await page.evaluate(OPEN)) === 0)
   await page.keyboard.press('Tab')
   const after = await at()
   check('Tab goes on from where it was opened', after === next, `${after}, not ${next}`)
+  // Closed afresh, and last: in Ding! Space goes in, and the title's buttons with it.
+  await page.focus(opener)
+  await page.keyboard.press('Enter', { delay: 60 })
+  await page.waitForTimeout(300)
+  const again = await page.evaluate(OPEN)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Space', { delay: 60 })
+  await page.waitForTimeout(200)
+  check('Space is the game\'s again, and does not open it', again === 1 && (await page.evaluate(OPEN)) === 0)
 }
 
 const jobs = []

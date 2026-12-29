@@ -136,7 +136,7 @@ const UNITS = [
 // Files that take a part, `2/4`, and do that share of their work. A file is
 // worth splitting when it outlasts all the others put together: the run can
 // never be shorter than its longest process.
-const PARTS = { 'minigolf/course_test.ts': 4, 'ding/rules_test.ts': 8 }
+const PARTS = { 'minigolf/course_test.ts': 4, 'ding/rules_test.ts': 16 }
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const require = createRequire(import.meta.url)

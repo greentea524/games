@@ -13,6 +13,8 @@ import type { StageId } from './stages'
 
 /** Where the second half of a beat falls: late, which is what makes it swing. */
 const SWING = 0.64
+/** Which tunes are played as they are written, down the middle of the beat. */
+const STRAIGHT: readonly Song['style'][] = ['waltz', 'polka', 'chase']
 const AHEAD = 0.2
 /**
  * A busy beat is twenty notes, and a slow phone cannot make them all in one
@@ -22,7 +24,7 @@ const AHEAD = 0.2
 const A_FRAME = 4
 const DUE = 0.12
 
-export type Noise = 'taste' | 'stamp' | 'back' | 'call' | 'chime' | 'swoop' | 'ring' | 'rung' | 'dizzy' | 'hop' | 'bump' | 'spit' | 'heave' | 'thud' | 'hit' | 'hurt' | 'roar' | 'poof' | 'won' | 'lost'
+export type Noise = 'taste' | 'stamp' | 'back' | 'call' | 'chime' | 'swoop' | 'ring' | 'rung' | 'dizzy' | 'hop' | 'bump' | 'spit' | 'peg' | 'unpeg' | 'plug' | 'swap' | 'simmer' | 'steam' | 'clang' | 'clank' | 'heave' | 'thud' | 'hit' | 'hurt' | 'roar' | 'poof' | 'won' | 'lost'
 /** What a noise may need to know: the beat it is on, to be in tune with, and whose it is. */
 interface About {
   beat?: number
@@ -133,7 +135,7 @@ export function createBand(muted = false, volume: Volume = { music: 1, sounds: 1
       if (n === song.bar - 1) block(d, at + long * SWING, 0, 0.3)
       return
     }
-    const off = at + long * (song.style === 'waltz' ? 0.5 : SWING)
+    const off = at + long * (STRAIGHT.includes(song.style) ? 0.5 : SWING)
     if (state === 'change') {
       // It is up to something: on tiptoe, a step higher each beat.
       const step = n - first
@@ -265,6 +267,76 @@ export function createBand(muted = false, volume: Volume = { music: 1, sounds: 1
         if (bar % 4 === 3 && q === 2) slide(d, at, chord.root + 19, chord.root + 7, long * 1.8, 0.18)
       }
     },
+    // Oom-pah, oom-pah, and a thimble up and down a washboard.
+    polka({ d, bar, q, at, off, long, phase, chord }) {
+      tuba(d, at, q % 2 ? chord.fifth : chord.root, long * 0.42, q % 2 ? 0.42 : 0.52)
+      for (const m of chord.notes.slice(1)) reed(d, off, m, long * 0.24, 0.044)
+      if (phase >= 1) strum(d, off, chord.notes, 0.1, 0.2, true)
+      brush(d, at, long * 0.2, 0.2, 2300, 3600)
+      brush(d, off, long * 0.14, 0.26, 3600, 2300)
+      if (q === 3 || phase === 2) brush(d, at + long * 0.75, long * 0.12, 0.2, 2300, 3600)
+      if (bar % 8 === 7 && q === 3) for (const k of [0, 0.25, 0.5]) block(d, at + k * long, k * 2, 0.24)
+      if (phase === 2) {
+        choke(d, off, 0.08, 0.04)
+        if (q % 2 === 0) strum(d, at, chord.notes, 0.12, 0.18)
+        if (bar % 4 === 3 && q === 2) slide(d, at, chord.root + 7, song.bars[(bar + 1) % song.bars.length][0].root + 12, long * 1.8, 0.17)
+      }
+    },
+    // A banjo in four, and a typewriter that does not know when to stop. No
+    // cowbell: in this room a bell would be somebody ringing up.
+    quickstep({ d, bar, q, at, off, long, phase, chord }) {
+      if (q % 2 === 0) tuba(d, at, q && chord === song.bars[bar][0] ? chord.fifth : chord.root, long * 0.6, 0.5)
+      strum(d, at, chord.notes, q % 2 ? 0.2 : 0.1, q % 2 ? 0.34 : 0.18)
+      brush(d, at, long * 0.3, q % 2 ? 0.2 : 0.1, 3400, 2300)
+      brush(d, off, long * 0.14, 0.14, 3800)
+      const keys = phase === 2 ? 4 : phase === 1 || bar % 2 ? 2 : 0
+      if (q === 1 || (q === 3 && phase === 2)) for (let i = 0; i < keys; i++) block(d, at + (i * long) / 4, 1.4 + (i % 2) * 0.3, 0.15)
+      if (phase >= 1) strum(d, off, chord.notes, 0.09, 0.13, true)
+      if (phase === 2) {
+        // Everybody on the line at once.
+        const talk = [2, 3, 1, 2]
+        reed(d, off, chord.notes[talk[q]] + 12, long * 0.2, 0.04)
+        reed(d, at + long * 0.82, chord.notes[talk[(q + 1) % 4]] + 12, long * 0.14, 0.034)
+        if (bar % 4 === 3 && q === 2) slide(d, at, chord.root + 19, chord.root + 7, long * 1.8, 0.17)
+      }
+    },
+    // Eight to the bar in the left hand, over something that chuffs.
+    boogie({ d, bar, q, at, off, long, phase, chord }) {
+      const walk = [0, 4, 7, 9, 10, 9, 7, 4]
+      tuba(d, at, chord.root + walk[q * 2], (off - at) * 0.8, 0.44)
+      tuba(d, off, chord.root + walk[q * 2 + 1], (at + long - off) * 0.8, 0.34)
+      pluck(d, at, chord.root + 12 + walk[q * 2], 0.24, 0.3)
+      brush(d, at, long * 0.34, q % 2 ? 0.3 : 0.17, 1300, 2600)
+      brush(d, off, long * 0.18, 0.13, 1700, 2600)
+      if (q % 2) {
+        strum(d, at, chord.notes, 0.15, 0.26)
+        choke(d, at, 0.09)
+      }
+      if (phase >= 1) {
+        tom(d, at, q % 2 ? 1 : 0, 0.3)
+        if (q === 3) tom(d, off, 1.4, 0.28)
+      }
+      if (phase === 2) {
+        // The brass lean on the off beat, and the pipes knock.
+        if (q % 2 === 0) for (const m of [chord.notes[2], chord.notes[1]]) horn(d, off, m + 12, long * 0.22, 0.12, { plain: true })
+        if (bar % 2) block(d, off, 0.3, 0.24)
+        if (bar % 4 === 3 && q === 2) slide(d, at, chord.root + 5, chord.root + 14, long * 1.8, 0.18)
+      }
+    },
+    // Hooves. They stop to listen while it clangs, and only the count goes on.
+    chase({ d, bar, q, at, off, long, phase, called, chord }) {
+      tuba(d, at, q % 2 ? chord.fifth : chord.root, long * 0.36, called ? 0.3 : 0.5)
+      if (called) return
+      strum(d, off, chord.notes, 0.1, 0.3, true)
+      tom(d, at, q % 2, 0.3 + phase * 0.05)
+      for (const k of phase ? [0.5, 0.75] : [0.5]) block(d, at + k * long, k > 0.6 ? 0.2 : 0.7, 0.2)
+      if (bar % 8 === 7 && q >= 2) for (const k of [0, 0.25, 0.5, 0.75]) tom(d, at + k * long, 0.4 + q * 0.3, 0.26)
+      if (phase === 2) {
+        choke(d, off, 0.1, 0.05)
+        for (const m of [chord.notes[1], chord.notes[2]]) reed(d, off, m + 12, long * 0.2, 0.036)
+        if (bar % 4 === 1 && q === 2) slide(d, at, chord.root + 7, chord.root + 19, long * 1.8, 0.17)
+      }
+    },
   }
 
   interface Line {
@@ -328,6 +400,52 @@ export function createBand(muted = false, volume: Volume = { music: 1, sounds: 1
       if (middle && phase >= 1) horn(d, when, under(line), held, 0.24 * loud, { plain: true })
       if (phase === 2) bones(d, when, tone.midi + 12, 0.1, 0.15 * loud)
     },
+    // The clarinet skips and the xylophone skips after it. The trumpet has the
+    // middle, where there is a tune to be had.
+    polka(line) {
+      const { d, tone, bar, phase, when, held } = line
+      const loud = line.loud * 1.3
+      const middle = Math.floor(bar / 8) === 2
+      const short = middle ? held : Math.min(held, 0.17)
+      if (!middle) reed(d, when, tone.midi, short, 0.1 * loud)
+      if (!middle || phase >= 1) bones(d, when, tone.midi + 12, 0.1, (phase ? 0.24 : 0.15) * loud)
+      if (middle || phase === 2) horn(d, when, tone.midi, short, (middle ? 0.42 : 0.3) * loud, { growl: phase === 2 && held > 0.4 })
+      if (middle && phase >= 1) horn(d, when, under(line), short, 0.22 * loud, { plain: true })
+    },
+    // Dots and dashes on a muted trumpet, with the xylophone taking them down.
+    quickstep(line) {
+      const { d, tone, bar, phase, when, held } = line
+      const loud = line.loud * 1.2
+      const middle = Math.floor(bar / 8) === 2
+      const short = Math.min(held, tone.halves > 1 ? 0.4 : 0.15)
+      if (middle && phase < 2) reed(d, when, tone.midi - 12, held, 0.12 * loud)
+      else horn(d, when, tone.midi, short, 0.38 * loud, { growl: phase === 2 && held > 0.3 })
+      if (!middle || phase >= 1) bones(d, when, tone.midi + 12, 0.1, (0.14 + phase * 0.04) * loud)
+      if (middle && phase >= 1) horn(d, when, under(line), short, 0.2 * loud, { plain: true })
+    },
+    // Twelve bars from the trumpet and twelve from the clarinet, with their
+    // hats over the ends, and all of them for the way out.
+    boogie(line) {
+      const { d, tone, bar, phase, when, held, loud } = line
+      const part = Math.min(2, Math.floor(bar / 12))
+      const growl = held > 0.26
+      if (part !== 1 || phase === 2) horn(d, when, tone.midi, held, 0.4 * loud, { growl, fall: tone.halves >= 3 ? 2 : 0 })
+      if (part === 1) {
+        reed(d, when, tone.midi - 12, held, 0.11 * loud)
+        bones(d, when, tone.midi + 12, 0.1, 0.18 * loud)
+      }
+      if (part === 2 || (phase >= 1 && part === 1)) horn(d, when, under(line), held, 0.22 * loud, { plain: true })
+      if (phase === 2 && part !== 1) bones(d, when, tone.midi + 12, 0.1, 0.13 * loud)
+    },
+    // Whoever can play it that fast. The trumpet only has breath for the long ones.
+    chase(line) {
+      const { d, tone, bar, phase, when, held, loud } = line
+      const middle = Math.floor(bar / 8) === 2
+      reed(d, when, tone.midi, Math.min(held, 0.3), 0.09 * loud)
+      if (!middle || phase >= 1) bones(d, when, tone.midi + 12, 0.1, (0.17 + phase * 0.03) * loud)
+      if (tone.halves > 1 || phase === 2) horn(d, when, tone.midi, held, 0.36 * loud, { growl: held > 0.3, fall: tone.halves >= 3 ? 2 : 0 })
+      if (middle && tone.halves > 1) horn(d, when, under(line), held, 0.2 * loud, { plain: true })
+    },
   }
 
   const now = (d: Desk) => d.ctx.currentTime + 0.004
@@ -373,6 +491,38 @@ export function createBand(muted = false, volume: Volume = { music: 1, sounds: 1
       hiss(d, now(d) + 0.035, 0.03, 0.2, 2600)
     },
     back: (d) => note(d, now(d) + 0.03, 60, 0.2, { type: 'square', gain: 0.17, cut: 1700, bend: 12 }),
+    // Wood on a cord, and then off it.
+    peg(d) {
+      note(d, now(d), 88, 0.05, { type: 'square', gain: 0.12, cut: 2600 })
+      note(d, now(d) + 0.06, 84, 0.05, { type: 'square', gain: 0.1, cut: 2600 })
+    },
+    unpeg(d) {
+      note(d, now(d), 76, 0.07, { type: 'square', gain: 0.16, cut: 2400, bend: 9 })
+      note(d, now(d) + 0.02, 57, 0.22, { type: 'triangle', gain: 0.24, bend: -5, wobble: 90 })
+    },
+    // A jack going home: higher for a spot further right, and lower for a big one.
+    plug(d, { beat: n, lane, big }) {
+      hiss(d, now(d), 0.03, 0.4, 2200)
+      note(d, now(d) + 0.02, chordAt(n).notes[lane] + (big ? 0 : 12), big ? 0.16 : 0.1, { type: 'square', gain: 0.2, cut: big ? 1000 : 2000 })
+    },
+    swap(d) {
+      note(d, now(d), 64, 0.13, { type: 'square', gain: 0.2, cut: 2200, bend: 17 })
+      hiss(d, now(d) + 0.13, 0.04, 0.5, 2400)
+      note(d, now(d) + 0.14, 81, 0.1, { type: 'square', gain: 0.18, cut: 2600 })
+    },
+    // Coming to the boil under a spot, and then up through it.
+    simmer: (d) => hiss(d, now(d), 0.95, 0.34, 900, { sweep: 3200, q: 2.4 }),
+    steam: (d) => hiss(d, now(d), 0.8, 0.5, 2600, { sweep: 1100, q: 0.5 }),
+    // Iron on iron. A big one is two of them, and lower.
+    clang(d, { beat: n, lane, big }) {
+      const tone = chordAt(n).notes[lane] + (big ? 7 : 19)
+      hiss(d, now(d), 0.03, 0.5, 3200)
+      for (const [up, gain] of [[0, 0.2], [4.9, 0.12], [10.6, 0.1], [17.2, 0.06]]) note(d, now(d), tone + up, big ? 0.42 : 0.26, { type: big ? 'square' : 'triangle', gain: gain * (big ? 0.8 : 1.5), cut: big ? 2400 : 6000, attack: 0.002 })
+    },
+    clank(d) {
+      for (const [up, gain] of [[0, 0.24], [6.3, 0.14], [13.8, 0.1]]) note(d, now(d), 55 + up, 0.2, { type: 'square', gain, cut: 2200, bend: -1, attack: 0.002 })
+      hiss(d, now(d), 0.1, 0.35, 1300)
+    },
     dizzy: (d) => note(d, now(d), 67, 0.3, { type: 'triangle', gain: 0.14, bend: -7, wobble: 60 }),
     hop: (d) => note(d, now(d), 72, 0.13, { type: 'sine', gain: 0.16, bend: 11 }),
     bump: (d) => note(d, now(d), 48, 0.12, { type: 'square', gain: 0.18, cut: 700 }),

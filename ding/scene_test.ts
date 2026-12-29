@@ -6,7 +6,7 @@
 // mute and pause are in the page over it, so nothing but arithmetic keeps one
 // from being under the other. The page's own sizes are checked against these
 // by qa/touch/ding.mjs.
-import { HOW, HOW_SIZES, NAMES, OVER, STORY, WAYS, WAY_SIZE, about, needs, openedLine, planOver, planTitle, wayAt, type Way } from './cards'
+import { FLOOR, HOW, HOW_SIZES, NAMES, OVER, STORY, WAYS, WAY_SIZE, about, needs, openedLine, planOver, planTitle, wayAt, type Way } from './cards'
 import { canLetter, measure } from './lettering'
 import { calledOn } from './lift'
 import { createFight } from './rules'
@@ -36,9 +36,12 @@ let thumb = Infinity
 let tried = 0
 let small = Infinity
 let smallest = Infinity
-/** Where the Story button went, and the windows that had no room for it. */
+/** Where the Story button and the sign to the other floor went, and the windows with no room for one. */
 const stories = { top: 0, under: 0 }
 const storyless: [number, number][] = []
+const floors = { beside: 0, top: 0, under: 0 }
+const floorless: [number, number][] = []
+let narrow = Infinity
 /** 'RING TO GO IN', with its edge. */
 const GO_IN = measure('RING TO GO IN', 28, 2.9) + 12
 for (let w = 320; w <= 2600; w += 20) {
@@ -71,7 +74,7 @@ for (let w = 320; w <= 2600; w += 20) {
 
     // The title: each part under the last, and clear of the page's buttons and
     // of the bell, whichever stage it is on.
-    const { logo, how, cards, line, prompt, spots, prompts, story } = planTitle(v)
+    const { logo, how, cards, line, prompt, spots, prompts, story, floor } = planTitle(v)
     const px = (o: Box): Box => ({ ...at(o.x, o.y), w: o.w * v.s, h: o.h * v.s })
     const wide = measure('DING!', logo.size, 4.4) / 2 + logo.size * 0.24
     // A window that is neither as wide as a phone on its side nor as tall as one
@@ -84,6 +87,7 @@ for (let w = 320; w <= 2600; w += 20) {
       ['the line', px({ x: -430, y: line, w: 860, h: 27 })],
       ...spots.map((x, i): [string, Box] => [`the bell on ${i + 1}`, px({ x: x - 120, y: v.bellY - 216, w: 240, h: 228 })]),
       ...(story ? [['the Story button', px(story)] as [string, Box]] : []),
+      ...(floor ? [['the sign to the other floor', px(floor)] as [string, Box]] : []),
       ...prompts.map((x, i): [string, Box] => [`the prompt on ${i + 1}`, px({ x: x - GO_IN / 2, y: prompt - 2, w: GO_IN, h: 34 })]),
     ]
     if (!story) storyless.push([w, h])
@@ -91,6 +95,13 @@ for (let w = 320; w <= 2600; w += 20) {
       stories[story.y < how.y ? 'top' : 'under']++
       const b = px(story)
       if (Math.abs(b.w - STORY.w) > 0.01 || Math.abs(b.h - STORY.h) > 0.01) titles.push(`${w}x${h} the Story button is ${b.w} by ${b.h}`)
+    }
+    narrow = Math.min(narrow, cards[0].w)
+    if (!floor) floorless.push([w, h])
+    else {
+      floors[floor.x > cards[3].x + cards[3].w ? 'beside' : floor.y < how.y ? 'top' : 'under']++
+      const b = px(floor)
+      if (Math.abs(b.w - FLOOR.w) > 0.01 || Math.abs(b.h - FLOOR.h) > 0.01) titles.push(`${w}x${h} the sign is ${b.w} by ${b.h}`)
     }
     // There is one bell, so what it is on spot 1 is never on the screen with spot 2's.
     const never = (a: string, b: string) => / on \d$/.test(a) && / on \d$/.test(b) && a.at(-1) !== b.at(-1)
@@ -123,10 +134,16 @@ for (let w = 320; w <= 2600; w += 20) {
   }
 }
 check('the title has room for all its parts on every one of them', titles.length === 0, titles.slice(0, 6).join(', '))
-// It is in the options as well, so a window without it is not without a story.
-const phoneless = storyless.filter(([w, h]) => w >= 560 || h >= Math.max(540, w * 1.45))
-check('the Story button is on the title on every one that is the shape of a phone, or larger', phoneless.length === 0 && storyless.length < tried * 0.03, phoneless.slice(0, 6).map(([w, h]) => `${w}x${h}`).join(', ') || `${storyless.length} of ${tried} are too small for it`)
+// Both are in the options as well, so a window without one is not without a
+// story, or a way down. The sign is the one to stay where only one has room,
+// which is a small window nearly as tall as it is wide.
+const upright = (w: number, h: number) => h >= Math.max(540, w * 1.45)
+const phoneless = storyless.filter(([w, h]) => w >= 640 || (w >= 560 && h <= w * 0.6) || upright(w, h))
+check('the Story button is on the title on every one that is the shape of a phone, or larger', phoneless.length === 0 && storyless.length < tried * 0.04, phoneless.slice(0, 6).map(([w, h]) => `${w}x${h}`).join(', ') || `${storyless.length} of ${tried} are too small for it`)
 check('and each of the two places for it is used', Object.values(stories).every((n) => n > 0), JSON.stringify(stories))
+const stuck = floorless.filter(([w, h]) => w >= 560 || upright(w, h))
+check('and so is the sign to the other floor', stuck.length === 0 && floorless.length < tried * 0.03, stuck.slice(0, 6).map(([w, h]) => `${w}x${h}`).join(', ') || `${floorless.length} of ${tried} are too small for it`)
+check('and each of the three places for that is used', Object.values(floors).every((n) => n > 0), JSON.stringify(floors))
 check('and its name is large enough to be one, on any phone', smallest >= 20, `${smallest.toFixed(0)} px or more`)
 check('the ways on from a fight are clear of all else on every one of them, and a tap finds each', ends.length === 0, ends.slice(0, 6).join(', '))
 check('and large enough for a thumb', thumb >= 44, `${thumb.toFixed(1)} px or more`)
@@ -142,7 +159,8 @@ check('each of the three ways to lay them out is used', [kind(390, 844), kind(82
 const fits = (words: string, size: number, room: number) =>
   check(`"${words}" fits, and has all its letters`, canLetter(words) && measure(words, size) <= room, `${measure(words, size).toFixed(0)} of ${room}`)
 for (const lines of [HOW.small, HOW.big]) lines.forEach((words, i) => fits(words, HOW_SIZES[i], 246))
-for (const name of Object.values(NAMES)) fits(name, 22, 160)
+// On the narrowest card there is, inside the red line round it.
+for (const name of Object.values(NAMES)) fits(name, 22, narrow - 30)
 for (const words of Object.values(WAYS).flat()) fits(words, WAY_SIZE, 172)
 for (const words of [OVER.how, ...STAGES.map((s) => openedLine(s.id))]) fits(words, 23, OVER.w - 60)
 
@@ -158,35 +176,37 @@ const lines = STAGES.flatMap((_, i) => [
 for (const words of new Set(lines)) fits(words, 23, 830)
 check("a best on the other level is said to be on it, and one's own is not", ['ON EASY: 3', 'ON HARD: 3', 'BEST: 3'].every((part) => lines.some((words) => words.includes(part))))
 
-// The lift says what it will throw and where, by a lamp. The scripted players
+// The lift and the fire bell say what they will throw and where, by a lamp. The scripted players
 // know a call from the rules, so none of them would miss one that was not lit.
-let calls = 0
-let least = Infinity
-let twice = 0
-for (let seed = 1; seed <= 60; seed++) {
-  const fight = createFight({ seed, stage: 'lift', level: 'hard' })
-  const { act } = player()
-  const lit = new Map<number, number>()
-  const thrown = new Set<number>()
-  for (let i = 0; i < 60 * 150 && fight.state !== 'won' && fight.state !== 'lost'; i++) {
-    act(fight)
-    fight.step(1 / 60)
-    fight.events.length = 0
-    for (let lane = 0; lane < 3; lane++) {
-      const on = calledOn({ fight }, lane)
-      if (on.length > 1) twice++
-      for (const t of on) if (!t.told) lit.set(t.id, (lit.get(t.id) ?? 0) + 1 / 60)
-    }
-    for (const t of fight.things) {
-      if (t.called === undefined || !t.told || thrown.has(t.id)) continue
-      thrown.add(t.id)
-      calls++
-      least = Math.min(least, lit.get(t.id) ?? 0)
+for (const stage of ['lift', 'firebell'] as const) {
+  let calls = 0
+  let least = Infinity
+  let twice = 0
+  for (let seed = 1; seed <= 60; seed++) {
+    const fight = createFight({ seed, stage, level: 'hard' })
+    const { act } = player()
+    const lit = new Map<number, number>()
+    const thrown = new Set<number>()
+    for (let i = 0; i < 60 * 150 && fight.state !== 'won' && fight.state !== 'lost'; i++) {
+      act(fight)
+      fight.step(1 / 60)
+      fight.events.length = 0
+      for (let lane = 0; lane < 3; lane++) {
+        const on = calledOn({ fight }, lane)
+        if (on.length > 1) twice++
+        for (const t of on) if (!t.told) lit.set(t.id, (lit.get(t.id) ?? 0) + 1 / 60)
+      }
+      for (const t of fight.things) {
+        if (t.called === undefined || !t.told || thrown.has(t.id)) continue
+        thrown.add(t.id)
+        calls++
+        least = Math.min(least, lit.get(t.id) ?? 0)
+      }
     }
   }
+  check(`the ${stage}: every call is lit before what it calls is thrown`, least > 0.35 && calls > 1000, `${calls} calls, each for ${least.toFixed(2)} s or more`)
+  check('two on one spot at once among them', twice > 0, `${twice} frames`)
 }
-check('every call is lit before what it calls is thrown', least > 0.35 && calls > 1000, `${calls} calls, each for ${least.toFixed(2)} s or more`)
-check('two on one spot at once among them', twice > 0, `${twice} frames`)
 
 console.log(ok ? '\nall passed' : '\nFAILURES ABOVE')
 process.exit(ok ? 0 : 1)

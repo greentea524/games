@@ -35,6 +35,24 @@ function tint(c: Ctx, color: string, how: GlobalCompositeOperation): void {
   c.restore()
 }
 
+/** Two bells, and the small one does the ringing. */
+function breakfast(c: Ctx): void {
+  tint(c, '#ffe9b8', 'multiply')
+  c.save()
+  c.translate(STILL.w / 2 + 84, FLOOR - 6)
+  c.scale(0.5, 0.5)
+  art.shadow(c, 0, 4, 150)
+  ACTS.firebell.portrait(c)
+  c.restore()
+  c.save()
+  c.translate(STILL.w / 2 - 112, FLOOR + 8)
+  c.scale(0.72, 0.72)
+  art.shadow(c, 0, 4, 110)
+  art.waves(c, 268, -190, 0.12)
+  art.bell(c, { lips: 'smile', look: [1, -0.5], lean: 0.1, left: [-92, -14, 2.2, 'fist', 26], right: [150, -170, -0.35, 'point', -26] })
+  c.restore()
+}
+
 /** The bell on its own: ringing itself at midnight, or about to be rung in the morning. */
 function alone(c: Ctx, morning: boolean): void {
   tint(c, morning ? '#ffdf9a' : '#5d6fa8', 'multiply')
@@ -61,10 +79,10 @@ function alone(c: Ctx, morning: boolean): void {
 }
 
 /** Draws a page's picture, `STILL` in size, whatever the canvas has been scaled to. */
-export function drawStill(c: Ctx, { stage, title, locked, tab }: Page): void {
+export function drawStill(c: Ctx, { stage, title, locked, tab, floor }: Page): void {
   // The same drawing every time: it is one frame, and it is held.
   newDrawing(3, false)
-  c.drawImage(room(stage ?? 'trunk'), (STILL.w - ROOM.w) / 2, -TOP, ROOM.w, ROOM.h)
+  c.drawImage(room(stage ?? (floor ? 'firebell' : 'trunk')), (STILL.w - ROOM.w) / 2, -TOP, ROOM.w, ROOM.h)
   if (locked) tint(c, 'rgba(29, 27, 26, .62)', 'source-over')
   if (stage) {
     c.save()
@@ -74,7 +92,10 @@ export function drawStill(c: Ctx, { stage, title, locked, tab }: Page): void {
     if (locked) c.drawImage(outline(stage), -220, -530)
     else ACTS[stage].portrait(c)
     c.restore()
-  } else if (!locked) alone(c, tab === 'End')
+  } else if (!locked) {
+    if (floor) breakfast(c)
+    else alone(c, tab === 'End')
+  }
   if (locked) art.padlock(c, STILL.w / 2, 176, 2.2)
   // The corners go dark, as they do in the game.
   const dark = c.createRadialGradient(STILL.w / 2, STILL.h * 0.45, STILL.h * 0.45, STILL.w / 2, STILL.h * 0.45, STILL.w * 0.62)

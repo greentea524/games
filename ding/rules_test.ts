@@ -1,7 +1,7 @@
 // Ding!'s fights, played without a page.
 //
 //   npx tsx ding/rules_test.ts        every stage, on Easy and on Hard
-//   npx tsx ding/rules_test.ts 2/8    the second of eight shares, as qa/units/run.mjs runs them
+//   npx tsx ding/rules_test.ts 2/16   the second of sixteen shares, as qa/units/run.mjs runs them
 //
 // The question is whether a fight is fair, so it is played rather than
 // searched: a perfect player must never be hurt, a decent one must usually
@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto'
 import { player as expert } from '../qa/ding-player.mjs'
 import { createFight, HEARTS, RING_EARLY, type Fight, type Thing } from './rules'
-import { BACK_BEATS, LEVELS, STAGES, stageOf, type Level, type StageId } from './stages'
+import { BACK_BEATS, LEVELS, SPOT_BEATS, STAGES, stageOf, type Level, type StageId } from './stages'
 
 let failed = 0
 function check(name: string, pass: boolean, note = '') {
@@ -44,8 +44,12 @@ interface Hands {
   forgets?: number
   /** They take a thing that is rung back to be gone for good. */
   trusts?: boolean
+  /** They never see a cord moved, never listen to a rhythm, or never notice steam before it is up. */
+  fixed?: boolean
+  deaf?: boolean
+  steamed?: boolean
 }
-function reader({ slow = 0, spread = 0, early = 0, slips = 0, forgets = 0, trusts = false }: Hands = {}): Player {
+function reader({ slow = 0, spread = 0, early = 0, slips = 0, forgets = 0, trusts = false, fixed = false, deaf = false, steamed = false }: Hands = {}): Player {
   return (seed) => {
     const r = dice(seed)
     const plan = new Map<number, { off: number; slip: boolean; forgot: boolean; rang?: boolean }>()
@@ -60,10 +64,14 @@ function reader({ slow = 0, spread = 0, early = 0, slips = 0, forgets = 0, trust
       return m
     }
     /** When it is known about: from its lamp, or from its mark if that was forgotten. */
-    const knownAt = (t: Thing) => (t.called === undefined || (mind(t).forgot && (t.kept ?? 0) < t.land) ? t.warn : t.called) + slow
+    const knownAt = (t: Thing) =>
+      steamed && t.kind === 'steam' ? t.land : (t.called === undefined || deaf || (mind(t).forgot && (t.kept ?? 0) < t.land) ? t.warn : t.called) + slow
+    /** Where they take it to be going: a cord that has been moved is noticed as late as anything else. */
+    const asSeen = (f: Fight) => (t: Thing): Thing => (t.first !== undefined && (fixed || f.time < (t.swap ?? 0) + slow) ? { ...t, lane: t.first } : t)
     return (f) => {
       const seen = f.things
         .filter((t) => t.state === 'coming' && t.lane >= 0 && f.time <= t.land + (t.kind === 'small' ? f.stage.late : 0.05) && f.time >= knownAt(t) && !mind(t).slip && !(trusts && t.was))
+        .map(asSeen(f))
         .sort((x, y) => x.land - y.land)
       const to = stand(f, seen)
       if (to !== f.goal) f.press(to)
@@ -226,6 +234,86 @@ if (asked('chandelier')) {
     }
   }
   check('the chandelier begins every pattern on the first beat of a waltz bar', off === 0 && sweeps > 10, `${sweeps} dips, ${off} patterns off the bar`)
+}
+
+if (asked('laundry')) {
+  // On the line nothing may be on top of anything else, or it cannot be read.
+  let nearest = Infinity
+  let rode = 0
+  let seen = Infinity
+  for (const level of LEVELS) {
+    for (let seed = 1; seed <= 30; seed++) {
+      const f = createFight({ seed, stage: 'laundry', level })
+      const act = reader()(seed)
+      const met = new Set<number>()
+      while (f.state !== 'won') {
+        act(f)
+        f.step(1 / 30)
+        f.events.length = 0
+        const on = f.things.filter((t) => t.drop !== undefined && t.told && t.state === 'coming' && f.time < t.drop)
+        for (const t of on) if (!met.has(t.id)) [rode, seen] = [rode + 1, Math.min(seen, met.add(t.id) && t.land - t.thrown)]
+        const { way } = f.stage.phases[f.phase].line!
+        const at = on.map((t) => t.lane - way * ((t.drop! - f.time) * f.stage.phases[f.phase].bpm) / 60 / SPOT_BEATS).sort((x, y) => x - y)
+        for (let i = 1; i < at.length; i++) nearest = Math.min(nearest, at[i] - at[i - 1])
+      }
+    }
+  }
+  check('nothing on the line is on top of anything else', rode > 1000 && nearest > 0.4, `${nearest.toFixed(2)} of the way between two spots at the nearest, of ${rode}`)
+  check('and all of it is in sight well before it lands', seen > 1.2, `${seen.toFixed(2)} s at the least`)
+}
+
+if (asked('switchboard')) {
+  // The cords have to be worth watching to the end. The same hands, going by the first plug.
+  const watches = many(reader(DECENT), 'switchboard', 'hard')
+  const fixed = many(reader({ ...DECENT, fixed: true }), 'switchboard', 'hard')
+  check('a player who goes by where a cord was first does a good deal worse', fixed.won < watches.won - 0.3, `${pct(watches.won)} against ${pct(fixed.won)}`)
+  const all = dealt('switchboard')
+  const moved = all.filter(({ t }) => t.swap !== undefined)
+  check('a good many cords are moved, and a good many are not', moved.length > all.length * 0.25 && moved.length < all.length * 0.75, `${moved.length} of ${all.length}`)
+  check('always to another spot', moved.every(({ t }) => t.to !== t.first))
+  const late = Math.min(...moved.map(({ t }) => t.land - t.swap!))
+  check('and never too late to see and to answer', late > 0.9 && moved.every(({ t }) => t.swap! < t.thrown), `${late.toFixed(2)} s at the least`)
+}
+
+if (asked('boiler')) {
+  // And steam has to be worth the warning. The same hands, seeing it when it is up.
+  const warned = many(reader(DECENT), 'boiler', 'hard')
+  const steamed = many(reader({ ...DECENT, steamed: true }), 'boiler', 'hard')
+  check('a player who does not look for steam does a good deal worse', steamed.won < warned.won - 0.2, `${pct(warned.won)} against ${pct(steamed.won)}`)
+  // Wherever the bell is, there is a way out from under what is about to land.
+  let boxed = 0
+  let looked = 0
+  for (const level of LEVELS) {
+    for (let seed = 1; seed <= 30; seed++) {
+      const f = createFight({ seed, stage: 'boiler', level })
+      const act = reader()(seed)
+      while (f.state !== 'won') {
+        act(f)
+        f.step(1 / 60)
+        const falls = f.events.flatMap((e) => (e.type === 'thud' ? [e.thing] : []))
+        f.events.length = 0
+        for (const { land } of falls) {
+          looked++
+          const under = f.things.filter((t) => t.kind !== 'small' && Math.abs(t.land - land) < 0.01).map((t) => t.lane)
+          const shut = (lane: number) => f.things.some((t) => t.kind === 'steam' && t.lane === lane && t.land < land - 0.01 && t.leave > land - 0.3)
+          const out = under.every((from) => shut(from) || [0, 1, 2].some((to) => !under.includes(to) && !shut(to) && (Math.abs(to - from) === 1 || !shut(1))))
+          if (!out) boxed++
+        }
+      }
+    }
+  }
+  check('nobody is boxed in by steam under something big', looked > 1000 && boxed === 0, `${boxed} of ${looked}`)
+}
+
+if (asked('firebell')) {
+  // The rhythm has to be worth listening to. The same hands, going by eye.
+  const hears = many(reader(DECENT), 'firebell', 'hard')
+  const deaf = many(reader({ ...DECENT, deaf: true }), 'firebell', 'hard')
+  check('a player who never listens does a good deal worse', deaf.won < hears.won - 0.3, `${pct(hears.won)} against ${pct(deaf.won)}`)
+  const { phases, bar } = stageOf('firebell', 'hard')
+  const called = dealt('firebell').filter(({ t }) => t.called !== undefined)
+  const late = called.map(({ t, round }) => ((t.land - t.called!) * phases[round].bpm) / 60)
+  check('everything lands a bar after its clang, to the beat', called.length > 200 && late.every((x) => Math.abs(x - bar) < 1e-6), `${called.length} of them`)
 }
 
 if (asked('bill')) {

@@ -145,6 +145,11 @@ export interface Act {
   /** The noise of it arriving, and whether the floor feels it. */
   arrives: Noise
   heavy: boolean
+  /** What a call of its sounds like, and one of its dips, if not a lamp's bell and a glass chime. */
+  calls?: Noise
+  dips?: Noise
+  /** What a player is told to do with a call, the first few times. */
+  heed?: string
   /** How high above its feet a thing rung back hits it. */
   face: number
   /** It holds a big thing up overhead before it throws it, for all to see. */

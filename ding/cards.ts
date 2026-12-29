@@ -1,8 +1,8 @@
 // The title, where a stage is chosen, and the card at the end of a fight.
 //
-// The title's floor has a spot for every stage. The bell stands on the one that
-// is chosen and hops from one to another as it does in a fight, so choosing is
-// the controls being learnt.
+// The title has the stages of one floor of the hotel at a time, and a spot for
+// each. The bell stands on the one that is chosen and hops from one to another
+// as it does in a fight, so choosing is the controls being learnt.
 import * as art from './art'
 import { ACTS } from './bosses'
 import { BLUE, BRASS, CREAM, INK, RED, cel, line, type Ctx } from './ink'
@@ -12,7 +12,7 @@ import { endPose } from './poses'
 import { HEARTS, HOP } from './rules'
 import { clockTime, isOpen, type Best, type DingSave } from './save'
 import { TAU, clamp, ease, held, mix, type Box, type View } from './scene'
-import { LEVELS, STAGES, type Level, type StageId } from './stages'
+import { A_FLOOR, LEVELS, STAGES, floorOf, type Level, type StageId } from './stages'
 
 /** Card that has nothing on it: a star not won, a bar not filled. */
 const BLANK = '#d8c39a'
@@ -25,6 +25,8 @@ export interface Pick {
   at: number
   /** The last locked one it was sent to, and when. */
   refused: { i: number; at: number } | null
+  /** The last time it took the stairs: 1 for down and -1 for up. */
+  turned: { way: number; at: number }
 }
 /** What the end card says of the fight that has just ended, and of the best. */
 export interface LastFight {
@@ -42,7 +44,7 @@ export const HOW = {
   big: ['BIG? HOP!', 'TAP A SPOT', 'OR ARROW KEYS'],
 } as const
 export const HOW_SIZES = [28, 21, 21] as const
-export const NAMES: Record<StageId, string> = { trunk: 'LOBBY', lift: 'LIFT HALL', chandelier: 'BALLROOM', bill: 'CHECKOUT' }
+export const NAMES: Record<StageId, string> = { trunk: 'LOBBY', lift: 'LIFT HALL', chandelier: 'BALLROOM', bill: 'CHECKOUT', laundry: 'LAUNDRY', switchboard: 'PHONES', boiler: 'BOILERS', firebell: 'FIRE DOOR' }
 
 const stars = (n: number) => `${n} STAR${n === 1 ? '' : 'S'}`
 const bestLine = (best: Best, on = '') => `YOUR BEST${on}: ${stars(best.stars)} IN ${clockTime(best.time)}`
@@ -68,11 +70,23 @@ export function about(save: DingSave, i: number, level: Level): string {
   return `MEET ${ACTS[id].name.toUpperCase()}`
 }
 
-/** Where each stage's spot is on the title's floor. */
+/** Where the spot is for each stage of a floor. */
 export function titleSpots({ half }: View): number[] {
-  const last = STAGES.length - 1
+  const last = A_FLOOR - 1
   const step = Math.min(250, ((half - 138) * 2) / last)
-  return STAGES.map((_, i) => (i - last / 2) * step)
+  return Array.from({ length: A_FLOOR }, (_, i) => (i - last / 2) * step)
+}
+
+/** How long the stairs take. */
+const STAIRS = 0.45
+/** The floor the title is on, and while the bell is on the stairs how far each has still to go. */
+export function stairs({ view, pick, clock, calm }: Show): { floor: number; dx: number; was: { floor: number; dx: number } | null } {
+  const floor = floorOf(pick.i)
+  const u = calm ? 1 : clamp((clock - pick.turned.at) / STAIRS)
+  if (u >= 1) return { floor, dx: 0, was: null }
+  const wide = view.half * 2 * pick.turned.way
+  const dx = (1 - ease(u)) * wide
+  return { floor, dx, was: { floor: floor - pick.turned.way, dx: dx - wide } }
 }
 
 export interface TitlePlan {
@@ -87,22 +101,44 @@ export interface TitlePlan {
   prompts: number[]
   /** The page's own Story button, or null on a small window with no room for it: the options have one too. */
   story: Box | null
+  /** And its sign to the other floor. Without room for it, that is in the options too. */
+  floor: Box | null
 }
 /** The Story button, in the page's pixels. `style.css` has the same. */
 export const STORY = { w: 76, h: 44 } as const
+/** And the sign to the other floor. */
+export const FLOOR = { w: 92, h: 44 } as const
 /**
- * Where the Story button goes, and the gap that is left for the name: next to
- * the way back if the name can still be read between them, and under the bell
- * if not, which is an upright phone.
+ * Where those two go, and the gap that is left for the name. The sign is at the
+ * end of the row of cards on a wide screen, under the bell on an upright one,
+ * and next to the way back on what is neither. The story is next to the way
+ * back if the name can still be read between them, and under the bell if not.
  */
-function planStory({ s, bottom, aisle, under }: View, prompt: number): { story: Box | null; gap: readonly [number, number] } {
+function planButtons({ s, half, bottom, aisle, under }: View, prompt: number, row: { right: number; middle: number }): { story: Box | null; floor: Box | null; gap: readonly [number, number] } {
   const px = 1 / s
-  const [w, h] = [STORY.w * px, STORY.h * px]
-  const gap = [aisle[0] + w + 8 * px, aisle[1]] as const
-  if (gap[1] - gap[0] >= 100 * px) return { story: { x: aisle[0], y: under - 6 - h, w, h }, gap }
+  const h = STORY.h * px
+  const [told, sign] = [STORY.w * px, FLOOR.w * px]
+  const top = under - 6 - h
   const foot = prompt + 34
   const spare = bottom - foot
-  return { story: spare >= h + 4 * px ? { x: -w / 2, y: foot + (spare - h) / 2, w, h } : null, gap: aisle }
+  const low = spare >= h + 4 * px ? foot + (spare - h) / 2 : null
+  // The name is still to be read, whatever goes in beside it.
+  const name = 100 * px
+  let left = aisle[0]
+  let floor: Box | null = null
+  const end = row.right + 16
+  if (half - end >= sign + 4 * px) floor = { x: end + Math.min(24, (half - end - sign) / 2), y: row.middle - h / 2, w: sign, h }
+  else if (low !== null) floor = { x: -sign / 2, y: low, w: sign, h }
+  else if (aisle[1] - left - sign - 8 * px >= name) {
+    floor = { x: left, y: top, w: sign, h }
+    left += sign + 8 * px
+  }
+  if (aisle[1] - left - told - 8 * px >= name) return { story: { x: left, y: top, w: told, h }, floor, gap: [left + told + 8 * px, aisle[1]] }
+  if (low === null) return { story: null, floor, gap: [left, aisle[1]] }
+  // Side by side, if the sign is down there as well.
+  const both = floor?.y === low
+  if (both && floor) floor.x = -(told + sign + 8 * px) / 2 + told + 8 * px
+  return { story: { x: both ? -(told + sign + 8 * px) / 2 : -told / 2, y: low, w: told, h }, floor, gap: [left, aisle[1]] }
 }
 /** The name's reach, in its own sizes: to each side, up from its top, and down. */
 const NAME = { side: 2.2, up: 0.26, down: 1.48 }
@@ -112,11 +148,11 @@ export function planTitle(view: View): TitlePlan {
   const { bellY, half, under } = view
   const spots = titleSpots(view)
   const prompt = bellY + 48
-  const { story, gap } = planStory(view, prompt)
   const free = bellY - 880
   const how: Box = { x: -392, y: 202 + free * 0.48, w: 784, h: 132 }
   const top = how.y + how.h + 24 + free * 0.1
   const wide = Math.min(236, spots[1] - spots[0] - 13)
+  const { story, floor, gap } = planButtons(view, prompt, { right: spots[A_FLOOR - 1] + wide / 2, middle: top + 126 })
   // The name goes between the page's buttons or under them, wherever it can be
   // the larger: between on a wide screen, and under on a phone. It is in the
   // middle if it fits there, and only as far to one side as it has to be.
@@ -138,15 +174,17 @@ export function planTitle(view: View): TitlePlan {
     spots,
     prompts: spots.map((x) => clamp(x, 148 - half, half - 148)),
     story,
+    floor,
   }
 }
 
 /** Where the bell is on the title, part way through a hop or not. */
-export function titleBell({ view, pick, clock }: Show): { x: number; y: number; going: number } {
+export function titleBell(show: Show): { x: number; y: number; going: number } {
+  const { view, pick, clock } = show
   const spots = titleSpots(view)
   const { bellY } = view
   const u = clamp((clock - pick.at) / HOP)
-  return { x: mix(spots[pick.from], spots[pick.i], ease(u)), y: bellY - Math.sin(u * Math.PI) * 58, going: u < 1 ? Math.sign(pick.i - pick.from) : 0 }
+  return { x: stairs(show).dx + mix(spots[pick.from % A_FLOOR], spots[pick.i % A_FLOOR], ease(u)), y: bellY - Math.sin(u * Math.PI) * 58, going: u < 1 ? Math.sign(pick.i - pick.from) : 0 }
 }
 
 const dark = new Map<StageId, HTMLCanvasElement>()
@@ -240,8 +278,15 @@ export function drawTitle(c: Ctx, show: Show): void {
     words.forEach((text, k) => letter(c, text, x + 246, how.y + [23, 61, 87][k], HOW_SIZES[k], { weight: k ? 1.8 : 2.2, fill: k ? INK : i ? RED : BLUE }))
   }
 
-  // The one that is chosen last, for its edge to be over the others.
-  for (const i of STAGES.map((_, k) => k).sort((a, b) => Number(a === pick.i) - Number(b === pick.i))) stageCard(c, show, i, cards[i])
+  const { floor, dx, was } = stairs(show)
+  for (const row of was ? [was, { floor, dx }] : [{ floor, dx }]) {
+    c.save()
+    c.translate(row.dx, 0)
+    // The one that is chosen last, for its edge to be over the others.
+    const all = cards.map((card, k) => ({ card, i: row.floor * A_FLOOR + k }))
+    for (const { card, i } of all.sort((a, b) => Number(a.i === pick.i) - Number(b.i === pick.i))) stageCard(c, show, i, card)
+    c.restore()
+  }
   const no = pick.refused && clock - pick.refused.at < REFUSED ? pick.refused.i : -1
   letter(c, no < 0 ? about(pick.save, pick.i, show.level) : needs(no), 0, lineY, 23, { weight: 2.2, edge: 0.95, spacing: 2.9, fill: no < 0 ? BRASS : CREAM })
 
@@ -257,7 +302,7 @@ export function drawTitle(c: Ctx, show: Show): void {
   else pose.right = [106, -96 + b * 10, -1 + b * 0.25, 'open', -30]
   if (at.going) Object.assign(pose, { sy: 1.12, sx: 0.9, lean: at.going * 0.22, left: [-104, -84, -2.6, 'open', 22], right: [104, -84, -0.5, 'open', -22], footL: [-28 - at.going * 24, -6, at.going * 0.5], footR: [28 - at.going * 24, -6, at.going * 0.5] })
   art.standing(c, at.x, at.y, 1.12, pose, calm)
-  letter(c, 'RING TO GO IN', prompts[pick.i], prompt, 28, { weight: 2.3, edge: 0.95, spacing: 2.9, fill: CREAM })
+  letter(c, 'RING TO GO IN', dx + prompts[pick.i % A_FLOOR], prompt, 28, { weight: 2.3, edge: 0.95, spacing: 2.9, fill: CREAM })
 }
 
 /** The end card's lines, from its top: what it says is the same for every boss. */

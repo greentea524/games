@@ -16,6 +16,9 @@ export interface MenuOptions {
   /** The device asks for less motion, so there is no shake to turn off. */
   calm(): boolean
   onOptions(options: Options, changed: keyof Options): void
+  /** The other floor's name, where the title had no room for the sign to it. */
+  floor(): string | null
+  onFloor(): void
   /** The story's pages for this player, and which to open at. */
   pages(): { pages: Page[]; at: number }
   say(words: string): void
@@ -37,7 +40,7 @@ function button(className: string, text: string, press: () => void): HTMLButtonE
   return made
 }
 
-export function createMenus({ overlay, canvas, options, calm, onOptions, pages, say, onClosed }: MenuOptions) {
+export function createMenus({ overlay, canvas, options, calm, onOptions, floor, onFloor, pages, say, onClosed }: MenuOptions) {
   let open: HTMLElement | null = null
   let opener: HTMLElement | null = null
 
@@ -90,7 +93,12 @@ export function createMenus({ overlay, canvas, options, calm, onOptions, pages, 
   const words = el('div', 'ding-pages')
   const nextButton = button('ding-button ding-button--red', 'Next', () => turn(1))
   const foot = el('div', 'ding-foot')
-  foot.append(button('ding-button', 'Close', close), nextButton)
+  // To the first page of the other floor. Next goes there too, in the end.
+  const floorButton = button('ding-button ding-button--floor', '', () => {
+    const to = told[at].floor ? 0 : 1
+    turn(told.findIndex((page) => page.floor === to) - at)
+  })
+  foot.append(button('ding-button', 'Close', close), floorButton, nextButton)
   const side = el('div', 'ding-side')
   side.append(tabs, words, foot)
   story.card.append(still, side)
@@ -101,7 +109,11 @@ export function createMenus({ overlay, canvas, options, calm, onOptions, pages, 
     if (i < 0 || i >= told.length) return
     at = i
     const page = told[i]
-    for (const [k, tab] of [...tabs.children].entries()) tab.setAttribute('aria-current', k === i ? 'page' : 'false')
+    for (const [k, tab] of ([...tabs.children] as HTMLElement[]).entries()) {
+      tab.setAttribute('aria-current', k === i ? 'page' : 'false')
+      tab.hidden = told[k].floor !== page.floor
+    }
+    floorButton.textContent = page.floor ? 'Upstairs' : 'Downstairs'
     for (const [k, text] of [...words.children].entries()) text.classList.toggle('is-on', k === i)
     // Kept in its place, so that Close does not move from under a finger.
     nextButton.style.visibility = i === told.length - 1 ? 'hidden' : ''
@@ -201,6 +213,11 @@ export function createMenus({ overlay, canvas, options, calm, onOptions, pages, 
   volume('sounds', 'Sounds')
   toggle('film', 'Old film look')
   const shakeRow = toggle('shake', 'Screen shake')
+  const stairs = button('ding-button ding-button--wide', '', () => {
+    close()
+    onFloor()
+  })
+  choices.card.append(stairs)
   const under = el('div', 'ding-foot')
   under.append(button('ding-button', 'Read the story', () => openStory(null)), button('ding-button ding-button--red', 'Done', close))
   choices.card.append(under)
@@ -210,6 +227,9 @@ export function createMenus({ overlay, canvas, options, calm, onOptions, pages, 
     openStory,
     openOptions(from: HTMLElement | null) {
       shakeRow.hidden = calm()
+      const other = floor()
+      stairs.hidden = other === null
+      stairs.textContent = `Go ${other}`
       show(choices, from)
     },
     close,

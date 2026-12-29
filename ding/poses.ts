@@ -66,6 +66,51 @@ export function temper(scene: Scene): BossPose | null {
   return null
 }
 
+/**
+ * What the staff downstairs have in common: how one wakes, keeps time, winds up
+ * and throws. `rest` is how it stands, and its own file has the rest of it.
+ * `busy` is that it is waking or in a temper, and has no time for anything else.
+ */
+export function onDuty<P extends BossPose>(scene: Scene, rest: P): { p: P; busy: boolean } {
+  const { fight: f, boss } = scene
+  const { time, spb, nod: b, next, due, age, toward } = cues(scene)
+  const p = {
+    phase: f.phase,
+    angry: [0.1, 0.5, 1][f.phase],
+    look: [clamp((bellAt(scene).x - boss.x) / 260, -1, 1), 0.7],
+    sx: 1 - b * 0.02,
+    sy: 1 + b * 0.028,
+    ...rest,
+  }
+  const pose = (more: BossPose, busy = false) => ({ p: Object.assign(p, more), busy })
+  if (f.state === 'intro' && f.beat < 4) {
+    const a = held(time - boss.landedAt)
+    const k = boss.thudded ? 0.1 * Math.exp(-a * 7) * Math.cos(a * 19) : 0
+    return pose({ awake: 0, sx: 1 + k, sy: 1 - k, shake: f.beat > 3.3 ? Math.sin(f.beat * 40) * 4 : 0 }, true)
+  }
+  if (f.state === 'intro' && f.beat < 5.5) {
+    const a = held(((f.beat - 4) * 60) / f.stage.phases[0].bpm)
+    const k = 0.24 * Math.exp(-a * 6) * Math.cos(a * 15)
+    return pose({ sy: 1 + k, sx: 1 - k * 0.6, open: clamp(1 - a * 0.4), angry: 0.5, look: [0, 0], left: [-180, -210, -2.5, 'open', 30], right: [180, -210, -0.64, 'open', -30] }, true)
+  }
+  const mood = temper(scene)
+  if (mood) return pose(mood, true)
+  if (f.state === 'won' || (f.slam && (time < f.slam.land || time > f.slam.leave))) return { p, busy: false }
+  const last = boss.threw
+  if (last && age < 0.34 && last.kind !== 'slam') {
+    const k = Math.exp(-age * 7) * (last.kind === 'big' ? 1.5 : 1)
+    const way = toward(last)
+    pose({ open: clamp(1 - age * 1.8), sy: 1 + 0.15 * k, sx: 1 - 0.08 * k, lean: way * 0.08 * k, look: [way, 0.6], left: [-176, -150, -2.6, 'open', 26], right: [176, -150, -0.54, 'open', -26] })
+  } else if (next && due < spb * 0.6 && next.kind !== 'slam') {
+    const k = 1 - held(due, 16) / (spb * 0.6)
+    pose({ sy: 1 - k * 0.14, sx: 1 + k * 0.09, look: [toward(next), 0.8], open: 0, left: [-146, -90 - k * 20, -1.3, 'fist', 34], right: [146, -90 - k * 20, -1.84, 'fist', -34] })
+  } else if (next && due < spb * 1.3 && next.kind === 'slam') {
+    const k = clamp(1 - held(due, 16) / (spb * 1.3))
+    pose({ angry: 1, look: [0, -0.8], shake: Math.sin(time * 60) * (2 + k * 5), sy: 1 - k * 0.12, sx: 1 + k * 0.06, left: [-128, -210 - k * 40, -1, 'fist', 50], right: [128, -210 - k * 40, -2.14, 'fist', -50] })
+  }
+  return { p, busy: false }
+}
+
 /** The same boss with a thing just rung back into its face. */
 export function knocked<P extends BossPose>(scene: Scene, p: P): P {
   const { time } = scene.fight

@@ -6,11 +6,13 @@
 //
 // There is no page in here, so a test can read it.
 import { isOpen, type DingSave } from './save'
-import { STAGES, type StageId } from './stages'
+import { A_FLOOR, STAGES, floorOf, type StageId } from './stages'
 
 export interface Page {
   /** What its button says. */
   tab: string
+  /** Which floor of the hotel it is on: the story has a beginning, and each floor an end. */
+  floor: number
   /** In the letters of the picture, which has only capitals. */
   title: string
   stage: StageId | null
@@ -42,6 +44,26 @@ const STORIES: Record<StageId, { title: string; text: string; tip: string }> = {
     text: 'One case, one bath, one ceiling. Somebody has been adding up the damage, and now the total has put on an eyeshade and come to collect. The bill has a rubber stamp and no time for excuses. It also charges interest.',
     tip: 'What you ring at it comes back two beats later. If it is still small, ring it again. If it has grown, hop.',
   },
+  laundry: {
+    title: 'THE LAUNDRY',
+    text: "That ding went down the back stairs as well. The washing machine has done the whole hotel's sheets for years, and nobody has ever said thank you. It has pegged out the socks, the soap and the flat iron, and now it means to hang you out to dry.",
+    tip: 'It all rides in on the line, and drops when it reaches you. At the end the machine comes down the line itself.',
+  },
+  switchboard: {
+    title: 'THE PHONE ROOM',
+    text: 'Every room has been ringing down to ask what the noise is. The switchboard has forty lines, a headset, and nobody on duty. It has put the baker through to the fire brigade, and now it is putting itself through to you. Please hold.',
+    tip: 'It plugs in over the spot it will throw at, and it may change its mind. The last plug counts.',
+  },
+  boiler: {
+    title: 'THE BOILER ROOM',
+    text: 'The boiler has been keeping it in since 1904: the cold baths, the slammed taps, and all that knocking on the pipes. The needle has been creeping up the whole night long, and you are standing on the only way out for the steam.',
+    tip: 'Steam shuts a spot for a few beats, so get off it and stay off. When the lid blows, hop past it as it bounces.',
+  },
+  firebell: {
+    title: 'THE FIRE DOOR',
+    text: 'By the back door hangs the biggest bell in the hotel. It is ten times as loud as you, and in thirty years nobody has rung it once. Everybody rings you. It has been listening to you go ding all night, and it would like a word.',
+    tip: 'It clangs a rhythm, and then it throws in the same one. Once it is off the wall, it rolls at you.',
+  },
 }
 
 const capital = (words: string) => words[0].toUpperCase() + words.slice(1)
@@ -53,26 +75,42 @@ function opens(i: number): string {
 
 /** Every page, in order, for a player who has got this far. */
 export function storyPages(save: DingSave): Page[] {
+  const stages = STAGES.map(({ id }, i): Page => ({ tab: String(i + 1), floor: floorOf(i), stage: id, ...STORIES[id], locked: isOpen(save, id) ? null : opens(i) }))
   return [
     {
       tab: 'Start',
+      floor: 0,
       title: 'MIDNIGHT',
       stage: null,
       text: 'For thirty years the little brass bell on the front desk has been slapped, thumped and leaned on, and has never once complained. Tonight, on the stroke of twelve, it rang all by itself. It woke the whole hotel, and the whole hotel is cross about it.',
       tip: 'You are the bell. Ring small things back, and hop away from big ones.',
       locked: null,
     },
-    ...STAGES.map(({ id }, i): Page => ({ tab: String(i + 1), stage: id, ...STORIES[id], locked: isOpen(save, id) ? null : opens(i) })),
+    ...stages.slice(0, A_FLOOR),
     {
       tab: 'End',
+      floor: 0,
       title: 'MORNING',
       stage: null,
       text: 'The trunk is back by the door. The lift is back at its floors, and the chandelier is back on her chain. By the time the sun is up, there is not a scratch on the place. A guest comes down, finds nobody at the desk, and puts out one finger. Ding!',
       tip: null,
       locked: save.bill.won > 0 ? null : 'Beat the bill to read how it ends.',
     },
+    ...stages.slice(A_FLOOR),
+    {
+      tab: 'End',
+      floor: 1,
+      title: 'BREAKFAST',
+      stage: null,
+      text: 'The sheets are dry, the lines are clear, and for once the water is hot. Nobody downstairs will talk about it. The fire bell is back on its nail, looking at the floor, and it has asked you very quietly for a favour. You lean over, and you ring it. Ding!',
+      tip: null,
+      locked: save.firebell.won > 0 ? null : 'Beat the fire bell to read how it ends downstairs.',
+    },
   ]
 }
 
+/** Which page is a stage's. */
+export const pageOf = (i: number): number => i + 1 + floorOf(i)
+
 /** Where the story opens: at the start for a new player, and after that at the stage the bell is on. */
-export const openAt = (save: DingSave, i: number): number => (STAGES.some(({ id }) => save[id].round > 0) ? i + 1 : 0)
+export const openAt = (save: DingSave, i: number): number => (STAGES.some(({ id }) => save[id].round > 0) ? pageOf(i) : 0)

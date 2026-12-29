@@ -187,7 +187,7 @@ const GAME_SECTIONS: GameSection[] = [
         image: thumbDing,
         href: `${import.meta.env.BASE_URL}ding/`,
         description:
-          "You are a hotel desk bell, and the hotel has turned on you: a steamer trunk, a lift, a chandelier and, at last, the bill, each with its own tune. Ring small things back and hop away from big ones, on the beat.",
+          "You are a hotel desk bell, and the hotel has turned on you: a steamer trunk, a lift, a chandelier and the bill, and then everything below stairs, each with its own tune. Ring small things back and hop away from big ones, on the beat.",
       },
     ],
   },

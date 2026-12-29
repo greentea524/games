@@ -17,7 +17,7 @@
 // and the hub both read through `reviveDingSave`, so they cannot disagree.
 import { loadSave, saveSave } from '../shared/storage'
 import { HEARTS } from './rules'
-import { LEVELS, STAGES, fightKey, stageOf, type Level, type StageId } from './stages'
+import { A_FLOOR, LEVELS, STAGES, fightKey, stageOf, type Level, type StageId } from './stages'
 
 export const KEY = 'ding_save'
 const VERSION = 1
@@ -126,6 +126,12 @@ export function clockTime(seconds: number): string {
 }
 
 export const beaten = (save: DingSave): number => STAGES.filter(({ id }) => save[id].won > 0).length
+
+/**
+ * Whether the hub gives it a tick: everybody upstairs has been beaten. What is
+ * downstairs came later, and a game somebody had finished stays finished.
+ */
+export const finished = (save: DingSave): boolean => STAGES.slice(0, A_FLOOR).every(({ id }) => save[id].won > 0)
 
 /** What the hub's card says, or null if no fight has ended. */
 export function dingBadge(save: DingSave): string | null {
