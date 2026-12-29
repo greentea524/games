@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,5 +33,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+      # Tried twice. In one job this starts the moment the upload ends, and once
+      # GitHub could not find the upload yet: "No artifacts named github-pages".
+      # The site then stays on its old version until somebody notices. Only the
+      # second failure fails the run.
       - id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - if: steps.deployment.outcome == 'failure'
+        run: sleep 15
+      - id: retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
