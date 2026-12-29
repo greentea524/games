@@ -26,8 +26,10 @@ export interface GameOptions {
   view: View
   /** The level it opens on. */
   level: Level
-  /** Told as the title comes up, and as it goes. */
-  onTitle(on: boolean): void
+  /** Told as the title, a fight or the end card comes up. */
+  onMode(): void
+  /** The player has turned the shaking off. */
+  steady(): boolean
   /** Asked every frame, because the preference can change while playing. */
   calm(): boolean
   /** For a player who cannot see the picture. */
@@ -35,7 +37,7 @@ export interface GameOptions {
 }
 export type Game = ReturnType<typeof createGame>
 
-export function createGame({ canvas, band, view, level, onTitle, calm, say }: GameOptions) {
+export function createGame({ canvas, band, view, level, onMode, steady, calm, say }: GameOptions) {
   const picture = createPicture(canvas)
   let seed = (Date.now() % 1e6) + 1
   /** When the curtain comes down on a fight that is over. */
@@ -78,7 +80,7 @@ export function createGame({ canvas, band, view, level, onTitle, calm, say }: Ga
     curtain = 0
     show.record.opened = null
     band.restart(stage)
-    onTitle(false)
+    onMode()
     const { place } = show.fight.stage
     say(`${show.act.shout} This is ${place}, and you are up against ${show.act.name}.`)
   }
@@ -87,7 +89,7 @@ export function createGame({ canvas, band, view, level, onTitle, calm, say }: Ga
     show.fx.push({ x, y, at: show.clock, long, wait, key: show.fx.length * 1.7 + show.clock, ...what })
   }
   function shake(by: number) {
-    if (!show.calm) show.jolt = Math.max(show.jolt, by)
+    if (!show.calm && !steady()) show.jolt = Math.max(show.jolt, by)
   }
 
   function happen(e: FightEvent) {
@@ -297,6 +299,7 @@ export function createGame({ canvas, band, view, level, onTitle, calm, say }: Ga
     const next = STAGES[indexOf(fight.stage.id) + 1]
     show.after = { ways: next && isOpen(pick.save, next.id) ? ['retry', 'next', 'stages'] : ['retry', 'stages'], i: won ? 1 : 0 }
     const { ways, i } = show.after
+    onMode()
     const opened = record.opened ? ` ${capital(STAGES[indexOf(record.opened)].place)} is open.` : ''
     say(
       (won
@@ -321,7 +324,7 @@ export function createGame({ canvas, band, view, level, onTitle, calm, say }: Ga
     record.opened = null
     curtain = 0
     band.rest()
-    onTitle(true)
+    onMode()
     sayStage()
   }
   function sayStage() {
@@ -440,6 +443,10 @@ export function createGame({ canvas, band, view, level, onTitle, calm, say }: Ga
     },
     setLevel,
     level: () => show.level,
+    /** The save, and which stage the title is on. */
+    pick: () => show.pick,
+    /** Where the title's parts are. */
+    plan: () => planTitle(show.view),
     pause,
     paused: () => show.paused,
     mode: () => show.mode,
@@ -455,9 +462,6 @@ export function createGame({ canvas, band, view, level, onTitle, calm, say }: Ga
     // ---- for checks ----
 
     start,
-    /** Which stage the title is on, and where its parts are. */
-    pick: () => show.pick,
-    plan: () => planTitle(show.view),
     /** The signs on the end card, in CSS pixels, and which is lit. */
     signs: () => {
       const { view: v, after } = show

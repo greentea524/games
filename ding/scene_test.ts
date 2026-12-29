@@ -6,7 +6,7 @@
 // mute and pause are in the page over it, so nothing but arithmetic keeps one
 // from being under the other. The page's own sizes are checked against these
 // by qa/touch/ding.mjs.
-import { HOW, HOW_SIZES, NAMES, OVER, WAYS, WAY_SIZE, about, needs, openedLine, planOver, planTitle, wayAt, type Way } from './cards'
+import { HOW, HOW_SIZES, NAMES, OVER, STORY, WAYS, WAY_SIZE, about, needs, openedLine, planOver, planTitle, wayAt, type Way } from './cards'
 import { canLetter, measure } from './lettering'
 import { calledOn } from './lift'
 import { createFight } from './rules'
@@ -36,6 +36,9 @@ let thumb = Infinity
 let tried = 0
 let small = Infinity
 let smallest = Infinity
+/** Where the Story button went, and the windows that had no room for it. */
+const stories = { top: 0, under: 0 }
+const storyless: [number, number][] = []
 /** 'RING TO GO IN', with its edge. */
 const GO_IN = measure('RING TO GO IN', 28, 2.9) + 12
 for (let w = 320; w <= 2600; w += 20) {
@@ -68,7 +71,7 @@ for (let w = 320; w <= 2600; w += 20) {
 
     // The title: each part under the last, and clear of the page's buttons and
     // of the bell, whichever stage it is on.
-    const { logo, how, cards, line, prompt, spots, prompts } = planTitle(v)
+    const { logo, how, cards, line, prompt, spots, prompts, story } = planTitle(v)
     const px = (o: Box): Box => ({ ...at(o.x, o.y), w: o.w * v.s, h: o.h * v.s })
     const wide = measure('DING!', logo.size, 4.4) / 2 + logo.size * 0.24
     // A window that is neither as wide as a phone on its side nor as tall as one
@@ -80,8 +83,15 @@ for (let w = 320; w <= 2600; w += 20) {
       ...cards.map((c, i): [string, Box] => [`card ${i + 1}`, px(c)]),
       ['the line', px({ x: -430, y: line, w: 860, h: 27 })],
       ...spots.map((x, i): [string, Box] => [`the bell on ${i + 1}`, px({ x: x - 120, y: v.bellY - 216, w: 240, h: 228 })]),
+      ...(story ? [['the Story button', px(story)] as [string, Box]] : []),
       ...prompts.map((x, i): [string, Box] => [`the prompt on ${i + 1}`, px({ x: x - GO_IN / 2, y: prompt - 2, w: GO_IN, h: 34 })]),
     ]
+    if (!story) storyless.push([w, h])
+    else {
+      stories[story.y < how.y ? 'top' : 'under']++
+      const b = px(story)
+      if (Math.abs(b.w - STORY.w) > 0.01 || Math.abs(b.h - STORY.h) > 0.01) titles.push(`${w}x${h} the Story button is ${b.w} by ${b.h}`)
+    }
     // There is one bell, so what it is on spot 1 is never on the screen with spot 2's.
     const never = (a: string, b: string) => / on \d$/.test(a) && / on \d$/.test(b) && a.at(-1) !== b.at(-1)
     const page: [string, Box][] = [['the way back', back], ['the levels', level], ['the buttons', buttons]]
@@ -113,6 +123,10 @@ for (let w = 320; w <= 2600; w += 20) {
   }
 }
 check('the title has room for all its parts on every one of them', titles.length === 0, titles.slice(0, 6).join(', '))
+// It is in the options as well, so a window without it is not without a story.
+const phoneless = storyless.filter(([w, h]) => w >= 560 || h >= Math.max(540, w * 1.45))
+check('the Story button is on the title on every one that is the shape of a phone, or larger', phoneless.length === 0 && storyless.length < tried * 0.03, phoneless.slice(0, 6).map(([w, h]) => `${w}x${h}`).join(', ') || `${storyless.length} of ${tried} are too small for it`)
+check('and each of the two places for it is used', Object.values(stories).every((n) => n > 0), JSON.stringify(stories))
 check('and its name is large enough to be one, on any phone', smallest >= 20, `${smallest.toFixed(0)} px or more`)
 check('the ways on from a fight are clear of all else on every one of them, and a tap finds each', ends.length === 0, ends.slice(0, 6).join(', '))
 check('and large enough for a thumb', thumb >= 44, `${thumb.toFixed(1)} px or more`)

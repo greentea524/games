@@ -18,7 +18,7 @@ export interface Desk {
   master: GainNode
   /** Where the band goes, to be put on film. */
   music: GainNode
-  /** Where everything goes, the noises too. */
+  /** Where the noises go. The band is not among them, so each has its own volume. */
   room: GainNode
   noise: AudioBuffer
   /** A banjo's skin, which is most of what makes it one. */

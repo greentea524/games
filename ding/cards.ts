@@ -85,14 +85,34 @@ export interface TitlePlan {
   /** Where the bell stands for each stage, and the middle of the prompt under it. */
   spots: number[]
   prompts: number[]
+  /** The page's own Story button, or null on a small window with no room for it: the options have one too. */
+  story: Box | null
+}
+/** The Story button, in the page's pixels. `style.css` has the same. */
+export const STORY = { w: 76, h: 44 } as const
+/**
+ * Where the Story button goes, and the gap that is left for the name: next to
+ * the way back if the name can still be read between them, and under the bell
+ * if not, which is an upright phone.
+ */
+function planStory({ s, bottom, aisle, under }: View, prompt: number): { story: Box | null; gap: readonly [number, number] } {
+  const px = 1 / s
+  const [w, h] = [STORY.w * px, STORY.h * px]
+  const gap = [aisle[0] + w + 8 * px, aisle[1]] as const
+  if (gap[1] - gap[0] >= 100 * px) return { story: { x: aisle[0], y: under - 6 - h, w, h }, gap }
+  const foot = prompt + 34
+  const spare = bottom - foot
+  return { story: spare >= h + 4 * px ? { x: -w / 2, y: foot + (spare - h) / 2, w, h } : null, gap: aisle }
 }
 /** The name's reach, in its own sizes: to each side, up from its top, and down. */
 const NAME = { side: 2.2, up: 0.26, down: 1.48 }
 
 /** Where the title's parts go. A taller screen gives each of them more room. */
 export function planTitle(view: View): TitlePlan {
-  const { bellY, half, aisle, under } = view
+  const { bellY, half, under } = view
   const spots = titleSpots(view)
+  const prompt = bellY + 48
+  const { story, gap } = planStory(view, prompt)
   const free = bellY - 880
   const how: Box = { x: -392, y: 202 + free * 0.48, w: 784, h: 132 }
   const top = how.y + how.h + 24 + free * 0.1
@@ -107,16 +127,17 @@ export function planTitle(view: View): TitlePlan {
     const reach = size * NAME.side
     return { size, x: Math.min(Math.max(0, left + reach), right - reach), y: from + spare / 2 + size * NAME.up }
   }
-  const between = name(8, aisle)
+  const between = name(8, gap)
   const below = name(under, [-424, 424])
   return {
     logo: below.size > between.size ? below : between,
     how,
     cards: spots.map((x) => ({ x: x - wide / 2, y: top, w: wide, h: 252 })),
     line: top + 252 + 15 + free * 0.03,
-    prompt: bellY + 48,
+    prompt,
     spots,
     prompts: spots.map((x) => clamp(x, 148 - half, half - 148)),
+    story,
   }
 }
 
@@ -129,9 +150,9 @@ export function titleBell({ view, pick, clock }: Show): { x: number; y: number; 
 }
 
 const dark = new Map<StageId, HTMLCanvasElement>()
-const PORTRAIT = { w: 440, h: 560, foot: 530 }
+export const PORTRAIT = { w: 440, h: 560, foot: 530 }
 /** A boss not met yet is only its outline. */
-function outline(id: StageId): HTMLCanvasElement {
+export function outline(id: StageId): HTMLCanvasElement {
   let made = dark.get(id)
   if (made) return made
   made = document.createElement('canvas')

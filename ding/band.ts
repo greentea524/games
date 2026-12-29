@@ -22,7 +22,7 @@ const AHEAD = 0.2
 const A_FRAME = 4
 const DUE = 0.12
 
-export type Noise = 'stamp' | 'back' | 'call' | 'chime' | 'swoop' | 'ring' | 'rung' | 'dizzy' | 'hop' | 'bump' | 'spit' | 'heave' | 'thud' | 'hit' | 'hurt' | 'roar' | 'poof' | 'won' | 'lost'
+export type Noise = 'taste' | 'stamp' | 'back' | 'call' | 'chime' | 'swoop' | 'ring' | 'rung' | 'dizzy' | 'hop' | 'bump' | 'spit' | 'heave' | 'thud' | 'hit' | 'hurt' | 'roar' | 'poof' | 'won' | 'lost'
 /** What a noise may need to know: the beat it is on, to be in tune with, and whose it is. */
 interface About {
   beat?: number
@@ -31,11 +31,20 @@ interface About {
   big?: boolean
 }
 export type Band = ReturnType<typeof createBand>
+/** How loud each half of it is, from 0 to 1. */
+export interface Volume {
+  music: number
+  sounds: number
+}
 
 const LOUD = 0.85
 const MUSIC = 0.62
 
-export function createBand(muted = false) {
+export function createBand(muted = false, volume: Volume = { music: 1, sounds: 1 }) {
+  /** The two volumes, once there is a desk to have them. */
+  let faders: Record<keyof Volume, GainNode> | null = null
+  /** When a taste of the band is over, so that a second is not laid on it. */
+  let tasted = 0
   let desk: Desk | null = null
   let skew: number | null = null
   let next = 0
@@ -80,15 +89,22 @@ export function createBand(muted = false) {
     squash.ratio.value = 5
     const master = ctx.createGain()
     master.gain.value = muted ? 0 : LOUD
-    const room = ctx.createGain()
-    room.connect(low).connect(high).connect(squash).connect(master).connect(ctx.destination)
+    const mix = ctx.createGain()
+    mix.connect(low).connect(high).connect(squash).connect(master).connect(ctx.destination)
     const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
     const d = noise.getChannelData(0)
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
+    faders = { music: ctx.createGain(), sounds: ctx.createGain() }
+    faders.music.gain.value = volume.music
+    faders.sounds.gain.value = volume.sounds
+    faders.music.connect(mix)
+    faders.sounds.connect(mix)
+    const room = faders.sounds
     // The band is on an old film. The noises are not, so they stand clear of it.
+    // It is turned down after the film, which it would be a cleaner band without.
     const music = ctx.createGain()
     music.gain.value = MUSIC
-    music.connect(onFilm(ctx, noise, room))
+    music.connect(onFilm(ctx, noise, faders.music))
     const skin = ctx.createBiquadFilter()
     skin.type = 'peaking'
     skin.frequency.value = 1500
@@ -316,6 +332,18 @@ export function createBand(muted = false) {
 
   const now = (d: Desk) => d.ctx.currentTime + 0.004
   const sounds: Record<Noise, (d: Desk, about: Required<About>) => void> = {
+    // Two bars' worth of the band, for somebody setting how loud it is.
+    taste(d) {
+      const t = now(d)
+      if (t < tasted) return
+      tasted = t + 1.1
+      const { home } = song
+      for (const [i, low] of [0, -5].entries()) {
+        made.tuba(d, t + i * 0.5, home - 12 + low, 0.3, 0.52)
+        made.strum(d, t + i * 0.5 + 0.25, [home, home + 4, home + 7], 0.24, 0.4)
+      }
+      ;[7, 9, 12].forEach((up, i) => made.horn(d, t + [0, 0.32, 0.5][i], home + up, i === 2 ? 0.4 : 0.16, 0.36))
+    },
     // The bell is always in tune with the bar it is rung in.
     ring: (d, { beat: n }) => strike(d, now(d), chordAt(n).notes[2] + 24, 1.25, 1),
     rung(d, { beat: n, perfect }) {
@@ -435,6 +463,12 @@ export function createBand(muted = false) {
       muted = on
       desk?.master.gain.setTargetAtTime(on ? 0 : LOUD, desk.ctx.currentTime, 0.02)
     },
+    volume(to: Volume) {
+      volume = to
+      if (!desk || !faders) return
+      faders.music.gain.setTargetAtTime(to.music, desk.ctx.currentTime, 0.02)
+      faders.sounds.gain.setTargetAtTime(to.sounds, desk.ctx.currentTime, 0.02)
+    },
     /** Stops the tune and leaves the noises, so a check can hear one alone. */
     hush() {
       desk?.music.gain.setValueAtTime(0, desk.ctx.currentTime)
@@ -442,7 +476,7 @@ export function createBand(muted = false) {
     muted: () => muted,
     /** For checks: how loud it is right now. */
     level() {
-      return desk ? { state: desk.ctx.state, gain: desk.master.gain.value, at: desk.ctx.currentTime, next, skew } : null
+      return desk && faders ? { state: desk.ctx.state, gain: desk.master.gain.value, music: faders.music.gain.value, sounds: faders.sounds.gain.value, at: desk.ctx.currentTime, next, skew } : null
     },
   }
 }
