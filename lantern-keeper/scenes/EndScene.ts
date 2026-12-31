@@ -29,7 +29,7 @@ export class EndScene extends Phaser.Scene {
     // The press that dismissed the tally must not choose here as well.
     this.inputCooldownUntil = this.time.now + 300
     this.selected = 0
-    music.play('adventure')
+    music.play('title')
     screenForest(this, 'forest')
 
     const at = endLayout(GBC_WIDTH, GBC_HEIGHT)
@@ -98,7 +98,7 @@ export class EndScene extends Phaser.Scene {
 
   private newGame() {
     startOver()
-    this.scene.start('map', { levelKey: 'level1', hasDoubleJump: false, hasDash: false, hasWallCling: false })
+    this.scene.start('play', { levelKey: 'level1', hasDoubleJump: false, hasDash: false, hasWallCling: false })
   }
 
   private toTitle() {

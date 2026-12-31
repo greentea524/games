@@ -34,7 +34,16 @@ export interface Box {
   h: number
 }
 
-export type Arrangement = 'stacked' | 'narrow' | 'side'
+export type Arrangement = 'stacked' | 'narrow' | 'side' | 'portal'
+
+export interface ShellLayoutOptions {
+  /**
+   * Desktop web-portal mode (itch.io / CrazyGames on fine-pointer mouse +
+   * keyboard): hides the virtual gamepad so the crisp pixel-art canvas fills
+   * the iframe (`480x432` at `800x450`, `720x648` at `1280x720`).
+   */
+  hideControls?: boolean
+}
 
 export interface ShellLayout {
   arrangement: Arrangement
@@ -93,6 +102,11 @@ const SYS_W = 56
 const SYS_H = 40
 const SYS_GAP = 22
 export const BEZEL = 15
+const PORTAL_MARGIN = 4
+const PORTAL_BEZEL = 4
+const PORTAL_BAR_H = 26
+/** Minimum horizontal letterbox per side to float corner buttons beside the frame. */
+const PORTAL_SIDE_GUTTER = 120
 
 const pairW = (button: number) => button * 2 + BUTTON_GAP
 const pairH = (button: number) => button + BUTTON_DROP
@@ -206,11 +220,55 @@ function side(w: number, h: number, dpr: number, s: Sizes): ShellLayout {
   return { arrangement: 'side', ...fit, bezel: s.bezel, picture, frame, bar, title: titleFits(bar), pad, b, a, select, start }
 }
 
+function portal(w: number, h: number, dpr: number): ShellLayout {
+  const bezel = PORTAL_BEZEL
+  const margin = PORTAL_MARGIN
+  // Try full-height first: when wide letterbox gutters sit on the sides
+  // (800x450, 960x600, 1280x720, 1920x1080), compact controls float in the
+  // top-right gutter without stealing vertical pixels from the canvas.
+  const fullFit = fitPicture(w - 2 * (margin + bezel), h - 2 * (margin + bezel), dpr)
+  const fullFrameW = GAME_W * fullFit.scale + 2 * bezel
+  const gutter = (w - fullFrameW) / 2
+  const floatBar = gutter >= PORTAL_SIDE_GUTTER
+
+  const topReserve = floatBar ? 0 : PORTAL_BAR_H + margin
+  const fit = floatBar
+    ? fullFit
+    : fitPicture(w - 2 * (margin + bezel), h - 2 * (margin + bezel) - topReserve, dpr)
+  const pw = GAME_W * fit.scale
+  const ph = GAME_H * fit.scale
+  const frameW = pw + 2 * bezel
+  const frameH = ph + 2 * bezel
+  const availTop = margin + topReserve
+  const availH = Math.max(0, h - availTop - margin)
+  const px = snap((w - pw) / 2, dpr)
+  const py = snap(availTop + Math.max(0, (availH - frameH) / 2) + bezel, dpr)
+  const picture = { x: px, y: py, w: pw, h: ph }
+  const frame = { x: px - bezel, y: py - bezel, w: frameW, h: frameH }
+  const bar = { x: margin + 4, y: margin + 2, w: Math.max(0, w - 2 * (margin + 4)), h: PORTAL_BAR_H }
+  const zero = { x: 0, y: 0, w: 0, h: 0 }
+  return {
+    arrangement: 'portal',
+    ...fit,
+    bezel,
+    picture,
+    frame,
+    bar,
+    title: !floatBar && bar.w >= TITLE_W + 2 * 110,
+    pad: zero,
+    b: zero,
+    a: zero,
+    select: zero,
+    start: zero,
+  }
+}
+
 /** The shell for a view of `w` by `h` CSS pixels at `dpr` device pixels each. */
-export function shellLayout(w: number, h: number, dpr: number): ShellLayout {
+export function shellLayout(w: number, h: number, dpr: number, opts?: ShellLayoutOptions): ShellLayout {
   const ratio = Math.max(1, Math.min(Number.isFinite(dpr) ? dpr : 1, 4))
   const vw = Math.max(0, w || 0)
   const vh = Math.max(0, h || 0)
+  if (opts?.hideControls) return portal(vw, vh, ratio)
   const s = SIZES
   const rowFits = vw - 2 * MARGIN >= s.pad + GAP + pairW(s.button)
   const upright = stacked(vw, vh, ratio, s, !rowFits)

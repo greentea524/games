@@ -101,6 +101,25 @@ export class MapScene extends Phaser.Scene {
     const above = (p: { x: number; y: number }) => p.y - 16
     const marker = this.add.sprite(start.x, above(start), 'player_idle').setOrigin(0.5, 1)
 
+    let started = false
+    let canSkip = false
+    const proceed = () => {
+      if (started) return
+      started = true
+      this.startStage()
+    }
+    const onSkipKey = (event: KeyboardEvent) => {
+      if (!canSkip) return
+      if (['Enter', 'KeyZ', 'Space'].includes(event.code)) proceed()
+    }
+    this.input.keyboard?.on('keydown', onSkipKey)
+    this.input.on('pointerdown', () => {
+      if (canSkip) proceed()
+    })
+    this.events.once('shutdown', () => {
+      this.input.keyboard?.off('keydown', onSkipKey)
+    })
+
     const finish = () => {
       marker.stop().setTexture('player_idle')
       const name = STAGES[target].title
@@ -110,7 +129,8 @@ export class MapScene extends Phaser.Scene {
       const w = name.length * 8 + 16
       labelPanel.fillStyle(SCREEN_COLOURS.panel, 0.92).fillRect(GBC_WIDTH / 2 - w / 2, l.y - 5, w, 18)
       labelPanel.lineStyle(1, SCREEN_COLOURS.panelEdge, 1).strokeRect(GBC_WIDTH / 2 - w / 2 + 0.5, l.y - 4.5, w - 1, 17)
-      this.time.delayedCall(1100, () => this.startStage())
+      canSkip = true
+      this.time.delayedCall(750, proceed)
     }
 
     if (from === target) {
@@ -135,13 +155,13 @@ export class MapScene extends Phaser.Scene {
         targets: marker,
         x: p.x,
         y: above(p),
-        duration: 420,
+        duration: 360,
         ease: 'Sine.easeInOut',
         onComplete: hop,
       })
     }
     // A beat before setting off, so the player sees where they started.
-    this.time.delayedCall(500, hop)
+    this.time.delayedCall(320, hop)
   }
 
   private startStage() {

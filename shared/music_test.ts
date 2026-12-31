@@ -167,6 +167,7 @@ const GAME_TRACKS: readonly [string, () => Promise<{ TRACKS: readonly MusicTrack
   ['minigolf', () => import('../minigolf/audio'), 3],
   ['tilt-maze', () => import('../tilt-maze/audio'), 3],
   ['voxel-digger', () => import('../voxel-digger/audio'), 1],
+  ['lantern-keeper', () => import('../lantern-keeper/audio'), 2],
 ]
 
 for (const [name, load, expectedCount] of GAME_TRACKS) {

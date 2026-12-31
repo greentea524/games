@@ -5,7 +5,7 @@ import { MenuScene } from './scenes/MenuScene'
 import { PlayScene } from './scenes/PlayScene'
 import { HudScene } from './scenes/HudScene'
 import { EndScene } from './scenes/EndScene'
-import { GBC_WIDTH, GBC_HEIGHT, PLAYABLES } from './constants'
+import { GBC_WIDTH, GBC_HEIGHT, PLAYABLES, STANDALONE } from './constants'
 import { ensureCtx, isMuted, music, ownMute, setMuted, sfx } from './audio'
 import { ignoreInputWhilePaused, pauseWithHost, takeKeyboardOnPress } from './hostPause'
 import { setupDpad } from '../shared/dpad'
@@ -19,12 +19,18 @@ import '../shared/shell.css'
 import './shell.css'
 import { shellLayout, type Box, type ShellLayout } from './shell'
 
-// YouTube Playables (#222 to #224). The website's build drops all of it. The
-// class takes the handheld's casing off: a plain dark frame is what is left.
+// YouTube Playables (#222 to #224) and standalone web portals (itch.io /
+// CrazyGames). Both drop the grey handheld casing for a sleek dark frame.
 installErrorReporting()
 ignoreInputWhilePaused()
 takeKeyboardOnPress()
-if (PLAYABLES) document.body.classList.add('lk-playables')
+if (PLAYABLES || STANDALONE) document.body.classList.add('lk-playables')
+
+const isDesktopPortal = () =>
+  STANDALONE &&
+  !PLAYABLES &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(hover: hover) and (pointer: fine)').matches
 
 /** Puts an element on a box of `shellLayout`'s, in CSS pixels. */
 function place(el: Element | null, box: Box) {
@@ -41,23 +47,29 @@ function place(el: Element | null, box: Box) {
  * which changes the size of the picture and never the game in it.
  */
 function placeShell(): ShellLayout {
-  const l = shellLayout(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1)
+  const hideControls = isDesktopPortal()
+  document.body.classList.toggle('lk-desktop-portal', hideControls)
+  const l = shellLayout(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1, {
+    hideControls,
+  })
   const game = document.getElementById('game')
   if (game) {
     // The picture is the content box; the frame is its border.
     place(game, { x: l.frame.x, y: l.frame.y, w: l.picture.w, h: l.picture.h })
     game.style.borderWidth = `${l.bezel}px`
     // The inner corner keeps the 25 it had with the full frame. It is the
-    // handheld's, so the plain frame has four alike.
-    game.style.borderRadius = PLAYABLES ? '10px' : `10px 10px ${l.bezel + 25}px 10px`
+    // handheld's, so the plain dark frame has four alike.
+    game.style.borderRadius = PLAYABLES || STANDALONE ? '10px' : `10px 10px ${l.bezel + 25}px 10px`
   }
   place(document.querySelector('.lk-bar'), l.bar)
   document.querySelector('.lk-logo')?.classList.toggle('lk-hidden', !l.title)
-  place(document.querySelector('.d-pad'), l.pad)
-  place(document.querySelector('.a-btn[data-key="KeyX"]'), l.b)
-  place(document.querySelector('.a-btn[data-key="KeyZ"]'), l.a)
-  place(document.getElementById('btn-select')?.parentElement ?? null, l.select)
-  place(document.getElementById('btn-start')?.parentElement ?? null, l.start)
+  if (!hideControls) {
+    place(document.querySelector('.d-pad'), l.pad)
+    place(document.querySelector('.a-btn[data-key="KeyX"]'), l.b)
+    place(document.querySelector('.a-btn[data-key="KeyZ"]'), l.a)
+    place(document.getElementById('btn-select')?.parentElement ?? null, l.select)
+    place(document.getElementById('btn-start')?.parentElement ?? null, l.start)
+  }
   document.body.dataset.arrangement = l.arrangement
   document.body.classList.add('lk-placed')
   return l
@@ -142,6 +154,44 @@ setupDpad({ dispatch: dispatchSimulatedKey, diagonals: true })
 const overlay = document.getElementById('overlay')
 const overlayText = document.getElementById('overlay-text')
 let overlayMode: 'pause' | 'info' | null = null
+let infoFromPause = false
+
+const soundBarBtn = document.getElementById('btn-sound') as HTMLButtonElement | null
+const barPauseBtn = document.getElementById('btn-bar-pause') as HTMLButtonElement | null
+const barControlsBtn = document.getElementById('btn-bar-controls') as HTMLButtonElement | null
+
+function syncSoundUi() {
+  if (soundBarBtn) {
+    soundBarBtn.hidden = !ownMute
+    soundBarBtn.textContent = isMuted() ? '♪ off' : '♪ on'
+    soundBarBtn.setAttribute('aria-pressed', String(isMuted()))
+  }
+  const pauseSoundBtn = document.getElementById('btn-pause-sound')
+  if (pauseSoundBtn) {
+    pauseSoundBtn.innerText = soundLabel()
+    updatePauseMenuSelection()
+  }
+}
+
+if (soundBarBtn) {
+  soundBarBtn.hidden = !ownMute
+  soundBarBtn.addEventListener('click', (e) => {
+    if (!ownMute) return
+    ensureCtx()
+    setMuted(!isMuted())
+    if (!isMuted()) sfx.jump()
+    syncSoundUi()
+    if (e.detail > 0) soundBarBtn.blur()
+  })
+}
+barPauseBtn?.addEventListener('click', (e) => {
+  toggleOverlay('pause')
+  if (e.detail > 0) barPauseBtn.blur()
+})
+barControlsBtn?.addEventListener('click', (e) => {
+  toggleOverlay('info')
+  if (e.detail > 0) barControlsBtn.blur()
+})
 
 let pauseSelectedIndex = 0
 /**
@@ -166,18 +216,21 @@ const updatePauseMenuSelection = () => {
     }
   })
 }
+syncSoundUi()
 
-function toggleOverlay(mode: 'pause' | 'info') {
+function toggleOverlay(mode: 'pause' | 'info', fromPause = false) {
   if (!overlay || !overlayText) return
-  if (game.scene.isActive('menu')) return
+  if (!game || !game.scene.isActive('play') && !game.scene.isPaused('play')) return
   if (overlayMode === mode) {
     game.scene.resume('play')
     overlay.classList.add('hidden')
     overlayMode = null
+    infoFromPause = false
   } else {
-    game.scene.pause('play')
+    if (!game.scene.isPaused('play')) game.scene.pause('play')
     overlay.classList.remove('hidden')
     overlayMode = mode
+    infoFromPause = mode === 'info' ? fromPause : false
     
     if (mode === 'pause') {
       overlayText.innerHTML = `
@@ -195,17 +248,15 @@ function toggleOverlay(mode: 'pause' | 'info') {
       })
       
       document.getElementById('btn-pause-controls')?.addEventListener('click', () => {
-        toggleOverlay('info')
+        toggleOverlay('info', true)
       })
       
-      // The only mute a phone can reach: M was the only one this game had (#143).
+      // The only mute a phone can reach inside the pause menu (#143).
       document.getElementById('btn-pause-sound')?.addEventListener('click', () => {
         setMuted(!isMuted())
         if (!isMuted()) sfx.jump()
-        const btn = document.getElementById('btn-pause-sound')
-        if (btn) btn.innerText = soundLabel()
         pauseSelectedIndex = PAUSE_BUTTONS.indexOf('btn-pause-sound')
-        updatePauseMenuSelection()
+        syncSoundUi()
       })
 
       // It goes to the title, and says so (#218): Playables forbids an
@@ -219,28 +270,28 @@ function toggleOverlay(mode: 'pause' | 'info') {
       pauseSelectedIndex = 0
       updatePauseMenuSelection()
     } else {
+      const desktop = isDesktopPortal()
       overlayText.innerHTML = `
         <h2>LANTERN KEEPER</h2>
         <p style="font-size:9px; color:#86b06a;">Light lanterns to unlock abilities.<br/><br/>
         <b>Controls</b><br/>
-        Arrows / D-Pad: Move & Jump<br/>
-        D-Pad corner: Run + Jump<br/>
-        Z / A Button: Jump<br/>
-        X / B Button: Dash<br/>
-        ${ownMute ? 'Sound: Pause menu, or M<br/>' : ''}<br/>
-        Press SELECT or Shift to resume.</p>
+        ${desktop ? 'Arrows: Move<br/>Z or Up: Jump<br/>X: Dash<br/>' : 'Arrows / D-Pad: Move &amp; Jump<br/>D-Pad corner: Run + Jump<br/>Z / A Button: Jump<br/>X / B Button: Dash<br/>'}
+        ${ownMute ? 'Sound: Top bar, Pause, or M<br/>' : ''}<br/>
+        Press ${desktop ? 'Shift or Esc' : 'SELECT or Shift'} to resume.</p>
         <div style="margin-top:15px;">
           <button id="btn-info-back" class="overlay-btn">Back</button>
         </div>
       `
       
       document.getElementById('btn-info-back')?.addEventListener('click', () => {
-        toggleOverlay('info')
+        if (infoFromPause) toggleOverlay('pause')
+        else toggleOverlay('info')
       })
     }
   }
 }
 (window as any).toggleOverlay = toggleOverlay;
+(window as any).syncSoundUi = syncSoundUi;
 
 
 
@@ -272,9 +323,15 @@ window.addEventListener('keydown', (e) => {
     }
   } else if (overlayMode === 'info') {
     keepFromPage(e)
-    if (e.key === 'Enter' || e.key === 'Escape' || e.key === 'Shift' || e.key === 'z' || e.key === 'Z' || e.key === 'KeyZ' || e.key === 'x' || e.key === 'X' || e.key === 'KeyX') {
-       toggleOverlay('info')
+    if (e.key === 'Escape' || e.key === 'Shift') {
+      toggleOverlay('info')
+    } else if (e.key === 'Enter' || e.key === 'z' || e.key === 'Z' || e.key === 'KeyZ' || e.key === 'x' || e.key === 'X' || e.key === 'KeyX') {
+      if (infoFromPause) toggleOverlay('pause')
+      else toggleOverlay('info')
     }
+  } else if (ownMute && e.code === 'KeyM') {
+    // Keep top-bar mute label synchronized when M is pressed in MenuScene or PlayScene.
+    queueMicrotask(syncSoundUi)
   }
 })
 

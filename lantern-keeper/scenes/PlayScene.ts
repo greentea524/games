@@ -138,6 +138,7 @@ export class PlayScene extends Phaser.Scene {
   /** The count, the gauge and the messages: a scene of their own (#171). */
   private hud!: HudScene
   private guidanceArrow!: Phaser.GameObjects.Image
+  private introHint: HudToast | null = null
 
   constructor() {
     super('play')
@@ -373,7 +374,23 @@ export class PlayScene extends Phaser.Scene {
 
     // At the top whatever the keeper is doing: they are dropped in from
     // above the ground, so where they will stand is not yet where they are.
-    this.toast(title, 3000, true)
+    this.introHint = null
+    this.toast(title, this.levelKey === 'level1' ? 1600 : 2400, true)
+
+    // Brief first-60-seconds control cue on Stage 1, cleared as soon as the
+    // first lantern ('hearth') is lit so players learn by doing without walls
+    // of text.
+    if (this.levelKey === 'level1') {
+      this.time.delayedCall(1900, () => {
+        if (this.won || this.lanterns.some((l) => l.lit)) return
+        const touch = window.matchMedia('(pointer: coarse)').matches
+        this.introHint = this.toast(
+          touch ? 'PAD: MOVE  A: JUMP' : 'ARROWS: MOVE  Z/UP: JUMP',
+          3600,
+          true,
+        )
+      })
+    }
   }
 
   /**
@@ -648,30 +665,42 @@ export class PlayScene extends Phaser.Scene {
       this.sparkParticles.emitParticleAt(lantern.sprite.x, lantern.sprite.y, 10)
     }
 
-    if (lantern.name === 'ember') {
+    if (this.introHint) {
+      this.introHint.destroy()
+      this.introHint = null
+    }
+
+    if (lantern.name === 'hearth' && this.levelKey === 'level1') {
+      this.toast('LANTERNS REFILL OIL!', 2400)
+    } else if (lantern.name === 'ember') {
+      const gained = !this.hasDoubleJump
       this.hasDoubleJump = true
-      this.toast('DOUBLE JUMP!')
+      if (gained) this.toast('DOUBLE JUMP!\nJUMP AGAIN IN AIR', 2600)
     } else if (lantern.name === 'gale') {
+      const gained = !this.hasDash
       this.hasDash = true
-      const isMobile = window.matchMedia('(pointer: coarse)').matches
-      this.toast(isMobile ? 'DASH! (B)' : 'DASH! (X)')
+      if (gained) {
+        const isMobile = window.matchMedia('(pointer: coarse)').matches
+        this.toast(isMobile ? 'DASH! TAP B' : 'DASH! PRESS X', 2600)
+      }
       
       if (this.levelKey === 'level2') {
         this.won = true
         sfx.win()
         this.sparkParticles.emitParticleAt(lantern.sprite.x, lantern.sprite.y, 50)
         this.toast('THE MARSH CLEARED', 0)
-        this.tweens.add({ targets: this.darkness, alpha: 0, duration: 3000 })
-        this.time.delayedCall(4000, () => {
-          this.cameras.main.fadeOut(1000, 0, 0, 0)
+        this.tweens.add({ targets: this.darkness, alpha: 0, duration: 1400 })
+        this.time.delayedCall(1800, () => {
+          this.cameras.main.fadeOut(600, 0, 0, 0)
           this.cameras.main.once('camerafadeoutcomplete', () => {
             this.advanceTo('climb')
           })
         })
       }
     } else if (lantern.name === 'root') {
+      const gained = !this.hasWallCling
       this.hasWallCling = true
-      this.toast('WALL CLING!')
+      if (gained) this.toast('WALL CLING!\nHOLD WALL + JUMP', 2600)
     } else if (lantern.name === 'crown') {
       this.won = true
       sfx.win()
@@ -681,11 +710,11 @@ export class PlayScene extends Phaser.Scene {
       this.tweens.add({
         targets: this.darkness,
         alpha: 0,
-        duration: 3000
+        duration: 1400
       })
       
-      this.time.delayedCall(4000, () => {
-        this.cameras.main.fadeOut(1000, 0, 0, 0)
+      this.time.delayedCall(1800, () => {
+        this.cameras.main.fadeOut(600, 0, 0, 0)
         this.cameras.main.once('camerafadeoutcomplete', () => {
           this.advanceTo('grove')
         })
@@ -698,9 +727,9 @@ export class PlayScene extends Phaser.Scene {
       sfx.win()
       this.sparkParticles.emitParticleAt(lantern.sprite.x, lantern.sprite.y, 80)
       this.toast('THE FAR SIDE', 0)
-      this.tweens.add({ targets: this.darkness, alpha: 0.4, duration: 3000 })
-      this.time.delayedCall(4000, () => {
-        this.cameras.main.fadeOut(1000, 0, 0, 0)
+      this.tweens.add({ targets: this.darkness, alpha: 0.4, duration: 1400 })
+      this.time.delayedCall(1800, () => {
+        this.cameras.main.fadeOut(600, 0, 0, 0)
         this.cameras.main.once('camerafadeoutcomplete', () => {
           this.advanceTo('level4')
         })
@@ -712,9 +741,9 @@ export class PlayScene extends Phaser.Scene {
       sfx.win()
       this.sparkParticles.emitParticleAt(lantern.sprite.x, lantern.sprite.y, 50)
       this.toast('THE CLIMB IS LIT', 0)
-      this.tweens.add({ targets: this.darkness, alpha: 0, duration: 3000 })
-      this.time.delayedCall(4000, () => {
-        this.cameras.main.fadeOut(1000, 0, 0, 0)
+      this.tweens.add({ targets: this.darkness, alpha: 0, duration: 1400 })
+      this.time.delayedCall(1800, () => {
+        this.cameras.main.fadeOut(600, 0, 0, 0)
         this.cameras.main.once('camerafadeoutcomplete', () => {
           this.advanceTo('level3')
         })
@@ -727,9 +756,9 @@ export class PlayScene extends Phaser.Scene {
       sfx.win()
       this.sparkParticles.emitParticleAt(lantern.sprite.x, lantern.sprite.y, 50)
       this.toast('THE GROVE IS ALIGHT', 0)
-      this.tweens.add({ targets: this.darkness, alpha: 0, duration: 3000 })
-      this.time.delayedCall(4000, () => {
-        this.cameras.main.fadeOut(1000, 0, 0, 0)
+      this.tweens.add({ targets: this.darkness, alpha: 0, duration: 1400 })
+      this.time.delayedCall(1800, () => {
+        this.cameras.main.fadeOut(600, 0, 0, 0)
         this.cameras.main.once('camerafadeoutcomplete', () => {
           this.advanceTo('level2')
         })
@@ -738,18 +767,18 @@ export class PlayScene extends Phaser.Scene {
       this.won = true
       sfx.win()
       this.sparkParticles.emitParticleAt(lantern.sprite.x, lantern.sprite.y, 100)
-      this.toast('THE CANOPY GLOWS AGAIN', 3000)
+      this.toast('THE CANOPY GLOWS AGAIN', 2000)
       
       this.tweens.add({
         targets: this.darkness,
         alpha: 0,
-        duration: 3000
+        duration: 1600
       })
       
-      this.time.delayedCall(1000, () => {
+      this.time.delayedCall(500, () => {
         // Spawn bridge across bottomless pit
         for (let x = 90; x <= 99; x++) {
-          this.time.delayedCall((x - 90) * 100, () => {
+          this.time.delayedCall((x - 90) * 80, () => {
             this.groundLayer.putTileAt(5, x, 16)
             this.sparkParticles.emitParticleAt(x * 8 + 4, 16 * 8 + 4, 10)
             sfx.lantern()
@@ -757,8 +786,8 @@ export class PlayScene extends Phaser.Scene {
         }
       })
       
-      this.time.delayedCall(5000, () => {
-        this.cameras.main.fadeOut(1000, 0, 0, 0)
+      this.time.delayedCall(2400, () => {
+        this.cameras.main.fadeOut(600, 0, 0, 0)
         this.cameras.main.once('camerafadeoutcomplete', () => {
           this.advanceTo('bridge')
         })

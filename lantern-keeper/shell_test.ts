@@ -133,5 +133,33 @@ check('and not at 9:32, where it was cut off', !shellLayout(225, 800, 3).title)
   check('the picture keeps the game\'s shape', Math.abs(l.picture.w / l.picture.h - GAME_W / GAME_H) < 1e-9)
 }
 
+// --- desktop portal mode (hideControls): maximizes crisp integer scale in wide embeds
+{
+  const cg = shellLayout(800, 450, 1, { hideControls: true })
+  check(
+    'desktop portal 800x450@1 hits crisp 2x integer scale (480x432, 58% viewport)',
+    cg.arrangement === 'portal' && cg.whole && cg.scale === 2 && cg.picture.w === 480 && cg.picture.h === 432 && inside(cg.frame, 800, 450),
+    `${cg.arrangement}, scale ${cg.scale}, pic ${cg.picture.w}x${cg.picture.h}`,
+  )
+  const hd = shellLayout(1280, 720, 1, { hideControls: true })
+  check(
+    'desktop portal 1280x720@1 hits crisp 3x integer scale (720x648)',
+    hd.arrangement === 'portal' && hd.whole && hd.scale === 3 && hd.picture.w === 720 && hd.picture.h === 648 && inside(hd.frame, 1280, 720),
+    `${hd.arrangement}, scale ${hd.scale}, pic ${hd.picture.w}x${hd.picture.h}`,
+  )
+  const itch = shellLayout(960, 600, 2, { hideControls: true })
+  check(
+    'desktop portal 960x600@2 fills cleanly on HiDPI',
+    itch.arrangement === 'portal' && itch.whole && itch.picture.h >= 540 && inside(itch.frame, 960, 600),
+    `${itch.arrangement}, scale ${itch.scale}, pic ${itch.picture.w}x${itch.picture.h}`,
+  )
+  const sq = shellLayout(520, 520, 1, { hideControls: true })
+  check(
+    'desktop portal narrow/square view keeps top bar clear of frame',
+    sq.arrangement === 'portal' && inside(sq.frame, 520, 520) && sq.frame.y >= sq.bar.y + sq.bar.h,
+    `bar bottom ${sq.bar.y + sq.bar.h}, frame top ${sq.frame.y}`,
+  )
+}
+
 console.log(failed ? `\n${failed} FAILED` : '\nALL SHELL CHECKS PASS')
 process.exit(failed ? 1 : 0)

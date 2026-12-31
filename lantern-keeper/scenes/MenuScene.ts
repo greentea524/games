@@ -33,7 +33,7 @@ export class MenuScene extends Phaser.Scene {
 
   create() {
     this.inputCooldownUntil = this.time.now + 200
-    music.play('adventure')
+    music.play('title')
     screenForest(this, 'forest')
 
     // Menu Options. Built from a list so 'New Game' can appear only when
@@ -169,12 +169,14 @@ export class MenuScene extends Phaser.Scene {
   }
 
   /**
-   * Starts over. The old run is overwritten so 'Continue' cannot resurrect
-   * it, and a finished game stays finished for the hub's badge (#220).
+   * Starts over directly on Stage 1 so new players reach live gameplay
+   * immediately without an extra map dwell. The old run is overwritten so
+   * 'Continue' cannot resurrect it, and a finished game stays finished for the
+   * hub's badge (#220).
    */
   newGame() {
     startOver()
-    this.scene.start('map', { levelKey: 'level1', hasDoubleJump: false, hasDash: false, hasWallCling: false });
+    this.scene.start('play', { levelKey: 'level1', hasDoubleJump: false, hasDash: false, hasWallCling: false });
   }
   
   showControls() {

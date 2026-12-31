@@ -19,13 +19,14 @@
 //   - `screenshot-cg-16x9.png` 1920x1080  (CrazyGames 1080p gameplay screenshot with HUD)
 //
 // For responsive full-viewport games (all 3D games + Ding!), each cover preset
-// is rendered natively at that exact viewport using the game's `thumbnail.mjs`
-// `pose(page)` hook with DOM overlay buttons (`.stage3d-overlay`) hidden for
-// clean store cover art, while `screenshot-16x9.png` preserves the live HUD
-// (hiding only the hub back link). For fixed pixel-art GameBoy games without a
-// `thumbnail.mjs`, the live canvas is captured once and integer-scaled
-// (`imageSmoothingEnabled = false`) onto each cover size with a matching dark
-// frame so pixels stay sharp.
+// is rendered natively at that exact viewport using the game's `portal-cover.mjs`
+// or `thumbnail.mjs` `pose(page)` hook with DOM overlay buttons (`.stage3d-overlay`)
+// hidden for clean store cover art, while `screenshot-16x9.png` preserves the live
+// HUD (hiding only the hub back link). For fixed pixel-art GameBoy games with a
+// `pixelArt: true` `portal-cover.mjs` hook, the posed live canvas is cropped
+// full-bleed with nearest-neighbor scaling (`imageSmoothingEnabled = false`) for
+// crisp edge-to-edge store covers plus integer-scaled HUD screenshots. Games
+// without any hook fall back to an integer-scaled bezel frame of their boot screen.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -51,6 +52,54 @@ export const COVER_PRESET_ALIASES = {
 
 const GAMEBOY_VIEWPORT = { width: 520, height: 900 }
 const BLANK_RANGE = 0.05
+
+/**
+ * Resolves a game's cover pose hook, preferring `portal-cover.mjs` (used by
+ * painted-card games whose hub artwork must stay untouched) over `thumbnail.mjs`.
+ */
+export function resolveCoverHookPath(game) {
+  const portalHook = join(ROOT, game, 'portal-cover.mjs')
+  if (existsSync(portalHook)) return portalHook
+  const thumbHook = join(ROOT, game, 'thumbnail.mjs')
+  if (existsSync(thumbHook)) return thumbHook
+  return null
+}
+
+/**
+ * Computes a full-bleed nearest-neighbor crop rectangle within a pixel-art
+ * source image after optionally trimming top/bottom HUD strips.
+ */
+export function computeFullBleedCrop(
+  srcW,
+  srcH,
+  dstW,
+  dstH,
+  { trimTopFrac = 0, trimBottomFrac = 0, focalX = 0.5, focalY = 0.5 } = {},
+) {
+  const trimTop = Math.round(srcH * trimTopFrac)
+  const trimBottom = Math.round(srcH * trimBottomFrac)
+  const baseW = srcW
+  const baseH = Math.max(1, srcH - trimTop - trimBottom)
+  const targetAspect = dstW / dstH
+  const baseAspect = baseW / baseH
+
+  let sx = 0
+  let sy = trimTop
+  let sw = baseW
+  let sh = baseH
+
+  if (targetAspect > baseAspect) {
+    sh = Math.max(1, Math.min(baseH, Math.round(baseW / targetAspect)))
+    const maxOffset = baseH - sh
+    sy = trimTop + Math.round(Math.max(0, Math.min(maxOffset, baseH * focalY - sh / 2)))
+  } else if (targetAspect < baseAspect) {
+    sw = Math.max(1, Math.min(baseW, Math.round(baseH * targetAspect)))
+    const maxOffset = baseW - sw
+    sx = Math.round(Math.max(0, Math.min(maxOffset, baseW * focalX - sw / 2)))
+  }
+
+  return { sx, sy, sw, sh }
+}
 
 /** Resolves a comma-separated preset list (e.g. `16x9,itch` or `crazygames`) into preset specs. */
 export function resolveCoverPresets(keys = null) {
@@ -155,6 +204,67 @@ async function composePixelArtCover(page, sourcePngBuf, width, height) {
   }
 }
 
+async function composeFullBleedPixelArtCover(page, sourcePngBuf, width, height, cropOpts = {}) {
+  const result = await page.evaluate(
+    async ([dataUrl, W, H, opts]) => {
+      const img = new Image()
+      img.src = dataUrl
+      await img.decode()
+
+      const trimTop = Math.round(img.height * (opts.trimTopFrac ?? 0))
+      const trimBottom = Math.round(img.height * (opts.trimBottomFrac ?? 0))
+      const baseW = img.width
+      const baseH = Math.max(1, img.height - trimTop - trimBottom)
+      const targetAspect = W / H
+      const baseAspect = baseW / baseH
+
+      let sx = 0
+      let sy = trimTop
+      let sw = baseW
+      let sh = baseH
+
+      if (targetAspect > baseAspect) {
+        sh = Math.max(1, Math.min(baseH, Math.round(baseW / targetAspect)))
+        const maxOffset = baseH - sh
+        sy = trimTop + Math.round(Math.max(0, Math.min(maxOffset, baseH * (opts.focalY ?? 0.5) - sh / 2)))
+      } else if (targetAspect < baseAspect) {
+        sw = Math.max(1, Math.min(baseW, Math.round(baseH * targetAspect)))
+        const maxOffset = baseW - sw
+        sx = Math.round(Math.max(0, Math.min(maxOffset, baseW * (opts.focalX ?? 0.5) - sw / 2)))
+      }
+
+      const out = document.createElement('canvas')
+      out.width = W
+      out.height = H
+      const ctx = out.getContext('2d')
+      ctx.imageSmoothingEnabled = false
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, W, H)
+
+      const d = ctx.getImageData(0, 0, W, H).data
+      let lo = 1
+      let hi = 0
+      for (let i = 0; i < d.length; i += 4 * 37) {
+        const l = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255
+        if (l < lo) lo = l
+        if (l > hi) hi = l
+      }
+      return {
+        dataUrl: out.toDataURL('image/png'),
+        width: W,
+        height: H,
+        range: hi - lo,
+      }
+    },
+    [`data:image/png;base64,${sourcePngBuf.toString('base64')}`, width, height, cropOpts],
+  )
+  return {
+    buf: Buffer.from(result.dataUrl.split(',')[1], 'base64'),
+    width: result.width,
+    height: result.height,
+    range: result.range,
+  }
+}
+
 async function openStandalonePage(context, game, baseUrl, viewport) {
   const page = await context.newPage()
   await page.setViewportSize(viewport)
@@ -208,15 +318,14 @@ async function hideOverlayHud(page) {
 
 async function captureGameCovers(game, { browser, baseUrl, presets, outDir, withHud = false }) {
   mkdirSync(outDir, { recursive: true })
-  const hookPath = join(ROOT, game, 'thumbnail.mjs')
-  const hasHook = existsSync(hookPath)
-  const hook = hasHook ? await import(pathToFileURL(hookPath).href) : null
+  const hookPath = resolveCoverHookPath(game)
+  const hook = hookPath ? await import(pathToFileURL(hookPath).href) : null
 
   const written = []
 
-  // Games with `thumbnail.mjs` are full-viewport responsive games; render each
-  // cover preset natively at its exact resolution for crisp art & layout.
-  if (hook && typeof hook.pose === 'function') {
+  // Games with a responsive `thumbnail.mjs` / `portal-cover.mjs` hook render
+  // each cover preset natively at its exact resolution for crisp art & layout.
+  if (hook && typeof hook.pose === 'function' && !hook.pixelArt) {
     for (const preset of presets) {
       const context = await browser.newContext({
         viewport: { width: preset.width, height: preset.height },
@@ -291,9 +400,9 @@ async function captureGameCovers(game, { browser, baseUrl, presets, outDir, with
     return written
   }
 
-  // Fallback for fixed pixel-art GameBoy games without a `thumbnail.mjs`:
-  // capture the crisp live canvas once and compose each preset with integer
-  // nearest-neighbor scaling onto a matching dark bezel.
+  // Fixed pixel-art GameBoy games: either posed live via a `pixelArt: true`
+  // `portal-cover.mjs` hook (full-bleed nearest-neighbor cover crops + HUD
+  // gameplay screenshots), or fallback integer-scaled bezel capture.
   const context = await browser.newContext({
     viewport: GAMEBOY_VIEWPORT,
     deviceScaleFactor: 1,
@@ -301,22 +410,98 @@ async function captureGameCovers(game, { browser, baseUrl, presets, outDir, with
   try {
     const { page, errors } = await openStandalonePage(context, game, baseUrl, GAMEBOY_VIEWPORT)
     await hideHubBackLinks(page)
-    await page.waitForTimeout(300)
 
-    const rect = await page.evaluate(() => {
-      const c = document.querySelector('#game canvas') ?? document.querySelector('canvas')
-      const r = c.getBoundingClientRect()
-      return { x: r.x, y: r.y, width: r.width, height: r.height }
-    })
-    const sourceShot = await page.screenshot({
-      type: 'png',
-      clip: {
-        x: Math.max(0, rect.x),
-        y: Math.max(0, rect.y),
-        width: Math.min(rect.width, GAMEBOY_VIEWPORT.width - Math.max(0, rect.x)),
-        height: Math.min(rect.height, GAMEBOY_VIEWPORT.height - Math.max(0, rect.y)),
-      },
-    })
+    const clipCanvas = async () => {
+      const rect = await page.evaluate(() => {
+        const host = document.getElementById('game')
+        if (host) host.style.borderRadius = '0'
+        const c = document.querySelector('#game canvas') ?? document.querySelector('canvas')
+        const r = c.getBoundingClientRect()
+        return { x: r.x, y: r.y, width: r.width, height: r.height }
+      })
+      return page.screenshot({
+        type: 'png',
+        clip: {
+          x: Math.max(0, rect.x),
+          y: Math.max(0, rect.y),
+          width: Math.min(rect.width, GAMEBOY_VIEWPORT.width - Math.max(0, rect.x)),
+          height: Math.min(rect.height, GAMEBOY_VIEWPORT.height - Math.max(0, rect.y)),
+        },
+      })
+    }
+
+    if (hook && typeof hook.pose === 'function' && hook.pixelArt) {
+      // Capture gameplay screenshots with live HUD for any requested 16:9 size.
+      const shotPresets = presets.filter((p) => p.key === '16x9' || p.key === 'cg-16x9')
+      if (shotPresets.length > 0) {
+        await hook.pose(page, { withHud: true })
+        await page.waitForTimeout(100)
+        const hudShot = await clipCanvas()
+        for (const preset of shotPresets) {
+          const shotFile = preset.key === 'cg-16x9' ? 'screenshot-cg-16x9.png' : 'screenshot-16x9.png'
+          const composed = await composePixelArtCover(page, hudShot, preset.width, preset.height)
+          if (errors.length > 0) {
+            throw new Error(`${game} (${shotFile}) had page errors: ${errors.join('; ')}`)
+          }
+          if (composed.range < BLANK_RANGE) {
+            throw new Error(
+              `${game} (${shotFile}) capture is blank (luminance range ${composed.range.toFixed(3)})`,
+            )
+          }
+          const shotPath = join(outDir, shotFile)
+          writeFileSync(shotPath, composed.buf)
+          written.push({
+            preset: {
+              key: preset.key === 'cg-16x9' ? 'cg-shot' : 'shot',
+              file: shotFile,
+              width: preset.width,
+              height: preset.height,
+            },
+            outPath: shotPath,
+            bytes: composed.buf.byteLength,
+            range: composed.range,
+          })
+        }
+      }
+
+      // Pose the clean gameplay cover (HUD off unless `--with-hud` was requested).
+      await hook.pose(page, { withHud })
+      await page.waitForTimeout(100)
+      const coverShot = await clipCanvas()
+      const cropOpts = !withHud ? (hook.crop ?? {}) : {}
+
+      for (const preset of presets) {
+        const composed =
+          hook.fullBleed === false
+            ? await composePixelArtCover(page, coverShot, preset.width, preset.height)
+            : await composeFullBleedPixelArtCover(page, coverShot, preset.width, preset.height, cropOpts)
+        if (errors.length > 0) {
+          throw new Error(`${game} (${preset.key}) had page errors: ${errors.join('; ')}`)
+        }
+        if (composed.range < BLANK_RANGE) {
+          throw new Error(
+            `${game} (${preset.key}) capture is blank (luminance range ${composed.range.toFixed(3)})`,
+          )
+        }
+        if (composed.width !== preset.width || composed.height !== preset.height) {
+          throw new Error(
+            `${game} (${preset.key}) expected ${preset.width}x${preset.height}, got ${composed.width}x${composed.height}`,
+          )
+        }
+        const outPath = join(outDir, preset.file)
+        writeFileSync(outPath, composed.buf)
+        written.push({
+          preset,
+          outPath,
+          bytes: composed.buf.byteLength,
+          range: composed.range,
+        })
+      }
+      return written
+    }
+
+    await page.waitForTimeout(300)
+    const sourceShot = await clipCanvas()
 
     for (const preset of presets) {
       const composed = await composePixelArtCover(page, sourceShot, preset.width, preset.height)

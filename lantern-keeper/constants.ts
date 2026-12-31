@@ -188,3 +188,9 @@ export const PAL = {
  * and a bare `__PLAYABLES__` stops the page there.
  */
 export const PLAYABLES = typeof __PLAYABLES__ !== 'undefined' && __PLAYABLES__
+
+/**
+ * Whether this is a standalone web-portal build (itch.io, CrazyGames, etc.)
+ * rather than the hub website. True on Playables too.
+ */
+export const STANDALONE = typeof __STANDALONE__ !== 'undefined' && __STANDALONE__

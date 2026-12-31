@@ -29,10 +29,40 @@ body.lk .a-btn { transform: none; }
 body.lk .a-btn:active, body.lk .a-btn.active-kb { transform: translateY(4px); }
 
 body.lk .lk-hidden { visibility: hidden; }
-body.lk .lk-bar { display: flex; align-items: center; justify-content: space-between; }
-body.lk .lk-bar-side { flex: 1; display: flex; justify-content: flex-start; }
+body.lk .lk-bar { display: flex; align-items: center; justify-content: space-between; pointer-events: none; z-index: 5; }
+body.lk .lk-bar a,
+body.lk .lk-bar button { pointer-events: auto; }
+body.lk .lk-bar-side { flex: 1; display: flex; align-items: center; justify-content: flex-start; gap: 6px; }
+body.lk .lk-bar-right { justify-content: flex-end; }
 body.lk .lk-back { color: #555; text-decoration: none; font-family: sans-serif; font-weight: bold; font-size: 0.9rem; white-space: nowrap; }
 body.lk .lk-logo { font-family: 'Press Start 2P', monospace; font-style: normal; font-size: 11px; color: #555; text-shadow: -1px -1px 0px #222, 1px 1px 0px #ffffff; letter-spacing: 2px; margin: 0 !important; white-space: nowrap; }
+
+body.lk .lk-bar-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid rgba(45, 74, 51, 0.45);
+  background: rgba(15, 26, 18, 0.14);
+  color: #2d4a33;
+  font-family: sans-serif;
+  font-weight: 700;
+  font-size: 0.72rem;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+body.lk .lk-bar-btn:hover,
+body.lk .lk-bar-btn:focus-visible {
+  background: rgba(45, 74, 51, 0.25);
+  color: #0f1a12;
+}
+body.lk .lk-portal-only { display: none; }
+body.lk.lk-desktop-portal .lk-portal-only { display: inline-flex; align-items: center; }
+body.lk.lk-desktop-portal .d-pad,
+body.lk.lk-desktop-portal .a-btn,
+body.lk.lk-desktop-portal .s-btn-container { display: none !important; }
+body.lk .lk-bar-btn[hidden] { display: none !important; }
 
 /* The pill is turned 20 degrees, so its corners stand 8 above it: the box is
    padded by as much, and the turned pill stays inside it. */
@@ -57,3 +87,14 @@ body.lk-playables .a-btn.active-kb { background: #1b241d; box-shadow: none; }
 body.lk-playables .s-btn { background: #2b382e; box-shadow: 0 2px 0 #161d18; transform: none; }
 body.lk-playables .s-btn:active,
 body.lk-playables .s-btn.active-kb { background: #1b241d; transform: translateY(2px); }
+body.lk-playables .lk-bar-btn {
+  background: rgba(43, 56, 46, 0.72);
+  border-color: rgba(134, 176, 106, 0.35);
+  color: #e0f8cf;
+}
+body.lk-playables .lk-bar-btn:hover,
+body.lk-playables .lk-bar-btn:focus-visible {
+  background: rgba(65, 92, 70, 0.9);
+  border-color: rgba(255, 204, 102, 0.7);
+  color: #ffcc66;
+}

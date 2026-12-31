@@ -20,7 +20,12 @@ import {
   parseCliArgs,
   transformPortalHtml,
 } from './portal-zip.mjs'
-import { COVER_PRESETS, resolveCoverPresets } from './portal-covers.mjs'
+import {
+  COVER_PRESETS,
+  computeFullBleedCrop,
+  resolveCoverHookPath,
+  resolveCoverPresets,
+} from './portal-covers.mjs'
 
 let ok = true
 const check = (name: string, pass: boolean, note?: string) => {
@@ -339,6 +344,41 @@ const failedNames = (entries: EntrySpec[]) =>
     threw = true
   }
   check('resolveCoverPresets rejects unknown size keys', threw)
+
+  const lkHook = resolveCoverHookPath('lantern-keeper')
+  const mgHook = resolveCoverHookPath('minigolf')
+  check(
+    'resolveCoverHookPath picks portal-cover.mjs for lantern-keeper and thumbnail.mjs for minigolf',
+    Boolean(lkHook?.endsWith('portal-cover.mjs')) && Boolean(mgHook?.endsWith('thumbnail.mjs')),
+    `lk=${lkHook}, mg=${mgHook}`,
+  )
+
+  const lkCrop16x9 = computeFullBleedCrop(240, 216, 1920, 1080, {
+    trimTopFrac: 18 / 216,
+    trimBottomFrac: 18 / 216,
+    focalX: 0.45,
+    focalY: 0.58,
+  })
+  const lkCrop2x3 = computeFullBleedCrop(240, 216, 800, 1200, {
+    trimTopFrac: 18 / 216,
+    trimBottomFrac: 18 / 216,
+    focalX: 0.45,
+    focalY: 0.58,
+  })
+  check(
+    'computeFullBleedCrop trims HUD bars and yields exact 240x135 (8x->1080p) and 120x180 (2:3) regions',
+    lkCrop16x9.sx === 0 &&
+      lkCrop16x9.sw === 240 &&
+      lkCrop16x9.sh === 135 &&
+      lkCrop16x9.sy >= 18 &&
+      lkCrop16x9.sy + lkCrop16x9.sh <= 198 &&
+      lkCrop2x3.sy === 18 &&
+      lkCrop2x3.sh === 180 &&
+      lkCrop2x3.sw === 120 &&
+      lkCrop2x3.sx >= 0 &&
+      lkCrop2x3.sx + lkCrop2x3.sw <= 240,
+    `16x9=${JSON.stringify(lkCrop16x9)}, 2x3=${JSON.stringify(lkCrop2x3)}`,
+  )
 }
 
 console.log(ok ? '\nALL PORTAL ZIP CHECKS PASS' : '\nFAILURES ABOVE')
