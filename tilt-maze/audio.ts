@@ -195,6 +195,26 @@ export function playWin(allClear: boolean): void {
   })
 }
 
+/** Tactile wooden/stone knock when the marble taps a maze wall. */
+export function playWallBump(intensity: number): void {
+  const v = Math.max(0.15, Math.min(1, intensity))
+  bus.tone({
+    freq: 195 + v * 90,
+    endFreq: 95 + v * 35,
+    durationMs: 42,
+    type: 'triangle',
+    gain: 0.04 + v * 0.09,
+    attackMs: 2,
+  })
+  bus.noise({
+    durationMs: 26,
+    gain: 0.02 + v * 0.04,
+    filterHz: 1400 + v * 900,
+    filterType: 'bandpass',
+    filterQ: 2.2,
+  })
+}
+
 /** Crisp tactile wooden click on manual restart. */
 export function playRestart(): void {
   bus.tone({ freq: 480, endFreq: 660, durationMs: 65, type: 'triangle', gain: 0.12, attackMs: 4 })

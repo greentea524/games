@@ -102,6 +102,8 @@ export interface HudActions {
   dig(): void
   /** Whether the mouse is locked to look round (#213). */
   locked(): boolean
+  /** True when pointer lock was refused (e.g. sandboxed portal iframe). */
+  lockRefused?(): boolean
   muted(): boolean
   setMuted(muted: boolean): void
 }
@@ -276,6 +278,7 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
 
   const status = el('div', 'vd-status')
   const digLabel = el('span', 'vd-digs')
+  digLabel.title = `Find all 3 in under ${PAR} digs for a bonus`
   const digCount = el('b', '')
   const digWord = el('span', '')
   digLabel.append(digCount, digWord)
@@ -287,10 +290,36 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   // kept here until the next.
   const lastLabel = el('span', 'vd-last')
   const lastValue = el('b', '')
-  lastLabel.append('Reading', lastValue)
+  const lastBand = el('span', 'vd-last-band')
+  lastLabel.append('Reading', lastValue, lastBand)
   lastLabel.hidden = true
   status.append(digLabel, lastLabel, chips, scoreLabel)
   overlay.append(status)
+
+  // Brief celebratory toast when a buried cache is uncovered mid-round.
+  const toast = el('p', 'vd-toast')
+  toast.setAttribute('role', 'status')
+  toast.setAttribute('aria-live', 'polite')
+  toast.hidden = true
+  overlay.append(toast)
+  let toastTimer: number | null = null
+  let prevFound: boolean[] = []
+  function clearToast() {
+    if (toastTimer !== null) {
+      window.clearTimeout(toastTimer)
+      toastTimer = null
+    }
+    toast.hidden = true
+  }
+  function showToast(message: string) {
+    clearToast()
+    toast.textContent = message
+    toast.hidden = false
+    toastTimer = window.setTimeout(() => {
+      toast.hidden = true
+      toastTimer = null
+    }, 2400)
+  }
 
   // The kinds are the same every round, but read from the game rather than
   // assumed, so a round dealt otherwise shows what it holds.
@@ -392,6 +421,9 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
   function drawHands() {
     const inYard = game.mode() === 'yard' && game.phase() === 'hunting'
     hands.hidden = !(inYard && coarse)
+    lookHint.textContent = actions.lockRefused?.()
+      ? 'Drag to look round · Click to dig'
+      : 'Click to look round with the mouse · Esc lets go'
     lookHint.hidden = !(inYard && fine && !actions.locked())
   }
   document.addEventListener('pointerlockchange', drawHands)
@@ -501,14 +533,33 @@ export function createHud(game: VoxelGame, actions: HudActions): Hud {
     lastLabel.hidden = !latest
     if (latest) {
       const band = bandOf(latest.value)
+      const bandWords = { hot: 'Hot', warm: 'Warm', cool: 'Cool', none: 'Cold' } as const
       lastValue.textContent = readingLabel(latest.value)
       lastValue.style.background = css(READING[band].fill)
       lastValue.style.color = css(READING[band].ink)
+      lastBand.textContent = bandWords[band]
       lastLabel.setAttribute(
         'aria-label',
         latest.value === null ? `Last reading: nothing within ${READING_RANGE}` : `Last reading: ${latest.value} away`,
       )
     }
+
+    if (over || digs === 0) {
+      clearToast()
+    } else if (prevFound.length === found.length) {
+      const caches = game.caches()
+      const newlyFound = found.findIndex((isFound, i) => isFound && !prevFound[i])
+      if (newlyFound >= 0) {
+        const hit = caches[newlyFound]
+        const left = found.filter((f) => !f).length
+        showToast(
+          left > 0
+            ? `★ ${hit.name} found! +${hit.value} · ${left} left`
+            : `★ ${hit.name} found! +${hit.value}`,
+        )
+      }
+    }
+    prevFound = found.slice()
     // Spent, it keeps its room: the Jump and Dig buttons stand on it, and a
     // thumb on Dig must not find it gone a hint's height down after the first.
     hint.classList.toggle('is-spent', digs > 0)

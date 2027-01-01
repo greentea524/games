@@ -31,6 +31,33 @@
   text-align: center;
   font-weight: 800;
 }
+.vd-last-band {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+@media (max-width: 640px) {
+  .vd-last-band { display: none; }
+}
+
+.vd-toast {
+  position: absolute;
+  top: calc(58px + var(--stage-top));
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(10, 14, 20, 0.88);
+  border: 1px solid rgba(255, 224, 102, 0.6);
+  color: #ffe066;
+  font-size: 0.84rem;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 1;
+}
+.vd-toast[hidden] { display: none; }
 
 /* A chip for each cache: hollow and dim while it is buried, filled and lit
    once it is found. The order is the round's, the same as the end card's. */

@@ -30,7 +30,8 @@ import { createCellArt } from './cells'
 import { createStage3D, lambertIntensity, type Stage3D } from '../shared/stage3d'
 import { fitDistance, reachableCorners, FOV, VIEW_DIR } from './framing'
 import { createTiltScenery } from './scenery'
-import { playDrop, playWin } from './audio'
+import { playDrop, playWallBump, playWin } from './audio'
+import { prefersReducedMotion } from '../shared/motion'
 
 // The board's colours are each chapter's, in `terrain.ts` (#198).
 export type Phase = 'playing' | 'won' | 'complete'
@@ -69,6 +70,10 @@ export interface TiltGame {
   velocity(): { x: number; z: number }
   /** Times the ball has fallen through a hole this level. */
   drops(): number
+  /** 0..1 progress of resting on the green goal tile. */
+  goalProgress(): number
+  /** Seconds spent playing the current board attempt. */
+  elapsedSeconds(): number
   /** Ask for a lean. Components are clamped to +/-1 and scaled by MAX_TILT. */
   steer(x: number, z: number): void
   restart(): void
@@ -136,6 +141,20 @@ export function createGame(parent: HTMLElement): TiltGame {
   const cellArt = createCellArt(stage.renderer.capabilities.getMaxAnisotropy())
   const goalMaterial = new THREE.MeshLambertMaterial({ color: GOAL, emissive: GOAL, emissiveIntensity: 0.5 })
 
+  // Goal settle halo: gently breathes over the green tile while rolling and
+  // tightens into a bright golden-mint ring as the marble settles on the goal.
+  const goalRingGeo = new THREE.RingGeometry(0.28, 0.38, 28)
+  goalRingGeo.rotateX(-Math.PI / 2)
+  const goalRingMat = new THREE.MeshBasicMaterial({
+    color: 0xa8ffd9,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+  })
+  const goalRing = new THREE.Mesh(goalRingGeo, goalRingMat)
+  goalRing.visible = false
+  board.add(goalRing)
+
   const ballMesh = new THREE.Mesh(
     new THREE.SphereGeometry(BALL_RADIUS, 24, 16),
     new THREE.MeshLambertMaterial({ color: BALL, emissive: BALL, emissiveIntensity: 0.12 }),
@@ -152,6 +171,8 @@ export function createGame(parent: HTMLElement): TiltGame {
   let wantX = 0
   let wantZ = 0
   let dropCount = 0
+  let boardElapsed = 0
+  let lastBumpAt = 0
   const listeners: (() => void)[] = []
   const notify = () => listeners.forEach((fn) => fn())
 
@@ -165,6 +186,7 @@ export function createGame(parent: HTMLElement): TiltGame {
 
   function buildBoard() {
     clearBoard()
+    goalRing.visible = false
     const materials = cellArt.materials(theme)
     const isWall = (col: number, row: number) => grid[row]?.[col] === '#'
     for (let row = 0; row < grid.length; row++) {
@@ -172,6 +194,10 @@ export function createGame(parent: HTMLElement): TiltGame {
         const cell = grid[row][col] as Cell
         if (cell === 'o') continue // a hole is the absence of floor
         const { x, z } = cellCentre(col, row, grid)
+        if (cell === 'G') {
+          goalRing.position.set(x, 0.015, z)
+          goalRing.visible = true
+        }
 
         // A checker on every surface. Without it a large board is one flat
         // slab and there is no way to judge how far the ball has travelled or
@@ -257,7 +283,15 @@ export function createGame(parent: HTMLElement): TiltGame {
     const terrain = TERRAINS[theme]
     ;(scene.background as THREE.Color).setHex(terrain.background)
     key.color.setHex(terrain.light)
-    run = createRun(grid)
+    run = createRun(grid, {
+      onWallBump(impact) {
+        if (phase !== 'playing') return
+        const now = performance.now()
+        if (now - lastBumpAt < 90) return
+        lastBumpAt = now
+        playWallBump((impact - 1.1) / 5.5)
+      },
+    })
     sim = run.sim
     buildBoard()
     scenery.rebuild(grid[0].length, grid.length, levelIndex, LEVELS[levelIndex].name, theme)
@@ -265,6 +299,7 @@ export function createGame(parent: HTMLElement): TiltGame {
     wantX = 0
     wantZ = 0
     dropCount = 0
+    boardElapsed = 0
     phase = 'playing'
     notify()
   }
@@ -283,6 +318,7 @@ export function createGame(parent: HTMLElement): TiltGame {
     last = now
 
     if (phase === 'playing') {
+      boardElapsed += dt
       // The lean, the step and the judging are `createRun`'s, so the solver in
       // `tilt_test.ts` plays by the same rules.
       const outcome = run.frame(dt, wantX, wantZ)
@@ -301,6 +337,21 @@ export function createGame(parent: HTMLElement): TiltGame {
         ).applyMatrix4(board.matrixWorld)
         scenery.burstWin(winPos.x, winPos.y, winPos.z)
         notify()
+      }
+    }
+
+    if (goalRing.visible) {
+      const progress = phase === 'playing' ? run.restProgress : 1
+      if (progress > 0) {
+        const s = 1.18 - progress * 0.34
+        goalRing.scale.set(s, s, 1)
+        goalRingMat.color.setHex(progress > 0.65 ? 0xffe47a : 0xa8ffd9)
+        goalRingMat.opacity = 0.65 + progress * 0.35
+      } else {
+        const pulse = prefersReducedMotion() ? 0 : Math.sin(now * 0.004) * 0.08
+        goalRing.scale.set(1 + pulse, 1 + pulse, 1)
+        goalRingMat.color.setHex(0xa8ffd9)
+        goalRingMat.opacity = 0.38 + pulse * 1.4
       }
     }
     const tiltX = run.tilt.x
@@ -341,6 +392,8 @@ export function createGame(parent: HTMLElement): TiltGame {
     ballSpeed: () => sim.ball.velocity.length(),
     velocity: () => ({ x: sim.ball.velocity.x, z: sim.ball.velocity.z }),
     drops: () => dropCount,
+    goalProgress: () => run.restProgress,
+    elapsedSeconds: () => boardElapsed,
     /**
      * Ask for a lean.
      *
@@ -379,6 +432,8 @@ export function createGame(parent: HTMLElement): TiltGame {
       capGeometry.dispose()
       cellArt.dispose()
       goalMaterial.dispose()
+      goalRingGeo.dispose()
+      goalRingMat.dispose()
       ballMesh.geometry.dispose()
       ;(ballMesh.material as THREE.Material).dispose()
       stage.dispose()

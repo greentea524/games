@@ -98,6 +98,19 @@ interface Chip {
   life: number
 }
 
+interface Ripple {
+  loop: THREE.LineLoop
+  mat: THREE.LineBasicMaterial
+  baseW: number
+  baseD: number
+  age: number
+  delay: number
+  maxScale: number
+  active: boolean
+}
+
+const RIPPLE_LIFE = 0.45
+
 /**
  * Turns a placed-block mesh into a falling one.
  *
@@ -128,6 +141,8 @@ export interface TowerGame {
   moving(): Block | null
   /** Consecutive perfect drops. */
   streak(): number
+  /** Longest consecutive perfect streak achieved in the current run. */
+  bestStreak(): number
   /** Perfect drops this run. */
   perfects(): number
   /** Drops the run has resolved, misses included. */
@@ -225,6 +240,48 @@ export function createGame(parent: HTMLElement): TowerGame {
   // face at the same angle in full colour exactly as they did in four tones.
   const edgeMaterial = new THREE.LineBasicMaterial({ color: OUTLINE })
 
+  // Expanding outline shockwaves for perfect drops (pre-added to the scene so
+  // Three.js compiles the transparent line shader before frame 1).
+  const rippleGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-0.5, 0, -0.5),
+    new THREE.Vector3(0.5, 0, -0.5),
+    new THREE.Vector3(0.5, 0, 0.5),
+    new THREE.Vector3(-0.5, 0, 0.5),
+  ])
+  const ripples: Ripple[] = [0, 1].map(() => {
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xffd166,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    })
+    const loop = new THREE.LineLoop(rippleGeo, mat)
+    scene.add(loop)
+    return { loop, mat, baseW: 1, baseD: 1, age: 0, delay: 0, maxScale: 1.5, active: false }
+  })
+
+  // Subtle corner ticks hovering at the player's personal best height during a run.
+  const bHalf = BASE_BLOCK.w * 0.64
+  const bLeg = 0.16
+  const bestMarkerGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-bHalf, 0, -bHalf), new THREE.Vector3(-bHalf + bLeg, 0, -bHalf),
+    new THREE.Vector3(-bHalf, 0, -bHalf), new THREE.Vector3(-bHalf, 0, -bHalf + bLeg),
+    new THREE.Vector3(bHalf, 0, -bHalf), new THREE.Vector3(bHalf - bLeg, 0, -bHalf),
+    new THREE.Vector3(bHalf, 0, -bHalf), new THREE.Vector3(bHalf, 0, -bHalf + bLeg),
+    new THREE.Vector3(bHalf, 0, bHalf), new THREE.Vector3(bHalf - bLeg, 0, bHalf),
+    new THREE.Vector3(bHalf, 0, bHalf), new THREE.Vector3(bHalf, 0, bHalf - bLeg),
+    new THREE.Vector3(-bHalf, 0, bHalf), new THREE.Vector3(-bHalf + bLeg, 0, bHalf),
+    new THREE.Vector3(-bHalf, 0, bHalf), new THREE.Vector3(-bHalf, 0, bHalf - bLeg),
+  ])
+  const bestMarkerMat = new THREE.LineBasicMaterial({
+    color: 0xffd166,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  })
+  const bestMarker = new THREE.LineSegments(bestMarkerGeo, bestMarkerMat)
+  scene.add(bestMarker)
+
   /**
    * The colour to build the slab at `level` in: a hue that walks with height,
    * normalised to a fixed luminance.
@@ -276,6 +333,7 @@ export function createGame(parent: HTMLElement): TowerGame {
   let chips: Chip[] = []
   let levelTime = 0
   let streak = 0
+  let bestStreak = 0
   let perfects = 0
   let drops = 0
   let overAt = 0
@@ -350,6 +408,7 @@ export function createGame(parent: HTMLElement): TowerGame {
     meshes.push(base)
     levelTime = 0
     streak = 0
+    bestStreak = 0
     perfects = 0
     drops = 0
     shake = 0
@@ -357,6 +416,25 @@ export function createGame(parent: HTMLElement): TowerGame {
     flashAmount = 0
     isRecord = false
     cameraY = blockY(0)
+    for (const r of ripples) {
+      r.active = false
+      r.mat.opacity = 0
+    }
+  }
+
+  function triggerRipple(slot: number, placed: Block, y: number, color: number, maxScale: number, delay: number) {
+    const r = ripples[slot]
+    if (!r) return
+    r.baseW = placed.w
+    r.baseD = placed.d
+    r.age = 0
+    r.delay = delay
+    r.maxScale = maxScale
+    r.active = true
+    r.mat.color.setHex(color)
+    r.mat.opacity = delay > 0 ? 0 : 0.9
+    r.loop.position.set(placed.x, y, placed.z)
+    r.loop.scale.set(placed.w, 1, placed.d)
   }
 
   /**
@@ -472,6 +550,7 @@ export function createGame(parent: HTMLElement): TowerGame {
 
     if (result.perfect) {
       streak++
+      if (streak > bestStreak) bestStreak = streak
       perfects++
       perfectFlash = 1
       // Signalled loudly, in three places at once: the slab flashes bright,
@@ -479,6 +558,11 @@ export function createGame(parent: HTMLElement): TowerGame {
       // skill expression in the game.
       flashMesh = movingMesh.material as THREE.MeshLambertMaterial
       flashAmount = 1
+      const topY = blockY(stack.length - 1) + BLOCK_HEIGHT / 2 + 0.005
+      triggerRipple(0, placed, topY, streak >= 2 ? 0xffd166 : 0xa8ebff, 1.48, 0)
+      if (streak >= 3) {
+        triggerRipple(1, placed, topY + 0.004, 0xffe896, 1.78, 0.09)
+      }
       playPerfect(streak)
       shake = reduced ? 0 : SHAKE_PERFECT
     } else {
@@ -532,6 +616,35 @@ export function createGame(parent: HTMLElement): TowerGame {
       }
     }
 
+    // Perfect-drop shockwave rings.
+    const reduced = prefersReducedMotion()
+    for (const r of ripples) {
+      if (!r.active) continue
+      if (r.delay > 0) {
+        r.delay -= dt
+        continue
+      }
+      r.age += dt
+      const t = Math.min(1, r.age / RIPPLE_LIFE)
+      const ease = 1 - (1 - t) * (1 - t)
+      const mult = reduced ? 1.06 : 1 + (r.maxScale - 1) * ease
+      r.loop.scale.set(r.baseW * mult, 1, r.baseD * mult)
+      r.mat.opacity = (1 - t) * 0.9
+      if (t >= 1) {
+        r.active = false
+        r.mat.opacity = 0
+      }
+    }
+
+    // Personal-best horizon line during active runs once a best exists.
+    if (screen === 'run' && best > 0) {
+      bestMarker.position.set(0, blockY(best) + BLOCK_HEIGHT / 2, 0)
+      bestMarkerMat.color.setHex(height() > best ? 0x66f0b2 : 0xffd166)
+      bestMarkerMat.opacity = 0.55
+    } else {
+      bestMarkerMat.opacity = 0
+    }
+
     // The perfect flash, decayed on the material's emissive.
     if (flashMesh) {
       flashAmount = Math.max(0, flashAmount - dt * 3.5)
@@ -571,6 +684,7 @@ export function createGame(parent: HTMLElement): TowerGame {
     stack: () => stack.map((b) => ({ ...b })),
     moving: movingBlock,
     streak: () => streak,
+    bestStreak: () => bestStreak,
     perfects: () => perfects,
     drops: () => drops,
     isRecord: () => isRecord,
@@ -585,6 +699,10 @@ export function createGame(parent: HTMLElement): TowerGame {
       unitBox.dispose()
       unitEdges.dispose()
       edgeMaterial.dispose()
+      rippleGeo.dispose()
+      for (const r of ripples) r.mat.dispose()
+      bestMarkerGeo.dispose()
+      bestMarkerMat.dispose()
       stage.dispose()
     },
     stage,

@@ -31,7 +31,7 @@ preventZoomGestures()
 const syncMusic = () => setMusicState(game.screen(), game.height())
 game.onChange(syncMusic)
 syncMusic()
-createHud(game, {
+const hud = createHud(game, {
   muted: isMuted,
   setMuted(next) {
     setMuted(next)
@@ -79,6 +79,7 @@ window.addEventListener('keydown', (e) => {
       const next = !isMuted()
       setMuted(next)
       if (!next) playBlip()
+      hud.refresh()
     }
     return
   }

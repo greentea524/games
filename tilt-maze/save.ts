@@ -25,9 +25,11 @@ export interface TiltSave {
   reached: number
   /** Every level cleared. */
   completed: boolean
+  /** Board indices cleared with zero drops (clean runs). */
+  clean: number[]
 }
 
-const EMPTY: TiltSave = { reached: 0, completed: false }
+const EMPTY: TiltSave = { reached: 0, completed: false, clean: [] }
 
 /**
  * A stored payload as it stands against a campaign of `boards` boards, or
@@ -48,10 +50,13 @@ export function reviveTiltSave(payload: unknown, boards: number = LEVELS.length)
     typeof d.boards === 'number' && Number.isFinite(d.boards) && d.boards > 0
       ? Math.floor(d.boards)
       : SHIPPED_BOARDS
+  const clean = Array.isArray(d.clean)
+    ? [...new Set(d.clean.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < boards))].sort((a, b) => a - b)
+    : []
   // Finished a campaign that has since grown: the next board is the first one
   // the player has not seen.
-  if (completed && writtenFor < boards) return { reached: writtenFor, completed: false }
-  return { reached, completed }
+  if (completed && writtenFor < boards) return { reached: writtenFor, completed: false, clean }
+  return { reached, completed, clean }
 }
 
 export function loadTiltSave(): TiltSave {
@@ -59,11 +64,16 @@ export function loadTiltSave(): TiltSave {
 }
 
 /** Records progress. Never moves `reached` backwards. */
-export function recordProgress(level: number, completed: boolean): TiltSave {
+export function recordProgress(level: number, completed: boolean, cleanLevel?: number): TiltSave {
   const prev = loadTiltSave()
+  const clean = new Set(prev.clean)
+  if (cleanLevel !== undefined && Number.isInteger(cleanLevel) && cleanLevel >= 0 && cleanLevel < LEVELS.length) {
+    clean.add(cleanLevel)
+  }
   const next: TiltSave = {
     reached: Math.max(prev.reached, level),
     completed: prev.completed || completed,
+    clean: [...clean].sort((a, b) => a - b),
   }
   saveSave(KEY, VERSION, { ...next, boards: LEVELS.length })
   return next

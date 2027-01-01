@@ -70,7 +70,14 @@ syncMusic()
 game.onChange(() => {
   syncMusic()
   const phase = game.phase()
-  if (phase === 'complete') recordProgress(LEVELS.length - 1, true)
+  if (phase === 'won') {
+    const cur = game.level()
+    recordProgress(Math.min(LEVELS.length - 1, cur + 1), false, game.drops() === 0 ? cur : undefined)
+  } else if (phase === 'complete') {
+    const cur = LEVELS.length - 1
+    recordProgress(cur, true, game.drops() === 0 ? cur : undefined)
+    hud.refresh()
+  }
 })
 
 // ------------------------------------------------------------------- drag
@@ -90,17 +97,50 @@ let dragId: number | null = null
 let originX = 0
 let originY = 0
 
+// Floating translucent drag indicator drawn where a touch/mouse drag begins.
+const stickEl = document.createElement('div')
+stickEl.className = 'tm-stick'
+stickEl.hidden = true
+stickEl.setAttribute('aria-hidden', 'true')
+const knobEl = document.createElement('div')
+knobEl.className = 'tm-stick-knob'
+stickEl.append(knobEl)
+game.stage.overlay.append(stickEl)
+
 function dragRadius(): number {
   const { width, height } = game.stage.size()
   return Math.max(40, Math.min(width, height) * DRAG_RADIUS)
 }
 
+function showStick(clientX: number, clientY: number) {
+  const box = game.stage.overlay.getBoundingClientRect()
+  const r = Math.min(54, Math.max(36, dragRadius() * 0.45))
+  stickEl.style.width = `${r * 2}px`
+  stickEl.style.height = `${r * 2}px`
+  stickEl.style.left = `${clientX - box.left}px`
+  stickEl.style.top = `${clientY - box.top}px`
+  knobEl.style.transform = ''
+  stickEl.hidden = false
+}
+
+function updateStick(nx: number, ny: number) {
+  const r = Math.min(54, Math.max(36, dragRadius() * 0.45)) * 0.65
+  const mag = Math.hypot(nx, ny)
+  const scale = mag > 1 ? 1 / mag : 1
+  knobEl.style.transform = `translate(${(nx * scale * r).toFixed(1)}px, ${(ny * scale * r).toFixed(1)}px)`
+}
+
+function hideStick() {
+  stickEl.hidden = true
+}
+
 canvas.addEventListener('pointerdown', (e) => {
   ensureCtx()
-  if (dragId !== null) return
+  if (dragId !== null || hud.drawerOpen()) return
   dragId = e.pointerId
   originX = e.clientX
   originY = e.clientY
+  showStick(e.clientX, e.clientY)
   // Capture, so a drag that leaves the canvas keeps steering instead of
   // sticking at whatever lean it had when it crossed the edge — the same
   // reason `shared/dpad.ts` captures.
@@ -118,13 +158,17 @@ canvas.addEventListener('pointermove', (e) => {
   // Screen right is world +x and screen down is world +z under this camera,
   // so the board leans toward wherever the finger is pulling: you drag in the
   // direction you want the marble to go.
-  game.steer((e.clientX - originX) / r, (e.clientY - originY) / r)
+  const nx = (e.clientX - originX) / r
+  const ny = (e.clientY - originY) / r
+  updateStick(nx, ny)
+  game.steer(nx, ny)
   e.preventDefault()
 })
 
 const endDrag = (e: PointerEvent) => {
   if (e.pointerId !== dragId) return
   dragId = null
+  hideStick()
   game.steer(keyX(), keyZ())
 }
 canvas.addEventListener('pointerup', endDrag)
@@ -145,7 +189,17 @@ const axis = (neg: string[], pos: string[]) =>
 const keyX = () => axis(LEFT, RIGHT)
 const keyZ = () => axis(UP, DOWN)
 
+const onControl = (e: KeyboardEvent) =>
+  e.target instanceof Element && Boolean(e.target.closest('button, a, input, select, textarea'))
+
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && hud.drawerOpen()) {
+    e.preventDefault()
+    hud.closeDrawer()
+    return
+  }
+  if (hud.drawerOpen()) return
+
   if (e.code === 'KeyM') {
     e.preventDefault()
     if (!e.repeat) {
@@ -153,6 +207,20 @@ window.addEventListener('keydown', (e) => {
       setMuted(next)
       if (!next) playUiBlip()
       hud.refresh()
+    }
+    return
+  }
+  if (game.phase() !== 'playing' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter')) {
+    if (onControl(e)) return
+    e.preventDefault()
+    if (!e.repeat) {
+      ensureCtx()
+      if (game.phase() === 'won') {
+        nextLevel(game)
+        recordProgress(game.level(), false)
+      } else {
+        game.goTo(0)
+      }
     }
     return
   }
@@ -181,5 +249,6 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', () => {
   held.clear()
   dragId = null
+  hideStick()
   game.steer(0, 0)
 })
