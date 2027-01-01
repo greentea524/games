@@ -62,8 +62,10 @@ exposeSoundForQA({
   silence: stopMusic,
 })
 preventZoomGestures()
-// Before the HUD, which asks at once whether the pointer is locked to it.
+// Before the HUD, which asks at once whether the pointer is locked or refused.
 const canvas = game.stage.renderer.domElement
+/** The browser said no to the lock since the yard was last entered. */
+let lockRefused = false
 const hud = createHud(game, {
   toggleView,
   toggleEyes,
@@ -76,6 +78,7 @@ const hud = createHud(game, {
     if (inYard()) game.dig()
   },
   locked: () => locked(),
+  lockRefused: () => lockRefused,
   muted: isMuted,
   setMuted(next) {
     setMuted(next)
@@ -157,8 +160,6 @@ function onCanvas(x: number, y: number) {
 function locked() {
   return document.pointerLockElement === canvas
 }
-/** The browser said no to the lock since the yard was last entered. */
-let lockRefused = false
 /** The press now down began under the lock, so its click digs. */
 let lockedOnDown = false
 
@@ -171,9 +172,11 @@ function requestLook() {
   try {
     void Promise.resolve(canvas.requestPointerLock()).catch(() => {
       lockRefused = true
+      hud.refresh()
     })
   } catch {
     lockRefused = true
+    hud.refresh()
   }
 }
 
@@ -188,6 +191,7 @@ function releaseLook() {
 
 document.addEventListener('pointerlockerror', () => {
   lockRefused = true
+  hud.refresh()
 })
 document.addEventListener('pointerlockchange', () => {
   // The press that asked for the lock goes on under it, as the lock's.

@@ -79,6 +79,14 @@ check(
 )
 recordProgress(3, false)
 check('progress never moves backwards', loadTiltSave().reached === LEVELS.length - 1 && loadTiltSave().completed)
+recordProgress(3, false, 2)
+recordProgress(3, false, 0)
+recordProgress(3, false, 2)
+check(
+  'clean runs are deduplicated, sorted, and preserved across progress writes',
+  loadTiltSave().clean.join(',') === '0,2',
+  loadTiltSave().clean.join(','),
+)
 
 // --- and the next time the campaign grows ----------------------------------
 

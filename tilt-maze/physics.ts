@@ -218,6 +218,8 @@ export interface SimOptions {
    * the speed they mean to test; the cap is checked on its own.
    */
   speedCap?: number
+  /** Observational hook invoked when the marble strikes a wall above threshold. */
+  onWallBump?: (impactSpeed: number) => void
 }
 
 /**
@@ -228,7 +230,7 @@ export interface SimOptions {
  * leans.
  */
 export function createSim(grid: string[], options: SimOptions = {}): Sim {
-  const { fixedStep = FIXED_STEP, maxSubsteps = MAX_SUBSTEPS, speedCap = MAX_SPEED } = options
+  const { fixedStep = FIXED_STEP, maxSubsteps = MAX_SUBSTEPS, speedCap = MAX_SPEED, onWallBump } = options
 
   const world = new World({ gravity: new Vec3(0, -GRAVITY, 0) })
   // A little above the default. One sphere on static boxes is a cheap solve,
@@ -301,6 +303,18 @@ export function createSim(grid: string[], options: SimOptions = {}): Sim {
   })
   world.addBody(ball)
 
+  if (onWallBump) {
+    ball.addEventListener(
+      'collide',
+      (e: { body: Body; contact: { getImpactVelocityAlongNormal(): number } }) => {
+        // Wall colliders sit above y = 0; floor colliders sit below y = 0.
+        if (e.body.position.y <= 0) return
+        const impact = Math.abs(e.contact.getImpactVelocityAlongNormal())
+        if (impact >= 1.1) onWallBump(impact)
+      },
+    )
+  }
+
   // After every fixed step, not every frame: a frame is several steps, and a
   // ball crossing from ice to snow within one must start dragging at once.
   // cannon applies damping before its `preStep` event, so a value set here is
@@ -364,6 +378,8 @@ export interface Run {
   readonly sim: Sim
   /** The board's lean now, in radians. */
   readonly tilt: { readonly x: number; readonly z: number }
+  /** 0..1 progress of resting on the goal tile toward clearing the board. */
+  readonly restProgress: number
   /**
    * One frame of `dt` seconds with the player asking for a lean of
    * (`wantX`, `wantZ`), each -1 to 1. A fall puts the ball back at the start.
@@ -387,6 +403,9 @@ export function createRun(grid: string[], options: SimOptions = {}): Run {
   return {
     sim,
     tilt,
+    get restProgress() {
+      return Math.min(1, restFor / REST_TIME)
+    },
     reset,
     frame(dt, wantX, wantZ) {
       // Ease toward the requested lean rather than snapping. Instant tilt makes
